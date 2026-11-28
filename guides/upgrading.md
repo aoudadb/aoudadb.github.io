@@ -14,7 +14,7 @@ repository's `docs/dev/Upgrade-Notes.md`.
 To keep the data across a bump: **`aouda dump` it from the server that wrote it, start the new build on a new, empty data directory, and `aouda load` the dump** ([Dump and load](dump-load.md)). A dump is not a backup: take [backups](backup.md) too.
 
 Status: the refusal code described here is shipped in **0.12.0**. The format version is **17** in 0.11.0 and 0.12.0, so a 0.11.0
-directory starts on 0.12.0 unchanged. Server **0.13.0** writes format **18** and refuses a 17 directory. Server **0.14.0** and **0.15.0** do not bump the format (it stays **18**): a 0.13.x data directory starts on 0.14.0 and on 0.15.0. Server **0.16.0** writes format **19**. Server **0.17.0** writes format **21** (format 20 was never shipped alone): see [Upgrading from 0.16 to 0.17](#upgrading-from-016-to-017). The declaration and the probes changed in 0.14.0; see [Upgrading from 0.13 to 0.14](#upgrading-from-013-to-014-0140). Access from the principals release is [Moving from 0.14](../auth/migrating-from-0-14.md).
+directory starts on 0.12.0 unchanged. Server **0.13.0** writes format **18** and refuses a 17 directory. Server **0.14.0** and **0.15.0** do not bump the format (it stays **18**): a 0.13.x data directory starts on 0.14.0 and on 0.15.0. Server **0.16.0** writes format **19**. Server **0.17.0** writes format **21** (format 20 was never shipped alone): see [Upgrading from 0.16 to 0.17](#upgrading-from-016-to-017). The next train writes format **23** (format 22 is never shipped alone; **BL-1676, next train**): a 0.17 data directory is refused (`found=21 expected=23`), and the data crosses by the old release's `aouda dump` and the new release's `aouda load` (see [Protocol version](#protocol-version)). The declaration and the probes changed in 0.14.0; see [Upgrading from 0.13 to 0.14](#upgrading-from-013-to-014-0140). Access from the principals release is [Moving from 0.14](../auth/migrating-from-0-14.md).
 
 ## Detecting a refusal: `DATA_DIRECTORY_FORMAT_REFUSED`
 
@@ -67,6 +67,8 @@ The last column is the first line a server that **reads that version and carries
 | 19 | 0.16.0 | principals: `_users` is `_principals`; roles carry statements; the built-in `anonymous` principal and `admin`, `writer`, `reader` roles | `found=18 expected=19` |
 | 20 | 0.17.0 development (never shipped alone; folded into 21) | negative-zero key cut for `Double` / `Float32` | `DATA_DIRECTORY_FORMAT_REFUSED: found=19 expected=20 path=<root file>` |
 | 21 | 0.17.0 | Durability-1: pending PITR (`PITR_TARGET` v2), `wal.manifest.json` v1, `catalog.chk` v6 (no longer written or read since **BL-1832, next train**), exact-restore and bulk-load markers, `{db}/bulk-wal/`, key-sidecar checksums, new catalog frame ops, restore-incomplete marker | `DATA_DIRECTORY_FORMAT_REFUSED: found=20 expected=21 path=<root file>` (a 0.16.0 directory: `found=19 expected=21`) |
+| 22 | the next train's development (never shipped alone; folded into 23) | Durability-1's second round: the WAL archive manifest version 3 (each entry proves a point-in-time window), the WAL segment header version 2 (a DDL change closed by a timed `DdlCommit` frame; edge and vector frames carry their own time), a pending point-in-time restore's progress in the catalog root | `found=21 expected=22` |
+| 23 | the next train | an edge table's two row id spaces recorded apart (**BL-1676, next train**); a vector delete's frame carries its row id cut (**BL-1734, next train**); a branch pins each segment it inherits, `inherited.pin` (**BL-1991, next train**) | `DATA_DIRECTORY_FORMAT_REFUSED: found=22 expected=23 path=<root file>` (a 0.17 directory: `found=21 expected=23`) |
 
 In the shortened rows the line is the same as in the first two, with `path=<root file>`. Formats 1 to 5 (0.2.x and earlier) are not listed: a build
 with the code refuses a root declaring 2 to 5 under the same line with that `found`, and the format-1 flat catalog and an interrupted format-1
@@ -218,7 +220,9 @@ message and the response header; its socket opens only when it names no version 
 data calls are refused anyway. What a new client gets from an old server: `400 UNSUPPORTED_VERSION` ("Supported versions: 1-2") on
 HTTP, and its socket is ended by the client because the old `auth_ok` names `1`. A caller that names no version — `curl`, a probe, Hub, a
 replica join — is served by both. The `aouda` CLI and the installer of this train name `3` (**BL-1962, next train**): run the CLI of
-the server's release, since against another a command prints the server's refusal and exits `1`. The protocol moves by one for every release whose wire contract changed since the last;
+the server's release, since against another a command prints the server's refusal and exits `1`. Across this train's format bump that means **two CLIs**: the old release's `aouda dump` against the old server, and this
+release's `aouda load` against the new one ([Dump and load](dump-load.md)); this release's `aouda dump` against a 0.17 server is refused
+(`UNSUPPORTED_VERSION`, exit `1`). The protocol moves by one for every release whose wire contract changed since the last;
 [compatibility](../clients/compatibility.md#the-protocol-version-one-rule-bl-1830-next-train) has the table of releases.
 
 ## What every release's notes carry
