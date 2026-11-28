@@ -83,6 +83,10 @@ aouda db inspect --name shop
 
 The first open after an **exact** restore flushes the restored write buffers, so it takes longer than a normal start; a crash during it
 loses nothing and the next start does it again. A restored database keeps the durability level it had.
+Its materialized queries, named queries and named mutations come back as the backup held them (**BL-1950, next train**; before it a
+restore onto a new host had none of them): `GET /api/databases/shop/materialized-queries` lists each query, and each rebuilds its result from
+the restored tables at that first open, so it is not ready until its rebuild ends. A **point-in-time** restore onto a new host has the
+backup's definitions: one created after the backup is not there; re-create it ([Backup](backup.md) §4).
 Principals and keys of the auth database come back with it (they are the lost host's, not the new server's own); the declaration file you carried is read at start.
 An offline restore judges nobody: the **first start** does. A directory whose server auth database has no enabled principal that holds
 `manage` on `server` refuses to start (`SERVER_HAS_NO_OPERATOR`) unless the declaration declares an operator in `server.principals`; one
@@ -93,7 +97,7 @@ and logs a warning saying so (**BL-1711, next train**) — declare an operator a
 
 | You see | Meaning | Do |
 |---|---|---|
-| `BACKUP_MANIFEST_REFUSED: found=<n> expected=4 …` | A member's manifest is of another format | Restore it with the build that took it, or restore a newer backup |
+| `BACKUP_MANIFEST_REFUSED: found=<n> expected=5 …` | A member's manifest is of another format — a 0.17 backup is `found=4`: it holds no materialized query, named query or named mutation (**BL-1950, next train**) | Restore it with the build that took it, or restore a newer backup |
 | `BACKUP_SET_INCOMPLETE` | A database of the set has no manifest, or the set has no completion record (every set taken before this release) | Restore another set |
 | `PITR_WINDOW_UNAVAILABLE` | The archive does not cover the time between the backup and the target. Checked for every database before anything is written: nothing was written under `--to` | A later target is not better: pick one inside the window, restore exactly, or point `--archive` at the archive's destination |
 | `PITR_BULK_LOAD_UNAVAILABLE` | A bulk load committed before the target has no files in the store or the archive | Restore to before the load's commit (the message names the job), or from a later backup |

@@ -55,6 +55,12 @@ says what a backup holds, what a restore returns, what happens to retention, and
 - **Branches** are backed up with their parent and come back with an exact restore (§5.3).
 - **What it holds.** Every column value of every table, and in an auth database the credential hashes. A backup is as sensitive as the
   data (§9).
+- **Definitions are in the backup** (**BL-1950, next train**): every materialized query's definition, every named query and every named
+  mutation, as they were at the cut (a branch's with the branch). An exact restore brings back exactly those — onto a new host as on the
+  same one: a query dropped after the backup comes back, one created after it is gone — and rebuilds each materialized query's result
+  from its restored source at the first open (a result's own checkpoint is not backed up), so a query is not ready until its rebuild ends.
+  Before this release a backup held no definition: a restore onto a new host had no materialized query (its result table was back,
+  owned by nothing), no named query and no named mutation, and one on the same host kept today's.
 
 ## 3. Restore
 
@@ -150,7 +156,13 @@ instant** (`targetTime`).
   when it was acknowledged at or before the target (**Durability-1, next train**).
 - **Rows buffered at the backup come back** (§2), and so do the buffered rows of tables created after it.
 - **Tables created after the backup come back** through any route — REST, a table an insert inferred, an edge table or a vector column,
-  schema apply, Embedded — with one row per key; a materialized query defined after the backup comes back, rebuilt. Before this release a
+  schema apply, Embedded — with one row per key.
+- **Definitions are not in the log** (**BL-1950, next train**). A change to a materialized query, a named query or a named mutation is
+  not a logged event, so a PITR cannot replay them to the target. Each of the three stores is taken from the backup only when the
+  database restored into holds no definition in it (a new host); otherwise the database's own are kept — what it holds when restored,
+  not what it held at the target. On the same host a materialized query defined after the backup therefore comes back, rebuilt, and one
+  dropped since stays dropped; on a new host the restore has the backup's definitions, and one defined after the backup is not there
+  (re-create it). Logging them is BL-2017. Before this release a
   PITR across a created table could show two versions of an updated row, and a [formula](formulas.md) database then refused to open.
 - **A crash after a PITR** neither revives what the restore excluded nor loses later writes, and a later PITR honours the exclusion of
   the first. Concurrent policy changes restore to the last. A bulk load committed after the
@@ -418,7 +430,7 @@ refused key (401 / 403) has the authentication envelope instead, and a `507 DISK
 | A branch could not be captured | `BACKUP_BRANCH_UNAVAILABLE` 409 | Repair or delete the branch the message names, retry |
 | A registered database is not open (listed in `Aouda:SkipDatabases`, or quarantined) | `BACKUP_DATABASE_NOT_OPEN` 409, naming it and why; no set is taken (**BL-1953, next train**; it was `400 BACKUP_DESTINATION_UNAVAILABLE`) | Open it — take it out of `Aouda:SkipDatabases` and restart, or resolve its quarantine — or drop it, then retry |
 | Restore of a set taken before this release | `BACKUP_SET_INCOMPLETE` 409: the set has no completion record | Restore it with the build that took it, or take a new backup after the upgrade |
-| A set whose manifest is of another version | `BACKUP_MANIFEST_REFUSED` 400, `found=<n> expected=4 backup=<id> path=<manifest>` | Restore it with the build that took it |
+| A set whose manifest is of another version | `BACKUP_MANIFEST_REFUSED` 400, `found=<n> expected=5 backup=<id> path=<manifest>` (a 0.17 backup is `found=4`, **BL-1950, next train**) | Restore it with the build that took it |
 | Restore of a set one database failed | `BACKUP_SET_INCOMPLETE` 409 | Restore another set; a prune removes it |
 | A set record of another version | `BACKUP_SET_REFUSED` 400 | Restore with the build that took it |
 | A target at or before the backup, or in the future; or a PITR of an exact-restore-only set | `BACKUP_TARGET_TIME_INVALID` 400 | Pick a target after the set's last cut, or restore the set exactly |
@@ -444,8 +456,10 @@ refused key (401 / 403) has the authentication envelope instead, and a `507 DISK
 
 ## 11. Formats and upgrading
 
-A backup carries its own format (`manifest.json`, version **4**). A build reads one version: a version-3 backup is **listed**
-(`pitrEligible: false`, `complete: false`) but cannot be restored by a version-4 build — a set taken before this release has no set
+A backup carries its own format (`manifest.json`, version **5**: the definition stores, **BL-1950, next train**; 0.17 wrote version 4). A
+build reads one version: an older backup is **listed** (`pitrEligible: false`) but cannot be restored by a version-5 build — a 0.17
+backup is refused `BACKUP_MANIFEST_REFUSED: found=4 expected=5 …`, because it holds no definition and its restore would leave every
+materialized query, named query and named mutation missing; a version-3 backup (`complete: false`) — a set taken before this release has no set
 record, so a restore answers `BACKUP_SET_INCOMPLETE` (409) — and there is no converter. Restore it with the build that took it, or take
 a new backup after upgrading; the first incremental backup after an upgrade is taken full. A data-directory format bump is crossed with
 `aouda dump` and `aouda load`: [Upgrading](upgrading.md). A backup from 0.2.x or earlier (format 1 or 2) is refused the same way.
