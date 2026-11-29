@@ -80,6 +80,11 @@ nothing is lost, a named test in the repository proves it.
   back out of order; one such case (an `os` mark or a load file reaching the disk ahead of the log) is an open card (BL-1705): it can keep
   an UPDATE's delete of the old row and lose the new row — half a statement, which the model does not show. If you cannot lose
   an acknowledged write, use `strict`.
+- **A catalog change, a backup and a clean shutdown sync the log in an `os` database** (**BL-2023, next train**). Each writes a file
+  that is durable at once — the catalog, a backup's record of the log position it holds everything below, the clean-shutdown marker —
+  so each first makes the log durable up to it: one `fsync` per catalog change, per backup and per shutdown. Before it, a power loss
+  could keep a table the log never created (or lose one it never dropped), so a point-in-time restore and a replica went without the
+  change, and could cut the log below a backup's position, so a point-in-time restore from that backup misread what came after.
 - **Not stated.** No number of seconds or bytes is given for `os` after a power loss, and none for a lost disk without the archive: there is no bound to quote.
 
 ### The database's level
