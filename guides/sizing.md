@@ -37,6 +37,13 @@ is room for, the rest wait, and one that waits 10 s is refused with `503 MEMORY_
 exhausting the heap. Both are visible on `GET /api/server/memory` (`chargedByConsumer.PasswordHashing`; the rest of the gap in
 `untrackedAtLastGen2Bytes`). Token refreshes do not hash.
 
+**A password needs at least 122 MiB of budget** (**BL-1851, next train**). One hash takes its 64 MiB in one grant, and one grant
+can hold at most the governed budget less its reserve: under `Aouda:Memory:MaxTotalRamBytes = 127926272` (122 MiB) no sign-in,
+sign-up or password change can ever run, and each is refused `400 STATEMENT_TOO_LARGE` (no retry helps). The server still starts —
+API keys, service keys and tokens work, and that is how a small embedded host or a memory test runs — but it says so once at the
+start, in a warning that names the setting and this minimum. Under `BudgetEnforcement: Advisory` nothing is refused and nothing
+is said.
+
 ## Typical (~2 GB)
 
 A 2 GiB cap is a reasonable **explicit** choice, not a hidden default. Hot data stays in RAM; colder segments demote. Watch RSS versus the governed budget in Studio Settings and Monitoring.
@@ -390,7 +397,7 @@ Aouda answers hot-tier pressure in cost order, and **the first answer costs the 
 | Rung | What it does | Cost to the writer | Default | Key |
 |---|---|---|---|---|
 | ~~**0 — drain harder**~~ | (**WorkloadCore S17, 0.3.0**) **Removed** — see below | — | — | ~~`Aouda:Memory:HotDrainAccelerationEnabled`~~ |
-| **0.5 — seal cold** | The flush writes a cold segment instead of a hot one | A read of those rows comes from disk | **on** | `Aouda:Memory:HotAdmissionEnabled` |
+| **0.5 — seal cold** | The flush writes a cold segment instead of a hot one | A read of those rows comes from disk | **on** (always, **BL-1831, next train**) | — (`Aouda:Memory:HotAdmissionEnabled` is removed) |
 | **1 — pace the writer** | (**WorkloadCore S16, 0.3.0**) The ingest stall curve: hot bytes past 80 % of the ceiling are one of its debts | Latency, bounded (≤ 10 s a write; never for a write of 64 KiB or less) | **on**, inert below 80 % | `Aouda:Memory:HotPacingWaterMark` |
 | **2 — refuse** | Typed retryable `503` with `Retry-After` | The write fails and must be retried | **on** | — |
 | **3 — break a pin** | Demotes a `HotOnly` table's segments anyway | Only if you asked for it | per table | `residency.hotOnlyBackstop` |
@@ -468,12 +475,13 @@ disk, a few milliseconds per hot flush and up to tens of milliseconds per cold o
 segment adds one fsync of a small mask file. Inserts are unaffected. On a slow or network-backed volume this is the cost to
 watch: `SegmentPublishFsyncMicros` in the engine's counters is the total.
 
-An eager open (lazy residency off) that finds the hot tier too small for a Hot segment now **demotes** that segment to a
+An eager open (an embedded engine opened with lazy residency off; a server always opens lazily, **BL-1831, next train**) that finds the hot tier too small for a Hot segment now **demotes** that segment to a
 cold copy; it used to leave the table unreadable until a restart. A `HotOnly` table is exempt and keeps the old behaviour,
 with a warning. (**BL-767, 0.3.0**)
 
-Set `Aouda:Memory:FlushAlwaysHotFirst=true` to restore the previous unconditional hot-first flush, or
-`Aouda:Memory:HotAdmissionEnabled=false` to stop consulting the ceiling altogether.
+`Aouda:Memory:FlushAlwaysHotFirst=true` makes every flush build a hot segment first; it is the comparison arm of the measurement
+above, not a tuning knob. `Aouda:Memory:HotAdmissionEnabled`, which stopped a flush consulting the ceiling, is removed
+(**BL-1831, next train**).
 
 ### Bulk loads into graph and vector tables
 
