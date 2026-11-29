@@ -538,7 +538,11 @@ checkpoint is forced, and the stall curve starts slowing writers), `T26` = 0.85 
 writes** are refused, `503 WAL_CAPACITY_EXCEEDED`; a materialized result's own maintenance is still admitted up to `MaxWalBytes`, so a
 result that is behind catches up and releases its WAL instead of pinning it — at `MaxWalBytes` everything but a
 checkpoint is refused). A schema change (a create, an added or altered column, a policy) is refused at `T27` the same way, before
-anything of it changes (**BL-1632, next train**: it was saved in the catalog and then refused by the log). The cap is not configurable; it is derived:
+anything of it changes (**BL-1632, next train**: it was saved in the catalog and then refused by the log). A **definition** change —
+a materialized query's create or coalescing window, a named query's or named mutation's create, change, freshness budget,
+deprecation or drop — is one small frame and is admitted up to `MaxWalBytes`, as a result's maintenance is, so a materialized query
+created under a full WAL exists and its build waits for room (**BL-2024, next train**). At `MaxWalBytes` it is refused before
+anything of it changes. A materialized query's drop also drops its result table, a schema change, and is refused at `T27`. The cap is not configurable; it is derived:
 
 - **At open:** a tenth of the volume's free space, at least `min(256 MB, free / 4)` and at most 4 GiB. The volume is the one the
   database's directory is on — a data directory on its own mount (a container's volume) reads that mount's free space (**BL-1844, next
