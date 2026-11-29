@@ -61,6 +61,9 @@ says what a backup holds, what a restore returns, what happens to retention, and
   from its restored source at the first open (a result's own checkpoint is not backed up), so a query is not ready until its rebuild ends.
   Before this release a backup held no definition: a restore onto a new host had no materialized query (its result table was back,
   owned by nothing), no named query and no named mutation, and one on the same host kept today's.
+  A named query or mutation created, changed or dropped while the backup is taken is in it whole or not at all: the backup reads each
+  store under its lock (**BL-2019, next train**; a put that finished during the cut could leave a backup whose restored database
+  would not open). A restore refuses a backup that holds half of one, before it changes anything.
 
 ## 3. Restore
 
@@ -253,6 +256,12 @@ Backups and the archive grow until you prune them. **There is no default policy:
 - **An unreadable kept manifest withholds blob collection** in that database's destination for the pass; the plan says why.
 - **The WAL archive is kept from the oldest listed backup's redo-start**, so retention never prunes the log a
   listed backup's PITR needs. `Aouda:Archive:WalRetentionDays` (default 7) bounds archived WAL that no listed backup needs.
+- **A blob is deleted only as the copy that was found old** (**BL-2018, next train**). Two servers (a source and a restored
+  copy) may share a destination's blobs; one that reuses a blob writes it again before it names it, and a prune or the archive's
+  retention that judged the older copy collectable no longer deletes the newer one. On **S3 this needs bucket versioning**: a delete
+  names the object version it found old. In a bucket without versioning a copy has no version to delete by, so nothing is deleted:
+  the prune says why (`blobGcWithheld`) and the archive worker logs it once. Enable versioning on the bucket, with a lifecycle rule
+  that expires noncurrent versions (each rewrite leaves one), to collect unreferenced blobs.
 
 ```bash
 aouda backup retention --keep-last 5 --pitr-window 7d     # the whole policy: a term not given is not kept
