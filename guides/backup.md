@@ -261,7 +261,12 @@ Backups and the archive grow until you prune them. **There is no default policy:
   retention that judged the older copy collectable no longer deletes the newer one. On **S3 this needs bucket versioning**: a delete
   names the object version it found old. In a bucket without versioning a copy has no version to delete by, so nothing is deleted:
   the prune says why (`blobGcWithheld`) and the archive worker logs it once. Enable versioning on the bucket, with a lifecycle rule
-  that expires noncurrent versions (each rewrite leaves one), to collect unreferenced blobs.
+  that expires noncurrent versions (each rewrite leaves one), to collect unreferenced blobs. A delete removes the version it found
+  old and every older one of the same key, so no older copy becomes current again.
+- **The archive record of a WAL root nobody writes any more** (every restore leaves one) is deleted when every entry is past the
+  retention and no listed backup needs it, and only as the record that was read (**BL-2020, next train**): a server stopped for
+  longer than the retention that saves its record again keeps it, with every entry its archive slot covers. On S3 this too needs
+  versioning; without it such records, and the blobs only they name, are kept.
 
 ```bash
 aouda backup retention --keep-last 5 --pitr-window 7d     # the whole policy: a term not given is not kept
