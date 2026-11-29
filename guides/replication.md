@@ -160,9 +160,14 @@ If you do nothing:
   - `Standalone`, `Primary`, `Secondary`, `Hidden`, `Backup`, `Arbiter`.
   - Role-aware write blocking and fencing-token validation for write endpoints.
 - WAL streaming and catch-up:
-  - Streaming protocol **v4** with HMAC and CRC. (**BL-980, 0.4.0**) v4 is the only protocol: a primary closes a v1, v2 or
-    v3 handshake without a response (up to 0.3.x it answered them). Replication has not shipped, so there is no rolling upgrade
-    to support — run every node on the same build.
+  - Streaming protocol with HMAC and CRC, **version 7** (**BL-2017, next train**; 6 since 0.16.0, the v4 message layouts since
+    **BL-980, 0.4.0**). A replica and its primary speak one version: a primary closes a handshake of any other version without a
+    response and logs one warning naming both (`Refusing a replication handshake of protocol version 6 from <endpoint>: this
+    primary speaks version 7 only`). There is no rolling upgrade — run every node on the same build.
+  - (**BL-2017, next train**) A replica **skips** a definition change in the stream — a materialized query's create, coalescing
+    window or drop, a named query's or named mutation's put, drop, freshness budget or deprecation — by name, and applies nothing
+    of it. Its materialized queries, named queries and named mutations are the ones its checkpoint brought: one created, changed or
+    dropped on the primary after the replica bootstrapped is not on the replica (BL-2022). The result tables' rows still replicate.
   - (**BL-980, 0.4.0**) A replica **refuses** what it cannot apply instead of skipping it: a catalog-DDL frame with an
     unknown opcode or payload version, a DDL record that does not decode, or a frame of the retired page-append family (no
     current build writes one) fails the apply with an error naming it. A skipped DDL is a catalog that silently differs from the
@@ -247,7 +252,7 @@ If you do nothing:
 | Too-far-behind checkpoint bootstrap | Yes | Yes | No | P4 E2 report + checkpoint tests; `ReplicaCheckpointBootstrapTests` (two nodes) | Every open database, per-database positions (**BL-763, 0.3.0**) |
 | Replica WAL replay into storage/catalog | Yes | No | No | P4 E3 report + replica state machine code/tests | Includes DDL and Tx frame handling |
 | Hidden replica read preference behavior | Yes | No | No | P4 E6 report + `HiddenReplicaQueryTests` | Non-hidden cannot serve `Hidden` preference |
-| Per-database replication subscriptions | Yes | No | No | P6 E1 report + multi-db tests | Protocol v4 only (**BL-980, 0.4.0**); v1 / v2 / v3 handshakes are closed unanswered |
+| Per-database replication subscriptions | Yes | No | No | P6 E1 report + multi-db tests | Protocol version 7 only (**BL-2017, next train**); a handshake of another version is closed unanswered |
 | Per-table subscription routing | Yes | No | No | P6 E4 report + table filter tests | O(1) table-id filtering at server |
 | Per-database lag/topology visibility | Yes | No | No | P6 E2 report + admin endpoints | Status + topology + health check |
 | Write concern wait/degrade/fail behavior | Yes | No | No | P6 E3 report + tracker/service tests | Hierarchy: request -> table -> DB |
@@ -334,7 +339,7 @@ Key implementation anchors:
    - Secondary reconnects; each database continues streaming from **its own** position in the checkpoint. Every write
      acknowledged before the checkpoint began is on the secondary; frames written during the transfer are not (**BL-839**).
    - ⚠️ Primary and secondaries must run the same version: the checkpoint manifest carries each database's position, and
-     (**BL-980, 0.4.0**) the stream speaks protocol v4 only.
+     the stream speaks one protocol version (7, **BL-2017, next train**).
 4. Observability:
    - Checkpoint transfer logs and replication lag position transitions.
 5. Proving tests:
