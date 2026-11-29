@@ -86,7 +86,8 @@ loses nothing and the next start does it again. A restored database keeps the du
 Its materialized queries, named queries and named mutations come back as the backup held them (**BL-1950, next train**; before it a
 restore onto a new host had none of them): `GET /api/databases/shop/materialized-queries` lists each query, and each rebuilds its result from
 the restored tables at that first open, so it is not ready until its rebuild ends. A **point-in-time** restore onto a new host has the
-backup's definitions: one created after the backup is not there; re-create it ([Backup](backup.md) §4).
+definitions the database had at the target: the backup's, rolled forward by the log (**BL-2017, next train**; before it, the backup's
+only) ([Backup](backup.md) §4).
 Principals and keys of the auth database come back with it (they are the lost host's, not the new server's own); the declaration file you carried is read at start.
 An offline restore judges nobody: the **first start** does. A directory whose server auth database has no enabled principal that holds
 `manage` on `server` refuses to start (`SERVER_HAS_NO_OPERATOR`) unless the declaration declares an operator in `server.principals`; one
