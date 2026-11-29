@@ -160,12 +160,13 @@ instant** (`targetTime`).
 - **Rows buffered at the backup come back** (§2), and so do the buffered rows of tables created after it.
 - **Tables created after the backup come back** through any route — REST, a table an insert inferred, an edge table or a vector column,
   schema apply, Embedded — with one row per key.
-- **Definitions are not in the log** (**BL-1950, next train**). A change to a materialized query, a named query or a named mutation is
-  not a logged event, so a PITR cannot replay them to the target. Each of the three stores is taken from the backup only when the
-  database restored into holds no definition in it (a new host); otherwise the database's own are kept — what it holds when restored,
-  not what it held at the target. On the same host a materialized query defined after the backup therefore comes back, rebuilt, and one
-  dropped since stays dropped; on a new host the restore has the backup's definitions, and one defined after the backup is not there
-  (re-create it). Logging them is BL-2017. Before this release a
+- **Definitions are the target's** (**BL-2017, next train**). A change to a materialized query (its create, its coalescing window, its
+  drop), a named query or a named mutation (a create, a change, a freshness budget, a deprecation, a drop) is logged with the commit time
+  it was acknowledged at, so a PITR has exactly the definitions the database had at the target — on a new host and on the same host
+  alike: the backup's, rolled forward to the target. A query created after the target is not there, one dropped after it is back, and
+  one changed is at the version it had then. Each materialized query's result is rebuilt from its restored source at the first open; a
+  result table whose query was dropped by the target is removed at that open. Before this release definition changes were not logged: a
+  PITR onto a new host had the backup's definitions, and on the same host the database's own at the restore; and a
   PITR across a created table could show two versions of an updated row, and a [formula](formulas.md) database then refused to open.
 - **A crash after a PITR** neither revives what the restore excluded nor loses later writes, and a later PITR honours the exclusion of
   the first. Concurrent policy changes restore to the last. A bulk load committed after the
