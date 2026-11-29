@@ -479,9 +479,9 @@ An eager open (an embedded engine opened with lazy residency off; a server alway
 cold copy; it used to leave the table unreadable until a restart. A `HotOnly` table is exempt and keeps the old behaviour,
 with a warning. (**BL-767, 0.3.0**)
 
-`Aouda:Memory:FlushAlwaysHotFirst=true` makes every flush build a hot segment first; it is the comparison arm of the measurement
-above, not a tuning knob. `Aouda:Memory:HotAdmissionEnabled`, which stopped a flush consulting the ceiling, is removed
-(**BL-1831, next train**).
+`Aouda:Memory:FlushAlwaysHotFirst` and `Aouda:Memory:HotAdmissionEnabled`, which made every flush build a hot segment first or stop
+consulting the ceiling, are removed (**BL-1831, next train**); a configuration that still sets one gets a start-up warning that
+nothing reads it.
 
 ### Bulk loads into graph and vector tables
 
