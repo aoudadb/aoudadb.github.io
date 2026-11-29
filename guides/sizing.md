@@ -532,7 +532,10 @@ result that is behind catches up and releases its WAL instead of pinning it — 
 checkpoint is refused). A schema change (a create, an added or altered column, a policy) is refused at `T27` the same way, before
 anything of it changes (**BL-1632, next train**: it was saved in the catalog and then refused by the log). The cap is not configurable; it is derived:
 
-- **At open:** a tenth of the volume's free space, at least `min(256 MB, free / 4)` and at most 4 GiB.
+- **At open:** a tenth of the volume's free space, at least `min(256 MB, free / 4)` and at most 4 GiB. The volume is the one the
+  database's directory is on — a data directory on its own mount (a container's volume) reads that mount's free space (**BL-1844, next
+  train**; on Linux it read the free space of `/`, so a small data volume got a cap the disk could not hold and a large one a cap too
+  small).
 - **After a reclaim** (at most once a minute): the larger of that bootstrap — now over the free space **plus the WAL's own
   files** — and **twice the largest working set** the log has held when retention reclaimed it, never more than half that
   space. A change of more than 5 % is applied, with `T25`–`T27`, and logged. The segment size (`T24`) and the slot keep
