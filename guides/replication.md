@@ -149,8 +149,8 @@ If you do nothing:
 | `Databases:{db}:WriteConcernTimeoutMs` | `5000` | Timeout used when concern > `One` |
 | `Databases:{db}:OnWriteConcernTimeout` | `DegradeAndLog` | Timeout degrades by default when concern > `One` |
 | Query read preference | `Primary` | Query parameter/header defaults to primary semantics |
-| Health threshold `ReplicationLagDegradedSeconds` | `10` | Degraded health threshold for replication lag |
-| Health threshold `ReplicationLagUnhealthySeconds` | `60` | Unhealthy health threshold for replication lag |
+| Health threshold `ReplicationLagDegradedBytes` | `10000000` | Degraded health threshold for a database's replication lag, in bytes of the log (**BL-1843, next train**) |
+| Health threshold `ReplicationLagUnhealthyBytes` | `60000000` | Unhealthy health threshold for a database's replication lag, in bytes (**BL-1843, next train**) |
 
 ## 2.4 Availability status (implementation honesty)
 
@@ -160,15 +160,29 @@ If you do nothing:
   - `Standalone`, `Primary`, `Secondary`, `Hidden`, `Backup`, `Arbiter`.
   - Role-aware write blocking and fencing-token validation for write endpoints.
 - WAL streaming and catch-up:
-  - Streaming protocol **v4** with HMAC and CRC. (**BL-980, 0.4.0**) v4 is the only protocol: a primary closes a v1, v2 or
-    v3 handshake without a response (up to 0.3.x it answered them). Replication has not shipped, so there is no rolling upgrade
-    to support — run every node on the same build.
+  - Streaming protocol with HMAC and CRC, **version 7** (**BL-2017, next train**; 6 since 0.16.0, the v4 message layouts since
+    **BL-980, 0.4.0**). A replica and its primary speak one version: a primary closes a handshake of any other version without a
+    response and logs one warning naming both (`Refusing a replication handshake of protocol version 6 from <endpoint>: this
+    primary speaks version 7 only`). There is no rolling upgrade — run every node on the same build.
+  - (**BL-2017, next train**) A replica **skips** a definition change in the stream — a materialized query's create, coalescing
+    window or drop, a named query's or named mutation's put, drop, freshness budget or deprecation — by name, and applies nothing
+    of it. Its materialized queries, named queries and named mutations are the ones its checkpoint brought: one created, changed or
+    dropped on the primary after the replica bootstrapped is not on the replica (BL-2022). The result tables' rows still replicate.
   - (**BL-980, 0.4.0**) A replica **refuses** what it cannot apply instead of skipping it: a catalog-DDL frame with an
     unknown opcode or payload version, a DDL record that does not decode, or a frame of the retired page-append family (no
     current build writes one) fails the apply with an error naming it. A skipped DDL is a catalog that silently differs from the
     log. Tables a replica registers from the log carry their real `createdAt` / `lastModifiedAt`.
   - Checkpoint transfer bootstrap for too-far-behind replicas.
   - Replica state machine applying WAL frames with transaction ordering safeguards.
+  - (**Durability-1, next train**) A replica's write buffer follows a replicated column change — a column's type or
+    nullability, an added or dropped column, a primary-key change — by the rule a point-in-time restore's replay follows, so the
+    replica reads what its primary reads (a key only a widened key type holds, a null, an added column's value); a replicated
+    key-column type change also rebuilds the replica's own key indexes, and a column rename reaches its buffer. A replica
+    started from a checkpoint image reads what the primary sends after the image: its state machine starts from the catalog the
+    image carries (and a restarted replica knows the tables created or changed since), and its buffer numbers rows after the
+    image's segments. A replicated keyed delete or update of a row the image brought reaches the image's segments too; because
+    the image is written while the primary takes writes, the delete waits until the stream has passed the image's rows (a
+    table that receives no row after the image applies it at its next row, and a bulk-loaded copy is not marked: **BL-1951**).
 - Election and failover mechanics:
   - Heartbeat protocol and failure detection. (**BL-980, 0.4.0**) An election heartbeat must carry its profile, hints,
     hidden flag and per-database fields; one missing any of them is not accepted.
@@ -238,7 +252,7 @@ If you do nothing:
 | Too-far-behind checkpoint bootstrap | Yes | Yes | No | P4 E2 report + checkpoint tests; `ReplicaCheckpointBootstrapTests` (two nodes) | Every open database, per-database positions (**BL-763, 0.3.0**) |
 | Replica WAL replay into storage/catalog | Yes | No | No | P4 E3 report + replica state machine code/tests | Includes DDL and Tx frame handling |
 | Hidden replica read preference behavior | Yes | No | No | P4 E6 report + `HiddenReplicaQueryTests` | Non-hidden cannot serve `Hidden` preference |
-| Per-database replication subscriptions | Yes | No | No | P6 E1 report + multi-db tests | Protocol v4 only (**BL-980, 0.4.0**); v1 / v2 / v3 handshakes are closed unanswered |
+| Per-database replication subscriptions | Yes | No | No | P6 E1 report + multi-db tests | Protocol version 7 only (**BL-2017, next train**); a handshake of another version is closed unanswered |
 | Per-table subscription routing | Yes | No | No | P6 E4 report + table filter tests | O(1) table-id filtering at server |
 | Per-database lag/topology visibility | Yes | No | No | P6 E2 report + admin endpoints | Status + topology + health check |
 | Write concern wait/degrade/fail behavior | Yes | No | No | P6 E3 report + tracker/service tests | Hierarchy: request -> table -> DB |
@@ -325,7 +339,7 @@ Key implementation anchors:
    - Secondary reconnects; each database continues streaming from **its own** position in the checkpoint. Every write
      acknowledged before the checkpoint began is on the secondary; frames written during the transfer are not (**BL-839**).
    - ⚠️ Primary and secondaries must run the same version: the checkpoint manifest carries each database's position, and
-     (**BL-980, 0.4.0**) the stream speaks protocol v4 only.
+     the stream speaks one protocol version (7, **BL-2017, next train**).
 4. Observability:
    - Checkpoint transfer logs and replication lag position transitions.
 5. Proving tests:
@@ -427,8 +441,8 @@ Key implementation anchors:
 | `databases.<db>.writeConcern` | string | `One` | `One`, `Majority`, `All` | `aouda.json` (**BL-1463, 0.16.0**) | DB write concern default |
 | `databases.<db>.writeConcernTimeoutMs` | int | `5000` | `>=100` | `aouda.json` (**BL-1463, 0.16.0**) | Used for concern > `One` |
 | `databases.<db>.onWriteConcernTimeout` | string | `DegradeAndLog` | `Fail`, `Degrade`, `DegradeAndLog` | `aouda.json` (**BL-1463, 0.16.0**) | Timeout behavior |
-| `Aouda:Health:Thresholds:ReplicationLagDegradedSeconds` | int | `10` | positive | appsettings/env | Health degraded threshold |
-| `Aouda:Health:Thresholds:ReplicationLagUnhealthySeconds` | int | `60` | positive | appsettings/env | Health unhealthy threshold |
+| `Aouda:Health:Thresholds:ReplicationLagDegradedBytes` | long | `10000000` | positive | appsettings/env | Health degraded threshold: bytes a database may be behind the primary (**BL-1843, next train**; it was `…DegradedSeconds`, `10`, which compared the bytes at an assumed 1 MB/s) |
+| `Aouda:Health:Thresholds:ReplicationLagUnhealthyBytes` | long | `60000000` | positive | appsettings/env | Health unhealthy threshold, in bytes (**BL-1843, next train**; it was `…UnhealthySeconds`, `60`) |
 | Query parameter `readPreference` | string | `Primary` behavior | `Primary`, `PrimaryPreferred`, `Secondary`, `SecondaryPreferred`, `Nearest`, `Hidden`, `SecondaryWithMaxLag` (case-insensitive; unknown values silently default to `Primary`) | per request | Overrides header when both set |
 | Header `X-Read-Preference` | string | unset | same values as `readPreference` query parameter | per request | Used when query param absent |
 | Header `X-Aouda-Fencing-Token` | int string | unset | integer token | per request | Validated on write endpoints |
@@ -714,7 +728,7 @@ Common mistake: passing invalid writeConcern strings (for example `w:majority`) 
 
 | Capability | .NET API | TypeScript API | HTTP/Protocol | Status | Notes |
 |---|---|---|---|---|---|
-| Replication status | `AoudaClient.GetReplicationStatusAsync()` | `client.admin.replication.status()` | `GET /admin/replication/status` | Implemented | Surface parity |
+| Replication status, with per-member and per-database lag (`members`, `perDatabaseLag`) | `AoudaClient.GetReplicationStatusAsync()` | `client.admin.replication.status()` | `GET /admin/replication/status` | Implemented | Surface parity (**BL-1477, next train**: `Aouda.Client` read neither before, `@aouda/client` no `members`) |
 | Topology discovery | `AoudaClient.GetTopologyAsync()` | `client.admin.replication.topology()` | `GET /admin/replication/topology` | Implemented | Surface parity |
 | Coverage discovery | No first-class method | `client.admin.replication.coverage()` | `GET /admin/replication/coverage` | Partial | .NET gap |
 | Query read preference | `RemoteTableQuery.WithReadPreference(...)` | No first-class support | `readPreference` param / `X-Read-Preference` header | Partial | TS gap; server supports HTTP path |
@@ -848,7 +862,8 @@ Suggested tuning sequence:
 | Question | Practical answer |
 |---|---|
 | Which endpoint tells me who can serve reads? | `GET /admin/replication/topology` (`readCandidates`) |
-| How do I check if secondaries are behind per database? | `GET /admin/replication/status` (`perDatabaseLag`) |
+| Which secondary is behind, per database? | `GET /admin/replication/status` on the primary (`members[].perDatabaseStatus[db].lagBytes`; `null` is unknown) (**BL-1477, next train**) |
+| How far behind is this node, per database? | `GET /admin/replication/status` on it (`perDatabaseLag`) |
 | Why is write latency suddenly higher? | Check write concern level and `WriteConcernWait*` counters |
 | How do I detect stale-primary write attempts? | Look for fencing token conflicts (`409 STALE_FENCING_TOKEN`) |
 

@@ -17,7 +17,11 @@ databases, no branches. To protect data from a failed disk use [backups](backup.
 
 1. **Stop the writers.** A database that is written while it is dumped fails the dump (`DUMP_WRITES_DURING_DUMP`): every table is
    read again at the end and its row count and digest compared with what was written.
-2. **Dump from the old server**, running its own build, with an operator key. Use the `aouda` of a build that has `dump` (the new one):
+   (**BL-1762, next train**) A table whose re-read the server ends with an error — the read-path memory ceiling, for one — fails the dump as `DUMP_EXPORT_FAILED`, naming the server's code (`MEMORY_BUDGET_EXCEEDED`); it is not reported as a write during the dump. `DUMP_WRITES_DURING_DUMP` means the count or digest differed.
+2. **Dump from the old server**, running its own build, with an operator key and **the `aouda` of the old server's release** (a 0.16
+   server has no `dump`: use a 0.17 `aouda`, which names no protocol version). From the next train the CLI names the protocol version
+   (**BL-1962, next train**) and a server of another release refuses it — an older server answers `UNSUPPORTED_VERSION` — so the
+   dump runs the old release's `aouda` and the load (step 5) the new release's:
 
    ```bash
    export AOUDA_KEY=<an operator key>
@@ -82,7 +86,10 @@ Exit statuses — `dump`: 0 complete, 1 refused or failed, 64 misuse, 69 the ser
 
 **Carried**: every data database with its options, its schema (tables, columns, materialized queries), and every table's rows —
 tabular tables, **edge tables** and **`Vector` columns**. Materialized queries are created on the target and rebuilt;
-`load` waits for them to be `Ready`. The server's declaration is exported beside the data (`declaration/`) with its notes.
+`load` waits for them to be `Ready`. A `Vector` column is read through the [vector export](../reference/http-api.md#get-apidatabasesdbtablesnamevectorscolumnexport),
+which reads the sealed and the still-buffered vectors, each with the embedding-model version it was inserted with, and **flushes nothing**
+(**BL-1733, BL-1735, next train**; before, it first flushed every edge and vector buffer of the database, and `load` flushed the target's
+between two versions of one partition). The server's declaration is exported beside the data (`declaration/`) with its notes.
 
 **Not carried**:
 
@@ -113,14 +120,22 @@ with the dump's declaration first), `LOAD_VERIFY_FAILED` (a loaded table's count
 A table with a **server-time or identity column** is loaded with its stamps as dumped: that needs the **server operator's** key
 (`LOAD_RESTORE_REQUIRES_OPERATOR`, exit 77, nothing written), and the audit log records `bulk_load_restore`. Tables with a `unique` or `references` column, edge tables and
 vector columns are **inserted, not bulk-loaded**, so they are not atomic: if a load of one fails part-way, truncate that table and load again.
+That holds for a table with a `Vector` column too (**BL-1811, next train**): a truncate removes its vectors, sealed and buffered, so the second
+load finds the column empty and loads it. Before, a truncate left them, and the second load was refused `LOAD_TABLE_NOT_EMPTY`. A vector
+deleted on the source (`DeleteVectorAsync`) is not dumped, whether it was buffered or sealed (**BL-1734, next train**).
 Two such tables are refused with `LOAD_TABLE_UNSUPPORTED`, because the insert path would change what they hold: one that also has a server-time or
 identity column (refused before the first write; load the others with `--tables`), and one with a write-time computed column (refused when
 `load` reaches it, after the tables before it were loaded).
 
 ## Memory, time and secrets
 
-- **Memory is bounded and does not grow with the rows**: one export batch and one append body are in flight. In the repository's test
+- **The CLI's own memory is bounded and does not grow with the rows**: one export batch and one append body are in flight. In the repository's test
   with real processes, a table of 2 million rows kept the peak resident set of `dump` at about 98 MB and of `load` at about 150 MB (bound: 512 MB).
+- **The server's memory is not bounded by that, and a small server can refuse a large table** (**BL-1763**, measured once, no formula). The dump reads each table
+  with one `limit 0` query answered as column-batch frames, and the server holds that read to its read-path ceiling, a fraction (about 0.8 to 1 %) of the memory
+  it governs. In the lab (2026-11-22) a table of 15.3 million rows was refused by a server with 2 GB after about 123,000 rows, and passed on one with 4 GB. A refusal
+  ends the dump with `DUMP_EXPORT_FAILED` and the server's code in its message (`MEMORY_BUDGET_EXCEEDED`); nothing was changed on the server. Dump from a server with more memory (a table is one query and cannot be split;
+  size it with the lab's figure above, not a formula). Streaming the export so its server-side working set is a batch is open as BL-1763.
 - **A dump holds secret-class values** — the stored keys' SHA-256 from the declaration export, and every column value. Its files are
   readable by their owner only (`0600`, directories `0700`). Keep it as you keep the server's keys and your backups; Aouda does not encrypt a
   dump ([Backup and restore](backup.md#9-encryption-and-who-can-read-a-backup)).

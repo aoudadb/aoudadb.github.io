@@ -12,7 +12,6 @@ Last updated: 2026-05-22
 
 Coverage phases: P4, P7, P8, P14
 Primary task folders: `docs/tasks/P4/`, `docs/tasks/P7/`, `docs/tasks/P8/`, `docs/tasks/P14/`
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
 Related functionality docs: `docs/dev/Functionality-Overview.md`, `docs/dev/Functionality-HotCold-And-Memory.md`, `docs/dev/Functionality-RealTime-Streaming.md`
 
 ## Start Here
@@ -22,7 +21,7 @@ If your question is "How do I manage schema safely right now?":
 - `2.10 Configuration and settings reference`
 - `2.11 API and CLI coverage reference`
 - `2.12 Scenario playbooks`
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
+- **P37:** [Named queries](named-queries.md) (`namedQueries` / `namedMutations` in the schema file), [Insert-time transforms](insert-transforms.md) (`derived`, `checks`, `transforms`). Who may run a name is not in the schema file: [Declared access](declared-access.md).
 
 If your question is "What is shipped vs planned?":
 - `2.4 Availability status`
@@ -216,7 +215,6 @@ If you do not configure schema management explicitly:
 | P4 | `P4-EpicA-Task3-SchemaManagementApi-Report.md` | Core imperative table/column/policy HTTP management | Declarative desired-state not yet in this phase | N/A |
 | P7 | `BL025-Fix2-AddColumnColdBackfill-Report.md` | Correct add-column behavior over cold segments with aligned backfill | Further performance tuning can continue | N/A |
 | P8 | `P8-DeclarativeSchemaManagement-Tasks.md`, C.4 report, F.2/F.3/F.4 reports | Declarative schema diff/apply/export/history, migration history, CLI integration, branch isolation/merge/COW sharing | `InferenceMode: Extend` deferred; CLI seed command still stub on .NET tool | `docs/BACKLOG.md` (BL-022) |
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
 
 ---
 
@@ -342,7 +340,11 @@ Key anchors:
 1. Table column add request enters `TablesController`.
 2. Catalog adds column metadata.
 3. Engine triggers cold column backfill for aligned default pages where required.
-4. Query paths preserve row alignment and return defaults for historical rows.
+4. Query paths preserve row alignment and return the column's rule for historical rows: its configured default, else null when it is
+   nullable — whatever its type, and whether the rows are in the write buffer, a hot or a cold segment — else the type's default
+   (**BL-1738, next train**: up to 0.17.1 a nullable `String` column read `""`, not null, for the rows in the write buffer when it was
+   added, and was flushed so; a derived column whose expression is null read `""` (a `String`) or kept its previous value (any other
+   type) for buffered rows). A row already stored as `""` keeps it: repair it with an update `where w eq ""`, or drop and add the column.
 5. Existing rows remain immutable (no full historical rewrite).
 
 ### Walk-through D: Branch schema lifecycle
@@ -498,7 +500,7 @@ This is a full, versioned example set you can keep in git and run end-to-end.
       ],
       "clusterColumns": ["created_at"],
       "policy": { "storageTemperature": "Auto" },
-      "durability": { "level": "strict" },
+      "durability": { "level": "strict" }
     },
     "orders": {
       "columns": {
@@ -514,7 +516,7 @@ This is a full, versioned example set you can keep in git and run end-to-end.
       ],
       "clusterColumns": ["created_at"],
       "policy": { "storageTemperature": "Auto" },
-      "durability": { "level": "strict" },
+      "durability": { "level": "strict" }
     }
   }
 }
@@ -545,7 +547,7 @@ Changes from v1:
       ],
       "clusterColumns": ["created_at"],
       "policy": { "storageTemperature": "Auto" },
-      "durability": { "level": "strict" },
+      "durability": { "level": "strict" }
     },
     "orders": {
       "columns": {
@@ -563,7 +565,7 @@ Changes from v1:
       ],
       "clusterColumns": ["created_at"],
       "policy": { "storageTemperature": "Auto" },
-      "durability": { "level": "strict" },
+      "durability": { "level": "strict" }
     },
     "payments": {
       "columns": {
@@ -580,7 +582,7 @@ Changes from v1:
       ],
       "clusterColumns": ["created_at"],
       "policy": { "storageTemperature": "Auto" },
-      "durability": { "level": "strict" },
+      "durability": { "level": "strict" }
     }
   }
 }
@@ -610,7 +612,7 @@ Changes from v2:
       ],
       "clusterColumns": ["created_at"],
       "policy": { "storageTemperature": "Auto" },
-      "durability": { "level": "strict" },
+      "durability": { "level": "strict" }
     },
     "orders": {
       "columns": {
@@ -627,7 +629,7 @@ Changes from v2:
       ],
       "clusterColumns": ["created_at"],
       "policy": { "storageTemperature": "Auto" },
-      "durability": { "level": "strict" },
+      "durability": { "level": "strict" }
     },
     "payments": {
       "columns": {
@@ -644,7 +646,7 @@ Changes from v2:
       ],
       "clusterColumns": ["created_at"],
       "policy": { "storageTemperature": "ColdPreferred" },
-      "durability": { "level": "strict" },
+      "durability": { "level": "strict" }
     }
   }
 }
@@ -818,6 +820,8 @@ Operations that still produce warnings (not changes) in v1:
 
 > **Note (P36):** Column `type`, `nullable`, `primaryKey`, `references`, rename, default, and description are first-class applyable changes. Imperative parity: `PATCH /api/databases/{db}/tables/{t}/columns/{c}` (type/nullable/autoIncrement/references/rename), `PUT …/columns:order`, and declarative apply for default/description/PK/culture. Non-integer `autoIncrement: true` still warns.
 
+(**Durability-1, next train**) **A Tier 2 type change converts every live value and keeps nulls.** A `String` column that holds nulls can change to a number, a date, a boolean or a GUID: each null becomes the new type's null — in the write buffer, in hot and cold segments, after a restart or a crash, on a replica, and through a point-in-time restore that replays the change. A change that cannot complete is **refused before anything changes** (the catalog, the log and the data are as they were): a live value that does not convert, or a null in a `NOT NULL` column. The refusal names the value and where it is — `Column 'w' on table 't' cannot change from String to Int32: the value 'xyz' (hot segment 3, row 2) does not convert. Every live value converts or the change is refused; nothing was changed.` Only **live** rows count: a row deleted, or repaired with `UPDATE`, keeps its old value stored until its segment is rewritten, and that value does not block the change (a cold segment holding one is rewritten without its deleted rows first). A change that cannot put such a value out of reach — a coalesce or a tier move of the table still running after 60 s — is refused with *"… Nothing was changed; retry the request."* (`409 WRITE_CONFLICT`); retry it. A segment that still stores the column at a type before an earlier change, which the new type cannot be read from (`Int32` to `String` to `Guid` over a cold segment), is refused too, naming the segment and the type it stores. Writes to the table wait while a column's type changes, for the moment between the catalog change and the write buffer's migration (a key column's, until its key indexes are rebuilt).
+
 Always inspect `SchemaDiffResult.Warnings` after a diff, especially before significant schema migrations. Warnings indicate intent/reality gaps that the apply pass will not carry out.
 
 (**BL-1199, 0.9.0**) **A partition-key warning refuses the apply.** A table's partition key is fixed when the table is
@@ -893,10 +897,9 @@ pointer and the member meant. It used to be dropped without a word. The same hol
 `selectExpr`, `aggregates`, `groupBy`, `perKey`), named mutations and expressions. `schemas/aouda-schema.v1.json` lists exactly these
 members, for an editor's completion and squiggles.
 
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
-partition-level security without a partition key, …) refuses the **whole** document at `schema apply` / `diff` with `400
-INVALID_REQUEST`, nothing applied (**BL-1460, 0.14.0**); the notes below that say "schema apply records the change `Failed`"
-describe the behaviour before that.
+A rule a table breaks on its own (a partition-key column that does not exist, a `references` to no table, …) refuses the **whole** document
+at `schema apply` / `diff` with `400 INVALID_REQUEST`, nothing applied (**BL-1460, 0.14.0**); the notes below that say "schema apply records the change `Failed`"
+describe the behaviour before that. A security member of the 0.14 access model is an unknown member (`SCHEMA_UNKNOWN_MEMBER`, **BL-1464, 0.16.0**).
 
 #### SchemaDocument (root)
 
@@ -932,7 +935,7 @@ describe the behaviour before that.
 | ~~`encoder`~~ | — | — | — | Removed (**BL-768, 0.3.0**): it named an encoder preference that changed nothing once columns chose an encoding per vector. A schema file that still carries it applies; the key is ignored, as any unknown key is. |
 | `default` | `default` | `string` | None | Invariant string literal default for the column type. Does not rewrite already-written pages when changed. |
 | `description` | `description` | `string` | None | Human-readable column description (metadata only). |
-| `derived` | `derived` | object | None | Write-time compute: a `ScalarExprNode` **or** `{ "identity": "subject" }` (P43). Identity columns may be PK / partition key / unique. They cannot be named-mutation `values` / `set` targets. User JWT omit stamps; user JWT supply → `TRANSFORM_DERIVED_READONLY`; service omit → `IDENTITY_STAMP_REQUIRED`. |
+| `derived` | `derived` | object | None | Write-time compute: a `ScalarExprNode` **or** `{ "identity": "subject" }` (P43). (**BL-1899, next train**) An operand the written row omits reads as that column's configured default — the value the row is stored with (up to 0.17.1 it read null: `v + x` over an omitted `x DEFAULT 5` stored null, and a NOT NULL derived column refused the write). Identity columns may be PK / partition key / unique. They cannot be named-mutation `values` / `set` targets. User JWT omit stamps; user JWT supply → `TRANSFORM_DERIVED_READONLY`; service omit → `IDENTITY_STAMP_REQUIRED`. |
 | `precision` | `precision` | `int` | None | With `scale`, on `"type": "Decimal"` only: declares `Decimal(p,s)`, stored as a scaled 64-bit integer (1–18). See below (**ColumnarCore S13, 0.2.0**). (**LoadSpeed S13, 0.4.0**) Required on every `Decimal` column. |
 | `scale` | `scale` | `int` | None | Digits after the decimal point of a `Decimal(p,s)` column (0–`precision`). |
 | `drives` | `drives` | `string` | None | (**ADR 0072, 0.14.0**) On `"type": "Expression"` only: the column of the same table this formula column drives. See [Formulas](formulas.md#the-column). |
@@ -1080,7 +1083,7 @@ with the list above (**BL-1460, 0.14.0**: the JSON Schema offered it and the rea
     ],
     "clusterColumns": ["created_at"],
     "policy": { "storageTemperature": "Auto" },
-    "durability": { "level": "strict" },
+    "durability": { "level": "strict" }
   }
 }
 ```
@@ -1336,7 +1339,6 @@ Expected result:
 
 - `docs/decisions/0018-alter-add-column-no-backfill.md`
 - `docs/decisions/0019-declarative-schema-management.md`
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
 
 ### Task/report evidence
 

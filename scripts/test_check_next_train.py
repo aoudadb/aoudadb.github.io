@@ -62,6 +62,14 @@ class FindMarkersTests(unittest.TestCase):
     def test_two_markers_on_one_line(self):
         self.assertEqual(self.ids("(**BL-1, next train**) and (**BL-2, next train**)"), [["BL-1"], ["BL-2"]])
 
+    def test_a_marker_a_line_break_cuts(self):
+        self.assertEqual(cnt.find_markers("one\nas sent (**BL-1, next\ntrain**; see values)."), [(2, ["BL-1"])])
+        self.assertEqual(cnt.find_markers("as sent (**BL-1,\n  next train**)."), [(1, ["BL-1"])])
+        self.assertEqual(cnt.find_markers("as sent (**BL-1, BL-2,\n> BL-3, next\n> train**)."), [(1, ["BL-1", "BL-2", "BL-3"])])
+        self.assertEqual(cnt.find_markers("as sent (**BL-1, next\r\ntrain**)."), [(1, ["BL-1"])])
+        self.assertEqual(self.ids("see BL-9\n\nnext train"), [])
+        self.assertEqual(self.ids("- see BL-9\n* next train"), [])
+
 
 class ParseReleasedTests(unittest.TestCase):
     def test_earliest_release_wins_and_unreleased_and_historical_are_not_released(self):
@@ -128,7 +136,7 @@ class CheckTests(unittest.TestCase):
 
     def test_an_allow_listed_phase_card_stays_next_train(self):
         """A released section names an allow-listed card as an open defect. A marker for its fix is not stale."""
-        self.assertEqual(cnt._ALLOW, {"BL-332"})
+        self.assertEqual(cnt._ALLOW, {"BL-332", "BL-1472", "BL-1672"})  # BL-1472: Operability S16 (0.14.0 names it as unfinished); BL-1672: Operability S13 (0.17.0 names it as a known limitation)
         self.write("a.md", "(**BL-332, next train**) and (**BL-100, next train**)\n")
         findings = cnt.check(self.root, self.released)
         self.assertEqual([f.bl for f in findings], ["BL-100"])

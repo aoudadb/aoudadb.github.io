@@ -42,7 +42,7 @@ For the same API in-process, without a server, use `Aouda.Embedded` (see
 | Know what is retried after a failure | §8 What the SDK re-sends |
 | Subscribe to a table or a named query, and know which listener takes which | §8a Subscriptions |
 | Handle errors | §9 Errors |
-| Authenticate | [Getting Started: SDK usage with server auth](../getting-started/index.md#sdk-usage-with-server-auth) |
+| Authenticate | [Getting Started: SDK usage](../getting-started/index.md#sdk-usage) |
 | See the wire format | [HTTP API reference](../reference/http-api.md) |
 
 ---
@@ -69,7 +69,7 @@ using var client = new AoudaClient("http://localhost:5433", "myapp");
 |---|---|
 | `new AoudaClient(string serverUrl, string databaseName)` | You need nothing but the address and the database. |
 | `new AoudaClient(AoudaClientOptions options)` | You set options: auth, timeouts, retries. The full auth pipeline (a `401` refreshes the token and retries) is available only here. |
-| `new AoudaClient(HttpClient httpClient, AoudaClientOptions? options = null)` | You supply the `HttpClient` (a test server, a custom handler). Its `BaseAddress` is used when `ServerUrl` is not set. Auth is a static header on this client: no refresh on `401`. |
+| `new AoudaClient(HttpClient httpClient, AoudaClientOptions? options = null)` | You supply the `HttpClient` (a test server, a custom handler). Its `BaseAddress` is used when `ServerUrl` is not set. Auth is a static header on this client: no refresh on `401`. A sign-in sets that header; a load, a load sequence or a batch writer made before a sign-in as another user is refused (`AUTH_SESSION_REPLACED`), as on the other constructors (**BL-1919, next train**). |
 
 The client is `IDisposable` and `IAsyncDisposable`. Create one per server and database and keep it for the life of the
 application.
@@ -99,7 +99,7 @@ using var client = new AoudaClient(new AoudaClientOptions
 {
     ServerUrl = "https://db.example.com",
     DatabaseName = "myapp",
-// WhoAmIAsync() — an aouda_ key (AoudaCredential.Key) or a session.
+    Credential = AoudaCredential.Key(Environment.GetEnvironmentVariable("AOUDA_KEY")!), // or Session, SignIn, OidcExchange
     Timeout = TimeSpan.FromSeconds(30),
 });
 ```
@@ -222,7 +222,7 @@ public sealed class QuoteReader(IAoudaClient aouda)
 |---|---|---|---|
 | `ServerUrl` | string | none | The server's base URL (required unless `HttpClientFactory` supplies an `HttpClient` with a base address) |
 | `DatabaseName` | string | none | The database this client is scoped to (required) |
-| `ApiKey` | string | none | An API key of any kind; surrounding white space is removed. Not together with `ApiKeyFile` |
+| `ApiKey` | string | none | A key; surrounding white space is removed. Not together with `ApiKeyFile` |
 | `ApiKeyFile` | string | none | A file holding the key (a Docker or Kubernetes secret). Read **when the client is first resolved**, not when `AddAouda` runs, so a secret mounted late is found; leading and trailing white space (a trailing newline above all) is removed. A missing, unreadable or empty file is an `InvalidOperationException` that names the path and never the content |
 | `Timeout` | `hh:mm:ss` | the client's 30 s | `AoudaClientOptions.Timeout` |
 | `ApplicationName` | string | none | Sent in the `User-Agent`, so the server's log names this service |
@@ -293,6 +293,11 @@ give.
 - `SelectExpr` with a join, in either order — a joined query computes no column. A join whose two key columns can never compare surfaces as an `AoudaException` with `ErrorCode` `JOIN_KEY_TYPE_MISMATCH` and `StatusCode` 400.
 - `DeleteAsync`, `UpdateAsync`, `SubscribeAsync` and `TruncateAsync` on a query narrowed by `LatestPerKey` / `FirstPerKey`, `Join` / `JoinWhere`, an aggregate, `GroupBy` or `Distinct`; a `Skip` on a delete or an update; a `Limit` on an update; and `TruncateAsync` with a `Where`, a `Limit` or a `Skip` — the wire carries only the `Where` conditions (and a delete's `OrderBy` / `Limit`), so these used to act on every row the filter matched. A `Limit` is a limit whatever its value: `Limit(1000)`, the read default's value, is sent on a delete (the server deletes at most 1,000 rows) and refused on an update and a truncate like any other; before, it was taken for no limit — a delete sent none and removed every matching row, an update and a truncate went through.
 - A collection passed to the single-row overload of `InsertAsync` (`InsertAsync(new[] { entity })`): pass the collection to the many-rows overload. Dictionary rows given to the single-entity overload are inserted as rows.
+- **The embedded package refuses the same combinations, with the same words** (`Aouda.Embedded`: `ITableOperations`, `EmbeddedTableHandle`, `EmbeddedTable<T>`; **BL-1785, next train**). Before, an embedded `.Where(…).Limit(1).UpdateAsync(…)` updated every match, `.OrderBy("Id", true).Limit(1).DeleteAsync()` and `Limit(0)` deleted every match, and `.Where(…).TruncateAsync()` emptied the table. An embedded delete now carries `OrderBy` / `ThenBy` and `Limit` as the remote one does (`Limit(0)` deletes none) and reports `HasMore`; `EmbeddedTableHandle.DeleteAsync()` returns the engine's `EngineDeleteResult` (it returned an `int`). The refusals come before a missing table answers `0` under `TreatMissingAsEmpty`.
+
+**`BatchAsync`** checks every operation before anything is sent or applied, on both surfaces (**BL-1665, BL-1785, next train**): an update with a `Limit` or a non-empty `OrderBy` (they bound a delete; before, both clients dropped them and every match was updated), a delete with a `Set` or `SetExpr` (before, dropped), an update with no `Set` / `SetExpr`, a null operation or a null `Where` — each an `ArgumentException` naming the operation's index. An embedded batch reads each `Where` with the server's rules and texts (`ignoreCase`, a null entry, an empty group, the nesting depth, an unknown operator, a condition's `param`: `Operation[i] …`), and binds every operation's `Where` against the table before the first one runs, so a refusal leaves every operation unapplied. Each operation's `Set` (a column the table lacks, a value its column refuses, a `null` for a column that is not nullable) and a delete's `OrderBy` columns are checked against the table before the first one runs too, embedded and remote (**BL-1937, next train**); they were refused while that operation ran, after the earlier ones were applied. A read refused `409 MQ_RESULT_REPLACED` (a materialized query's result replaced while the read was starting; nothing was read) is read again under the client's `RetryPolicy` (**BL-1932, next train**).
+
+**A condition's operand is read by its column's type, embedded as remote** (**BL-1781, next train**). The embedded `Where(column, op, value)` and a batch's `Where` are translated by the server's own translator: an operand is read as its JSON form would be on the wire (a `DateTime` as its ISO text, a `Guid` as its text, a `decimal` or `float` as the number it prints), so `Where("Num", "gte", 1.4m)` is `1.4` on both surfaces. Before, the embedded surface rounded a `decimal` or `float` range operand to an integer (`gte 1.4m` read `gte 1`), threw on a `DateTime`, a `Guid` or a `JsonElement`, and accepted a fractional operand on an integer column that the server refuses. A refusal is an `ArgumentException` with the server's text; an unknown column stays a `KeyNotFoundException`. **A RETURNING list is resolved before the mutation runs** on both: `["*"]` is every column, an empty list or an unknown column is refused with nothing changed (**BL-1783, next train**; embedded, `["*"]` answered one column named `*` of nulls after the mutation ran).
 
 Predicates, operators and pagination: [Getting Started: Working with data](../getting-started/index.md#5-working-with-data)
 and the [Query guide](../guides/query.md). Named queries: [Named queries](../guides/named-queries.md).
@@ -399,6 +404,7 @@ static factory on `ColumnBatchColumn`, then the batch with `ColumnBatch.Of(...)`
 | Factory | Values | Sent as |
 |---|---|---|
 | `FromInt64s(name, long[] values, byte[]? nullBits = null, byte[]? absentBits = null)` | 64-bit integers | `Int64` |
+| `FromUInt64s(name, ulong[] values, nullBits, absentBits)` (**BL-1775, next train**; also `ulong?[]`) | unsigned 64-bit integers, up to 18446744073709551615 | `Int64`, flagged unsigned (a `UInt64` column stores each value exactly; an unflagged negative `Int64` is refused there) |
 | `FromDoubles(name, double[] values, nullBits, absentBits)` | doubles | `Double` |
 | `FromBools(name, bool[] values, nullBits, absentBits)` | booleans | `Bool` |
 | `FromTimestamps(name, DateTime[] values, nullBits, absentBits)` | instants. A `DateTimeKind.Local` value is converted to UTC; an `Unspecified` one is taken as UTC. | `Timestamp` |
@@ -511,13 +517,25 @@ ArgumentException: Column 's' (row 0) is Byte; a byte[] is sent as base64 text, 
 ```
 
 Before, `"0012"`-shaped bytes were stored in a `Byte` column as `12` and others refused by the server. To know the column's type
-the SDK reads the table (`GET …/tables/{name}`) the first time a row holds a `byte[]`, keeps it per client and table, reads it again
-when a `byte[]` names a column it does not know or a write that used it fails, and reads it fresh at the start of each bulk load. A
-row without a `byte[]` costs nothing. The read needs `Read` on the table: a principal that may write a table but not read it gets
-that refusal when a row holds a `byte[]`, and nothing is sent. A table that does not exist, and a column it does not have, are left
-to the server, as before. ⚠️ Outside a bulk load the SDK does not notice that someone else changed a column's type: if a table is
-dropped and re-made with a `String` or `Byte[]` column turned `Byte` (or the type altered) after this client read it, a `byte[]`
-sent there is still stored as a number until a write fails or a new client is made (**BL-1650**).
+the SDK reads the table (`GET …/tables/{name}`) **for every write call that holds a `byte[]`** (**next train**, card BL-1650: it kept the
+types from the first such write, so a table dropped and re-made — or a column altered — with a `String` or `Byte[]` column turned `Byte`
+by someone else stored the next `byte[]` as a number), and once at the start of each bulk load. That is one more round trip on such a
+write — an `InsertAsync`, an `UpdateAsync`, a write stream's `WriteAsync` — the price of not storing a number. A row without a
+`byte[]` costs nothing. The read needs `Read` on the table: a principal that may write a table but not read it gets that refusal when a
+row holds a `byte[]`, and nothing is sent. A table that does not exist, and a column it does not have, are left to the server, as before.
+
+**A typed array of another element type is refused the same way** (**BL-1271, next train**). A dictionary row's `double[]`, `float[]`,
+`int[]`, `long[]` or `string[]` is sent as JSON, which any numeric array column takes — a `float[]` for a `Double[]` column was stored as
+each float's shortest text (`0.1`, not the `0.10000000149011612` the float holds). A frame refuses the mismatch; so does every JSON write
+path now, before sending, with `ArgumentException` naming the column and both types:
+
+```text
+ArgumentException: Column 'd' (row 0) is Double[]; a Single[] is Float32[], and an array column takes its own element type — nothing is converted. Send a Double[].
+```
+
+The array must be the column's own CLR type (the table above); nothing is converted. This check uses the column types the client read
+for the table (the first time a row holds an array, again when an array names a column it does not know, and again after a refusal), and a
+bulk load reads them afresh.
 
 ```csharp
 var samples = client.GetTable("Samples");
@@ -544,9 +562,10 @@ var rows = await samples.Where("Id", "eq", 300L).ToListAsync();
 - **A value the SDK cannot read as its column's type throws** (`InvalidDataException`); nothing maps to a default. Mapping to an
   object is **exact**: `ToObjects<T>` assigns a property whose type is assignable from the CLR type above (`double[]`,
   `IReadOnlyList<double>`, `object`) and throws `InvalidCastException` otherwise — a `double[]` property for a `Float32[]` column
-  throws, no element is converted. Typed subscriptions are **not** exact: they go through System.Text.Json, so an `int[]` column fills a `double[]` property and a
-  `float[]` property is filled from the widened text, an `object` property gets a `JsonElement`, and a failure arrives as an
-  `InvalidOperationException` (BL-1245). Give a typed subscription the exact CLR type above.
+  throws, no element is converted. A typed subscription (`GetTable<T>().SubscribeAsync`) is exact for array columns too (**BL-1245, next
+  train**): a property whose type is not assignable from its column's CLR array type ends the subscription with
+  `InvalidCastException` naming the property and the column — at the snapshot or at the change that holds it. Before, it went through
+  System.Text.Json's number conversion, and a `float[]` property for a `Double[]` column narrowed every element without a word.
   A `Timestamp` column fills a `DateTime`, `DateTime?` or `DateTimeOffset` property in the snapshot **and in every change**
   (**BL-1381, 0.11.0**; 0.10.0 did it for the snapshot only and a change threw); a `long` property does not read.
   `ToDataTable` columns have the array type.
@@ -584,7 +603,15 @@ var rows = await samples.Where("Id", "eq", 300L).ToListAsync();
   array properties (BL-1213). Reading into a POCO with an array property works with `ToObjects<T>()`, `ToListAsync<T>()` or
   `GetTable<T>(tableName)`; `GetTable<T>()` without a name infers the type's schema and throws `NotSupportedException`.
 - **The write stream** (`stream_rows`) holds at most `Aouda:WebSocket:StreamingWrites:MaxBatchBytes` (1 MiB by default) of JSON a
-  message, so one large array row is refused there (`INVALID_STREAM_ROWS`); use an insert or a named mutation.
+  message, so one large array row is refused there (`INVALID_STREAM_ROWS`); use an insert or a named mutation. A whole message larger
+  than `Aouda:WebSocket:MaxMessageBytes` (4 MiB by default) is refused `MESSAGE_TOO_LARGE` before it is read (**BL-1938, next train**):
+  the stream ends, its `WriteAsync` and `CloseAsync` throw `AoudaRequestException` with that `ErrorCode`, and nothing of the frame is
+  written. Over long-poll the `…/send` is `413` and that `WriteAsync` throws `AoudaRequestException` (`StatusCode` 413) with the same
+  `ErrorCode`, not `AoudaConnectionException`: the same frame is refused the same way, so it is not retried. **A handshake refused
+  this way ends the client** (**BL-2010, next train**): the first message (the socket's `auth`, a long-poll `connect`) carries the
+  token, which every reconnect sends again, so after that one refusal the transport stops — no reconnect, no fallback to long poll —
+  and the connect, or `ReconnectAbandonedBy`, is `AoudaRequestException` (`StatusCode` 413, `ErrorCode` `MESSAGE_TOO_LARGE`; the
+  socket's `auth_error` was an `AoudaAuthenticationException`).
 - **The C# named-client generator** (`aouda generate csharp`, [Build apps](../guides/build-apps.md)) writes `double[]`, `float[]`, `int[]`, `long[]`, `byte[]` and `string[]` for
   array columns and parameters (a non-optional property defaults to `System.Array.Empty<T>()`).
 
@@ -709,7 +736,7 @@ await foreach (var handle in client.BulkLoadJobsAsync("trades", days, new BulkLo
 
 | `BulkLoadOptions` property | Default | What it does |
 |---|---|---|
-| `IdempotencyKey` | a new GUID | Names the job. Use a stable key in production: re-running a load with the same key resumes it, and re-running one that already committed returns its handle without sending a row. |
+| `IdempotencyKey` | a new GUID | Names the job. Use a stable key in production: re-running a load with the same key resumes it, and re-running one that already committed returns its handle without sending a row. (**BL-1649, next train**) A key belongs to the database as it is: after a drop and create, a restore to before the job or a drop of the job's table it loads again; a key whose job lost some of its tables is refused, `AoudaRequestException` with `ErrorCode` `BULK_LOAD_JOB_EXISTS`, nothing loaded. |
 | `AppendBatchSize` | 50,000 | Most rows in one `:append` body. Lowered to the server's `maxRowsPerAppend` (100,000 by default) when that is smaller. |
 | `MaxAppendBytes` | 8 MiB | Most bytes in one `:append` body; a body closes at whichever limit it reaches first. `0` disables the byte bound. |
 | `RequestTimeout` | 10 minutes | Deadline for each bulk-load HTTP call (not for the job, and not `AoudaClientOptions.Timeout`). A caller-supplied `HttpClient`'s own `Timeout` still caps it. |
@@ -720,7 +747,7 @@ await foreach (var handle in client.BulkLoadJobsAsync("trades", days, new BulkLo
 | `IdentityInsert` | `false` | Store explicit `autoIncrement` values as they are; every row must give them. |
 | `Durability` | `null` (the database's level for a load) | (**Lead S26c, 0.6.0**) `BulkLoadDurability.Strict` or `Os`. `null` is `Os` in a database at `os` (`Strict` when every table of the job names `strict`), `Strict` everywhere else. A multi-table job, or one into an edge or vector table, needs `Strict` in an `os` database. `Os` skips the fsync before the commit: a power loss before the server has synced the job drops it whole, and its status reads `lost`. See [A load's durability](../guides/bulk-load.md#a-loads-durability-strict-or-os-lead-s26c-060). |
 | `ApplyTransforms` / `PreTransformed` | `false` / `false` | A table with derived columns, checks or transforms needs exactly one of them. |
-| `ConflictPolicy` | `BulkLoadConflictPolicy.Block` | `FailFast` fails at once when another load holds the table. |
+| `ConflictPolicy` | `BulkLoadConflictPolicy.Block` | `Block` waits for a table another load holds, at most 30 s; `FailFast` does not wait. (**BL-1743, next train**) Either way a load that cannot have it throws `BulkLoadTableLockedException`, while its rows are sent or committed. |
 | `Progress` | none | An `IProgress<BulkLoadProgress>` called after each `:append` and at commit. `BulkLoadProgress` carries deferred-work counters, not rows: the per-`:append` report is empty, so count rows in your source. |
 
 The handle reports `RowsLoaded`, `PerTableRowCounts`, `SegmentsCreated`, `ExpiredRows`, `WasResumed`, `Token` (the commit's
@@ -734,7 +761,11 @@ A handle returned for a key whose job had already committed (nothing sent) has t
 ## 8) What the SDK re-sends, and what it does not
 
 `RetryPolicy` retries transient failures (a connection that failed, a timeout, a `503`) for reads and for writes a repeat
-cannot change, at most `MaxRetries` times (3 by default: four attempts in all), with exponential backoff. A **capacity
+cannot change, at most `MaxRetries` times (3 by default: four attempts in all), with exponential backoff. **Not a `503` that no retry can
+satisfy** (**BL-1956, next train**): `FILE_FORMAT_REFUSED`, `DATABASE_QUARANTINED`, `LEGACY_WAL_PRESENT`, `RESTORE_INCOMPLETE` and
+`FORMULA_NOT_MAINTAINED` wait for an operator or for the node's state to change, so they are sent once and do not count toward the circuit
+breaker (before, a read of a quarantined database was sent four times and moved the breaker that guards every other call). A `500` is never
+retried. `@aouda/client` keeps the same list. A **capacity
 refusal** — `503 MEMORY_BUDGET_EXCEEDED` / `WAL_CAPACITY_EXCEEDED` or `429 SERVER_AT_CAPACITY` (`AoudaCapacityException`) —
 is waited out: a `Retry-After` in seconds is the least the SDK waits before the next attempt; without one (or with an HTTP
 date, which is not read) the backoff applies. A write whose repeat is **not** a no-op is treated differently
@@ -750,7 +781,11 @@ server already applied would apply it twice:
   refusal.
 - **A `:commit` refused for capacity has failed its job.** The server answers every repeat of it with the same `503`, so the
   SDK's re-sends end in `AoudaCapacityException`. Wait its `RetryAfter`, then run the load again: it starts a fresh job and
-  sends every row (the key is free again).
+  sends every row (the key is free again). (**BL-1897, next train**) So does a load whose job ended for capacity **before** its
+  commit (its memory wait ran out after `:begin`): the `:append` is refused with that `503`, the keyed `:begin` the SDK sends to
+  find the job begins a new one instead (the SDK aborts it), and the SDK throws the `AoudaCapacityException` — not
+  `BulkLoadAbortedException`, and not, after four rounds of the same `503`, a `BulkLoadAppendFailedException` whose key could
+  only reach the dead job.
 - **A bulk-load `:append` is re-sent only by the SDK, after asking where the job is** (**Lead S21a, 0.6.0**). A job's frames
   are numbered and the server applies each number once, so a body sent again loads none of its rows twice. An `:append` that
   fails in transit (a connection error, a timeout, a `503`) is answered by a `:begin` with the job's key — which stops the
@@ -786,29 +821,31 @@ A `CreateBatchWriter` writer inherits the insert rule: a batch whose answer was 
 
 `client.GetTable(name).SubscribeAsync()` sends a **table subscription**: a `target` table and an optional filter (`Where(...)`, including
 `In` / `Nin`; a server up to 0.8.0 refuses those two on a subscription with `INVALID_SUBSCRIPTION_FILTER`, **BL-1226, 0.9.0**). The server accepts it on the **admin listener** only. A client that builds the query on the caller's behalf is composing
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
-name and arguments, nothing else ([Direct client access](../guides/direct-client-access.md); ADR 0040 C-2).
+a query, and the **data-plane listener** (the one browsers reach) refuses that by design, whatever the credential: its callers send a
+named-query name and arguments, nothing else ([Direct client access](../guides/direct-client-access.md); ADR 0040 C-2).
 
 | You are | Subscribe with | Listener |
 |---|---|---|
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
+| A trusted backend: a principal with a key and `read` on the table | `client.GetTable(t).Where(...).SubscribeAsync()`, or a named query | **Admin**, or either with a named query |
+| An application end user (a session; a subscription needs a credential, so `anonymous` does not subscribe) | `client.NamedQueries.SubscribeAsync(name, args)`; the principal needs `execute` on the query | **Data-plane** |
 
 A table subscription sent to the data-plane listener fails with `NAMED_QUERY_SUBSCRIBE_REQUIRED`
 (`AoudaRequestException.ErrorCode`). The fix is not a different filter: subscribe **by name** (see
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
+[Named queries](../guides/named-queries.md#subscribe-by-name)), or point a trusted backend, with its key, at the admin listener.
 The wire contract is in the [HTTP API reference](../reference/http-api.md#websocket-streaming-protocol).
 
-**What a subscription sees** (**BL-1227, 0.9.0**). A subscription's snapshot and events follow the same grants as an HTTP query by
-the same credential; `SubscribeAsync` is authorized by the same role check (`read` on the table, and for a named query every table it
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
-on a linked application database opens its socket too. Details: [Real-time Streaming](../guides/real-time.md#who-may-subscribe-and-what-a-subscription-sees).
+**What a subscription sees** (**BL-1227, 0.9.0**). A subscription's snapshot and events hold the rows the caller's `read` statements
+admit, as an HTTP query by the same credential does. `SubscribeAsync` is authorized as that query is (`read` on the table; for a named
+query `execute` on it), and the server re-reads the principal's statements on every subscribe. Every credential that works over HTTP on
+the database, a `_serverauth` principal's included, opens its socket too. Details: [Real-time Streaming](../guides/real-time.md#who-may-subscribe-and-what-a-subscription-sees).
 
 ### Timestamp columns in a subscription
 
 (**BL-1381, 0.11.0**) A `Timestamp` cell is a `DateTime` of kind `Utc` on every subscription surface (table, named query, typed),
 with the 100 ns tick kept, in the snapshot rows and in each change's `Row`, `PreviousRow` and `Key`. The server names a `Timestamp`
-column in the snapshot only; the SDK keeps those names for the life of the subscription (across a reconnect, a gap resume and a
-`SLOW_CONSUMER` fresh subscribe) and replaces them when a new snapshot arrives; a resumed stream that sends no snapshot keeps the old names. A null stays null; a value that is not a tick count ends
+column in each message that carries it — a snapshot page and a change alike (**BL-1866, next train**) — and the SDK reads each message by
+its own names: a change after a resume (no snapshot) is typed, and a column dropped and made again as a number is a number. (Up to 0.17.1
+the server named it in the snapshot only, and the SDK kept those names for the life of the subscription.) A null stays null; a value that is not a tick count ends
 the subscription with an `InvalidDataException` naming the column. No converter or option is needed. Wire detail:
 [Real-time Streaming](../guides/real-time.md) (Timestamp columns in a subscription).
 
@@ -843,10 +880,11 @@ await foreach (var evt in client.GetTable("orders")
 ```
 
 **It is a cost waiver, not a grant.** It waives `PARTITION_FILTER_REQUIRED` and nothing else: the snapshot and every event are what the
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
-answers `PARTITION_FILTER_REQUIRED` ([compatibility](compatibility.md)). The flag itself writes nothing to the audit log; a grant that
-decides what a subscription sees is audited once per subscription
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
+rows the caller's `read` statements admit (a statement with no `where` admits every partition, those created later too; one whose
+`where` names the partition column, only the partitions it admits). The data-plane listener ignores it. An older server ignores the field and
+answers `PARTITION_FILTER_REQUIRED` ([compatibility](compatibility.md)). The flag itself writes nothing to the audit log; an
+unconditional statement on a table other statements restrict is audited once per subscription
+([Audit](../auth/authorization.md#audit)).
 
 ### Named queries and the flag
 
@@ -879,7 +917,7 @@ await foreach (var evt in client.NamedQueries.SubscribeAsync(
 }
 ```
 
-The rows are the credential's grants, flag or not. The alternative is to bind the partition key in the definition's `where` clause: it
+The rows are what the caller's `execute` statement admits, flag or not. The alternative is to bind the partition key in the definition's `where` clause: it
 needs no flag and works on the data-plane listener, where the flag is ignored
 ([`crossPartitionAccess` on the data-plane listener](../guides/browser-tier-read-limits.md#crosspartitionaccess-on-the-data-plane-listener)).
 
@@ -939,12 +977,19 @@ Console.WriteLine($"{client.ActiveConsumers} consumers on {client.ActiveServerSu
   lost: the subscribers already reading are unaffected.
 - **Snapshot warnings are raised once per server snapshot** (to the client's `NamedArtifactWarning` sink), not once per consumer: a
   subscriber that joins later is not told again.
-- **Resuming from a sequence you hold.** `SubscribeOptions.ResumeFrom` (the `Version` of the last event you saw) sends `resume_from`
-  on the first subscribe, so the stream continues from there (the server answers with a snapshot when it cannot resume; the first
-  event is then a snapshot, otherwise a change). A subscribe with a `ResumeFrom` never shares a server subscription: it continues its
-  own stream, and one reconnect before its first event resumes from the same point.
-- **A reconnect resubscribes once per shared subscription** (with `resume_from`), however many consumers it has, over the WebSocket and
-  the long-poll transport alike. A server error, a refused subscribe included, reaches every consumer of that subscription.
+- **Resuming from a point you hold** (**BL-1823, next train**: a pair, it was a `long`). `SubscribeOptions.ResumeFrom` takes a
+  `SubscriptionResumePoint(Stream, Version)` — the `ResumePoint` of the last event you saw (every `SubscriptionEvent` names its `Stream`,
+  the change stream its `Version` is a number of) — and sends `resume_from` with `resume_stream` on the first subscribe, so the stream
+  continues from there. The server answers with a snapshot when it cannot resume — and always when the stream is not the one the
+  database's engine has now (a restart, a restore, a replacement): the first event is then a snapshot, otherwise a change. A subscribe
+  with a `ResumeFrom` never shares a server subscription: it continues its own stream, and one reconnect before its first event resumes
+  from the same point.
+- **A reconnect resubscribes once per shared subscription** (with `resume_from` and the stream), however many consumers it has, over the
+  WebSocket and the long-poll transport alike; with no stream known it subscribes fresh. A snapshot is never dropped for its version (a
+  new stream's are lower; **BL-1823, next train**). A server error, a refused subscribe included, reaches every consumer of that subscription.
+- **A subscribe or a write stream opened while the long-poll session is lost** waits for the session the reconnect opens and goes out
+  there, once (**BL-1860, next train**; it was posted to the lost session and failed at once). A send the server answers `404` (the session
+  gone, the message not taken) is sent again on the next session.
 - `AoudaClient.ActiveConsumers` and `AoudaClient.ActiveServerSubscriptions` give the sharing ratio.
 
 ### Limits, refusals and reconnects (**BL-1383, 0.11.0**)
@@ -961,11 +1006,88 @@ Console.WriteLine($"{client.ActiveConsumers} consumers on {client.ActiveServerSu
   the SDK waits the server's `retry_after_ms` and sends it again, at most three times, then ends every consumer of that subscription with
   `AoudaSubscribeRateLimitException` (`RetryAfter` holds the last wait). A reconnect that resubscribes many shared subscriptions is
   spaced (the first 100 at once, then 28 a second).
+- **A subscription whose database is replaced subscribes again** (**BL-1818, next train**). When the server ends it with
+  `SUBSCRIPTION_DATABASE_REPLACED` — its database was restored, unquarantined, dropped and created, or replaced by a replica's
+  checkpoint — the enumerator subscribes again with no `resume_from` and without the consistency token it had stored, and yields the new
+  engine's rows as a snapshot event, then its changes, though their versions are lower. At most five attempts between two snapshots that
+  land (after 0, 250, 500, 1000 and 2000 ms), then the `AoudaRequestException` with the code ends it. A consumer that joins a shared
+  subscription meanwhile waits for the new snapshot. `DATABASE_QUARANTINED` and `DATABASE_NOT_FOUND` end it with their code. See
+  [When the database is replaced](../guides/real-time.md#when-the-database-is-replaced-bl-1818-next-train).
+- **A subscription whose materialized query is not ready, or whose result was replaced, subscribes again** (**BL-1971, next train**). A
+  subscribe refused `MQ_NOT_READY` (the query is still building) or `MQ_RESULT_REPLACED` (its result was replaced while the snapshot was
+  starting; nothing was read) is sent again, fresh, after 250, 500, 1000, 2000 and 4000 ms — five times for each code between two
+  snapshots that land —, then the `AoudaRequestException` with the code ends it. Before, the first refusal ended the subscription.
+- **A long-poll reconnect never stalls on its own resubscribe** (**BL-1970, next train**): when the session the reconnect opened is gone
+  again before a subscription is resubscribed (the server restarted, or released it), the transport reconnects once more and resubscribes it
+  there. Before, that resubscribe waited for a reconnect only the waiting transport could make, and every subscription and write stream on
+  it waited until the client was disposed.
 - **`client.ServerLimits`** holds what the server sent in `auth_ok`: `MaxSubscriptionsPerConnection`, `MaxSubscriptionsPerIdentity`,
-  `MaxConnectionsPerIdentity`, `SubscribeBurst`, `SubscribeRefillPerSecond`, `ProtocolVersion` and `Capabilities`. It is `null` before the
+  `MaxConnectionsPerIdentity`, `SubscribeBurst`, `SubscribeRefillPerSecond`, `ProtocolVersion` (`3`, the same number as the HTTP header's;
+  an `auth_ok` of another version, or none, ends the connect with `AoudaProtocolVersionException` — **BL-1830, next train**) and `Capabilities`. It is `null` before the
   first WebSocket connection, over long-poll, and against a server that does not send them. `SUBSCRIPTION_LIMIT_EXCEEDED` reaches you
   as an `AoudaSubscriptionLimitException` (an `AoudaRequestException`, not a connection error) with the server's message, which names the cap
   and what raises it.
+
+### When the user changes (**BL-1856, next train**)
+
+A realtime connection belongs to the principal that opened it (the token's issuer and subject): what is subscribed on it was read as that
+principal. So when another principal's session replaces the one the client holds — `SignInAsync`, `SignUpAsync`, `ExchangeCodeAsync` or
+`SignInWithOidcAsync` as another user, or a sign-in on a client made with a key — or the session ends — `SignOutAsync` (local or global scope),
+a refresh the server refuses for good — everything realtime of the earlier session ends, at once and by name, on the WebSocket and on long-poll,
+whatever the connection is doing (open, connecting, falling back, waiting to reconnect):
+
+- Every subscription's enumerator (table, typed table, named query) throws `AoudaSessionReplacedException` with `ErrorCode`
+  `AUTH_SESSION_REPLACED`; its message says whether the session was replaced or ended. Events it had queued and you had not read are
+  **not** handed out, and it is not resumed.
+- A write stream's `WriteAsync` and `CloseAsync` throw the same exception; its `DisposeAsync` does not. Nothing more is sent for it.
+- A subscribe or an `OpenWriteStreamAsync` that was still connecting throws it too.
+- What you make from then on — in a `TokensChanged` handler, after `SignInAsync` returned — is on a new connection, as the user signed in
+  then, and shares nothing with what there was (a shared subscription of the same query is a new one). After a sign-out, with nobody signed
+  in, it is refused as any realtime call without a credential is.
+
+The same user's new token — a refresh, a repeat `SignInAsync` of the same user, an OIDC re-exchange — ends nothing: the connection is
+re-authenticated with it (`re_auth`), over long-poll too. The rows your code already took from an enumerator are yours to clear. The exception
+is not an authentication failure — nothing was refused — so do not answer it by signing the user out: subscribe again if somebody is signed
+in. When the server ends a session first (a sign-out elsewhere, a revoked key: it checks an open connection every heartbeat), the
+subscriptions end with its `AoudaAuthenticationException` (`AUTH_CREDENTIAL_REVOKED`) and the client does not reconnect them under another
+token: handle both. An access token that **expires** on an open connection is not an end: the server closes the session with
+`AUTH_CREDENTIAL_EXPIRED` when nothing renewed the token (an application that only subscribes makes no call that refreshes it), and the client
+reconnects with a refreshed token, as the same user, and its subscriptions resume; only a credential that cannot be renewed (a key past its
+expiry, a refresh the server refuses) ends them.
+
+```csharp
+async Task BindAsync(CancellationToken ct)
+{
+    try
+    {
+        await foreach (var change in client.GetTable("orders").SubscribeAsync(ct))
+            Apply(change);
+    }
+    catch (AoudaSessionReplacedException)
+    {
+        ClearOrders();               // what the earlier user saw is not the next one's
+        if (signedIn)                // your application's own state: somebody is signed in now
+            _ = BindAsync(ct);       // a new subscription, on a new connection, as that user
+    }
+}
+```
+
+The same rule holds for what is not realtime. **A bulk load, a `BulkLoadJobsAsync` sequence and an `IBatchWriter` belong to the user they were
+made by** (a load: when it is called; a writer: when it is created; with nobody signed in then, the first user a request of it carries): none of
+their requests — a job's `:begin`, its `:append`s, its commit or abort, a writer's batch — goes out as another user. The load or the sequence
+throws `AoudaSessionReplacedException` (`AUTH_SESSION_REPLACED`), the jobs it already committed stay committed and their handles were
+yielded; the writer faults with it (inside `BatchWriterFaultedException`), counts its queued rows failed and accepts no more —
+`ContinueOnError` does not continue past it. A job the server has begun and that no request finishes is aborted by the server at its idle
+timeout. **A call is sent in the session it was made in** (**BL-1855, next train**): a call that waited for a token refresh while another user
+signed in, and a call the server refused `401` after the session was replaced, are not sent (again) with the new user's token — they throw
+`AoudaSessionReplacedException` with `ErrorCode` `AUTH_REFRESH_SUPERSEDED`, unsent; a retry (`RetryPolicy`) is not repeated once the session
+changed, and the call throws the failure its last attempt got. `SignOutAsync` signs out the session it was called in: it sends that session's
+token and clears only that session, so a sign-in that completed while it was under way stays signed in. **`Auth.RefreshAsync()` refreshes the
+session it was called in** (**BL-1922, next train**): when another user signed in, or the session was signed out, while it was under way, it
+throws `AoudaSessionReplacedException` (`AUTH_REFRESH_SUPERSEDED`) and the session held now is unchanged; before, it returned the other user's
+access and refresh token. A repeat sign-in of the same user meanwhile still answers that session's pair. This holds on a client built on your
+own `HttpClient` too (**BL-1919, next train**): a load, a load sequence and an `IBatchWriter` made before a sign-in as another user send nothing
+with that user's header.
 
 ---
 
@@ -1135,8 +1257,22 @@ public static class BackupExamples
   (`AoudaCapacityException` — memory, WAL capacity, `429 SERVER_AT_CAPACITY` — or `AoudaServerStartingException`) or a connection that
   never opened, so these two reach your code: retry after `RetryAfter` yourself. `SetScheduleAsync` and `SetRetentionAsync` replace the
   whole value and are re-sent after any transient failure, these two included.
-- **After a restore, discard the consistency token this client holds.** A restore rewinds the node; a token from before it is ahead of
-  the node, and every read carrying it answers `409 TOKEN_UNSATISFIED` until it is discarded. Create a new client.
+- **A restore discards this client's consistency tokens** (**BL-1731, next train**). A restore rewinds the node; a token from before it is
+  ahead of the node, and every read carrying it answered `409 TOKEN_UNSATISFIED` until it was discarded. A successful `RestoreAsync` (exact
+  or point in time) now forgets every token of the client's `ConsistencyTokenStore`, so its next read is served. Another client that held
+  a token — another process, a client with another store — calls `client.ForgetConsistencyTokens()`; so does the restoring client after a
+  restore whose answer was lost (the server may have restored). A store of your own implements `IConsistencyTokenStore.Forget(database)`
+  and `ForgetAll()` (both new, both required).
+
+### The declaration (**BL-1609, next train**)
+
+`client.Declaration` reads what the server runs on: `ViewAsync()` is `GET /api/admin/declaration` (`DeclarationView`: `Source`, `File`,
+`PlanHash`, the canonical `Declaration` as fingerprints, the declared `Databases`, and `Last` — the last start or reload with its
+`Findings`), and `ExportAsync()` is `GET /api/admin/declaration/export` (`DeclarationExport`: the `Declaration` text of the server's whole
+state, its `SchemaFiles`, `Origins` and `Notes`). Both need `manage` on `server`, on the admin listener; a principal without it gets
+`403`. ⚠️ The export's text can carry stored-key **hashes** — not a key, but the secret class: write it where one belongs. The record's
+`ToString()` does not print it; the SDK never logs or keeps it. The export writes an audit row, so a node that does not accept writes
+refuses it (`503 READ_ONLY`): export from the primary.
 
 ---
 
@@ -1148,10 +1284,11 @@ handles (namespace `Aouda.Client` unless noted):
 
 | Exception | When |
 |---|---|
-| `AoudaRequestException` (`Aouda.Abstractions`) | The server refused the request: `400`, `403` or `409`; `ErrorCode` says why. `400 PARTITION_FILTER_REQUIRED` is its subclass `AoudaPartitionFilterRequiredException`. `400 STATEMENT_TOO_LARGE` — a statement that alone exceeds the server's read-path memory ceiling — is this exception, never retried; `Details` says how to narrow it (it was a `503` the policy retried to its bound). |
+| `AoudaRequestException` (`Aouda.Abstractions`) | The server refused the request: `400`, `403` or `409`; `ErrorCode` says why. `400 PARTITION_FILTER_REQUIRED` is its subclass `AoudaPartitionFilterRequiredException`. `400 STATEMENT_TOO_LARGE` — a statement that alone exceeds the server's read-path memory ceiling, or (**BL-1706, next train**) a write, a body or a bulk load's frame larger than the most the server may give any one request — is this exception, never retried; `Details` says what to do: narrow the statement, or send fewer rows in one request (it was a `503` the policy retried to its bound; a JSON `:append` body that no server could decode was `413`). |
 | `AoudaAuthenticationFatalException` | A subtype of `AoudaAuthenticationException`, thrown only with `AuthFailurePolicy.FailFast` (**BL-1386, 0.11.0**): a `401`, or a `403` that refuses the credential itself. The original failure is the `InnerException`. A batch writer faults on it even with `ContinueOnError`. |
 | `AoudaCapacityException` | The server is short of capacity (`503 MEMORY_BUDGET_EXCEEDED` / `WAL_CAPACITY_EXCEEDED`, `429 SERVER_AT_CAPACITY`); `RetryAfter` says when to come back. Retried by the policy first (§8). A subclass of `AoudaServiceUnavailableException`, which is any other `503`. |
 | `AoudaServerStartingException` (**0.15.0**) | `503 SERVER_STARTING` or `503 SETUP_REQUIRED`: the server is up and not ready. A subclass of `AoudaServiceUnavailableException`; `RetryAfter` is the server's wait (`null` for `SETUP_REQUIRED`). Retried first, waiting `Retry-After` (§3a), and never counted by the circuit breaker or `AuthFailurePolicy`. |
+| `AoudaProtocolVersionException` (**BL-1830, next train**) | The server speaks another protocol version (`400 PROTOCOL_VERSION_UNSUPPORTED`, or the realtime `auth_error` of that code), or its `auth_ok` named another version or none. `ServerVersion` (null when it named none) and `ClientVersion` (`3`). **Terminal**: never retried, not counted by the circuit breaker or `AuthFailurePolicy`, no reconnect and no fallback to long poll; a live subscription or write stream ends with it. From a data call, any auth call, `GetReadinessAsync` / `WaitUntilReadyAsync` (the server's sentence, not "check the server URL"), a WebSocket connect and long poll. Use the client release published with the server ([compatibility](compatibility.md#the-protocol-version-one-rule-bl-1830-next-train)). The client names `X-Aouda-Protocol-Version: 3` on every request, its auth calls, long poll and the readiness probe included, and `protocol_version: 3` in the realtime `auth`. |
 | `AoudaNotReadyException` (**0.15.0**) | `WaitUntilReadyAsync` reached its deadline; `ErrorCode` `CLIENT_SERVER_NOT_READY`, with `Waited`, `Issues`, `LastFailure` (§3a). |
 | `AoudaConnectionException` / `AoudaTimeoutException` | The connection failed, or the request timed out (a `504` too). For an insert, the rows may or may not have been written (§8). |
 | `AoudaException` | Any other status — a `500`, a `413`, a `429` other than `SERVER_AT_CAPACITY`, a `507 DISK_FULL` (the write was not applied; the client does not re-send it) — with `StatusCode` set. |
@@ -1163,7 +1300,7 @@ Bulk load adds its own (namespace `Aouda.Client.Exceptions`):
 | Exception | When |
 |---|---|
 | `BulkLoadAppendFailedException` | An `:append` failed in transit (a connection error, a timeout, a `503`). Resume with its `IdempotencyKey` (§8). |
-| `BulkLoadTableLockedException` | Another load holds a table and `ConflictPolicy` is `FailFast`. `Tables`, `ActiveJobId`. |
+| `BulkLoadTableLockedException` | Another load holds a table: at once with `ConflictPolicy` `FailFast`, after 30 s with `Block`. `Tables` (the locked one), `ActiveJobId`. Nothing of the load was committed; run it again. (**BL-1743, next train**) Thrown from `:append`, a committing body and `:commit` (`409 BULK_LOAD_TABLE_LOCKED`), by `BulkLoadAsync` and `BulkLoadJobsAsync`; before, the server answered `500` or `BULK_LOAD_INVALID_STATE` there and this was never thrown. |
 | `BulkLoadDuplicatePkException` | Duplicate primary keys under `PkUniquenessMode.Strict`; nothing is committed. |
 | `BulkLoadAbortedException` | The job is no longer open (`409 BULK_LOAD_INVALID_STATE` on `:append`): an operator force-aborted it, it failed, or a reconnect with the same key superseded this call. |
 | `BulkLoadMissingDiscriminatorException` | A multi-table load's row has no `_table`. |

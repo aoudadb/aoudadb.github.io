@@ -68,7 +68,7 @@ AI applications require three data modalities — structured rows, graph relatio
 
 ### Operational outcome
 
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
+A single Aouda engine instance can store tabular fact rows, graph edge relationships, and dense vector embeddings in the same physical storage tree, served by the same WAL, replicated by the same replication substrate, and governed by the same policy (statements with row conditions). The unified retrieval pipeline (filter → ANN → graph expand → re-rank) runs inside one database.
 
 ### Scope boundaries (Stage 1)
 
@@ -121,10 +121,10 @@ Stage 1 (P20) delivers storage primitives and method-level query operators. It d
 | Edge table label (`EdgeLabel`) | `null` | No label filter on traversal operators; all edges in the table are considered one type. |
 | Vector quantization (`VectorQuantization`) | `None` (hot), `RaBitQ` when sealing cold | Hot segments store raw `float32`. Cold sealing applies RaBitQ by default when `Quantization` is set in `VectorColumnConfig`. Passing `None` in `VectorColumnConfig` stores raw floats in cold segments too. |
 | IVF cell count (`IvfCells` in `VectorColumnConfig`) | Caller-specified; no engine-side heuristic override | The engine uses exactly the value supplied. For small corpora (<10K vectors), `IvfCells = 1` (single cell, brute-force) is effective. For 1M+ vectors a common starting point is `sqrt(N)` cells. |
-| Distance metric (`VectorDistance`) | Caller-specified | No default; must be set explicitly in `VectorColumnConfig`. Cosine for normalized embeddings; L2 for Euclidean spaces; DotProduct for asymmetric models. |
-| Embedding model version on insert | `null` | When `null`, segment manifests record no model version. Specify `embeddingModelVersion` in `InsertVectorsAsync` to enable multi-model coexistence and future Drift-Adapter migration (Stage 2). |
+| Distance metric (`VectorDistance`) | Caller-specified | No default; must be set explicitly in `VectorColumnConfig`. Cosine for normalized embeddings; L2 for Euclidean spaces; DotProduct for asymmetric models. A search answers, smaller nearer: `L2` the squared Euclidean distance, `Cosine` one minus the cosine similarity, `DotProduct` the **negative** inner product, so the largest inner product comes first (**BL-1812, next train**; before, a `DotProduct` column was ranked, and its distances answered, by squared L2). |
+| Embedding model version on insert | `null` | Each vector keeps the version it was inserted with — before a flush, after it, after a crash, in an export — and a sealed segment holds vectors of one version, so its manifest names that one (`null`: none). (**BL-1733, next train**; before, a buffer stamped the last version it had been given on every vector of its flush.) Specify `embeddingModelVersion` in `InsertVectorsAsync` to enable multi-model coexistence and future Drift-Adapter migration (Stage 2). |
 | MdVector FDE auto-derive (`Fde`) | `true` | The `MdVectorColumnConfig` property reserves a Fixed Dimensional Encoding companion column slot for Stage 2. No FDE is computed in Stage 1; the field is stored only. |
-| `PkUniqueness` on edge tables | `PkUniquenessMode.Strict` | Same enforcement as tabular tables. |
+| `PkUniqueness` on edge tables | `PkUniquenessMode.Strict` | An edge insert (`POST …/edges`, `InsertEdgesAsync`) checks no key, so on an edge table a primary key does not name one row, whatever the mode: a `DELETE`, `UPDATE`, upsert or batch on an edge table removes exactly the rows it matched (logged by row, as on a `Recent` / `BestEffort` table), never every row that shares a matched key (**BL-1676, next train**; before, a keyed delete replayed after a crash also removed a copy of the key inserted after it). |
 
 ---
 
@@ -134,7 +134,7 @@ Stage 1 (P20) delivers storage primitives and method-level query operators. It d
 
 **Edge tables:**
 - `TableKind.EdgeTable` catalog kind with `EdgeTableConfig` (`SrcColumn`, `DstColumn`, `EdgeLabel`, `StoreCsc`)
-- Edge WAL frames: `WalTag.EdgeInsertV2`, `WalTag.EdgeDelete` — **replayed at open** (**BL-837, 0.3.0**): an edge still in the write buffer when the process stops without a clean shutdown, and a delete of a buffered edge, survive the crash. Each edge buffer holds the WAL checkpoint below its oldest unflushed frame, every edge takes an edge row id in its frame, and replay skips the frames whose edges a sealed segment already holds. Before, edge frames were written but not replayed, and a crash lost every buffered edge. ⚠️ **Format change (clean cut):** the edge-insert frame is format 2 (`EdgeInsertV2`, tag 68; it was `EdgeInsert`, tag 40). A log holding a format-1 edge-insert frame past its checkpoint — an older build that crashed with edges buffered — is refused at open, naming both formats: open it once with the build that wrote it and close it cleanly, or restore from a backup. A cleanly closed database is unaffected. See [Storage — troubleshooting](storage.md#214-troubleshooting-by-symptom).
+- Edge WAL frames: `WalTag.EdgeInsertV2`, `WalTag.EdgeDelete` — **replayed at open** (**BL-837, 0.3.0**): an edge still in the write buffer when the process stops without a clean shutdown, and a delete of a buffered edge, survive the crash. Each edge buffer holds the WAL checkpoint below its oldest unflushed frame, every edge takes an edge row id in its frame, and replay skips the frames whose edges a sealed segment already holds. An edge table's ordinary rows (`POST …/rows`, the new version an `UPDATE` writes) and its edges take ids in **two spaces**, each with its own end in the catalog, and each kind of frame is skipped by its own end only (**BL-1676, next train**): before, a flush of either kind made the replay skip the other kind's unflushed rows — an edge flush lost an acknowledged `UPDATE` or `POST …/rows` row after a crash, a row flush lost buffered edges, and because every [backup](backup.md) seals the edge buffers, an exact or point-in-time restore of an edge table that held both kinds lost rows with no crash at all. ⚠️ Data-directory format 23 (a clean cut): a directory an older build wrote is refused at open (`DATA_DIRECTORY_FORMAT_REFUSED: found=22 expected=23`); dump it with the old build and load it into the new one. Before, edge frames were written but not replayed, and a crash lost every buffered edge. ⚠️ **Format change (clean cut):** the edge-insert frame is format 2 (`EdgeInsertV2`, tag 68; it was `EdgeInsert`, tag 40). A log holding a format-1 edge-insert frame past its checkpoint — an older build that crashed with edges buffered — is refused at open, naming both formats: open it once with the build that wrote it and close it cleanly, or restore from a backup. A cleanly closed database is unaffected. See [Storage — troubleshooting](storage.md#214-troubleshooting-by-symptom).
 - `EdgeHraBuffer` — in-memory hot write area; freeze-and-swap flush to sealed CSR segments
 - `EdgeSegmentFlusher` — produces sealed segments with `(src, dst)` CSR layout
 - `CscMirrorWriter` — optional CSC companion segments (`csc_*` files) for bidirectional traversal
@@ -142,11 +142,17 @@ Stage 1 (P20) delivers storage primitives and method-level query operators. It d
 - Partition routing by source-node partition key
 - `CreateEdgeTableAsync`, `InsertEdgesAsync`, `DeleteEdgeAsync` on `AoudaEngine`
 - Graph traversal operators: `TraverseAsync` (BFS k-hop reachability), `KHopNeighborhoodAsync` (BFS with hop distance), `ShortestPathAsync` (bidirectional BFS with CSC; unidirectional without). (**BL-813, 0.3.0**) Each call reads one consistent view of the edge table — its sealed segments with their deletions, and the edges still in the write buffer — so an edge is traversable as soon as `InsertEdgesAsync` returns, and an edge deleted is gone from the next call, whether or not it had been sealed. Before, the operators read sealed segments only: a buffered edge was not found and a delete of a sealed edge was not applied.
-- `DeleteEdgeAsync(src, dst)` removes **every** copy of the edge `(src, dst)`, whatever its label, sealed or buffered; an edge inserted again afterwards is a new edge. (**BL-813, 0.3.0**) `SELECT` / `COUNT` over an edge table see the buffered edges too. A generic `DELETE` / `UPDATE` over an edge table does not reach its buffered edges yet (BL-838): delete edges with `DeleteEdgeAsync`.
+- `DeleteEdgeAsync(src, dst)` removes **every** copy of the edge `(src, dst)`, whatever its label, sealed or buffered; an edge inserted again afterwards is a new edge. (**BL-813, 0.3.0**) `SELECT` / `COUNT` over an edge table see the buffered edges too. A generic `DELETE` / `UPDATE` (`DELETE …/rows`, `PATCH …/rows`, a batch, a named mutation) over an edge table reaches its buffered edges too, and a `TRUNCATE` removes them (**BL-838, next train**; before, a buffered edge was reported as not matched and stayed, and a `TRUNCATE` left every buffered edge): the statement first seals the table's edge buffers, then runs as it does on sealed edges. A seal that fails — a flush of the edge buffer failed; the server log names why — refuses the statement with nothing changed: `503 SERVICE_UNAVAILABLE` with **no** `Retry-After` (no wait is known to heal it; fix the cause and send the statement again). On a table at durability `memory` the buffered edges are edited in place, which takes a predicate only (no `limit`, order or `RETURNING` on a `DELETE`) and a `SET` of the source, destination or label only (no `SET` expression or `RETURNING` on an `UPDATE` that matches a buffered edge); a statement that asks for more is refused `400 INVALID_REQUEST` with a remedy, nothing changed.
 
 **Vector columns:**
 - `DataType.Vector` column type with `VectorColumnConfig` (`Dimensions`, `Distance`, `Quantization`, `IvfCells`, `EmbeddingModel`, `EmbeddingModelVersion`, `MatryoshkaDims`)
 - Vector WAL frames: `WalTag.VectorInsertV2`, `WalTag.VectorDelete`; replay produces `VectorHraBuffer` state. (**BL-923, 0.3.0**) Vectors still in the write buffer now survive a crash: before, the open never replayed vector frames and nothing kept the checkpoint from passing them, so every vector not yet flushed was lost. Each vector buffer holds the checkpoint below its oldest unflushed frame, and replay skips what a segment already holds. ⚠️ **Format change (clean cut):** the vector-insert frame is format 2 (`VectorInsertV2`, tag 69; it was `VectorInsert`, tag 50); a format-1 frame past the checkpoint is refused at open as for edges above. A vector segment's catalog entry now records its column (`vectorColumn`) — part of catalog format 6 (**RR-A2-4, 0.3.0**), so a directory an older build wrote is refused at open rather than read with the field absent.
+- **A new branch and the parent's buffers (BL-1760, next train):** a branch create copies the parent's buffered rows (see
+  [`POST …/branches`](../reference/http-api.md#post-apidatabasesdbbranches)), an edge table's buffered edges and ordinary rows and
+  buffered vectors included: the create seals every edge and vector buffer into segments, as a backup does. A branch's generic
+  `UPDATE` / `DELETE` and `DeleteEdgeAsync` apply to the edges it inherited sealed (**BL-1954, next train**; they failed), and its
+  vector search (embedded; a branch has no vector route over HTTP) finds the parent's vectors as they were at the create, and a vector
+  delete on the branch hides one in the branch only (**BL-1799, next train**; it found none of the sealed ones).
 - **Branches (BL-923, 0.3.0):** a branch's edges and vectors survive a crash and a clean close. A branch's open replays its edge and vector frames, and a branch flushes its edge and vector buffers like the main database. Before, nothing flushed them — not even a clean close — so a branch's edges and vectors were lost on any restart, and its flushed vectors were not searched after a reopen.
 - `VectorHraBuffer` — in-memory hot write area; freeze-and-swap flush per IVF cell
 - `IvfCentroidStore` — persists IVF centroids trained by `KMeansHelper`
@@ -155,7 +161,7 @@ Stage 1 (P20) delivers storage primitives and method-level query operators. It d
 - Late-arriving vectors are flushed inline; the cell-aware `_delta/` merge is removed (**ColumnarRead, 0.3.0**)
 - `InsertVectorsAsync`, `DeleteVectorAsync` on `AoudaEngine`
 - ANN search operator: `NearestNeighborsAsync` (IVF-pruned brute-force scan, Stage 1)
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
+- Row conditions for vector search and edge traversal: the caller's `read` statements, as one `TableReadPolicy` (**BL-1464, 0.16.0**; ADR 0071)
 
 **MdVector storage:**
 - `DataType.MdVector` column type with `MdVectorColumnConfig` (`Dimensions`, `MaxTokens`, `Distance`, `Fde`)
@@ -245,6 +251,7 @@ Access is a principal's statements. The credential is an `aouda_` key or a sessi
 | Filtered ANN layer 1 (partition pruning) | Yes | — | — | `src/Aouda.Engine.Api/AoudaEngine.cs` `NearestNeighborsAsync` `partitionKey` param; ADR 0027 (columnar) §Filtered-ANN | Free; uses ADR 0009 partition machinery |
 | Filtered ANN layer 2 (pre-filter + brute-force) | — | — | Yes | ADR 0027 (columnar) §Stage-2 | Stage 2 |
 | Filtered ANN layer 3 (ACORN-1 + HNSW) | — | — | Yes | ADR 0027 (columnar) §Stage-3 | Stage 3 |
+| Row conditions for vectors/edges (`TableReadPolicy`) | Yes | — | — | `src/Aouda.Engine.Api/AoudaEngine.cs` (the overloads that take `TableReadPolicy`); ADR 0071 | The overloads without one are the embedded, no-policy path |
 | Stage-4 manifest reservation fields | Yes | — | — | `src/Aouda.Engine.Storage/Manifest/SegmentManifest.cs` lines 71–83; ADR 0031 | Schema only; no Stage-4 runtime |
 | Embedding model versioning per segment | Yes | — | — | `SegmentManifest.EmbeddingModelVersion`; `InsertVectorsAsync` `embeddingModelVersion` param | Enables multi-model coexistence and future Drift-Adapter |
 | Matryoshka dims metadata | Yes | — | — | `VectorColumnConfig.MatryoshkaDims`; `src/Aouda.Engine.Core/Schema/VectorConfig.cs` | Stored in catalog; tiered retrieval not yet implemented |
@@ -287,10 +294,40 @@ Aouda extends its columnar storage model with two new primitives alongside the e
 Vector columns (`DataType.Vector` / `DataType.MdVector`) are **column types**, not separate tables. They may appear on any tabular table:
 - `DataType.Vector` — fixed-dimension dense float vectors. Each insert batch is WAL-framed, buffered in a per-column `VectorHraBuffer`, and flushed per IVF cell. Cold sealing optionally writes RaBitQ or PQ companion files.
 - `DataType.MdVector` — variable-length multi-vector storage (ColBERT / ColPali style). Written to `col_{colId}_mdvec.bin`. The companion FDE column for MaxSim retrieval is deferred to Stage 2.
-- **An inserted vector is found by `NearestNeighborsAsync` only after its buffer flushes** (BL-1728, open). The insert is acknowledged and
-  durable — its frame is logged and replayed after a crash — but the search reads flushed vector segments only, not the write buffer, so a
-  vector inserted a moment ago is not in its answer until the buffer flushes: the background pass's interval or row threshold, a clean
-  close, a [backup](backup.md)'s seal, or a vector export (`aouda dump`). (The graph operators do read the buffered edges.)
+- **An inserted vector is found by `NearestNeighborsAsync` as soon as the insert returns** (**BL-1728, next train**). A search reads one
+  view of the column: its write buffers (every partition's, scored whole) and its sealed segments, each vector in exactly one of them — also
+  while a flush is sealing a batch, so a vector is never found twice or missed at a flush, and the answer is the same before the flush and
+  after it. A table at durability `memory` is never flushed; its vectors are searched from the buffer. Before, a search read sealed
+  segments only, and nothing flushed a vector buffer by time (it flushes at 100 000 buffered vectors, a clean close, a
+  [backup](backup.md)'s seal), so up to 99 999 acknowledged vectors were not found — and a `memory` table's never.
+- **Equal distances are ordered by row key** (**next train**): of two vectors at the same distance the smaller row key comes first, and
+  at the `k`-th place the smaller key is kept, whatever segment or buffer each came from.
+- **A key inserted again is another copy.** Each copy is a candidate, buffered or sealed (two model versions on one key coexist, see
+  Scenario 3); a search can return a key more than once.
+- **A vector deleted and inserted again before a flush is the new copy only** (**BL-1813, next train**; before, the re-insert undid the
+  delete and the deleted copy was found too). `DeleteVectorAsync` removes the buffered copies of the key at once, and waits for a flush of
+  that buffer that is running.
+- **A delete reaches every copy of the key in its partition, buffered and sealed** (**BL-1734, next train**): a sealed copy is marked in
+  its segment's deletion mask, and a search and the export skip what a mask marks — live, after a restart, after a crash, after an exact
+  restore and after a point-in-time restore (a restore to before the delete finds the vector, to after it does not). A copy inserted again
+  after the delete is not touched, even once it is sealed. A copy of the key in **another partition** is not this delete's. On a branch, a
+  delete reaches the copies the branch sealed itself and leaves its parent's (the branch's search does not read its parent's sealed
+  vectors at all, BL-1799). Before, a delete reached only the copies still buffered: one flushed before it was found and exported for ever.
+- **`TRUNCATE` removes every vector of the table** (**BL-1811, next train**), buffered, sealed and bulk-loaded — live, after a restart, a
+  crash and a point-in-time restore past it — and leaves a vector inserted after it. Its `rowsDeleted` counts the table's **rows** only, not
+  its vectors. Before, a truncate left every vector found and exported, and counted each sealed one as a row.
+- **A row whose vector is null holds no vector** (**BL-1957, next train**): a bulk load leaves it out of the column's segments (its row
+  stays), so a search does not return it and the export does not hold it. Before, a bulk load stored it as a zero vector, which a search
+  returned (first, under `L2`, for a query at the origin).
+- **A row's `DELETE` does not delete its vector**: a vector is not a row (it may have none, §2.7.6), and only `DeleteVectorAsync` (or a
+  `TRUNCATE`) removes it.
+- **A vector column's segments are never merged** (**BL-1815, next train**): the cold coalescer leaves every cell segment as it was sealed
+  (its deleted vectors stay in it, skipped), and merges the table's own segments as any table's. Before, it took the cells as candidates and
+  every pass failed (`Data type Vector not supported for K-way merge`), so the table's own small segments never merged either.
+- **The vector export flushes nothing** (**BL-1735, next train**): `GET …/vectors/{column}:export` (what `aouda dump` reads) reads the same
+  view as a search — sealed and buffered vectors, each with its version — and waits for no flush. Before, it first flushed every edge
+  and vector buffer of the database, behind the flush pass, with no deadline: a reader cut every writer's segments, and while a backup
+  held the flushes an export waited.
 - **A flush that failed does not lose the buffer**. A graceful restart after an edge or vector flush
   failed replays the WAL for those rows — the open is slower, nothing is lost; before, the clean-shutdown marker was written before the
   last flush and a failed one lost the buffered edges or vectors. An edge or vector flush takes its segment ids from the catalog's allocator
@@ -301,11 +338,11 @@ Vector columns (`DataType.Vector` / `DataType.MdVector`) are **column types**, n
 
 ### 2.7.2 IVF cell assignment and sealed vector segments
 
-IVF (Inverted File Index) cells are realized as Aouda partitions over vector space. At flush time, `IvfCentroidStore` assigns each vector in the HRA buffer to its nearest centroid (by the column's declared distance metric). `VectorSegmentFlusher` writes one sealed segment per IVF cell, then writes optional companion quantization files (`*.rabitq`, `*.pq`) alongside the raw fp32 pages.
+IVF (Inverted File Index) cells are realized as Aouda partitions over vector space. At flush time, `IvfCentroidStore` assigns each vector in the HRA buffer to its nearest centroid — by **squared L2, whatever the column's metric** (the centroids are trained the same way); a search then probes the cells whose centroids are nearest the query by the column's declared metric. IVF is approximate either way. `VectorSegmentFlusher` writes one sealed segment per IVF cell and embedding-model version (**BL-1733, next train**), then writes optional companion quantization files (`*.rabitq`, `*.pq`) alongside the raw fp32 pages.
 
 The `IvfCellId` and `QuantizationMethod` fields in `SegmentManifest` identify which cell and what quantization a segment belongs to.
 
-**Key invariant:** `NearestNeighborsAsync` filters segments by IVF cell (partition pruning, Filtered ANN layer 1) before brute-force distance computation. A `partitionKey` argument further narrows the scan to one user-visible partition.
+**Key invariant:** `NearestNeighborsAsync` filters sealed segments by IVF cell (partition pruning, Filtered ANN layer 1) before brute-force distance computation; the buffered vectors, which have no cell yet, are all scored. A `partitionKey` argument further narrows the scan to one user-visible partition, buffered vectors included.
 
 ### 2.7.3 HRA freeze-and-swap is the same for all three primitives
 
@@ -313,7 +350,7 @@ The `IvfCellId` and `QuantizationMethod` fields in `SegmentManifest` identify wh
 
 ### 2.7.4 Embedding model version per segment
 
-`InsertVectorsAsync` accepts an optional `embeddingModelVersion` string. This is stored in the WAL frame and propagated to `VectorHraBuffer`; at flush time `VectorSegmentFlusher` writes it to `SegmentManifest.EmbeddingModelVersion` and to `SegmentEntry.EmbeddingModelVersion` in the catalog. Multiple model versions can coexist on the same table — the planner can pick the right segment set per query. This is the Stage-1 groundwork for the Drift-Adapter model-upgrade path in Stage 2.
+`InsertVectorsAsync` accepts an optional `embeddingModelVersion` string. This is stored in the WAL frame and kept with each vector in `VectorHraBuffer`; at flush time `VectorSegmentFlusher` writes one segment per (IVF cell, version) and the version to its `SegmentManifest.EmbeddingModelVersion` (**BL-1733, next train**). The catalog's `SegmentEntry.EmbeddingModelVersion` is **not** set for a vector flush: read the manifest. Multiple model versions can coexist on the same table. This is the Stage-1 groundwork for the Drift-Adapter model-upgrade path in Stage 2.
 
 ### 2.7.5 Stage-4 reservation fields are inert in Stage 1
 
@@ -325,19 +362,23 @@ The `IvfCellId` and `QuantizationMethod` fields in `SegmentManifest` identify wh
 
 These fields are serialized by `ManifestSerializer.cs` for every manifest but have no runtime effect until Stage 4. Contributors **must not** repurpose them without a superseding ADR.
 
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
+### 2.7.6 Row conditions compose with graph/vector queries
 
-Starting P24 (ADR 0032), edge traversal and ANN search accept an `IQueryPermissionContext? permissions` parameter. When non-null:
-- `ResolveEdgeAccess` calls `AdraEdgeAccessFilter` to resolve the set of allowed partition keys.
-- `ResolveVectorAccess` calls `AdraVectorAccessFilter` similarly.
-- An empty allowed-partition set returns an empty result immediately (deny-by-default).
-- `null` permissions means embedded mode, with no auth context: unrestricted on a table no auth database governs, and **empty** on an
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
-- A credential that holds an [embargo](../auth/authorization.md#198b-embargo-a-delayed-view-of-a-table-bl-418-090) on the
-  table is refused `403 AUTH_EMBARGO_UNSUPPORTED`: traversal (`edges:traverse`, `edges:khop`, `edges:shortest-path`) on an embargoed edge table,
+On the server, traversal (`edges:traverse`, `edges:khop`, `edges:shortest-path`) and `:nearest` need a `read` statement on the edge or vector
+table, and read only the rows its `where` admits (**BL-1464, 0.16.0**):
+- The condition runs in the scan of every hop of a traversal: an edge it does not admit is not followed.
+- A vector search checks the candidates' rows. A condition that is exactly an `eq` / `in` of literals on the table's first partition-key
+  column scans those vector partitions only (no unpartitioned piece).
+- A condition that admits nothing (a missing attribute, a column the table lacks) returns an empty result without a read. No statement at
+  all is `403 AUTH_POLICY_DENIED`.
+- The engine API's overloads without a `TableReadPolicy` are embedded mode, with no policy: every row.
+- An unconditional statement on a table other statements restrict writes one `unconditional_access` row (`operation` `graph` or `vector`, the
+  edge or vector table, once per request). (**BL-1289, 0.9.0**)
+- A caller whose only `read` statements on the table carry [`embargoSeconds`](../auth/authorization.md#embargo)
+  is refused `403 AUTH_EMBARGO_UNSUPPORTED`: traversal (`edges:traverse`, `edges:khop`, `edges:shortest-path`) on an embargoed edge table,
   and `:nearest` on an embargoed vector table. These reads have no row time to cut by. (**BL-418, 0.9.0**)
 
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
+**Key invariant:** Filtered ANN layer 1 (partition pruning) and a condition on the partition column are the same mechanism — the condition narrows which partitions the ANN scan considers, at no extra cost.
 
 ---
 
@@ -363,12 +404,12 @@ InsertEdgesAsync / InsertVectorsAsync
 TraverseAsync / KHopNeighborhoodAsync / ShortestPathAsync
     └─ TraverseOperator / KHopNeighborhoodOperator / ShortestPathOperator
            └─ Scans CSR sealed segments; optional CSC for bidirectional BFS
-a principal, its statements, and an aouda_ key or a session (GET /api/auth/whoami)
+           └─ Row conditions of the caller's read statements (TableReadPolicy), in the scan of every hop
 
 NearestNeighborsAsync
     └─ NearestNeighborsOperator
            └─ IVF cell pruning → brute-force distance over fp32 / decoded RaBitQ pages
-a principal, its statements, and an aouda_ key or a session (GET /api/auth/whoami)
+           └─ Row conditions of the caller's read statements (TableReadPolicy), on the candidates' rows
            └─ Multi-partition fan-out merge (ADR 0032 M2 fix)
 ```
 
@@ -397,12 +438,12 @@ Relevant tests: `tests/Aouda.Engine.Storage.Tests/Edge/SealedEdgeSegmentTests.cs
 1. Caller invokes `AoudaEngine.InsertVectorsAsync("documents", "embedding", rowKeys, vectorData, embeddingModelVersion: "text-embedding-3-large@v1")`.
 2. Engine resolves table; validates column `DataType == Vector`; confirms `vectorData.Length == rowKeys.Length * dimensions`.
 3. WAL frame `WalTag.VectorInsertV2` written (**BL-923, 0.3.0**; row keys, float data, model version, partition key).
-4. `VectorHraBuffer.InsertVectors` buffers rows.
-5. `HraManager` threshold trigger → freeze-and-swap.
-6. `IvfCentroidStore` assigns each vector to nearest centroid by declared distance metric.
-7. `VectorSegmentFlusher` groups by IVF cell; for each cell: writes raw fp32 column pages + row-key companion; if `Quantization == RaBitQ`, writes `*.rabitq`; if `PQ`, writes `*.pq`.
+4. `VectorHraBuffer.InsertVectors` buffers rows, each with its model version; a search finds them from here on (**BL-1728, next train**).
+5. `HraManager` threshold trigger (100 000 buffered vectors; there is no interval), a clean close or a backup's seal → freeze-and-swap.
+6. `IvfCentroidStore` assigns each vector to its nearest centroid by squared L2.
+7. `VectorSegmentFlusher` groups by IVF cell and model version; for each group: writes raw fp32 column pages + row-key companion; if `Quantization == RaBitQ`, writes `*.rabitq`; if `PQ`, writes `*.pq`.
 8. `SegmentManifest` written with `IvfCellId`, `QuantizationMethod`, `EmbeddingModelVersion`; Stage-4 reservation fields written as zero/null.
-9. `NearestNeighborsAsync` prunes to cells whose centroid is within a beam width of the query; for each candidate cell, decodes pages and computes distances; merges top-k.
+9. `NearestNeighborsAsync` captures the column's buffers, lists its sealed segments, and leaves out those a captured batch's flush made; prunes the segments to the √cells cells whose centroids are nearest the query (by the declared metric); decodes their pages and scores the buffered vectors; keeps the top-k by distance, then row key.
 
 Key observability: `SegmentManifest.IvfCellId`, `SegmentManifest.QuantizationMethod` visible in manifest diagnostics.
 
@@ -435,6 +476,7 @@ Relevant test: `tests/Aouda.Engine.Query.Tests/Operators/ShortestPathOperatorTes
 | Capability question | Typical systems | Aouda approach | User impact |
 |---|---|---|---|
 | Store graphs, vectors, and rows together | Requires Postgres + Neo4j + Pinecone (3 systems) | All three in one engine; same WAL, same tiering, same auth | Zero ETL between modalities; one on-call rotation |
+| Unified authorization across modalities | Each system enforces its own model; joins across ACLs require bespoke glue | One policy: a statement's row condition governs rows, edge traversal and ANN search | Row-level access composes with graph traversal and ANN at query time |
 | IVF cells as columnar partitions | Most vector DBs maintain a parallel index subsystem | Aouda reuses ADR 0009 partition machinery for IVF cell routing | No separate index management; tiering policies apply to vector cells the same as to row partitions |
 | Quantization in cold tier, raw fp32 hot | Typical: quantize globally or not at all | Aouda stores raw fp32 in hot segments; cold sealing applies RaBitQ/PQ automatically | Precision for re-ranking hot results; cost efficiency for cold recall |
 | Embedding model version per segment | Most systems assume one model per table | `EmbeddingModelVersion` recorded per segment; multiple versions coexist | Zero-downtime model upgrades (old + new segments query simultaneously); Stage-2 Drift-Adapter uses this metadata |
@@ -447,6 +489,13 @@ Relevant test: `tests/Aouda.Engine.Query.Tests/Operators/ShortestPathOperatorTes
 ## 2.10 Configuration and settings reference
 
 ### VectorColumnConfig fields (set at table/column creation time)
+
+A vector column is declared **with its table** and its configuration — `CreateTableFromEntriesAsync` with a `VectorConfig`,
+`POST …/tables/{name}:create-vector-column`, or a schema document's `vector` / `mdVector`. Anything else is refused
+`400 VECTOR_COLUMN_UNSUPPORTED` with nothing changed (**BL-1696, BL-1816, next train**): a `Vector` / `MdVector` column on an edge table
+(no edge path carries a vector; once an edge was buffered every read of the table failed), one added by `AddColumnAsync` or
+`POST …/tables/{name}/columns` on any table, and one in `POST …/tables` — none of them carries a configuration, so the column could hold
+no vector. Keep a graph's embeddings in a tabular table of their own, keyed by the node id.
 
 | Field | Type | Required | Allowed values | Notes |
 |---|---|---|---|---|
@@ -480,21 +529,23 @@ Relevant test: `tests/Aouda.Engine.Query.Tests/Operators/ShortestPathOperatorTes
 
 | Parameter | Type | Default | Notes |
 |---|---|---|---|
-| `embeddingModelVersion` | `string?` | `null` | Written to WAL frame and propagated to `SegmentManifest.EmbeddingModelVersion` at seal |
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
+| `vectorData` | `float[]` | — | Row-major, `rowKeys.Length × Dimensions` components, each a finite number: a `NaN` or an infinity is refused (`ArgumentException`; `400 INVALID_REQUEST` over HTTP; a bulk load is refused the same way), nothing written (**BL-1817, next train**; before, it was stored and a `NaN` vector ranked nearest to every query) |
+| `embeddingModelVersion` | `string?` | `null` | Written to the WAL frame and kept with each vector; at seal, the `SegmentManifest.EmbeddingModelVersion` of the segment that holds it (one version per segment, **BL-1733, next train**) |
+| `partitionKey` | `string?` | `null` | Routes insert to a specific partition's `VectorHraBuffer`; must match the table's declared partition key column function. `null` is no partition; an empty string is a partition of its own (**BL-1184, 0.9.0**; it was "no partition" in one place and a partition in another). The insert's row must satisfy the `where` of the caller's `write` statement, as any insert's (`403 AUTH_ROW_DENIED`) |
 
 ### NearestNeighborsAsync query parameters
 
 | Parameter | Type | Default | Notes |
 |---|---|---|---|
 | `partitionKey` | `string?` | `null` | Filtered ANN layer 1: restricts scan to one partition. Pass `null` to scan all partitions. Any other value, the empty string included, names one partition (**BL-1184, 0.9.0**). |
+| `rows` | `TableReadPolicy` | (an overload) | The row condition of the caller's `read` statements, which the server passes. The overload without it is embedded mode, with no policy |
 | `k` | `int` | — (required) | Maximum results to return; engine returns ≤ k results ordered by ascending distance |
 
 ### Stage-4 manifest reservation fields (ADR 0031 Decision-6)
 
 | Field | Location | Stage-1 value | Stage-4 semantic |
 |---|---|---|---|
-| `EmbeddingModelVersion` | `SegmentManifest` + `SegmentEntry` (catalog) | Written at seal by `VectorSegmentFlusher` and `BulkLoadAsync` | Used by Stage-2 Drift-Adapter for query-time model-version mapping |
+| `EmbeddingModelVersion` | `SegmentManifest` | Written at seal by `VectorSegmentFlusher` (one version per segment) and `BulkLoadAsync`; the catalog's `SegmentEntry` field is not set for vector segments | Used by Stage-2 Drift-Adapter for query-time model-version mapping |
 | `FrozenTierLayoutVersion` | `SegmentManifest` | `0` | Layout version for frozen segment file format; Stage 4 writes `1`+; `0` = not a frozen segment |
 | `HierarchicalSpfreshCentroids` | `SegmentManifest` | `null` | Coarse centroid blob for hierarchical SPFresh beam search |
 | `S3CompatibleHeader` | `SegmentManifest` | `null` | Self-describing header for catalog-independent frozen segment reads |
@@ -567,7 +618,7 @@ curl -X POST "$AOUDA/api/databases/social/tables/follows/edges:khop" -H "Authori
 ```
 
 The reads (`edges:traverse`, `edges:khop`, `edges:shortest-path`, `:nearest`) take the same freshness parameters as `POST …/query`
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
+(`at_least`, `waitMs`, …), and the caller's row conditions apply to them as in §2.7.6.
 
 ### .NET examples
 
@@ -735,7 +786,7 @@ long[] path = await engine.ShortestPathAsync("follows", 42, 99);
 **Expected result checks:**
 - `hood` is ordered by `(Hops ascending, NodeId ascending)`.
 - `path` is `[42, ..., 99]` (both endpoints included) or empty if unreachable.
-- Traversal only considers edges in sealed CSR segments; edges still in `EdgeHraBuffer` become visible after flush.
+- Traversal reads the edges still in `EdgeHraBuffer` as well as the sealed CSR segments (**BL-813, 0.3.0**): an edge is traversable as soon as `InsertEdgesAsync` returns.
 
 ---
 
@@ -787,15 +838,16 @@ await engine.InsertVectorsAsync("docs", "embedding", oldRowKeys, oldEmbeddings,
 await engine.InsertVectorsAsync("docs", "embedding", newRowKeys, newEmbeddings,
     embeddingModelVersion: "text-embedding-3-large@v2");
 
-// Both model versions coexist as separate segments (SegmentManifest.EmbeddingModelVersion tracks each).
-// Queries against NearestNeighborsAsync see all sealed segments regardless of model version.
+// Both model versions coexist: each vector keeps its own, and at a flush they become separate segments
+// (SegmentManifest.EmbeddingModelVersion names each; BL-1733, next train).
+// NearestNeighborsAsync reads every copy — buffered and sealed — regardless of model version.
 // Note: searching across mixed model versions without a Drift-Adapter (Stage 2) may return
 // lower recall for rows encoded by the old model if distance spaces differ significantly.
 ```
 
 **Expected result checks:**
-- `SegmentManifest.EmbeddingModelVersion` reflects the version supplied at insert time.
-- `NearestNeighborsAsync` results include rows from both model-version segments.
+- `SegmentManifest.EmbeddingModelVersion` reflects the version supplied at insert time; the vector export names each vector's.
+- `NearestNeighborsAsync` results include rows of both model versions.
 - Full migration: use `BulkLoadAsync` to re-embed and replace old segments.
 
 ---
@@ -806,9 +858,9 @@ await engine.InsertVectorsAsync("docs", "embedding", newRowKeys, newEmbeddings,
 
 | Question | Practical answer |
 |---|---|
-| Are edges becoming visible to traversal? | Check cold segment registry for the edge table after flush threshold is crossed (row count ≥ `MinFlushRows`); WAL replay re-populates `EdgeHraBuffer` on restart |
+| Are edges becoming visible to traversal? | An edge is traversable when its insert returns: traversal reads the write buffer (**BL-813, 0.3.0**); WAL replay re-populates `EdgeHraBuffer` on restart |
 | Are vector segments being sealed per IVF cell? | Inspect `SegmentManifest.IvfCellId` fields in manifests; one manifest per cell per flush cycle |
-| Is ANN returning fewer results than expected? | If IVF cells are not yet sealed (data still in HRA), `NearestNeighborsAsync` returns empty — Stage 1 searches sealed segments only |
+| Is ANN returning fewer results than expected? | Buffered vectors are searched (**BL-1728, next train**), so it is not the flush: check `partitionKey`, the caller's `read` statements, and with several IVF cells the cells probed (√cells of them) |
 | Is the cold segment scan slow for ANN? | Check `IvfCells` setting: too few cells means each cell is large; too many cells means centroid training is expensive and recall drops |
 | Are flush threshold events happening? | `Perf.CompactionFloorSuppressed` — incremented when a triggered flush was held back by the compaction floor (see `Functionality-HotCold-And-Memory.md`) |
 | What model version is in a segment? | Read `SegmentManifest.EmbeddingModelVersion`; use per-segment manifest diagnostics |
@@ -821,7 +873,7 @@ await engine.InsertVectorsAsync("docs", "embedding", newRowKeys, newEmbeddings,
 | Vector cell seal | `VectorSegmentFlusher` | At each HRA freeze-and-swap per column |
 | Compaction floor suppressed | `Perf.CompactionFloorSuppressed` | HRA triggered but below `MinFlushRows` / `MinFlushBytes` |
 | WAL replay edge/vector frames | WAL replay log | On `AoudaEngine.OpenAsync` after crash |
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
+| Policy deny-early | `AoudaEngine` (empty result returned) | `TableReadPolicy.AdmitsNothing` |
 
 ### Recovery expectations
 
@@ -842,8 +894,8 @@ Access is a principal's statements. The credential is an `aouda_` key or a sessi
 
 | Symptom | Likely cause | What to do |
 |---|---|---|
-| `TraverseAsync` returns empty even though edges were inserted | Edges still in HRA; sealed segments not yet written | Wait for flush threshold to be crossed (rows/bytes), or call `DisposeAsync`/restart to trigger shutdown drain |
-| `NearestNeighborsAsync` returns empty | No sealed vector segments; vectors still in HRA | Same as above — flush must occur before ANN search sees data |
+| `TraverseAsync` returns empty even though edges were inserted | Not the flush: traversal reads buffered edges (**BL-813, 0.3.0**) | Check the start node, the edge's partition, and the caller's `read` statements |
+| `NearestNeighborsAsync` returns empty | Not the flush: a search reads buffered vectors (**BL-1728, next train**) | Check the column name, `partitionKey`, and the caller's `read` statements (a policy that admits no row answers empty) |
 | `NearestNeighborsAsync` returns fewer than `k` results | Fewer than `k` rows across all scanned IVF cells | Normal when corpus is smaller than `k`; also happens if partition pruning narrows the scan aggressively |
 | `ArgumentException: Query embedding has N dimensions but column expects M` | Caller passed wrong-dimension embedding | Match `queryEmbedding.Length` to `VectorColumnConfig.Dimensions` |
 | `InvalidOperationException: Table '...' is not an edge table` | Called `InsertEdgesAsync` on a tabular table | Confirm table was created with `TableKind.EdgeTable` (use `CreateEdgeTableAsync`) |
@@ -851,7 +903,7 @@ Access is a principal's statements. The credential is an `aouda_` key or a sessi
 | `ShortestPathAsync` is slow or returns a long path | `StoreCsc: false`; using unidirectional BFS | Re-create the edge table with `StoreCsc: true` for bidirectional BFS (requires data reload) |
 | ANN recall is low | Too few IVF cells probed relative to corpus distribution | Increase `IvfCells` (requires recreating column config); or verify `partitionKey` is not too restrictive |
 | Edge traversal returns unexpected nodes | Cross-partition traversal not supported in Stage 1; edges from other partitions not reachable from a cross-partition query | Ensure the start node's partition is accessible and edges are routed to the same partition as their source |
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
+| Traversal or `:nearest` returns nothing | The caller's `read` statement has a `where` that admits no edge or vector row: a missing attribute, a value of another partition | `whoami` shows the statement and the principal's attributes. No statement at all is `403 AUTH_POLICY_DENIED`, not an empty `200` |
 
 ---
 
@@ -929,7 +981,7 @@ Access is a principal's statements. The credential is an `aouda_` key or a sessi
 - ADR 0014 — time-series clustering (delta-merge model reused for edges/vectors)
 - ADR 0021 — HRA freeze-and-swap (same mechanism for `EdgeHraBuffer` / `VectorHraBuffer`)
 - ADR 0022 — licensing (embedded parity for graph/vector)
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
+- ADR 0071 — principals and policy (row conditions on edges and vectors)
 - ADR 0030 — bulk-load replication (covers `BulkLoadAsync` write path)
 - ADR 0032 — cross-modal authorization (`AdraEdgeAccessFilter` / `AdraVectorAccessFilter`)
 

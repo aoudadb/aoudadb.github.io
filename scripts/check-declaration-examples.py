@@ -88,7 +88,9 @@ def check_file(path: str, text: str, validator: Draft202012Validator) -> list[st
 
 
 def _walk_actions(node: object, pointer: str, findings: list[str], where: str) -> None:
-    """The published schema types action items as strings. The reader accepts six, plus `*`."""
+    """What the server's reader refuses and the published schema does not: an action outside the six (plus `*`). A `where` that is
+    a bare condition is the schema's own refusal since aouda BL-1869 (the published schema describes a group, as the reader reads it),
+    so this check has no rule of its own for it."""
     if isinstance(node, dict):
         actions = node.get("actions")
         resources = node.get("resources")

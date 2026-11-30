@@ -63,15 +63,17 @@ authorization scope to prevent accidental use.
 
 ### Authorization
 
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
+- `UPDATE` requires a **`write`** statement on the table, `DELETE` a **`delete`** statement.
+- `TRUNCATE` requires a **`delete`** statement with **no `where`**: it empties the whole table. A principal whose `delete` statement has a
+  `where` receives 403. The built-in roles `writer` and `admin` hold an unconditional one.
 
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
+### Row conditions
 
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
-  target column is restricted by a write policy for the caller's role, the mutation returns
-  403 regardless of the expression type.
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
-  cannot reference columns outside the caller's authorized partition boundary.
+- **A statement's `where` is checked on every mutation**, including expression SET values: the rows an update or delete can match are
+  scoped by the `where` of the caller's `write` / `delete` statements, and an update's new row must satisfy a `write` statement's
+  `where`, else the mutation returns `403 AUTH_ROW_DENIED`, regardless of the expression type.
+- **A condition on the partition column** scopes a mutation to the partitions it admits. An expression SET value
+  cannot move a row outside them.
 
 ---
 
@@ -216,13 +218,15 @@ When both `set` and `setExpr` target the same column, the literal `set` value wi
    snapshot, producing a concrete value.
 3. The concrete values are written to the HRA and WAL — no expression AST is stored in the
    WAL. Crash recovery and replication replay see only resolved values.
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
+4. The row conditions are checked on the row the update commits, the same as for literal SET values.
 
 ### Limitations
 
 - Division by zero in an expression returns `null` for that row's column value (no exception).
 - `$col` can only reference columns in the same row — no subqueries or cross-table references.
-- `LIMIT` on `UPDATE` is not supported in v1 (only `DELETE` supports `LIMIT`).
+- `LIMIT` on `UPDATE` is not supported (only `DELETE` supports `LIMIT` and `ORDER BY`). It is **refused**, not ignored: a .NET or
+  embedded `.Limit(n).UpdateAsync(…)` throws `InvalidOperationException`, and a batch update operation with `limit` or `orderBy` is
+  `400 INVALID_REQUEST` (**BL-1785, next train**; before, an embedded update and a batch update with a limit updated every match).
 
 ---
 
@@ -238,6 +242,10 @@ does not log individual row deletions.
 // TypeScript
 await client.table('auditLog').truncate();
 ```
+
+`truncate()` is the whole table: on a query with a condition, a `limit` or any other narrowing the TypeScript client refuses it, sending nothing
+(**BL-1788, next train**). The .NET client and the embedded package refuse it the same way (`InvalidOperationException`; embedded
+**BL-1785, next train** — before, an embedded `.Where(…).TruncateAsync()` emptied the table). Use `delete()` for some of the rows.
 
 ```csharp
 // .NET
@@ -264,17 +272,17 @@ Content-Type: application/json
 
 ### Authorization requirement
 
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
-truncate permission receives `403 AUTHORIZATION_DENIED`. Grant truncate permission explicitly
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
+`TRUNCATE` requires an unconditional `delete` statement on the table (no `where`). A principal without one
+receives `403 AUTH_POLICY_DENIED`, whose `remedy` is the statement to grant. Give it that statement,
+or use a principal with the role `writer` or `admin`.
 
 ```bash
-# Attempt with insufficient permissions → 403
+# Attempt with a conditional statement only → 403
 curl -X POST http://localhost:5433/api/databases/appdb/tables/auditLog/truncate \
-  -H "Authorization: Bearer <db_writer_token>" \
+  -H "Authorization: Bearer $AOUDA_KEY" \
   -H "Content-Type: application/json" \
   -d '{ "database": "appdb" }'
-# → 403 AUTHORIZATION_DENIED
+# → 403 AUTH_POLICY_DENIED
 ```
 
 ### Durability and crash safety
@@ -294,9 +302,14 @@ Use branches if you need a safety net:
 
 ```ts
 // Create a branch before truncating in production
-await client.branches.create({ name: 'pre-truncate-backup', parentBranch: 'main' });
+await client.branches.create({ name: 'pre-truncate-backup', from: 'main' });
 await client.table('auditLog').truncate();
 ```
+
+The branch holds every row the table had when it was created, including rows still in the write buffer (**BL-1760, next train**;
+before, a branch lacked the buffered rows, so a safety net taken right after a write missed it). The rows stay readable **through
+the branch** (`POST …/branches/{name}/query`) after the truncate. A branch merge applies schema changes only: it does not bring
+the rows back into `main` — copy them back yourself if you need them there. A table at durability `memory` is empty in a branch.
 
 ### TRUNCATE vs DELETE … WHERE
 
@@ -540,15 +553,15 @@ This is useful when different subsets of rows need different transformations:
 await client.table('products')
   .batch([
     {
-      where: { column: 'tier', op: 'eq', value: 'gold' },
+      where: (q) => q.where('tier', '=', 'gold'),
       update: { price: { $mul: 0.8 } },       // 20% off for gold tier
     },
     {
-      where: { column: 'tier', op: 'eq', value: 'silver' },
+      where: (q) => q.where('tier', '=', 'silver'),
       update: { price: { $mul: 0.9 } },       // 10% off for silver tier
     },
     {
-      where: { column: 'expiresAt', op: 'lt', value: new Date().toISOString() },
+      where: (q) => q.where('expiresAt', '<', new Date().toISOString()),
       delete: true,                            // purge expired products
     },
   ]);
@@ -556,15 +569,18 @@ await client.table('products')
 
 ### TypeScript client
 
+Each operation's `where` is a callback that adds conditions and nothing else; a delete's `limit` and `orderBy` are members of the operation, and
+anything `batch()` would not carry is refused before it is sent (**BL-1788, next train**; [what each call carries](../clients/typescript.md#update)).
+
 ```ts
 const result = await client.table('orders')
   .batch([
     {
-      where: { column: 'status', op: 'eq', value: 'pending' },
+      where: (q) => q.where('status', '=', 'pending'),
       update: { status: 'processing', processedAt: new Date().toISOString() },
     },
     {
-      where: { column: 'status', op: 'eq', value: 'processing' },
+      where: (q) => q.where('status', '=', 'processing'),
       update: { attempts: { $inc: 1 } },
     },
   ]);
@@ -629,6 +645,15 @@ Content-Type: application/json
   "executionMs": 18
 }
 ```
+
+**What an operation carries** (**BL-1785, BL-1665, next train**). A delete operation takes `where`, `limit` and `orderBy`; an update
+operation takes `where`, `set` and `setExpr`. An update operation with `limit` or a non-empty `orderBy` is refused with
+`400 INVALID_REQUEST` — *Operation[i] update operation cannot include limit/orderBy: they bound a delete.* — before any operation runs;
+before, the server ignored both and updated every row the `where` matched. A delete operation with `set` / `setExpr` is refused too. Both
+SDKs refuse either before sending; the embedded package refuses them with the same words and binds every operation's `where` against the
+table before the first runs. It also checks there what the server checks — a delete's negative `limit` or an
+`orderBy` column empty or named twice, an update's `setExpr` naming a column the table does not have — so a refused operation leaves the
+operations before it unapplied on both surfaces.
 
 ### When to use batch vs multiple calls
 
@@ -892,15 +917,15 @@ for (const session of result.rows) {
 await client.table('prices')
   .batch([
     {
-      where: { column: 'segment', op: 'eq', value: 'vip' },
+      where: (q) => q.where('segment', '=', 'vip'),
       update: { price: { $mul: 0.70 }, updated: new Date().toISOString() },  // 30% off
     },
     {
-      where: { column: 'segment', op: 'eq', value: 'loyal' },
+      where: (q) => q.where('segment', '=', 'loyal'),
       update: { price: { $mul: 0.85 }, updated: new Date().toISOString() },  // 15% off
     },
     {
-      where: { column: 'segment', op: 'eq', value: 'new' },
+      where: (q) => q.where('segment', '=', 'new'),
       update: { price: { $mul: 0.95 }, updated: new Date().toISOString() },  // 5% off
     },
   ]);
@@ -962,12 +987,13 @@ const report = await client.table('sales')
 ```ts
 // In tests or staging: reset a table between runs
 // Branch first for safety, then truncate
-await client.branches.create({ name: `backup-${Date.now()}`, parentBranch: 'main' });
+const backup = `backup-${Date.now()}`;
+await client.branches.create({ name: backup, from: 'main' });
 
 await client.table('testEvents').truncate(); // requires Truncate scope
 
-// After test run, optionally restore from branch or delete branch
-await client.branches.delete(`backup-${Date.now()}`);
+// After the run: the old rows are still readable through the branch (a merge does not copy rows back); delete it when done
+await client.branches.delete(backup);
 ```
 
 ---
@@ -1006,11 +1032,13 @@ await client.branches.delete(`backup-${Date.now()}`);
 | `400 INVALID_REQUEST` on `set` / `setExpr` | `set` is empty, or `setExpr` references an unknown column | Check that SET contains at least one key; verify column names exist in table schema |
 | `400 COLUMN_NOT_FOUND` on expression | A `$col` / `colRef` name in `setExpr` or `selectExpr` does not exist in the schema | Correct the column name; use `GET /api/databases/{db}/tables/{name}` to inspect the schema |
 | `400 INVALID_REQUEST` on `selectExpr` | Alias collides with a physical column name, duplicate alias, empty alias, or more than 20 expressions | Rename the alias; remove duplicates; stay under the 20-expression limit |
+| `403 AUTH_POLICY_DENIED` on TRUNCATE | The caller's `delete` statement has a `where`, or there is none | Give the principal an unconditional `delete` statement on the table |
+| `403 AUTH_ROW_DENIED` on expression SET | The row the update would commit is outside the `where` of the caller's `write` statements | Read the `remedy`; write the statement the caller needs, or another value |
 | `hasMore: true` loop never terminates | ORDER BY column is not the same column as the WHERE filter | Ensure `orderBy` targets a column with monotonically increasing or decreasing values relative to the predicate; add a time-based cutoff |
 | RETURNING returns unexpected columns | `["*"]` was used and the schema has more columns than expected | Enumerate explicit column names instead of `"*"` |
 | Computed column value is `null` | Division by zero in the expression for that row | Guard with `$ifNull` or check denominator values before querying; this is intentional behavior |
 | Expression SELECT result type shows `"Unknown"` | Expression is uninferable (mixed coalesce, unbound param, missing col) | Expected for that expression; inferable expressions report a concrete type (P40 S08) |
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
+| Batch operation fails partway through | One operation in the batch returned an error | A batch is not one transaction: the operations before the failing one were applied and stay applied, and the later ones did not run. Do not re-send the whole batch unless its operations are idempotent; see [HTTP API — `rows/batch`](../reference/http-api.md#post-apidatabasesdbtablesnamerowsbatch) for what each answer means (`503 BATCH_PARTIALLY_APPLIED` names how many were applied, and `403 BATCH_ROW_DENIED_PREFIX_APPLIED` does the same when a later operation's row condition refuses — do not re-send that batch as-is) (**BL-1303, 0.9.0**) |
 
 ---
 

@@ -42,7 +42,7 @@ is now honoured.)
 | Transient pool (`T15`) | `clamp(0.04 × governed, 4 MB, T9)`, `T9` being 90 % of the governed budget. One formula on every host (**WorkloadCore S17, 0.3.0** — `Abundant` raised the fraction to 0.15) | derived |
 | Per-table flush trigger (`T16`) | `clamp(T11 / max(n, 4), min(1 MB, T11 / n), 64 MB)` — `T11` the write buffer's ceiling (15 % of governed, floor 16 MB), `n` the tables sharing it (**WorkloadCore S17, 0.3.0** — `Abundant` raised the ceiling to 1 GB) | derived |
 | Per-table hot budget (`T18`) | `clamp(T10 / max(n, 4), min(8 MB, T10 / n), 1 GB)` — `T10` the hot ceiling (45 % of governed, floor 32 MB) (**WorkloadCore S17, 0.3.0** — `Abundant` raised the ceiling to 16 GB) | `Aouda:Memory:MaxHotBytes` sets `T10`, or `memory.maxHotBytes` in `PATCH /admin/config` at runtime |
-| Bulk-load ingest buffer budget | `max(0.04 × yourDatabaseShare, 8 MB)`, growing with headroom in the server's shared memory governor instead of stopping at a fixed number (P45) | `Aouda:BulkLoad:IngestBufferBudgetFraction`, or `Aouda:BulkLoad:MaxIngestBufferBudgetBytes` to pin an explicit ceiling (`268435456` reproduces the old fixed-256 MB behavior) |
+| Bulk-load ingest buffer budget | `max(0.04 × yourDatabaseShare, 8 MB)`, growing with headroom in the server's shared memory governor instead of stopping at a fixed number (P45) | `Aouda:BulkLoad:IngestBufferBudgetFraction`, or `Aouda:BulkLoad:MaxIngestBufferBudgetBytes` to pin an explicit ceiling in bytes |
 
 Worked at three detected host sizes, both branches (all figures in MB unless marked GB; rounded to the
 nearest whole MB):
@@ -91,15 +91,15 @@ your own configuration, because every non-boolean here self-clamps.
 
 | Setting | Default | Config key | Notes |
 |---|---|---|---|
-| Hot admission seam | `true` | `Aouda:Memory:HotAdmissionEnabled` | Whether a flush asks the ceiling before creating a hot segment. `false` stops consulting it altogether — every flush writes hot first, as it did before P53. |
+| ~~Hot admission seam~~ | — | ~~`Aouda:Memory:HotAdmissionEnabled`~~ | **Removed** (**BL-1831, next train**): a flush always asks the hot ceiling before it creates a hot segment. The key only restored the flush before P53; a configuration that still sets it gets a start-up warning that nothing reads it. |
 | ~~Rung 0 — drain acceleration~~ | — | ~~`Aouda:Memory:HotDrainAccelerationEnabled`~~ | **Removed (WorkloadCore S17, 0.3.0)** with rung 0: the hot tier is drained by the memory broker's hot-segment demotion under pressure and the demotion sweep at its plain interval. It ran the sweep up to 4× as often, to a lower target, above `T42`. |
 | ~~`T42` — rung 0 water mark~~ | — | ~~`Aouda:Memory:HotDrainAccelerationWaterMark`~~ | **Removed (WorkloadCore S17, 0.3.0)** with rung 0. It was `0.60`. |
 | `T43` — hot debt's soft line | `0.80` | `Aouda:Memory:HotPacingWaterMark` | (**WorkloadCore S16, 0.3.0**) The fraction of the hot ceiling above which hot bytes count as debt for the ingest stall curve (its hard line is the ceiling). `0` means the default. **Clamped to `[0.10, 1.0]` by the engine** (**WorkloadCore S17, 0.3.0**; it was `[T42, 1.0]`). |
 | `T44` — stall horizon | `60 s` | `Aouda:Memory:IngestStallHorizon` | (**WorkloadCore S16, 0.3.0**) The ingest stall curve's horizon: a paced writer is never held below *(hard line − soft line) / T44*. Was `Aouda:Memory:HotControlHorizon`. Unset means the default. |
 | `T45` — rate EWMA half-life | `30 s` | `Aouda:Memory:HotRateEwmaHalfLife` | Half-life of the arrival- and drain-rate averages. A time constant, not a share — every database samples on the same tick and must decay on the same half-life, or two databases' rates are not comparable. |
 | `T41` — process hot ceiling | `true` | `Aouda:Memory:ProcessHotCeilingEnabled` | Bounds the **sum** of every database's hot tier, not only each one. Inert wherever the per-database ceilings already sum correctly; binds only where the 32 MB per-database floor has broken the sum. `false` bounds each database by its own ceiling alone. |
-| Legacy hot-first flush | `false` | `Aouda:Memory:FlushAlwaysHotFirst` | `true` restores the pre-P53 flush whole, including hot-first flush for `ColdPreferred` tables. Measured on a 400 000-row load against a 2 MB hot ceiling: default produced 3 segments holding **0 B** resident hot; this flag produced 3 segments holding **17 700 000 B** — 8.8× the ceiling, unbudgeted. |
-| Graph / vector bulk-load temperature | `ColdDirect` | `Aouda:BulkLoad:Temperature` | An edge or vector bulk load writes cold only. `HotAndCold` restores the previous behaviour, in which both built a hot segment for every segment written without consulting the ceiling. Ordinary **tabular** bulk loads were always cold-only and are unaffected. |
+| ~~Hot-first flush~~ | — | ~~`Aouda:Memory:FlushAlwaysHotFirst`~~ | **Removed** (**BL-1831, next train**): a flush always builds the one representation the ceiling admits (ADR 0050 `D-9`). The key only switched in the old hot-first flush, which the engine keeps for its own measurement and no operator setting reaches; a configuration that still sets it gets a start-up warning that nothing reads it. |
+| Graph / vector bulk-load temperature | `ColdDirect` | `Aouda:BulkLoad:Temperature` | An edge or vector bulk load writes cold only. `HotAndCold` also keeps a hot copy of each segment it writes, as far as the hot ceiling admits it, for a graph or vector table that is read right after its load. Ordinary **tabular** bulk loads were always cold-only and are unaffected. |
 
 ⚠️ **`T41` itself, and each database's share of it, are not configurable — only the switch is.** Both
 are computed by the server's budget manager from the governed budget; an operator setting them by
@@ -147,7 +147,7 @@ and [Storage](storage.md) (walk-through D).
 
 | Value | Formula | Notes |
 |---|---|---|
-| `MaxWalBytes` (`T23`) at open | `clamp(free / 10, min(256 MB, free / 4), 4 GiB)`, `free` the WAL volume's free bytes (256 MB when it cannot be read) | The opening cap. |
+| `MaxWalBytes` (`T23`) at open | `clamp(free / 10, min(256 MB, free / 4), 4 GiB)`, `free` the free bytes of the volume the database's directory is on, a mount below `/` included (**BL-1844, next train**: on Linux it read `/`'s) (256 MB when it cannot be read) | The opening cap. |
 | `MaxWalBytes` (`T23`) after a reclaim | `max(clamp(A / 10, min(256 MB, A / 4), 4 GiB), min(2 × W, A / 2))`, `A` = free bytes + the WAL's own, `W` = the largest log size seen when retention reclaimed | (**BL-787, 0.3.0**) Recomputed at most once a minute, applied when it moves more than 5 %, and logged (`[WAL] MaxWalBytes … -> …`). Before, the open's value held for the life of the process. |
 | `T24` — segment size | `clamp(T23 / 16, 8 MB, 64 MB)` | Fixed at open. |
 | `T25` — force checkpoint | `0.70 × T23` | Also the WAL debt's soft line for the ingest stall curve. Moves with `T23`. |
@@ -186,7 +186,7 @@ length and how many writes it refused) is one line in the server log, prefixed `
 | Resident result rows | 262,144 keys per query | — | An aggregate's or latest / first-per-key query's rows kept in RAM between commits, charged to the memory governor, least recently touched evicted (**ColumnarMerge S10, 0.2.0**). |
 | Result checkpoint | every 15 s, and at clean shutdown | — | What a restart restores a current result from (**ColumnarMerge S08, 0.2.0**). |
 | Rebuild grant | 1 MB to start, doubling to at most ¼ of the database's governed budget | `Aouda:MaterializedQueries:Rebuild:ReservationFloorBytes` (the start) | (**WorkloadCore S12, 0.3.0**) A rebuild's memory; past it the build splits into `Aouda:MaterializedQueries:Rebuild:MaxPartitions` (64) partitions and spills. `ReservationCeilingBytes`, `SpillEnabled` and `PartitioningEnabled` are removed. See [Materialized queries](materialized.md#211b-what-a-rebuild-costs-and-what-bounds-it). |
-| Rebuild spill ceiling | `-1` (derive: 10 % of free space, ≥ 1 GiB) | `Aouda:MaterializedQueries:Rebuild:MaxOutstandingSpillBytes` | (**BL-624, 0.1.38**; kept files counted **BL-624, 0.15.0**) The disk a rebuild's scratch may occupy before `mqSpillCeilingExceeded` turns true; `0` is unbounded. A report, never a limit. |
+| Rebuild spill ceiling | `-1` (derive: 10 % of the free space of the volume the database's directory is on, ≥ 1 GiB; **BL-1844, next train**: on Linux it read `/`'s) | `Aouda:MaterializedQueries:Rebuild:MaxOutstandingSpillBytes` | (**BL-624, 0.1.38**; kept files counted **BL-624, 0.15.0**) The disk a rebuild's scratch may occupy before `mqSpillCeilingExceeded` turns true; `0` is unbounded. A report, never a limit. |
 | Deferred-pass quiet window | 2 s with no load in flight or committed; 60 s bound | — (constants: `DeferredPassCoordinator.QuietPeriod` / `MaxLag`, `src/Aouda.Engine.Api/Internal/DeferredPassCoordinator.cs`) | (**ColumnarMerge S01, 0.2.0** — a load still streaming no longer counts as quiet.) (**LoadSpeed M.3, 0.4.0**) Also when an `Auto` load into a busy table is caught up: a table is busy while a load is in flight on it, an earlier load's job on it is pending, or a load into it committed within the 2 s; its queries are caught up in one pass once it has been quiet for 2 s, or when the oldest waiting job has waited 60 s (logged as caught up at the bound). Not configurable. |
 | Deferred-pass workers | the CPU budget | `Aouda:Cpu:ConfiguredCores` (or the probed quota) | Read when the work starts (**ColumnarCore S15, 0.2.0**); was the machine's core count capped at 16 / 8. An insert no longer writes queries side by side: in-commit maintenance is deleted (**WorkloadCore S09, 0.3.0**). See [Sizing CPU](sizing.md#sizing-cpu). |
 
@@ -236,7 +236,7 @@ is taken only if nothing of the same or a higher class is waiting — a read's o
 request blocked by its own database's cap holds back only that database (**BL-861, WorkloadCore S18, 0.3.0**; see
 [Sizing](sizing.md#memory-is-granted-before-work-starts-and-small-writes-have-a-reserve-workloadcore-s06-030)).
 
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
+(**WorkloadCore S06, 0.3.0**) **Classes no longer have shares of their own.** The per-class shares of the transient budget
 (`Interactive` 0.35, `Streaming` 0.05, `Ingest` 0.25, `Background` 0.25, `Maintenance` 0.10, with different fractions in
 the `Abundant` resource mode), borrowing of idle headroom between classes, and `Aouda:Memory:PerClassAdmissionEnabled` are
 removed; a class orders the queue and does not cap what it may hold. The resource modes those fractions differed by are
@@ -263,6 +263,16 @@ That is worth stating plainly, because **a line the documentation says exists an
 | Everything, unless listed below | `Warning` | A production server should be quiet. A chatty default costs disk and buries the lines that matter |
 | Startup narration (`Aouda.Server.Startup.*`) | `Information` | The memory and CPU budget derivations, the database inventory, and the readiness transition. You cannot diagnose a sizing problem from a log that does not say what was derived |
 | The bulk-load commit line | `Information` | `BulkLoad :commit completed …` is how a loader confirms a session landed, and it is documented as such in [Bulk Load](bulk-load.md) |
+
+### The log format
+
+The console writes text. **`Logging__Console__FormatterName=aouda-json`** (or `aouda start --output json`) writes one JSON object per line instead, with a `timestamp`, a `level`, a `category`, the `message` and its named values under `properties` (**BL-1978, next train**). The name is `aouda-json`; `json` is the .NET framework's formatter, whose lines carry no timestamp. The fields, an example line, and the one line a refused request writes at `Warning` are on [Linux](../deployment/linux.md#logs) and [Docker](../deployment/docker.md#logs).
+
+| Setting | Default | |
+|---|---|---|
+| `Logging:Console:FormatterName` | the console's text format | `aouda-json` selects Aouda's JSON lines |
+| `Logging:Console:FormatterOptions:*` | UTC timestamp, camelCase names, scopes, event ids and exceptions on, one line per entry | The JSON formatter's options |
+| A refused request | one `Warning` line per refusal, at most ten a second for each code (**BL-1978, next train**) | The rest of a storm is written at `Information` |
 
 ### Turning it up
 
@@ -313,25 +323,25 @@ Aouda logs to the console, structured as JSON. Under systemd that is `journalctl
 | Subscribe attempts: refill per second (**BL-1383, 0.11.0**) | `32` | `Aouda:WebSocket:SubscribeRate:RefillPerSecond` |
 | Data-plane permits per identity per window | `60` | `Aouda:IdentityQuota:PermitLimit` |
 | The window | `60` s | `Aouda:IdentityQuota:WindowSeconds` |
-| Changes held back for one [embargoed](../auth/authorization.md#198b-embargo-a-delayed-view-of-a-table-bl-418-090) subscription before it ends with `SUBSCRIPTION_EMBARGO_RESET` (**BL-418, 0.9.0**) | `100000` | `Aouda:Streaming:EmbargoHoldMaxEvents` |
+| Changes held back for one [embargoed](../auth/authorization.md#embargo) subscription before it ends with `SUBSCRIPTION_EMBARGO_RESET` (**BL-418, 0.9.0**) | `100000` | `Aouda:Streaming:EmbargoHoldMaxEvents` |
 
 The identity quota and the subscription caps are **per identity**, not per device: a user signed in on a browser tab, a desktop agent and a phone shares one
 quota and one subscription budget. Size them from the per-device sum. One permit is one named-query execute, one batch
 envelope or one named-mutation execute; a subscribe attempt spends **no** permit (**BL-1383, 0.11.0**; before it, a subscribe spent one,
 and a reconnect replay of 60 subscriptions exhausted the window). A heartbeat every 30 s is 2 permits a minute per device, so
-three devices heartbeating spend 6 of the default 60 — leave room for page loads (batch them) and typing indicators, and
+three devices heartbeating spend 6 of the default 60 (each **key** of a principal has a window of its own; `anonymous` one per remote address) — leave room for page loads (batch them) and typing indicators, and
 measure before raising.
 
 A subscribe is bounded by its own **token bucket per identity** (**BL-1383, 0.11.0**): every attempt costs one token, one the server then refuses for another reason included; an attempt the bucket itself refuses costs nothing and is told when to retry,
 on both listeners and on long-poll `/send`, and `Aouda:IdentityQuota:Enabled=false` does not switch it off.
 Over the bound the server answers `SUBSCRIBE_RATE_EXCEEDED` with `retry_after_ms` (a `Retry-After` header on a long-poll
 `/send`). The connection limit counts WebSocket and long-poll sessions together and refuses inside the handshake with
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
-is known only if `Aouda:ForwardedHeaders` is configured: without it every visitor of a public key shares the proxy's address, so
-one connection budget, one subscription cap and one subscribe bucket. Configure it before relying on per-visitor limits.
+`IDENTITY_CONNECTION_LIMIT_EXCEEDED`. For these socket limits the identity is the principal, whatever credential it presents (`anonymous` opens no socket). The request quota counts
+`anonymous` per visitor's remote address, so anonymous visitors of one app do not share it. **Behind a reverse proxy** the visitor's address
+is known only if `Aouda:ForwardedHeaders` is configured: without it every anonymous visitor shares the proxy's address, so
+one window. Configure it before relying on per-visitor limits.
 The server refuses to start on a cap below 1, a burst below 1 or a negative refill. `auth_ok.limits` reports `0` for a limit
-that does not apply (a no-auth database has no per-identity limit). The numbers `16`, `64`, `512` and `32` and the
-service-key subscription cap are the current defaults and are provisional. See [Direct client access](direct-client-access.md) (**NativeClients, 0.4.0** — the keys were
+that does not apply. The numbers `16`, `512` and `32` are the current defaults and are provisional. See [Direct client access](direct-client-access.md) (**NativeClients, 0.4.0** — the keys were
 in no guide before).
 
 ## Runtime: GC and thread pool
@@ -359,6 +369,9 @@ not set) counts as not set and is not refused.
 
 | Removed | Replacement |
 |---|---|
+| The keys-file setting (the identities file) and every setting under `Aouda:Auth:Keys` | Declare each key's principal in the declaration file: `databases.<auth>.principals` or `server.principals`, with its `credentials` (a `derivedKey` from the file's `keyRoot`, or a stored key `{ "id", "sha256" }` under `keys`) |
+| `Aouda:Auth:Bootstrap:ServerKey` and every setting under `Aouda:Auth:Bootstrap` | Declare the operator: a `server.principals` entry holding the role `admin`, with a `derivedKey` (from the file's `keyRoot`) or a stored key `{ "id", "sha256" }` |
+| The first-admin email and password settings | Declare the first admin: a `server.principals` entry named by the email, holding the role `admin`, with a password seed `{ "file": "<path>" }`, `{ "env": "<NAME>" }` or `{ "hash": ... }`. The seed is applied only when the principal is created, with a forced password change at the first sign-in, never again |
 | The systemd credentials `aouda-server-key` and `aouda-admin-password` (present in `$CREDENTIALS_DIRECTORY`) | Remove the unit's `LoadCredential=` line and declare as above |
 
 A first admin by password seed, and a key-only operator whose key root comes from a secret:
@@ -374,8 +387,8 @@ A first admin by password seed, and a key-only operator whose key root comes fro
 ```
 
 Not settings, and unchanged: (**BL-1427, 0.14.0**) a reload is limited to one per 5 s and a dry run to one per 1 s, with a 120 s
-deadline; `rejectedApiKeys` on `GET /api/server/metrics` counts refused keys by kind, over HTTP, WebSocket and long-poll, with
-`rejectedApiKeysByTransport` and `rejectedApiKeysByReason` (**BL-1428, BL-1430, 0.12.0**;
+deadline; `aouda.auth.rejected_keys_total` on `GET /api/admin/metrics` counts refused keys by transport and reason (**BL-851, next train**; it was
+`rejectedApiKeysByTransport` and `rejectedApiKeysByReason` on `GET /api/server/metrics`, gone; **BL-1428, BL-1430, 0.12.0**;
 [counting refused keys](keys-that-survive-a-wipe.md#counting-refused-keys)).
 
 ## First admin (**BL-1423, 0.12.0**)
@@ -453,9 +466,8 @@ unlinked" or "must not exist", and a database removed from the file is left alon
 `_auth` and `_settings` are never declarable (`_serverauth` is created by an operator declared in `server.principals`, the dev
 admin, or setup; **BL-1464, 0.16.0**).
 
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
-(which returns them once; a key that must survive a wipe is a declared principal's credential, **BL-1464, 0.16.0**); a `POST /api/databases` that links still returns
-them as before. Startup order after a wipe: declared databases and links, then `_serverauth` (its declared operators, or setup), then each
+**A declarative link creates no key**, and neither does a `POST /api/databases` that links (**BL-1464, 0.16.0**). A key that must survive a
+wipe is a declared principal's credential. Startup order after a wipe: declared databases and links, then `_serverauth` (its declared operators, or setup), then each
 declared `SchemaFile` (**BL-1388, 0.11.0**), then declared roles (**BL-1392, 0.11.0**) and principals with their credentials
 (**BL-1464, 0.16.0**; they replace the configured keys that came last). `GET /api/databases` lists each declared database with `auth.database` and `authDatabaseKind`, and the startup log
 has one line per entry (created, converged or unchanged; linked or already linked).

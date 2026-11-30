@@ -23,7 +23,7 @@ _Repo: `aouda-client-ts`_
 - **Branch operations** — create, delete, diff, merge via `client.branches.*`
 - **Real-time streaming** — WebSocket subscriptions for live data
 - **Admin API coverage** — health, metrics, replication, cluster, backup, config, node
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
+- **Authentication and access** — one credential (a key or a session), `client.auth` for sign-in and sessions, `client.whoami()`, `client.access` for principals, roles and credentials
 - **MCP tools** — AI-consumable tool definitions for cluster management
 - **CLI** — type generation, schema seed, and more
 
@@ -109,7 +109,7 @@ await client.connect();
 
 ### Consistency token (read-your-writes)
 
-The client captures `X-Aouda-Token` after every data-plane response and presents it on the next request. The default store is **in-memory per instance**. Recreating the client without sharing `consistencyTokenStore` **loses** read-your-writes. Pin a token with `.atLeast(token)`; fetch this node's current token with `getConsistencyToken()`. Full caveats: [Freshness](../guides/freshness.md).
+The client captures `X-Aouda-Token` after every data-plane response and presents it on the next request. The default store is **in-memory per instance**. Recreating the client without sharing `consistencyTokenStore` **loses** read-your-writes. Pin a token with `.atLeast(token)`; fetch this node's current token with `getConsistencyToken()`. `client.forgetConsistencyTokens()` discards the client's tokens for every database (a custom `ConsistencyTokenStore` implements `forget(database)` and `forgetAll()`; a successful `admin.backup.restore` calls it for you) (**BL-1731, next train**). Full caveats: [Freshness](../guides/freshness.md).
 
 ```typescript
 import { AoudaClient, MemoryConsistencyTokenStore } from '@aouda/client';
@@ -144,7 +144,7 @@ rows for `insert` and `upsert` definitions that declare them (**NativeClients, 0
 ### With Authentication
 
 ```typescript
-// client.whoami() — apiKey is an aouda_ key, or session, never both.
+// A browser app: URL and database only, no key. Until a user signs in, its calls act as `anonymous`.
 const client = new AoudaClient({
   serverUrl: 'http://localhost:5000',
   database: 'mydb',
@@ -156,19 +156,19 @@ await client.auth.signIn('user@example.com', 'secret', { deviceInfo: 'Ann’s la
 await client.auth.signOut({ scope: 'others' });
 const devices = await client.auth.listSessions();
 
-// client.whoami() — apiKey is an aouda_ key, or session, never both.
+// A backend: a principal's key. `apiKey` takes a key of any kind: stored, derived or limited
 const backend = new AoudaClient({
   serverUrl: 'http://localhost:5000',
   database: 'mydb',
-// client.whoami() — apiKey is an aouda_ key, or session, never both.
+  apiKey: process.env.AOUDA_KEY, // 'aouda_...'
 });
 await backend.connect();
 
-// A server key, for server/admin calls: the same option
+// An operator, for server/admin calls: a key of a `_serverauth` principal, in the same option
 const admin = new AoudaClient({
   serverUrl: 'http://localhost:5000',
   database: 'mydb',
-// client.whoami() — apiKey is an aouda_ key, or session, never both.
+  apiKey: process.env.AOUDA_OPERATOR_KEY,
 });
 await admin.connect();
 ```
@@ -176,8 +176,89 @@ await admin.connect();
 **Keeping tokens across restarts** (**NativeClients, 0.4.0**): `client.auth.onTokensChanged(({ accessToken, refreshToken,
 reason }) => …)` is called on sign-in, on every refresh (automatic ones too) and on sign-out (`reason`: `"signedIn"` /
 `"refreshed"` / `"signedOut"`); it returns the unsubscribe, and any number of listeners may subscribe. Persist the pair each time
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
-spent one ends the session. See [Keeping tokens across restarts](../auth/client-integration.md#keeping-tokens-across-restarts-nativeclients-040).
+and seed a restarted client with `session: { token, refreshToken }` — the server rotates the refresh token on every refresh, and a
+spent one ends the session.
+
+**One session at a time** (**BL-1852, next train**; BL-1014). `signIn`, `signUp`, `exchangeCode` and `exchangeOidcToken` replace the session
+the client holds, and a call in flight belongs to the session it was made in:
+
+- A refresh of the earlier session that ends after a sign-in, an exchange or a sign-out changes nothing and reports nothing to
+  `onTokensChanged`; `client.auth.refresh()` rejects with `AoudaSessionReplacedError` (`code` `AUTH_REFRESH_SUPERSEDED`; it is not an
+  `AoudaAuthenticationError`: nothing was refused, so do not answer it by signing the user out). Before, it put the earlier user's tokens back,
+  or cleared the new ones.
+- `signOut()` ends, on the server and here, the session it was called in; one a sign-in stored meanwhile stays.
+- A request answered 401 after its session was replaced or ended is thrown, not sent again, and a `retryPolicy` sends nothing again once the
+  session changed (the last failure is thrown). A call that was waiting for a refresh when another session was stored is rejected with
+  `AUTH_REFRESH_SUPERSEDED`, unsent. Make it again if it is meant for the new session.
+- An insert whose binary body the server refused (`415`) is not sent again as JSON in another session: it is rejected with
+  `AUTH_REFRESH_SUPERSEDED`, and nothing was inserted.
+- A `bulkLoadJobs` sequence is the user's who made the call (**BL-1854, next train**; or, when nobody was signed in, the user's who is when its
+  first job begins). Once another user is signed in, or nobody, nothing more is sent for it — no further job, and no rows, commit or abort of
+  the one under way: it ends, after every earlier job's handle, with an `AoudaSessionReplacedError` whose `code` is `AUTH_SESSION_REPLACED`.
+  The rest of one `bulkLoad` whose job has begun is the same. The server ends such a job, uncommitted, at its idle timeout; until then it
+  holds its tables' load locks. A request already on its way goes on as the user it was sent as: if it commits the job, the rows are loaded.
+
+**When the user changes** (**BL-1854, next train**) everything realtime of the earlier user ends, at once and by name, on the WebSocket and on
+long-poll, open or not (connecting, falling back, waiting to reconnect). It ends when another principal's session replaces the one held
+(`signIn`, `signUp`, `exchangeCode`, `exchangeOidcToken`), and when the session ends (`signOut()`, `signOut({ scope: 'global' })`, a refresh the
+server refuses for good):
+
+- A subscription's `onError` gets an `AoudaSessionReplacedError` (`code` `AUTH_SESSION_REPLACED`; its message says whether the session was
+  replaced or ended), and its iterator throws it. Events it had queued and you had not read are **not** handed out. It is not resumed.
+- A write stream's `write()` and `close()` reject with an `AoudaWriteStreamError` whose `code` is `AUTH_SESSION_REPLACED` (`cause`: the error
+  above); `lastAcknowledgedSeq` and `unacknowledgedFrames` say what is known of its frames, as for a lost connection.
+- A subscription that was still connecting ends the same way, and an `openWriteStream` that was rejects with the same code.
+- A node's log stream (`admin.node.streamLogs`) throws the same `AoudaSessionReplacedError`; entries not handed out are dropped.
+- What you make from then on — in that `onError`, in an `onTokensChanged` listener, after the `signIn` — is on a new connection, as the user
+  signed in then, and shares nothing with what there was. After a sign-out, with nobody signed in, it is refused as any realtime call without
+  a credential is (`AUTH_CREDENTIAL_MISSING`).
+
+Rows your callbacks and queries already gave you are yours to clear. The code is not an authentication failure — nothing was refused — so do not
+answer it by signing the user out: subscribe again if somebody is signed in. When the server ends the session first (it checks an open
+connection every heartbeat, 20 s by default, so it can during a `signOut()`), the code is its own, `AUTH_CREDENTIAL_REVOKED`: handle both.
+
+```typescript
+import { AUTH_SESSION_REPLACED, type Subscription } from '@aouda/client';
+
+let orders: Subscription | null = null;
+
+function bind(): void {
+  orders = client.table('orders').subscribe({
+    onSnapshot: show,
+    onChange: apply,
+    onError: (err) => {
+      const code = (err as { code?: string }).code;
+      if (code !== AUTH_SESSION_REPLACED && code !== 'AUTH_CREDENTIAL_REVOKED') return report(err);
+      orders = null;
+      clear(); // the earlier user's rows
+    },
+  });
+}
+
+// The subscription has ended before any listener hears of the change. A repeat sign-in of the same user leaves it running.
+client.auth.onTokensChanged(({ reason }) => {
+  if (reason === 'signedIn' && orders === null) bind();
+});
+```
+
+**The same user's new token keeps the connection** (**BL-1858, next train**): after a refresh, a repeat sign-in or an OIDC exchange of the same
+principal (the same issuer and subject), and after `signOut({ scope: 'others' })`, subscriptions and streams go on, and the connection — the
+WebSocket and long-poll alike — is re-authenticated with the new token. Before, only a refresh over the WebSocket did that: after a repeat
+sign-in or an exchange, and always over long-poll, everything ended when the token the connection was opened with expired.
+
+**An access token that expires on an open connection is renewed** (**BL-1921, next train**). The server ends a realtime session when its
+token expires and nothing re-authenticated it (`auth_error` or a poll's `401` `AUTH_CREDENTIAL_EXPIRED`, remedy `renew`); an application that
+only subscribes makes no call that would refresh the token first. The client now reconnects, refreshing the token before it does (even when the
+token's own expiry says it is still valid: the server's clock decides), and what was open resumes. A credential that cannot renew — a key past its
+expiry, a refresh the server refuses, an OIDC session (no refresh token) — is refused at that reconnect and ends every subscription and stream by
+name, once. A revoke, a sign-out elsewhere or a disabled user still ends everything at once. Before, every subscription and write stream ended
+with `AUTH_CREDENTIAL_EXPIRED` at the access token's lifetime (15 minutes by default). The C# client renews it too (**next train**).
+
+Before this, an open connection was neither replaced by a sign-in nor closed by `signOut()`: the earlier user's subscriptions, and new ones
+made after the next sign-in, delivered the earlier user's rows and their streams wrote as that user, until the connection was lost; then the
+earlier user's subscriptions resumed as the next one. On those versions, `await client.disconnect()` and make a new client when the user changes
+— once the first connect has ended: with the long-poll fallback on (the default), a `disconnect()` during it fell back to long-poll and went on
+(**BL-1862, next train**).
 
 **Native sign-in through the browser** (**NativeClients, 0.4.0**): `createPkcePair()` (needs `crypto.getRandomValues` — on
 React Native, `react-native-get-random-values`; see [React Native](#react-native-nativeclients-040)), then
@@ -191,16 +272,25 @@ A token used elsewhere is `403 AUTH_POLICY_DENIED` with remedy `none` and `reaso
 like `AUTH_REFRESH_TOKEN_INVALID` — the client clears its tokens, reports `"signedOut"` and does not retry, and the realtime transports
 stop reconnecting. See [Sessions](../reference/http-api.md#sessions).
 
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
-type. Every kind goes out as `Authorization: Bearer <key>` to the same URLs and the server resolves the kind; the client reads the
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
+**One credential (BL-1464, 0.16.0, breaking).** `apiKey` takes a key of any kind (stored, derived or limited; all have the one format
+`aouda_<id>_<secret>`), `session` a signed-in session. The 0.15 options for a user's session, a server user's session and a second user token
+are gone, with no alias: the constructor throws, naming what replaces each ([Moving from 0.14](../auth/migrating-from-0-14.md)). A key goes out as `Authorization: Bearer <key>` to the same URLs and the server resolves it to
+its principal; nothing about the key's text says what it may do. The client checks the key at construction (shape, checksum, the retired
+format) and the error never contains the value. `client.whoami()` says which principal the credential is and what it may do.
+`client.databases.list()` and `create()` need `manage` on `server`, which only a principal of `_serverauth` can hold: one without it
+is refused `403 AUTH_POLICY_DENIED`, a principal of an application auth database `403 AUTH_WRONG_AUTH_DATABASE`.
 
 **Auth option rules:**
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
+- `apiKey` cannot be combined with a `session` that holds a token: a key and a signed-in session are two credentials, refused at
+  construction. With neither, the client is keyless: `client.auth` signs a user in, and until then its calls act as `anonymous` on the
+  [data-plane listener](../guides/direct-client-access.md) (the admin listener answers `401 AUTH_CREDENTIAL_MISSING`).
+- `session.scope` says where sign-in, refresh and sign-out go: `"database"` (the default) is the auth database that governs the client's
+  database, `"server"` is `_serverauth`, for an operator with a password. A key has no such option.
 - `refreshToken` requires `token` to also be set.
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
+- A client with `apiKey` does not sign in: `client.auth.signIn` and the other calls that make a session throw. Use one client per user.
 
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
+**Common mistake:** sending a backend's key and a user's token together. A request carries one credential. To act as a user, use a client
+that holds that user's session, or a [limited key](../auth/credentials.md#limited-keys) minted from it (`client.auth.createLimitedKey`).
 
 **A refused credential (BL-1386, 0.11.0).** The client never retries a 401 or a credential-refusing 403, but a writer that treats
 the error as "try again later" drops or re-buffers every row while the key is bad. Opt in with `authFailurePolicy`:
@@ -216,41 +306,60 @@ const client = new AoudaClient({
 });
 ```
 
-Fatal is HTTP 401, and HTTP 403 with `AUTH_KEY_ROUTE_MISMATCH`, `AUTH_DATABASE_NOT_IN_ALLOWANCE`, `AUTH_API_KEY_INVALID`,
-`AUTH_API_KEY_REQUIRED`, `AUTH_TOKEN_*` or `AUTH_ACCOUNT_DISABLED`; not `AUTHORIZATION_DENIED`, `AUTH_PLS_*` or `AUTH_GRANT_*` (the key is
-valid). A streak is consecutive such failures with no successful request between them, counted over HTTP requests (queries, inserts,
+Fatal is HTTP 401 (`AUTH_CREDENTIAL_MISSING`, `AUTH_KEY_MALFORMED`, `AUTH_CREDENTIAL_INVALID`, `AUTH_CREDENTIAL_EXPIRED`,
+`AUTH_CREDENTIAL_REVOKED`, ...), and HTTP 403 with `AUTH_WRONG_AUTH_DATABASE` or `AUTH_ACCOUNT_DISABLED`; not `AUTH_POLICY_DENIED` or
+`AUTH_ROW_DENIED` (the credential is valid, and another table or operation may be allowed). A streak is consecutive such failures with no successful request between them, counted over HTTP requests (queries, inserts,
 bulk load, schema calls); a realtime socket's own handshake is not counted, an authentication failure stays out of the circuit
 breaker, and neither the error nor `info` carries the key. The SDK has no batch writer: a loop of `insert` / `bulkLoad` calls should
 stop on `AoudaAuthenticationFatalError`.
 
-**Refusals that name the key kind and the option (BL-1422).** Server side, since **0.12.0**, a refusal's `suggestion` names the key kind and prefix
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
-of an auth-admin, browser-tier or scoped key). In `@aouda/client` **0.12.0** (npm, 2026-11-12) the `message` of an HTTP 401 or 403 with one of those codes (and
-`AUTH_API_KEY_REQUIRED`, `AUTH_DATABASE_NOT_IN_ALLOWANCE`, `UNAUTHORIZED`, `AUTH_TOKEN_INVALID` / `_EXPIRED` / `_REVOKED`, `AUTHORIZATION_DENIED`) then carries
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
-kind of credential the client was sending. `code`, `statusCode`, `requestId` and `details` are unchanged; a data error (404, 400, ...) keeps the
+**Refusals that say what to do (BL-1464, 0.16.0).** A refusal of the credential or the policy (`AUTH_CREDENTIAL_*`, `AUTH_KEY_MALFORMED`,
+`AUTH_WRONG_AUTH_DATABASE`, `AUTH_POLICY_DENIED`, `AUTH_ROW_DENIED`, `AUTH_PUBLIC_UNRESTRICTED`) carries the server's
+[`remedy`](../auth/whoami.md#remedy) as a typed value on the error. The error's `message` is the server's, then the remedy as a sentence, and for
+`sign-in` and `fix-key` the option to set (`apiKey` or `session`) with the
+kind of credential the client was sending, a key by its public id. `code`, `statusCode` and `requestId` are unchanged; a data error (404, 400, ...) keeps the
 server's message exactly. The `/ready` reason codes `schema_pending` and `schema_drift` are documented in the [HTTP API](../reference/http-api.md#get-ready).
 
-**Named queries and mutations need an `execute` statement (**BL-1464, 0.16.0**).** The client sends named-artifact calls as before. A `403
+**Named queries and mutations need an `execute` statement (BL-1464, 0.16.0).** The client sends named-artifact calls as before. A `403
 AUTH_POLICY_DENIED` (admin listener) or a data-plane `404 NAMED_QUERY_NOT_FOUND` / `NAMED_MUTATION_NOT_FOUND` on a call that worked before
 means the caller's statements do not `execute` that artifact; a batch answers `NAMED_QUERY_NOT_FOUND` in the slot. `INSUFFICIENT_PERMISSIONS` is not produced. See
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
+[Execute](../auth/authorization.md#execute).
 
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
+### Managing access — `client.access` (**BL-1464, 0.16.0**)
 
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
+`client.access` calls the [access routes](../reference/http-api.md#access-routes): principals, roles, the `signup` setting and credentials
+of one auth database. The caller needs `manage` on what it changes and must itself hold every statement it grants
+([Grant only what you hold](../auth/authorization.md#grant-only-what-you-hold)). What a user may reach is an attribute of the principal that a
+statement's `where` reads, where 0.13 to 0.15 had calls for per-user rows of their own on `client.auth` (gone).
 
 ```ts
-// client.whoami() — apiKey is an aouda_ key, or session, never both.
-await client.auth.deleteEntitlement(userId, e.id);                                                                 // -> void
+const access = client.access.authDatabase('auth');
+
+await access.roles.create({
+  name: 'member',
+  statements: [{
+    actions: ['read', 'write'],
+    resources: ['chat/table/messages'],
+    where: { and: [ { column: 'room', op: 'in', principal: 'attributes.rooms' } ] },
+  }],
+});
+await access.principals.create({ name: 'ann@example.com', roles: ['member'], attributes: { rooms: ['room_42'] } });
+await access.principals.update('ann@example.com', { attributes: { rooms: ['room_42', 'room_43'] } });   // replaces the member
+
+await access.principals.create({ name: 'feeder', roles: ['writer'] });
+const { key, id } = await access.credentials('feeder').mintKey({ name: 'first' });   // `key` is in this answer once
+await access.credentials.revoke(id);
 ```
 
-| Type | Shape |
+| Call | Route |
 |---|---|
-| `CreateEntitlementRequest` | `{ dimension: string; key: string; level?: string; grantedBy?: string; validFrom?: string; validTo?: string }`. `key` is sent verbatim (`""` is a key) and must be a string |
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
+| `principals.list` / `get` / `create` / `update` / `delete` | `/api/auth/{authDatabase}/principals[/{name}]` |
+| `roles.list` / `get` / `create` / `update` / `delete` | `/api/auth/{authDatabase}/roles[/{name}]` |
+| `signup.get` / `set` | `/api/auth/{authDatabase}/signup` |
+| `credentials(name).list` / `mintKey` / `addOidcTrust` | `…/principals/{name}/credentials`, `/keys`, `/oidc` |
+| `credentials.delete(id)` / `revoke(id)` | `…/credentials/{id}`, `…/credentials/{id}/revoke` |
 
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
+A write to an object the declaration file owns is refused `409 DECLARED_IN_CONFIGURATION`. In .NET the same calls are on `client.Access`.
 
 ---
 
@@ -311,9 +420,9 @@ const open = await client.table('orders')
 ```
 
 **The flag is a cost waiver, not a grant.** It waives `PARTITION_FILTER_REQUIRED` and nothing else: what the query returns is what
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
-credential that holds no grant at all on a table with partition-level security is still refused there. Which
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
+the caller's `read` statements admit, with the flag or without it. A statement with no `where` admits every partition; one whose `where`
+names the partition column, only the partitions it admits; and a caller with no `read` statement on the table is still refused
+(`403 AUTH_POLICY_DENIED`). See [Row conditions](../auth/authorization.md#row-conditions).
 The **data-plane** listener (the browser tier) ignores the flag. For subscriptions and named queries see
 [A subscription that spans partitions](#a-subscription-that-spans-partitions) and
 [Named queries and the flag](#named-queries-and-the-flag).
@@ -615,6 +724,38 @@ until this train one with a `Retry-After` was; a proxy may answer it after forwa
 diffs sent as a `POST` — are re-sent after any transient failure, as before; a bulk load's `:append` is never re-sent by the retry
 policy — the bulk loader recovers it itself, after asking the server where the job is (below).
 
+**A `5xx` that no retry can satisfy is sent once** (**BL-1956, next train**): `500 BRANCH_SET_DAMAGED`, `500 EXACT_RESTORE_REFUSED`,
+`503 FILE_FORMAT_REFUSED`, `503 DATABASE_QUARANTINED`, `503 LEGACY_WAL_PRESENT`, `503 RESTORE_INCOMPLETE` and
+`503 FORMULA_NOT_MAINTAINED` each wait for an operator (a file restored or repaired, a database unquarantined or restored, a branch made again)
+or for the node's state to change. A `retryPolicy` does not re-send them, even a read, and they do not count toward the circuit breaker —
+before, a branch list over a damaged branch file was sent four times and moved the breaker that guards every other call of the client. The C#
+client's list is the same. `FILE_FORMAT_REFUSED` is typed `AoudaServerError` and
+`AUTH_SESSION_NOT_FOUND` (`404`, a revoke of a session that does not exist) `AoudaNotFoundError`; both were a plain `AoudaApiError`.
+
+**A request no idle server could serve is `400 STATEMENT_TOO_LARGE`**, thrown as `AoudaValidationError` (**BL-1706, next train**; it
+was a plain `AoudaApiError`) and never re-sent: the same request is refused the same way. `details` says what to do — a write: send
+fewer rows in one request, or have the operator raise the database's memory share or the server's memory budget; a read: narrow the
+statement. Before, a write this large waited and was refused `503 MEMORY_BUDGET_EXCEEDED` with a `Retry-After`, every time, and a
+`retryPolicy` re-sent it to its bound. See the [error codes](../reference/http-api.md#request-validation-errors-4xx).
+
+**A read whose materialized query's result was replaced while it was starting is `409 MQ_RESULT_REPLACED`**, thrown as
+`AoudaConflictError` (**BL-1932, next train**) and re-sent under a `retryPolicy`: nothing was read, and the next read is bound to the
+query's current result. The server answers it when the query was dropped and re-created with other columns during the read (or its
+result rebuilt more than four times during it); it was `500 INTERNAL_ERROR` on `/query` and `400 INVALID_REQUEST` on
+`materializedQueries.query`, which were not re-sent. A subscription whose subscribe is refused it subscribes again, fresh, as it does on
+`MQ_NOT_READY` — five times between two snapshots that land, after 250, 500, 1000, 2000 and 4000 ms, on a budget of its own — and the
+sixth refusal goes to `onError` (**BL-1971, next train**; before, the first ended the subscription).
+
+**A realtime message larger than the server reads in one is `MESSAGE_TOO_LARGE`** (**BL-1938, next train**): 64 KiB before
+authentication, `Aouda:WebSocket:MaxMessageBytes` (4 MiB by default) after. On a WebSocket a write stream whose frame is refused this
+way ends with `AoudaWriteStreamError` of that `code`, and the frame is not sent again; on long-poll the `/send` is `413` and rejects
+with `AoudaValidationError` of that `code` (a send that did nothing, never retried), so the write rejects alone. The code is exported
+(`MESSAGE_TOO_LARGE`) and typed `AoudaValidationError` on an HTTP answer too. Send fewer rows in one frame. **A handshake refused
+this way ends the client** (**BL-2010, next train**): the first message carries the token, and every reconnect would send it again, so
+a socket's `auth_error` `MESSAGE_TOO_LARGE` or a long-poll `connect` answered `413` stops the transport after that one refusal, as a
+refused protocol version does — no reconnect and no fallback to long poll. The connect (or `reconnectAbandonedBy`, and each
+subscription's `onError`) gets `AoudaValidationError` with that `code` and `statusCode` 413. A token that large is the thing to fix.
+
 **`expiredRows`** (**Horizon, 0.5.0**): on a table with [retention](../guides/retention.md), a row whose time lies below the
 table's horizon — or is an explicit `null` in a nullable time column — is accepted and left out, and `InsertResult.expiredRows`
 counts it (a row that omits the column is stored, hidden and dropped by the next flush, and not counted). It is absent when 0, always
@@ -682,6 +823,7 @@ await client.table('trades').insert(batch);       // one insert; frames once the
 | Factory | Values | Kind on the wire |
 |---|---|---|
 | `column.int64(name, values)` | `BigInt64Array`, a `Float64Array` of safe integers, or numbers / bigints | Int64 |
+| `column.uint64(name, values)` (**BL-1775, next train**) | `BigUint64Array`, or non-negative safe integers and bigints up to 18446744073709551615 | Int64, flagged unsigned (a `UInt64` column stores each value exactly; an unflagged negative is refused there) |
 | `column.double(name, values)` | `Float64Array` or numbers (NaN and the infinities are carried) | Double |
 | `column.bool(name, values)` | `Uint8Array` of 0 / 1, or booleans | Bool |
 | `column.string(name, values)` | strings | String (a dictionary of the values each frame's rows use) |
@@ -803,13 +945,26 @@ arrays, a `Byte[]` as base64 text and `Int64[]` elements past 2^53 rounded. Use 
   it: on any failure before the commit is sent, and on a refusal of it; a lost answer after the last attempt aborts nothing, since
   the commit may be running. The error does not carry the generated key. A job does not survive a server restart: the same key
   then starts a fresh job and the load is sent from its first frame.
+- **A table another load holds** (**BL-1743, next train**). `conflictPolicy: "block"` (the default) waits for it, at most 30 s;
+  `"failFast"` does not wait. A load that cannot have it rejects with an `AoudaConflictError` whose `code` is
+  `BULK_LOAD_TABLE_LOCKED`; `JSON.parse(error.details)` names the table (`table`) and the job that holds it (`activeJobId`) — every
+  member is in [the HTTP reference](../reference/http-api.md#a-table-another-load-holds-bulk_load_table_locked) — and
+  `error.retryAfterSeconds` says when to call again. Nothing was committed, and neither `bulkLoad` nor `bulkLoadJobs` sends it again
+  by itself. (It was a `500` from the commit.)
+- **A load whose job ended for capacity** (**BL-1897, next train**) — its memory wait ran out after `:begin` — rejects with the
+  server's `503`: an `AoudaApiError` coded `MEMORY_BUDGET_EXCEEDED` (or `WAL_CAPACITY_EXCEEDED`), `retryAfterSeconds` set, as a
+  `:commit` refused for capacity does. Nothing was committed: wait, then run the load again. The SDK learns it with one keyed
+  `:begin`, which now begins a new job (aborted). It was a `BULK_LOAD_INVALID_STATE` that lost the reason.
 - **A key whose job already committed** (within `Aouda:BulkLoad:IdempotencyWindowMinutes`, 10) returns that job's handle with
   `alreadyCompleted: true` — `rowsLoaded` its durable rows, `token` its commit token — and sends nothing (it used to fail
-  `409 BULK_LOAD_INVALID_STATE`).
+  `409 BULK_LOAD_INVALID_STATE`). (**BL-1649, next train**) Only while the job's rows can be there: after the database is dropped and
+  created again, restored to before the job, or the job's table dropped, the same key loads again. A key whose job loaded several
+  tables, some of them dropped since, rejects with an `AoudaConflictError` coded `BULK_LOAD_JOB_EXISTS` and loads nothing — load
+  what is missing under a new key ([idempotency keys](../reference/http-api.md#idempotency-keys-bl-1649-next-train)).
 - **A bulk load refuses a column its table does not have and a missing key** (**Lead S27a, 0.6.0**; BL-1130, BL-1129). With
   `validation: "strict"` it also refuses a null in any NOT NULL column, and a key the job holds twice or the table already holds
   fails the job (`409 BULK_LOAD_DUPLICATE_PK`, an `AoudaApiError` with that `code`); `handle.validation` names the level.
-  `pkUniquenessOverride` is gone (**breaking**). See [A load's validation](../guides/bulk-load.md#a-loads-validation-coerce-or-strict-lead-s27a-060).
+  See [A load's validation](../guides/bulk-load.md#a-loads-validation-coerce-or-strict-lead-s27a-060).
 
 ```typescript
 const key = `orders-${day}`;
@@ -868,13 +1023,35 @@ await client.table('users')
   .update({ active: false });
 ```
 
+(**BL-1788, next train**) An update acts on **every** row its conditions (`where`, `whereGroup`) match; nothing else of the query travels
+with it. A query that names fewer rows another way is refused before anything is sent: `update() cannot carry the query's limit(): …`. Up to
+0.17.0 the rest was dropped, and `.where(…).limit(1).update(…)` updated every match. What each call carries and refuses (the .NET client's
+rule):
+
+| Call | Carries | Refuses, sending nothing |
+|---|---|---|
+| `update()` | the conditions | `limit`, `offset` > 0, `latestPerKey` / `firstPerKey`, a join, an aggregate, `groupBy`, `distinct` |
+| `delete()` | the conditions, `limit`, `orderBy` | `offset` > 0, `latestPerKey` / `firstPerKey`, a join, an aggregate, `groupBy`, `distinct` |
+| `truncate()` | — (it is the whole table) | any condition, `limit`, `offset` > 0, and the shapes above. Use `delete()` for some of the rows |
+| `batch()` | each operation's conditions, an update's values, a delete's `limit` and `orderBy` **members** | any state on the query it is called on; anything but conditions on a callback's query; `limit` / `orderBy` on an update; `update` beside `delete: true`; a member an operation does not have |
+| `subscribe()` | the conditions and [`options.filter`](#a-subscriptions-filter) | `latestPerKey` / `firstPerKey`, a join, an aggregate, `groupBy`, `distinct` |
+
+`select` and `selectExpr` (they shape an answer), an `orderBy` on an update (without a limit it names no rows), and `limit` / `offset` /
+`orderBy` on a subscription (a stream of changes, not a window) have no effect and are not refused — except in a `batch()`, which refuses
+all of them. `insert`, `insertMany`, `bulkLoad` and `openWriteStream` name their own rows and do not use the query's state.
+
 ### Delete
 
 ```typescript
 await client.table('users')
   .where('id', '=', 123)
   .delete();
+
+// The ten oldest
+await client.table('events').where('level', '=', 'debug').orderBy('at').limit(10).delete();
 ```
+
+`limit` and `orderBy` are carried; the rest is refused as [Update](#update) says (**BL-1788, next train**).
 
 (**Horizon, 0.5.0**) A delete whose only condition is the table's first cluster column (a `Timestamp` or `Date`) `<` or `<=` a
 time — no `limit`, `orderBy` or `returning`, on a tabular table with no vector column that no foreign key references (an edge
@@ -888,12 +1065,12 @@ early expiry), on any other table it is one log record and whole segments retire
 
 ### Databases
 
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
+`client.databases.create(name, options)` (**BL-1123, 0.6.0**) sends `kind` and `auth` only when the caller sets each one, and sends both when the caller sets both. On `auth`, `enabled` and `database` are included only when set there. The server rejects `kind: "auth"` together with an `auth` object (400). `kind: "data"` with `auth` is valid. Sign-up is not an option of the call: set it with `client.access.authDatabase(name).signup.set(...)`; the removed sign-up options throw, naming it (**BL-1464, 0.16.0**).
 
 (**Lead S26, 0.6.0**) A database's durability level is `options.durability` — `'strict'` (the server's default when
 omitted), `'os'`, `'unlogged'` or `'memory'` (the `DurabilityLevel` type), sent only when set. It replaces `enableWal` (`false` is
-`'unlogged'`) and `dataDurability` (`'MemoryOnly'` is `'memory'`); the client no longer sends either, and the server refuses both with
-`400 INVALID_REQUEST`. `DatabaseOptionsInfo` reads `durability` in place of the boolean `enableWal`; a table's detail carries
+`'unlogged'`) and `dataDurability` (`'MemoryOnly'` is `'memory'`); the client no longer sends either, and the server refuses both as
+members the body does not have, `400 REQUEST_MEMBER_UNKNOWN` (**BL-1832, next train**). `DatabaseOptionsInfo` reads `durability` in place of the boolean `enableWal`; a table's detail carries
 `durability: { level, source }` (`TableDurabilityInfo`) in place of `policy.residency.dataDurability`; and the schema document's
 table `durability` takes `level` (`'strict'`, `'unlogged'` or `'memory'`). See
 [Write Path Durability](../guides/write-durability.md#durability-levels-lead-s26-060).
@@ -939,6 +1116,13 @@ await client.tables.dropColumn('users', 'phoneNumber');
 // Delete a table
 await client.tables.deleteTable('users');
 ```
+
+**A refused rename** (**BL-1902, BL-1903, next train**): `renameTable`, `renameColumn` and `alterColumn` with a `newName` reject with an
+`AoudaConflictError` coded `TABLE_RENAME_REFERENCED` or `COLUMN_RENAME_REFERENCED` (409) while a materialized query, a named query or
+mutation, or an access-policy statement names the table or reads the column (a statement also refuses renaming a column to a name its
+`where` reads). The message names each definition and nothing was
+changed; it is not retried. Drop or redefine them, rename, then re-create them by the new name. See
+[the HTTP API](../reference/http-api.md) (`COLUMN_RENAME_REFERENCED`). Before, the same `409` was a plain `AoudaApiError`.
 
 **Retention** (**Horizon, 0.5.0**): `policy.retention` on `createTable` and `retention` on `updatePolicy` declare that a table
 keeps only its recent rows — `{ keep: '90d' }`, a whole number of `m` / `h` / `d` / `w` (`TableRetention`). The first cluster column
@@ -1113,7 +1297,7 @@ refused `400 ROW_OBJECTS_UNSUPPORTED` ([HTTP reference](../reference/http-api.md
 
 ## 9) Branches
 
-Branches are schema-level constructs managed via `client.branches`. Data operations always target the current database; branch-scoped data queries are not supported directly on `TableQuery`.
+Branches are schema-level constructs managed via `client.branches`. `create` takes the parent as `from` (`main` when left out); `parentBranch`, a second name of it, is refused by name (**Operability S25b, next train**). Data operations always target the current database; branch-scoped data queries are not supported directly on `TableQuery`.
 
 ```typescript
 // List branches (excludes implicit main)
@@ -1156,11 +1340,14 @@ The subscription delivers two event types via `onChange`:
 - `op: "update"` — a row was updated; `row` is the new row, `prev` is the previous row.
 - `op: "delete"` — a row was deleted; `key` contains the deleted primary key.
 
-An `onSnapshot` callback receives the initial consistent snapshot of existing rows when the subscription first connects.
+An `onSnapshot` callback receives the initial consistent snapshot of existing rows when the subscription first connects:
+`onSnapshot(rows, version, totalMatches, snapshot)`. `snapshot` is the whole snapshot event — `horizon`, `horizonColumn`, `horizonColumnType` and `token`
+as the async iterator's snapshot event carries them (**BL-1068, next train**); a callback of two or three parameters is unchanged.
 
 **Dates and timestamps in a subscription** (**BL-1391, 0.11.0**). A snapshot page names a `Timestamp` or `Date` column in
-`column_types`, and the SDK hands a JavaScript `Date` for both, in the snapshot and in every later change's `row` and `prev` (a change
-does not repeat the names). A `Timestamp` arrives on the wire as .NET ticks (UTC) and becomes its instant, rounded to the millisecond.
+`column_types`, and the SDK hands a JavaScript `Date` for both, in the snapshot and in every later change's `row` and `prev` — by the
+names each message carries (**BL-1866, next train**: a change names them too, and the SDK keeps nothing from a snapshot for later
+changes, so a resumed change is typed and a column made again as a number is a number). A `Timestamp` arrives on the wire as .NET ticks (UTC) and becomes its instant, rounded to the millisecond.
 A `Date` arrives as whole days since 1970-01-01 and becomes a `Date` at **00:00:00 UTC** of that day: read it with `getUTCFullYear()` /
 `getUTCMonth()` / `getUTCDate()` or `toISOString().slice(0, 10)`, never the local-time getters. **Breaking for a caller that read the
 day number itself.** A change event's own `key` payload (a delete) stays the wire value. Query results are different: there a `Date`
@@ -1210,23 +1397,40 @@ A filter may use any operator the query builder has, `in` and `notIn` (the wire'
 (`.where('severity', 'in', ['error', 'fatal'])`). (**BL-1226, 0.9.0**) A server up to 0.8.0 refuses a subscription whose filter
 uses `in` or `notIn` with `INVALID_SUBSCRIPTION_FILTER` ("IN/NIN value must be an array"); the client's request was correct.
 
-Give a subscription's filter **one way** — the builder's `where()` predicates *or* `subscribe({ filter })`,
-not both. With both, this client merges the two objects member by member: a shorthand `options.filter` (`{ severity: { eq: 'error' } }`)
-beside the builder's `and` list makes a filter of both forms, which the server now refuses with `INVALID_SUBSCRIPTION_FILTER` naming
-the shorthand column (a server up to 0.16.0 dropped the shorthand half without a word), and a structured `options.filter` replaces the
-builder's lists of the same name. The server also refuses a filter with no condition (`{}`): to subscribe to every row, give no filter.
+<a id="a-subscriptions-filter"></a>
+**The builder's conditions and `options.filter` together** (**BL-1788, next train**; BL-1661). A row is delivered when **both** select it.
+`options.filter` takes the wire's two forms, with or without conditions on the query:
+
+```typescript
+client.table('events').where('level', '>=', 3)
+  .subscribe({ filter: { severity: { eq: 'error' }, region: { in: ['eu', 'us'] } } }); // shorthand: one operator per column, all must hold
+
+client.table('events').where('level', '>=', 3)
+  .subscribe({ filter: { or: [                                                        // structured: and / or / groups
+    { column: 'severity', op: 'eq', value: 'error' },
+    { column: 'severity', op: 'eq', value: 'fatal' } ] } });
+```
+
+Beside conditions on the query, the client throws, sending nothing, for an `options.filter` with no condition (`{}`, `{ and: [] }`) and for a
+shorthand column that is not exactly one operator with its value (use `{ and: [...] }` for two on one column). A structured filter's own
+mistake — an unknown member, an empty group — is the server's to refuse, `INVALID_SUBSCRIPTION_FILTER`, by name. The combination adds one
+`groups` level, and a filter nests at most five. Up to `@aouda/client` 0.17.0 the two were merged member by member: a structured
+`options.filter` **replaced** the query's lists of the same name, so the subscription saw rows its `where` excludes, and a shorthand one was
+refused. The server refuses a filter with no condition (`{}`) given alone: to subscribe to every row, give no filter. (**BL-1853, next
+train**) Given as `options.filter` with nothing on the query, `{}` is its own subscription, refused by the server; it used to share the
+whole table's subscription and receive every row.
 
 **Which listener takes this.** `client.table(t).subscribe(...)` is a **table subscription** (a table and a filter). It works on the
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
+**admin** listener, for a principal with `read` on the table. The **data-plane** listener, the one browsers reach, refuses
 it with `NAMED_QUERY_SUBSCRIBE_REQUIRED`: its callers cannot compose a query, so they subscribe **by name**
 (`client.namedQueries.subscribe(name, args)`, see [Named queries](../guides/named-queries.md#subscribe-by-name)). A trusted backend that
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
+wants a filtered table subscription connects to the admin listener with its key. Do not work around the error by moving the
 filter into a different request: there is none, by design ([Direct client access](../guides/direct-client-access.md)).
 
-**What a subscription sees** (**BL-1227, 0.9.0**). A subscription's snapshot and its change events follow the same grants as an
-HTTP query by the same credential, `subscribe` is authorized by the same role check (`read` on the table), and the server re-reads the
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
-open its socket too. How it works: [Real-time Streaming](../guides/real-time.md#who-may-subscribe-and-what-a-subscription-sees).
+**What a subscription sees** (**BL-1227, 0.9.0**). A subscription's snapshot and its change events hold the rows the caller's `read`
+statements admit, as an HTTP query by the same credential does; `subscribe` is authorized as that query is (`read` on the table; for a named
+query `execute` on it), and the server re-reads the principal's statements on every `subscribe`. Every credential that works over HTTP on the
+database opens its socket too. How it works: [Real-time Streaming](../guides/real-time.md#who-may-subscribe-and-what-a-subscription-sees).
 
 #### A subscription that spans partitions
 
@@ -1254,7 +1458,8 @@ const sub2 = client.table('orders')
 
 The SDK sends `cross_partition_access: true` on the `subscribe` message, only when you ask, and sends it again on every resubscribe after
 a reconnect. **It is a cost waiver, not a grant**: it waives `PARTITION_FILTER_REQUIRED` and nothing else, so the snapshot and the events
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
+are what the caller's `read` statements admit (a statement with no `where` admits every partition, those created
+later too; one whose `where` names the partition column, only the partitions it admits). The data-plane listener ignores it. An older server ignores the field and
 answers `PARTITION_FILTER_REQUIRED` ([compatibility](compatibility.md)). The wire rule:
 [A subscription that spans partitions](../guides/partitioning.md#a-subscription-that-spans-partitions).
 
@@ -1320,7 +1525,7 @@ import { applyNotice } from '@aouda/client';
 
 let rows: Trade[] = [];
 const sub = client.table<Trade>('trades').subscribe({
-  onSnapshot: (snapshot) => { rows = snapshot; },
+  onSnapshot: (snapshot, _version, _total, event) => { rows = applyNotice(snapshot, event); },
   onChange: (event) => { /* insert / update / delete, as before */ },
   onHorizon: (event) => { rows = applyNotice(rows, event); },
   onRangeDelete: (event) => { rows = applyNotice(rows, event); },
@@ -1328,20 +1533,22 @@ const sub = client.table<Trade>('trades').subscribe({
 ```
 
 The snapshot's horizon is read after the snapshot, so for a moment the snapshot can hold a row below it (a `horizon` event then
-follows): apply it to the async iterator's snapshot event too, `applyNotice(rows, snapshotEvent)`. The `onSnapshot` callback receives
-no horizon (BL-1068), so a callback-only client drops those rows at the next `horizon` event instead.
+follows): apply it to the snapshot event too — `applyNotice(rows, snapshotEvent)` in the async iterator, and in the callback style
+the fourth argument of `onSnapshot` is that event (**BL-1068, next train**; before it the callback received no horizon, and a
+callback-only client dropped those rows at the next `horizon` event instead).
 
 A client older than this ignores both messages, so its rows include ones the server no longer returns until it subscribes again. A
 `TRUNCATE` sends no notice. The wire contract: [Real-time Streaming — Horizons and range deletes](../guides/real-time.md#horizons-and-range-deletes).
 
 #### Embargoed tables (**BL-418, 0.9.0**)
 
-A credential whose role carries an [embargo](../auth/authorization.md#198b-embargo-a-delayed-view-of-a-table-bl-418-090)
-on a table reads it on a delay: queries return only rows at least N seconds old, and a subscription's changes arrive as they come of
+A principal whose `read` statements on a table all carry [`embargoSeconds`](../auth/authorization.md#embargo)
+reads it on a delay: queries return only rows at least N seconds old, and a subscription's changes arrive as they come of
 age. Nothing changes in the calls you make. Two error codes are exported for it:
 
-- `AUTH_EMBARGO_UNSUPPORTED` — thrown as an `AoudaApiError` (`403`) by a write, a materialized query, graph traversal, vector search
-  or a branch query on the embargoed table. Retrying with the same credential gets the same answer.
+- `AUTH_EMBARGO_UNSUPPORTED` — thrown as an `AoudaApiError` (`403`) by a read that cannot be cut by a row time: a materialized
+  result, graph traversal, vector search, and a named mutation whose `execute` statements are all embargoed. An embargo refuses no write
+  (**BL-1464, 0.16.0**): an insert needs a `write` statement, as always. Retrying with the same credential gets the same answer.
 - `SUBSCRIPTION_EMBARGO_RESET` — the server ended the subscription: it held back more changes than its limit, or the credential's
   embargo changed. The `Subscription` **resubscribes fresh by itself** (a new snapshot, no `resume_from`) and your `onSnapshot`
   receives it. A second reset before that snapshot arrives goes to `onError`, as any other subscription error does.
@@ -1350,10 +1557,10 @@ age. Nothing changes in the calls you make. Two error codes are exported for it:
 import { AoudaApiError, AUTH_EMBARGO_UNSUPPORTED } from '@aouda/client';
 
 try {
-  await client.table('quotes').insert({ symbol: 'AAPL', price: 191.2 });
+  await client.table('latest_quote').execute(); // a materialized result
 } catch (err) {
   if (err instanceof AoudaApiError && err.code === AUTH_EMBARGO_UNSUPPORTED) {
-    // This credential reads `quotes` on a delay and cannot write it.
+    // This principal reads `latest_quote` on a delay only, and a result cannot be cut by one caller's delay.
   }
 }
 ```
@@ -1403,10 +1610,21 @@ per-subscription `consumerQueueCapacity` on `subscribe` (table and named query) 
 driven by callbacks that is never iterated is not "behind": past that many unread events it stops
 queuing, and iterating it afterwards throws.)
 
+**The protocol version** (**BL-1830, next train**). The client speaks protocol version `3` (`PROTOCOL_VERSION`, exported with
+`PROTOCOL_VERSION_HEADER` and `PROTOCOL_VERSION_UNSUPPORTED`) and names it on every request — data, auth and long poll, set last so a
+`defaultHeaders` entry cannot override it — and in the realtime `auth` (`protocol_version`). `localNetworkFetch`, which an application
+may use for any URL, stamps nothing. A server of another version is refused by name: **`AoudaProtocolVersionError`** (an
+`AoudaApiError`, code `PROTOCOL_VERSION_UNSUPPORTED`, with `serverVersion` — `null` when it named none — and `clientVersion`), from an
+HTTP call, an auth call, the WebSocket handshake and long poll. It is **terminal**: not retried, not counted by the circuit breaker or
+`authFailurePolicy`, no reconnect and no fallback to long poll, and every subscription and write stream ends with it. The client also
+refuses a server whose `auth_ok` names another version, or has no `protocol` block: the connect rejects with the same error. Use the
+client release published with the server ([compatibility](compatibility.md#the-protocol-version-one-rule-bl-1830-next-train)); before
+this train the client sent `"1"` and the refusal was an `AoudaValidationError` coded `UNSUPPORTED_VERSION`.
+
 **Server limits and refusals** (**BL-1383, 0.11.0**). `client.serverLimits` holds what the server sent in `auth_ok` —
 `limits` (`maxSubscriptionsPerConnection`, `maxSubscriptionsPerIdentity`, `maxConnectionsPerIdentity`, `subscribeBurst`,
 `subscribeRefillPerSecond`) and `protocol` (`version`, `capabilities`) — so an application can size itself instead of meeting a hard
-error first. It is `undefined` before the streaming connection is open, from an older server, and over the long-poll fallback (its
+error first. It is `undefined` before the streaming connection is open and over the long-poll fallback (its
 handshake carries none). Three refusals have typed errors, all `AoudaApiError`s (status 429) and **not** `AoudaConnectionError`s, so a
 catch for connection failures does not swallow a cap:
 
@@ -1431,13 +1649,23 @@ their ratio is how much sharing the application gets.
 The transport owns reconnection. On a drop it reconnects with exponential backoff and jitter, then
 re-sends each live server subscription — **once per shared subscription**, whatever the number of consumers — with `resume_from` set to the last version it saw, so the server
 can replay from its buffer or fall back to a fresh snapshot. A `gap` is answered the same way.
+(**BL-1823, next train**) A version is a number of one change stream, which the server starts again at every open of the database's engine
+(a restart, a restore, an unquarantine, a drop and create, a replica's checkpoint): the SDK keeps the stream the last snapshot named and
+sends it as `resume_stream`, and resumes nothing when no stream is known. A resume of a stream the server no longer has is answered with a
+fresh snapshot, delivered to `onSnapshot` like any (its versions may be lower). Up to 0.17.0 a reconnect after a plain server restart was
+told it was current, and what it missed was lost.
+
+**Resuming a subscription you kept** (**BL-1823, next train**). `subscription.resumePoint` is `{ stream, version }` — the stream the
+snapshot event names (`snapshot.stream`) and the last version seen — or `undefined` before a stream is known. Pass it as `resumeFrom` to
+continue from there: `table.subscribe({ resumeFrom: saved })` (and `namedQueries.subscribe(name, args, { resumeFrom: saved })`). It used to be
+a number (`resumeFrom: 41`), which no longer compiles.
 Subscription ids are stable for the life of the `Subscription` object and are reused across
 reconnects, which is what the server expects — see [the `id`
 contract](../reference/http-api.md#subscribe).
 
 > **Fixed in 0.1.25 (`BL-635`), released 2026-09-23.** Before that release `connect()` was not idempotent:
 > each subscription's start opened its **own** socket, orphaning the previous one — still open,
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
+> unpinged, still delivering — and overwriting the single pair of handshake callbacks, so one
 > socket's `auth_ok` completed a different socket's `connect()` and the rest never settled. An
 > application binding several live views in one tick got several server sessions, and the
 > reconnect replay could then land a subscription id on a session that already held it. The server
@@ -1445,6 +1673,100 @@ Access is a principal's statements. The credential is an `aouda_` key or a sessi
 > and unsubscribed, and the view stayed dead until a page reload. If you are pinned below 0.1.25
 > and cannot upgrade, the workaround is to bind one subscription per client instance; the real fix
 > is the upgrade.
+
+**A message the client cannot read** (**BL-1833, BL-1835, next train**). A message from the server that is not readable — malformed JSON, undecodable
+MessagePack, a binary frame in the `json` wire mode, a `Blob` (a `wsFactory` socket without `binaryType: "arraybuffer"`), something
+that is not an object with a string `type`, or a long-poll answer without `messages` — ends the connection, and every subscription and
+write stream on it, with an `AoudaServerMessageError` (`code: "SERVER_MESSAGE_UNREADABLE"`, `reason`). It names the size, never the
+content. There is no reconnect, because the same bytes would come again; the next `subscribe` or `openWriteStream` opens a new
+connection. On long-poll the messages before the unreadable one are delivered first. A message of an **unknown `type`** is ignored, as
+the protocol says. Before, the message was dropped and the subscription went on past it. If the unreadable message arrives while the
+connection is being opened, only that attempt fails.
+
+**While the connection is being opened** (**BL-1836, BL-1840, next train**) the client sends nothing but `auth`, and an `error` from the server
+(`CONNECTION_LIMIT_EXCEEDED`: the server is full) fails that attempt only: a first connect rejects with an
+`AoudaConnectionRefusedError` (its `code` is the server's) or falls back to long-poll, and a reconnect goes on with its backoff and then
+resumes the subscriptions. Before, it ended every subscription. A connection that stops answering pings is closed and reconnected
+(**BL-1839, next train**; before, the close threw in a browser and in Node.js, and nothing reconnected).
+
+**When the client switches to long-poll** (**BL-1848, next train**). With `streaming.enableLongPollFallback` (the default), a `subscribe` or
+`openWriteStream` that cannot connect over the WebSocket tries long-poll. If long-poll connects, the client stays on it, and what the
+WebSocket carried moves there as after a reconnect: subscriptions resume, streams follow the rule under [write streams](#write-streams), and
+the WebSocket is closed. If long-poll fails too, the call rejects, and the subscriptions and streams there are stay with the WebSocket's
+reconnect. Before, they were left behind and went silent. A `subscribe` or `openWriteStream` made while a lost WebSocket waits for its
+reconnect connects at once, and that connection is the reconnect (**BL-1849, next train**). The same holds over long-poll: the session it
+opens is the reconnect's, and is polled from then on (**BL-1860, next train**; before, the call failed with `Long-poll session is not
+connected`).
+
+#### When the database is replaced (**BL-1818, next train**)
+
+When the server replaces a subscription's database under it — a set restore, a quarantine and unquarantine, a drop and create, a replica's
+checkpoint — it ends the subscription with `SUBSCRIPTION_DATABASE_REPLACED` (exported) on the open connection. The `Subscription`
+**subscribes again by itself**, fresh (no `resume_from`), and your `onSnapshot` receives the new engine's rows; its changes follow. The
+versions may be lower than before. It makes at most five attempts between two snapshots that land, after 0, 250, 500, 1000 and 2000 ms;
+past that the code goes to `onError` as an `AoudaSubscriptionServerError`. A consumer that joins the shared subscription meanwhile waits
+for the new snapshot and is never handed the replaced engine's rows. `DATABASE_QUARANTINED` and `DATABASE_NOT_FOUND` end the subscription
+(`onError`): the database has no engine any more. Up to 0.17.1 such a subscription went silent until the server restarted. See
+[When the database is replaced](../guides/real-time.md#when-the-database-is-replaced-bl-1818-next-train).
+
+### Write streams
+
+```typescript
+import { AoudaWriteStreamError, STREAM_INTERRUPTED, STREAM_ROW_REJECTED } from '@aouda/client';
+
+const stream = await client.table('quotes').openWriteStream({ mode: 'upsert' });
+try {
+  await stream.write({ symbol: 'AAPL', price: 191.2 });
+  await stream.write([{ symbol: 'MSFT', price: 402.1 }, { symbol: 'NVDA', price: 875.3 }]);
+  await stream.close(); // resolves only when the server acknowledged every frame
+} catch (err) {
+  if (!(err instanceof AoudaWriteStreamError)) throw err;
+  if (err.code === STREAM_ROW_REJECTED) {
+    console.error(`frame ${err.refusedSeq}: refused rows`, err.rowErrors); // its other rows were written
+  } else if (err.code === STREAM_INTERRUPTED) {
+    // The outcome of `err.unacknowledgedFrames` frames after `err.lastAcknowledgedSeq` is unknown. Read back what is there,
+    // or send the rows again on a stream in `upsert` mode, where the same row twice is one row.
+  } else {
+    console.error(err.code, err.serverMessage, err.rowErrors, err.remedy); // the server's refusal
+  }
+}
+```
+
+(**BL-1776, BL-1834, BL-1627, next train**) What a stream promises:
+
+- **`write()`** sends one frame and resolves when the frame was **sent**, so writes can be pipelined. Frames are sent one at a time, in call
+  order, on the WebSocket and on the long-poll fallback alike (before, the fallback could deliver pipelined frames out of order, and rows were lost).
+- **`close()`** resolves only when the server acknowledged **every** frame. Calling it twice gives both callers the same outcome.
+- **A stream that lost a row, or cannot know, says so.** It ends with an `AoudaWriteStreamError`; the first error is kept, the
+  waiting and the next `write()` and **every** `close()` reject with it, and no frame behind it is sent. Before, a refusal that arrived between two
+  calls was dropped and `close()` resolved.
+- **A frame is never sent again** by the client, in either mode: an insert sent twice is two rows.
+- A `write()` that **did not leave the client** (not connected, or a value that cannot be encoded) rejects alone, and the stream goes on.
+  `AoudaConnectionError.reachedServer === false` says so; an encoding failure is the platform's own error, e.g. a `TypeError`.
+
+| What happened | `code` of the error |
+|---|---|
+| The server refused a frame, the open or the close (`error`) | The server's code, with its `rowErrors` and `remedy`. The refused frame was not acknowledged; none behind it was written. Some rows of the refused frame may have been written when it also held rows a write statement refuses |
+| The server refused **some rows** of a frame (a `stream_ack` with `errors`) | `STREAM_ROW_REJECTED`; `rowErrors` names the rows of frame `refusedSeq`, whose other rows were written |
+| The connection was lost and came back with a frame unacknowledged; the server closed the stream, or `stream_closed` came with one unacknowledged; a send failed that may have reached the server; `client.disconnect()` | `STREAM_INTERRUPTED`: the rows of the unacknowledged frames may or may not have been written |
+| The credential was refused or ended, or a message could not be read | That code, e.g. `AUTH_CREDENTIAL_REVOKED`, `SERVER_MESSAGE_UNREADABLE`; `cause` is the connection's error |
+| The stream could not be opened again after a reconnect | The server's code, or `STREAM_RECONNECT_FAILED` when the request could not be sent |
+
+`AoudaWriteStreamError` extends `AoudaConnectionError`:
+
+| Member | Meaning |
+|---|---|
+| `code`, `serverMessage` | The table above, and the message that goes with it |
+| `rowErrors` | `{ index, code, message }` per refused row; `index` is the row's index in its frame. `undefined` when the server named none |
+| `remedy` | The [remedy](#with-authentication) of an authorization refusal; `undefined` when there is none |
+| `refusedSeq` | `STREAM_ROW_REJECTED` only: the frame `rowErrors` is about |
+| `lastAcknowledgedSeq` | The last frame the server acknowledged. Frames count from 1, and again from 1 when a reconnect re-opened the stream |
+| `unacknowledgedFrames` | Frames sent and not acknowledged |
+| `cause` | The failure below it, if any |
+
+**A reconnect** with every frame acknowledged re-opens the stream, and it goes on: a `write()` waits for the re-open, and the frames
+count from 1 again. A stream whose `stream_close` was already sent is done when the connection is lost with every frame acknowledged, so its `close()`
+resolves. `open`, `write()` and `close()` settle on every end of the connection, `client.disconnect()` included; none waits for ever.
 
 
 ---
@@ -1458,9 +1780,17 @@ Full typed `client.admin.*` surface covering all server management operations.
 ```typescript
 const health = await client.admin.health.check();
 const readiness = await client.admin.health.ready(); // { ready, reasons } (BL-1393, 0.11.0)
-const metrics = await client.admin.metrics();
+const metrics = await client.admin.metrics.snapshot();   // ADR 0073 (BL-851, next train)
 const info = await client.admin.server.info();
 ```
+
+`admin.metrics.snapshot()` is the [admin metrics contract](../reference/http-api.md#admin-metrics-bl-851-next-train) (**BL-851, next train**): an object
+keyed by metric name, each `{ type, unit, points }`. `METRICS` is the catalogue (type, unit, labels and one sentence per metric) and
+`MetricName` names one. `metricValue(snapshot, name, labels?)` sums the matching points — `undefined` when none matches (the server does
+not know it: never `0`), `0` for an absent combination of a sparse counter; `metricIncrease(earlier, later, name)` reads a different
+`server.startedAt`, or a lower value, as a reset; `metricQuantile(snapshot, name, q)` reads a histogram's buckets. `admin.metrics.history()`
+takes `minutes` 1–1440 and `interval` 10–3600 (outside: `400 INVALID_REQUEST`). `summary()`, `subsystem()`, `admin.server.metrics()` and
+`admin.server.databaseMetrics()` are gone with their routes.
 
 `admin.health.ready()` returns every reason the server is not ready (**BL-1393, 0.11.0**). `ReadinessResponse` is
 `{ ready, reasons }`, each reason `{ code, message, subject? }` with a stable `code` (`setup_required`, `database_pending`,
@@ -1473,7 +1803,18 @@ is empty when `ready`. The single `reason` string is gone, so a caller that prin
 const status = await client.admin.replication.status();
 const topology = await client.admin.replication.topology();
 const coverage = await client.admin.replication.coverage();
+
+// (BL-1477, next train) Which secondary is behind, per database: ask the primary. The topology's members carry no lag.
+for (const member of status.members) {
+  for (const [db, entry] of Object.entries(member.perDatabaseStatus)) {
+    console.log(member.address, db, entry.lagBytes ?? 'unknown');
+  }
+}
 ```
+
+(**BL-1477, next train**) `status().members` is the topology's member list with `perDatabaseStatus` and `subscriptions`; it needs `manage`
+on the server. `lagBytes` is `null` when the server asked does not know the primary's position, and a member it has not heard from has an
+empty `perDatabaseStatus`: both are unknown, not "no lag". `topology().members` has neither field.
 
 ### Cluster Management (P16)
 
@@ -1574,10 +1915,14 @@ try {
   `MEMORY_BUDGET_EXCEEDED`, `WAL_CAPACITY_EXCEEDED`, `SERVER_STARTING`, `SETUP_REQUIRED`, `429 SERVER_AT_CAPACITY` — or a connection that
   never opened, so these two reach your code: retry after `Retry-After` yourself. `setSchedule` and `setRetention` replace the whole value,
   so a repeat changes nothing, and they are re-sent after any transient failure, these two included.
-- **After a restore, discard the consistency token your data clients hold.** A restore rewinds the node; a token from before it is
-  ahead of the node, and every read carrying it answers `409 TOKEN_UNSATISFIED` until it is discarded. Create a fresh client, or
-  stop passing the old token — `AoudaClient` has no call that clears its token store; a `MemoryConsistencyTokenStore` you passed as
-  `consistencyTokenStore` can `forget(database)`. Studio discards its data clients after a restore it ran.
+- **A restore that succeeded clears the consistency tokens of the client that ran it** (**BL-1731, next train**), for every database. A restore
+  rewinds the node; a token from before it is ahead of the node, and every read carrying it answers `409 TOKEN_UNSATISFIED` — again and
+  again — until it is discarded. A refused restore changes nothing; nor does one whose answer never came (a timeout, a lost connection):
+  the server may have gone on and restored, and then the call below is yours to make. A client that did not run the restore (another process did, or
+  another client of this process) calls `client.forgetConsistencyTokens()`; a store you share between clients is cleared for all of them.
+  A custom `ConsistencyTokenStore` has to implement `forget(database)` (it was optional) and `forgetAll()`: it fails to compile without them. Before this change `AoudaClient` had no
+  such call: the remedy was a fresh client, or `forget(database)` on a `MemoryConsistencyTokenStore` you had passed in.
+  Studio discards its data clients after a restore it ran.
 
 ### Configuration (P16)
 
@@ -1682,18 +2027,20 @@ const status = await client.materializedQueries.status('active_users_summary');
 // status.state: 0=Building, 1=Ready, 2=Rebuilding, 3=Error
 // status.rowCount, status.lastUpdatedUtc, status.errorMessage
 
-// ⚠️ state === Ready means READABLE, not CURRENT. Read these three for currency:
-//   status.isStale      — true when the result is readable but not up to date
-//   status.staleReason  — why, in a sentence; null unless isStale
-//   status.currentLag   — how long it has BEEN behind; null when it is not behind
-// A caught-up idle query reports currentLag === null forever, not a growing number, so
-// null means "current", never "unknown". See reference/http-api.md, "Is this query
-// current?". Polling state alone is how twelve of thirteen queries on one production
+// ⚠️ state === Ready means READABLE, not CURRENT. Read these for currency:
+//   status.current       — the server's own rule, for a reader starting now
+//   status.isStale       — true when the result is readable but not up to date; omitted otherwise
+//   status.staleReason   — why, in a sentence; there exactly when isStale is
+//   status.currentLagMs  — how long it has BEEN behind, in whole milliseconds; null exactly when isStale
+//                          is not true (BL-1477, next train)
+// A caught-up idle query reports currentLagMs === null forever, not a growing number, so
+// null on a Ready query means "current", never "unknown" (one that is Building, Rebuilding or in
+// Error says so in state). See reference/http-api.md, "Is this query current?". Polling state alone is how twelve of thirteen queries on one production
 // deployment reported Ready while holding 1.7 % of their source (BL-642, 0.1.38).
 //
 // For "how fresh is it", read status.stalenessMs (server 0.2.0, @aouda/client 0.2.0): the age in
 // milliseconds of the oldest change the result does not reflect yet; absent when current.
-// currentLag is not that number — under a steady insert stream it grows for as long as the
+// currentLagMs is not that number — under a steady insert stream it grows for as long as the
 // stream runs, however promptly each commit is applied.
 
 // Query results (returns all rows; options reserved for future use)
@@ -1845,8 +2192,11 @@ try {
   any magnitude in a key or a literal.
 - **`Formula.from(node)` is the value of an Expression column** in an `insert` or `update` row; `null` makes the row an input again. It goes
   on the wire as its JSON object. A read gives the Expression column back as a `Formula` (`null` for an input row); the type
-  `GET …/schema/typescript` generates for it is `Formula | null`. A live subscription's rows carry the formula's JSON object:
-  `Formula.fromValue(cell)` reads that (or the formula's text, or `null`) to the same `Formula`. `formula.equals(other)` compares two by
+  `GET …/schema/typescript` generates for it is `Formula | null`. A live subscription's snapshot and change rows (`row`, `prev`) give the
+  Expression column as a `Formula` too, `null` for an input row (**Operability S25b, next train**; before it they carried the formula's JSON object);
+  `Formula.fromValue(cell)` reads a JSON object, the formula's text or `null` to the same `Formula`. A change message does not name the
+  column too (**BL-1866, next train**; it used to keep the names its snapshot gave, so a subscription that `resumeFrom` resumed, with no
+  snapshot, gave the JSON object): each message is read by its own names. An integer literal past 2^53 is exact in both. `formula.equals(other)` compares two by
   structure, property order aside (`1` and `1.0` are one number in JavaScript); `formula.toString()` is its JSON text.
 - **The driven column is an ordinary typed column** (a `Decimal` is a `number` in a query read). A formula whose value cannot be computed
   leaves the cell `null`, not `0`; `client.table(name).explain(key, column)` returns a `FormulaExplanation` — the row's `kind` and `formula`,
@@ -1930,6 +2280,13 @@ A result read as JSON (an older server) has no `typedColumns`, so its keys past 
 
 A `Timestamp` read through JSON could come back one millisecond early, because a JavaScript number cannot hold its
 .NET ticks exactly. It now reads as the millisecond the ticks round to, on both paths.
+
+(**BL-1887, next train**) `result.typedColumns[i].exact(r)` of a `Timestamp` column read from frames is a `bigint`: the stored
+.NET ticks, to the tick (a tick is 100 ns), where the cell itself is the millisecond. For an instant after 1970 the millisecond it
+falls in is `new Date(Number((ticks - 621355968000000000n) / 10000n))` (divide the `bigint`: a tick count since 1970 of any date after 1998 is past 2^53, and
+`Number(…)` of it before dividing can land a millisecond late). The ticks themselves are what to keep when a key must name the row
+exactly (a `Timestamp` primary key with sub-millisecond ticks, which the millisecond cell cannot). A result read as JSON has no
+`typedColumns`, so no exact `Timestamp`.
 
 ---
 

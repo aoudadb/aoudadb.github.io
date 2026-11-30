@@ -21,8 +21,33 @@ Exit `64` is misuse on every command (unknown command, unknown flag, a missing r
 | `--declaration` | `aouda.json`. Also `AOUDA_DECLARATION` and `Aouda:Declaration`. |
 | `--env` | Overlay `aouda.<env>.json`. Also `AOUDA_ENVIRONMENT`. |
 | `--dev-admin` | Development only. Prints one line, `AOUDA-DEV-ADMIN email=… password=… key=…`. |
+| `--output json` | The server's log, one JSON object per line (`Logging:Console:FormatterName=aouda-json`, **BL-1978, next train**): the fields are on the [Linux page](../deployment/linux.md#logs). `--output text` leaves the configured format as it is. |
 
-A start the declaration refuses exits `78`, or `1` when every error is a file that could not be read yet. A second start on a directory another process holds exits `1`.
+A start the declaration refuses exits `78`, or `1` when every error is a file that could not be read yet. Its lines are the plan's: each `error` names its code, and the last line names the status. A configuration the server cannot build with — a bind that is not an address, a port out of range, a `Logging:LogLevel` value that is not a level, a list where one value is expected, an OTLP endpoint that is not a URI — is that refusal too, with the code and the setting `aouda plan` reports (**BL-1472, next train**). A data directory whose `Server/databases.json` or `Server/pending_jobs.json` is not what it is refuses the start `DATA_DIRECTORY_FILE_INVALID` (78): the file is not repaired, moved or skipped (**BL-1548, next train**).
+
+<!-- start-codes:begin -->
+A start that fails ends with one line, the last on standard error, and the exit status of this table (**BL-1472, next train**):
+
+```
+aouda start: <CODE>: <the cause, one line> (exit status <n>)
+```
+
+| Code | When | Exit |
+|---|---|---|
+| `START_STOPPED` | A stop was asked for (SIGTERM, SIGINT, the service manager) before the server was ready. Whatever the stop interrupted is not reported as a failure. | **0** |
+| `START_ADDRESS_IN_USE` | The port or the address is taken. | **1** |
+| `START_ADDRESS_UNAVAILABLE` | The address is not one of this host's, or the port needs a right the user lacks (a port below 1024). | **1** |
+| `START_DATA_DIRECTORY_IN_USE` | Another Aouda process holds the data directory. The line names the directory and the remedy. | **1** |
+| `START_DATA_DIRECTORY_UNUSABLE` | The data directory, its `Server/` folder, its lock or a server file cannot be made, opened or read: the path is a file, a permission, a read-only or full volume. | **1** |
+| `START_FILE_UNREADABLE` | Another file the start needs cannot be found or read (a Kestrel certificate). | **1** |
+| `START_ALREADY_RUNNING` | The CLI's state file names a server that is running. Stop it with `aouda stop`, or give this server its own state directory (`--state-dir`, `AOUDA_STATE_DIR`). | **1** |
+| `START_FAILED` | Anything else before the server was ready. The exception is printed above the line when no log has it (a failure while the host is being built). | **1** |
+| `STOP_FAILED` | Anything thrown after the server was ready: a shutdown that failed. | **1** |
+<!-- start-codes:end -->
+
+No other status is a start failure. A server that receives SIGTERM before its host is up (the first second) ends with the signal's own status (143; 130 for SIGINT). Exit `134` (SIGABRT, an unhandled exception) is a bug to report.
+
+The CLI records the server it started in a state file (`server-state.json` in `--state-dir`, `AOUDA_STATE_DIR`, or the user's data folder) for `aouda stop` and `aouda status`. A file that names a process which has exited, a reused pid or a zombie (exited, not reaped) is not a running server: the start says so and goes on. A state file that cannot be written is a warning; the server starts, and `aouda stop` will not find it by itself (**BL-1093, next train**).
 
 ## `plan`
 
@@ -201,7 +226,8 @@ Every verb takes `-s, --server <url>` (default `AOUDA_SERVER` / `AOUDA_URL`), `-
 `--s3-endpoint <url>` (an S3-compatible endpoint, path-style) and `--s3-region <region>`.
 
 A restore checks every blob against its key as it reads it: a blob that does not match refuses it with `BACKUP_BLOB_DAMAGED` (exit 1),
-naming the file and the set, and `verified yes` on a restore that completed means every blob matched. With
+naming the file and the set: a restore that completes (exit 0) matched every blob, and its output says nothing more about it
+(**BL-1748, next train**: the `verified yes` line and `--json`'s `integrityVerified` are gone). With
 `--target-time`, every database's archive window is checked before anything is written: `PITR_WINDOW_UNAVAILABLE` leaves `--to` as it was. A restore that stops part-way leaves the database it stopped in refusing to open (`RESTORE_INCOMPLETE`) — delete
 the directory and restore again.
 
@@ -213,7 +239,6 @@ backup-2026-11-21-150851-4bccdc05  2026-11-21T15:08:51.8031954+00:00  yes       
 $ aouda backup restore backup-2026-11-21-150851-4bccdc05 --target-time 2026-11-21T15:09:01Z
 restored backup set backup-2026-11-21-150851-4bccdc05 to 2026-11-21T15:09:01+00:00
 files        53 (87867 bytes read)
-verified     yes
 pitr         _serverauth: 11 transactions, 13 rows replayed, last commit 2026-11-21T15:08:46.8577356+00:00
 pitr         _settings: 0 transactions, 0 rows replayed
 pitr         shop: 3 transactions, 3 rows replayed, last commit 2026-11-21T15:08:52.6389213+00:00
@@ -221,7 +246,6 @@ pitr         shop: 3 transactions, 3 rows replayed, last commit 2026-11-21T15:08
 $ aouda backup restore backup-2026-11-21-150851-4bccdc05 --target-time 2026-11-21T15:09:01Z --to /srv/aouda-data --from /backups/aouda
 restored backup set backup-2026-11-21-150851-4bccdc05 into /srv/aouda-data, staged to 2026-11-21T15:09:01.0000000+00:00 (replayed when the directory is first started)
 files        53 (87867 bytes read)
-verified     yes
 database     _serverauth (Strict, auth)
 database     _settings (Strict)
 database     shop (Strict)
@@ -237,7 +261,7 @@ touches; [`aouda load`](#load) reads it. A dump is **not a backup** and holds se
 |---|---|
 | `0` | The dump is complete. |
 | `1` | Refused or failed; the directory has no `dump.json`, so `load` refuses it. |
-| `64` | Misuse. |
+| `64` | Misuse — a value that is not an Aouda key among them (**BL-1764, next train**): the line names the reason, never the value, and nothing was sent. |
 | `69` | The server is unreachable, or failing. |
 | `77` | The key was refused. |
 
@@ -255,7 +279,7 @@ touches; [`aouda load`](#load) reads it. A dump is **not a backup** and holds se
 
 `aouda load` loads a directory `aouda dump` wrote into a server of this or another version: databases, schema, rows
 (each table verified by row count and digest), materialized queries, then the dump's declaration planned against the server. Run it again to resume:
-a table already loaded is skipped. Exit `0` done, `2` done with the declaration left to adopt, `1` refused or failed, `64` misuse, `69` unreachable, `77` the key
+a table already loaded is skipped. Exit `0` done, `2` done with the declaration left to adopt, `1` refused or failed, `64` misuse (a key that is not an Aouda key included, **BL-1764, next train**), `69` unreachable, `77` the key
 refused (and a table with a stamp column needs the server operator's key, `LOAD_RESTORE_REQUIRES_OPERATOR`). When the data is loaded and only the
 declaration's plan fails, `load` ends with the plan's own status (`1`, `69` or `77`) after the line `the data is loaded; …`: read that line before
 concluding nothing was written.

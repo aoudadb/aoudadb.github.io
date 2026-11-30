@@ -241,12 +241,12 @@ Where a quota is impossible, set `AOUDA__CPU__CONFIGUREDCORES` instead.
 
 ⚠️ **Aouda does not accept a password on the command line.** On Linux a command line is world-readable at `/proc/<pid>/cmdline` for the life of the process, and it is also kept by shell history, by process-launch audit rules and by CI logs. None of that can be un-leaked.
 
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
-naming the remedy (`POST /api/auth/setup` from this host, or stop the service first) (**BL-1462, 0.14.0**). A server that
-declares a key-only operator in the declaration file's `server.principals` needs no admin and has no setup mode (**BL-1464, 0.16.0**).
+⚠️ The first operator is created through the **running** server in setup mode, from this host, or declared. The command of 0.15 and earlier
+that wrote to a stopped server's data directory is removed (**BL-1464, 0.16.0**). A server that
+declares a key-only operator in the declaration file's `server.principals` needs no admin and has no setup mode.
 
 **The data-directory lock and its limits** (**BL-1462, 0.14.0**). The server holds an exclusive `flock` on
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
+`<data>/Server/aouda.lock` while it runs; `aouda table backfill` and a second server on the same directory take the
 same lock and refuse. The kernel releases it when the process exits, `kill -9` included, so there is never a stale lock to delete.
 It protects a directory on a **local filesystem, between processes on one host**. On a mount without `flock` (some NFS, CIFS and
 FUSE mounts answer `ENOLCK` or `EOPNOTSUPP`) .NET treats the failure as success and the lock is silently not held; on NFS mounted
@@ -260,13 +260,12 @@ Three supported ways, in order of preference:
 # 1. A file only you can read
 sudo install -m 600 /dev/null /etc/aouda/admin-password
 sudo sh -c 'printf "%s" "$PASSWORD" > /etc/aouda/admin-password'
-# an aouda_ key or a session. GET /api/auth/whoami names the principal.
-  --email admin@example.com --password-file /etc/aouda/admin-password \
-  --data /var/lib/aouda
+/opt/aouda/Aouda.Server init --server http://localhost:5000 \
+  --admin-email admin@example.com --admin-password-file /etc/aouda/admin-password
 
 # 2. Standard input — touches no filesystem
-# an aouda_ key or a session. GET /api/auth/whoami names the principal.
-  --email admin@example.com --password-stdin --data /var/lib/aouda
+printf '%s' "$PASSWORD" | /opt/aouda/Aouda.Server init --server http://localhost:5000 \
+  --admin-email admin@example.com --admin-password-stdin
 ```
 
 ⚠️ A file readable by group or other is **refused**, with the mode it found. `chmod 600` it.
@@ -358,6 +357,16 @@ aouda doctor --output json
 | `78` | (**BL-1461, BL-1463, 0.14.0**) `start`: the start was **refused for its configuration**, and restarting with the same configuration fails the same way. Standard error lists every finding with its code ([Declaration Finding Codes](../reference/plan-codes.md)). See [When the start is refused](#when-the-start-is-refused) |
 
 These are the same on every platform and for every way of running the server (`aouda start`, the unit, the container).
+
+(**BL-1472, next train**) **`aouda start` ends with `0`, `1`, `64` or `78`, and nothing else of its own.** `0` is a stop that was asked for
+— a running server's SIGTERM, and a SIGTERM, SIGINT or `systemctl stop` that arrived before the server was ready, whatever the stop
+interrupted (the last line is then `START_STOPPED`). `1` is a start that failed for a reason a restart may clear, `78` a start refused for
+its configuration. Every failure ends with one line, the last on standard error, naming its code — `aouda start: START_ADDRESS_IN_USE:
+… (exit status 1)`; the codes are in the [CLI reference](../reference/cli.md#start). Three statuses come from elsewhere: `70` from a
+**running** server that the heap watchdog ended (`Aouda:Memory:TerminateOnHeapExhaustion`, its last log line says so); `143` (SIGTERM)
+and `130` (SIGINT) when the signal arrives in the first second, before the host is up, which is the signal's own status. **`134`
+(SIGABRT: an unhandled exception, a stack trace, a core dump) is a bug: report it.** Before this release most start failures ended
+`134`.
 (**BL-1463, 0.14.0**) [`aouda plan`](../guides/plan.md) exits `0` when the start would not refuse the declaration, `1` when it would
 (or when a file it names cannot be read), and `64` for misuse; against a running server (`--server`) also `2` (changes), `69` (the
 server cannot be reached or did not answer with a plan) and `77` (the key was refused). (**BL-1427, 0.14.0**)
@@ -380,7 +389,8 @@ one [`aouda plan`](../guides/plan.md) prints, headed `aouda start`, and the last
 ```text
 aouda start: declaration /etc/aouda/aouda.json, 1 database, 0 schema files
 
-a principal, its statements, and an aouda_ key or a session (GET /api/auth/whoami)
+error    SETTING_REMOVED  Aouda:Auth:Bootstrap:ServerKey  (environment variable Aouda__Auth__Bootstrap__ServerKey)
+         Aouda:Auth:Bootstrap:ServerKey is no longer read (ADR 0071: principals and their credentials are declared in the declaration file). Remove it and declare the operator in the declaration file (aouda.json): a server.principals entry holding the role admin, with a derivedKey (from the file's keyRoot) or a stored key { "id", "sha256" }.
          fix:  Remove the setting and use the one the message names instead.
 
 stages   read ok, settings 1 error, principals ok, databases ok, bootstrap ok, schema ok, roles ok, principalRows ok
@@ -389,8 +399,8 @@ stages   read ok, settings 1 error, principals ok, databases ok, bootstrap ok, s
 
 Every code, its stage and what fixes it is in [Declaration Finding Codes](../reference/plan-codes.md). Among them:
 `SETTING_REMOVED` — a setting that is no longer read, such as the old operator settings above (`Aouda:Auth:Bootstrap:*`,
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
-train**; an empty value counts as not set), naming its replacement and never its value; `SERVER_HAS_NO_OPERATOR` — the data
+the first-admin and keys-file settings, the systemd credentials `aouda-server-key` and `aouda-admin-password`; **BL-1464, 0.16.0**;
+an empty value counts as not set), naming its replacement and never its value; `SERVER_HAS_NO_OPERATOR` — the data
 directory was set up before, and now has nobody who can manage the server and nothing declared (declare an operator in the
 declaration file's `server.principals`, or `--dev-admin` for development; a data directory that was never set up starts in setup
 mode instead, **BL-1462**); `DEV_ADMIN_REFUSED`; `CONFIGURATION_INVALID`; and
@@ -399,8 +409,12 @@ mode instead, **BL-1462**); `DEV_ADMIN_REFUSED`; `CONFIGURATION_INVALID`; and
 
 The unit names `78` in `RestartPreventExitStatus=`, so a refused start goes to `failed` at once instead of being restarted five times;
 `journalctl -u aouda` shows the findings. Fix the setting, then `systemctl reset-failed aouda` and `systemctl start aouda`. Any other
-failed start (a port already bound, a file that cannot be read, a disk error) exits non-zero with something other than `78`, and the
-unit restarts it, up to five times in 300 s. A unit
+failed start (a port already bound, a file that cannot be read, a disk error) exits `1` with its coded line, and the unit restarts it, up
+to five times in 300 s: the holder of a port may exit, a volume may be mounted, a permission may be fixed (**BL-1472, next train**). A
+configuration the server cannot build with — a bind that is not an address, a port out of range, a `Logging:LogLevel` value that is not a
+level, a list where one value is expected, an OTLP endpoint that is not a URI — is a refusal (`78`) with the code `aouda plan` reports,
+and so is a `Server/databases.json` or `Server/pending_jobs.json` that is not what it is (`DATA_DIRECTORY_FILE_INVALID`, **BL-1548, next
+train**): a restart cannot clear either. A unit
 written by an earlier `aouda service install` lacks the line: re-run the install, or add `RestartPreventExitStatus=78` under
 `[Service]` and `systemctl daemon-reload`.
 
@@ -421,6 +435,33 @@ journalctl -u aouda -f
 ```
 
 ⚠️ **The default log level is `Warning`** for everything except startup narration. If you are looking for a line the documentation says exists and not seeing it, that is why — see [Defaults reference](../guides/defaults-reference.md#logging-defaults).
+
+**JSON lines, for a log collector** (**BL-1978, next train**). The console writes text by default. To write one JSON object per line, which Loki, Elastic, Datadog, Splunk and the cloud agents read, name Aouda's formatter:
+
+```bash
+Logging__Console__FormatterName=aouda-json   # an environment variable: a unit's Environment=, a container's -e
+aouda start --output json                     # the same for one run; --Logging:Console:FormatterName=aouda-json also works
+```
+
+⚠️ **The name is `aouda-json`, not `json`.** `json` is the .NET framework's own formatter and the server leaves it as it is; its lines have no timestamp, and PascalCase names (`LogLevel`, `State`) that no field below matches. A line of Aouda's:
+
+```json
+{"timestamp":"2026-11-27T14:02:51.2216466+00:00","level":"Warning","eventId":104,"eventName":"RequestRefused","category":"Aouda.Server.Middleware.RequestLoggingMiddleware","message":"Request refused. Method=GET, Path=/api/databases/nosuchdb, StatusCode=404, Code=DATABASE_NOT_FOUND, RequestId=req-9, CorrelationId=probe123, ElapsedMs=12, Suppressed=0, Endpoint=-","properties":{"method":"GET","path":"/api/databases/nosuchdb","statusCode":404,"code":"DATABASE_NOT_FOUND","requestId":"req-9","correlationId":"probe123","elapsedMs":12,"suppressed":0,"endpoint":"-","serverRole":"Standalone"}}
+```
+
+| Field | Holds |
+|---|---|
+| `timestamp` | When the line was written, ISO 8601, UTC (`Logging:Console:FormatterOptions:UseUtcTimestamp`, `TimestampFormat`) |
+| `level` | `Trace`, `Debug`, `Information`, `Warning`, `Error` or `Critical` |
+| `eventId`, `eventName` | Present when the line has one (a request's refusal is `104`, `RequestRefused`) |
+| `category` | The logger's name: filter on it with `Logging__LogLevel__<category>` |
+| `message` | The rendered text |
+| `exception`, `exceptionType` | The exception, with any key-shaped text replaced by `<redacted>` |
+| `properties` | The named values of the message and of the request it was written in: each key once, `correlationId`, `serverRole` among them |
+
+The formatter's options are under `Logging:Console:FormatterOptions:` (`UseCamelCase`, `IncludeScopes`, `IncludeEventId`, `IncludeException`, `IndentJson`); leave `IndentJson` off for a collector. The default format and the default levels are unchanged: text, and `Warning`.
+
+**A refused request is one line, and the default shows it** (**BL-1978, next train**). A request the server answers with an error that has a code (a `400`, `401`, `403`, `404`, `409`, `429`, `503`) writes `Request refused.` at `Warning`, with the `code`, the `statusCode`, the `requestId` (the caller's `X-Request-Id`, `-` when it sent none), the `correlationId` (the `X-Correlation-ID` the response carries) and the path. A `5xx` other than `503` is written at `Error`. A line is not written for a success, and an answer with no coded body (a route that does not exist) keeps its `Request completed` line at `Information`. A server in a refusal storm does not write a storm: **at most ten lines per code per second** are written at `Warning`, the rest at `Information`, and the next line of the code reports how many lines were left out in `suppressed`; `Logging__LogLevel__Default=Information` brings every line back.
 
 ---
 

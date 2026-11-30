@@ -95,7 +95,7 @@ Aouda is in-memory-first at execution time, but production use requires durable 
   - `src/Aouda.Engine.Storage/WalIntegration/WalReplayDriver.cs`
   - `src/Aouda.Engine.Storage/Backup/BackupEngine.cs`
   - `src/Aouda.Engine.Storage/Backup/RestoreEngine.cs`
-  - `src/Aouda.Engine.Storage/Backup/BackupLifecycleManager.cs`
+  - `src/Aouda.Engine.Storage/Backup/BackupSetRetention.cs`
   - `src/Aouda.Engine.Storage/WalIntegration/Archive/WalArchiveWorker.cs`
   - `src/Aouda.Server/Configuration/AoudaServerOptions.cs`
   - `src/Aouda.Server/Configuration/DatabaseConfigSection.cs`
@@ -116,7 +116,7 @@ Aouda is in-memory-first at execution time, but production use requires durable 
   - `tests/Aouda.Engine.Storage.Tests/WalRetentionTests.cs`
   - `tests/Aouda.Engine.Storage.Tests/Backup/BackupEngineIntegrationTests.cs`
   - `tests/Aouda.Engine.Storage.Tests/Backup/RestoreIntegrationTests.cs`
-  - `tests/Aouda.Engine.Storage.Tests/Backup/LifecycleIntegrationTests.cs`
+  - `tests/Aouda.Engine.Storage.Tests/Backup/Durability1S12RetentionTests.cs`
   - `tests/Aouda.Engine.Storage.Tests/Backup/PitrFromArchivedWalTests.cs`
   - `tests/Aouda.Server.Tests/ConfigurationIntegrationTests.cs`
   - `../aouda-client-ts/tests/databases.test.ts`
@@ -176,7 +176,7 @@ If you run server defaults and do not set per-database overrides:
     is configured — see `2.8.1` Walk-through D and
     [Backup and restore §1](backup.md#1-what-is-and-is-not-available).
 - Backup/restore engines:
-  - `BackupEngine`, `RestoreEngine`, and `BackupLifecycleManager` implemented and tested, for **exact** restore and **PITR**.
+  - `BackupEngine` and `RestoreEngine` implemented and tested, for **exact** restore and **PITR**; retention is the server's (`BackupSetPruner`, `/admin/backup/retention`).
   - **Point-in-time recovery (PITR) is implemented.** Replay is the crash-recovery path, at
     transaction-commit granularity, reachable over HTTP and both SDKs. The local window is a
     write-volume bound (`MaxSlotWalKeepBytes`), not a duration. See
@@ -219,7 +219,7 @@ If you run server defaults and do not set per-database overrides:
 | Backup manifest + incremental dedup engine | Yes | No | No | P4 EpicD Task1/3 reports, backup engine tests | Engine-level implementation complete |
 | Restore engine, exact restore | Yes | No | No | `RestoreEngine.cs`, restore tests; BL-186 S03 | Re-bases WAL root and catalog directory |
 | PITR replay (local WAL + archive) | Yes | No | No | BL-186 S06/S07; recovery-path replay, HTTP `targetTime` | Transaction-commit granularity; local window is write volume |
-| Backup lifecycle retention and blob GC | Yes | No | No | Task D5 report, `BackupLifecycleManager.cs` | Dry-run default safety model |
+| Backup retention and blob GC | Yes | No | No | `BackupSetPruner` (`BackupSetRetention.cs`), `/admin/backup/retention`, `/admin/backup/prune` | A set is kept or deleted whole; dry run unless `execute`; the blob GC never collects archived WAL a record names (the archive's own `Aouda:Archive:WalRetentionDays` bounds it) |
 | HRA snapshot (`.hra`) included in backup | Yes | No | No | P30 S12, `BackupManifestBuilder.cs` | Closes Gap C — rows written since last shutdown are now backed up |
 | Mutable keyed tier (`.mkt`) included in backup | Yes | No | No | P30 S12, `BackupManifestBuilder.cs` | Cache/UPSERT tier rows covered in backup and restore |
 | Public REST backup/restore operations | Yes | No | No | P16 SA4, `/admin/backup/*`, both SDKs | Exact restore + PITR `targetTime` (BL-186 S07). Studio UI is exact-restore-only |
@@ -264,7 +264,8 @@ If you run server defaults and do not set per-database overrides:
   - A table's segments are the ones its catalog names; no read lists a directory, and a segment directory the
     catalog does not name is litter for the open-time sweep, never data (**ColumnarRead, 0.3.0**).
 - **Upgrading from 0.2.x: export and reload** (**architecture review, 0.3.0**)
-  - The catalog format is **6** (**RR-A2-4, 0.3.0**; 5 before WorkloadCore added segment fields, 4 in 0.2.x). A data
+  - Which format a build reads now is in [Upgrading and the data-directory format](upgrading.md), which lists every bump; the bullets below are what each bump changed, as it was written then.
+  - The catalog format became **6** (**RR-A2-4, 0.3.0**; 5 before WorkloadCore added segment fields, 4 in 0.2.x). A data
     directory in any other catalog format — 0.2.x's 4, a development build's 5, a newer build's — is **refused at open**
     with `CatalogFormatException` naming the version found and version 6; there is no migration from any older format,
     the flat format-1 `catalog.json` included. For 0.2.x: export the data with the 0.2.x build that wrote it and load it into a fresh
@@ -279,27 +280,25 @@ If you run server defaults and do not set per-database overrides:
   - Rows a 0.2.x or older build left under a table's `data/_delta/` are not read by this build (above) — the export
     taken with the older build is what carries them over.
   - A primary and its replicas must run the same build ([Replication](replication.md#27-core-concepts-and-mental-model)).
-  - (**Horizon, 0.5.0**) The catalog format is **10** (8: a windowed result's horizon; 9: a table's row-id floor, kept when
+  - (**Horizon, 0.5.0**) The catalog format became **10** (8: a windowed result's horizon; 9: a table's row-id floor, kept when
     whole segments are retired; 10: a table's retention), and a materialized-query definition file is version **2**. A directory
     written by 0.4.0 (catalog format 7), or by any other format, is refused at open naming the version found and the version
     expected; there is no migration. The WAL gains a `RangeDelete` frame (tag 73), which an older build does not know.
-  - (**Lead S20a, 0.6.0**) The catalog format is **11**: a bulk load's commit record (a catalog journal record) carries the
+  - (**Lead S20a, 0.6.0**) The catalog format became **11**: a bulk load's commit record (a catalog journal record) carries the
     job's idempotency key, rows, commit time and token, and a table's shard keeps those for the idempotency window. The two side
     files `bulk-load-idempotency.log` and `bulk-load-outcomes.log` are gone. A directory in catalog format 10 (0.5.0) is refused at
     open naming 10 and 11; there is no migration — reload the data from its source.
-  - (**Lead S26, 0.6.0**) The catalog format is **12** and the database registry format (`Server/databases.json`) **3**:
+  - (**Lead S26, 0.6.0**) The catalog format became **12** and the database registry format (`Server/databases.json`) **3**:
     a table records its durability level, and a database its level in place of `enableWal`. A data directory written by an
     earlier build is refused at open naming the version found and the version expected; there is no migration.
-  - (**BL-1378, 0.11.0**) The catalog format is **17**: an auth database's `_api_keys` table and its per-user permission table carry
+  - (**BL-1378, 0.11.0**) The catalog format became **17**: an auth database's `_api_keys` table and its per-user permission table carry
     a `source` column (where a key or permission row came from: created through the API, or declared in configuration). The format version
     marks the **whole data directory**. A directory written by 0.10.0 or earlier (format 16) makes the **server refuse to start**:
     before any database is opened the registry is read and the first database whose catalog declares another format ends the
     start with one error naming the version found and the version expected. No database is opened or modified, and nothing is
     written into the directory (no quarantine record). There is no migration and no upgrade path before 1.0: export what you need
     first with the build that wrote it, then delete the data directory and start fresh. Principals and keys declared in `aouda.json`
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
-  - (**BL-1418, 0.13.0**) The catalog format is **18**: the auth database's per-user permission table is `_user_entitlements` with the columns
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
+    come back on the fresh start (**BL-1464, 0.16.0**); keys and principals created through the API do not.
 - **Durability layering**
   - Catalog snapshot durability and WAL durability are complementary, not alternatives.
   - WAL allows replay of committed deltas between snapshots/checkpoints.
@@ -314,7 +313,7 @@ Invariants:
 
 - Persisted paths are deterministic from layout classes and storage constants.
 - Table directory name validity is enforced (invalid names rejected; no path sanitization tricks).
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
+- WAL replay never requires table directory guessing; a lookup maps `TableId` to table directory.
 - Slot safety boundaries prevent WAL truncation ahead of active consumers.
 
 ### Deleted rows and retired segments (**Horizon, 0.5.0**)
@@ -372,7 +371,7 @@ Key implementation anchors:
 - Backup/archive/restore:
   - `src/Aouda.Engine.Storage/Backup/BackupEngine.cs`
   - `src/Aouda.Engine.Storage/Backup/RestoreEngine.cs`
-  - `src/Aouda.Engine.Storage/Backup/BackupLifecycleManager.cs`
+  - `src/Aouda.Engine.Storage/Backup/BackupSetRetention.cs`
   - `src/Aouda.Engine.Storage/WalIntegration/Archive/WalArchiveWorker.cs`
 - Server wiring:
   - `src/Aouda.Server/Startup/AoudaHostedService.cs`
@@ -422,7 +421,7 @@ Observability:
 Primary tests:
 - `tests/Aouda.Engine.Storage.Tests/WalReplayDriverTests.cs`
 - `tests/Aouda.Engine.Storage.Tests/WalCheckpointIntegrationTests.cs`
-- `tests/Aouda.Engine.Api.Tests/TableDurabilityTests.cs`
+- `tests/Aouda.Engine.Api.Durability.Tests/TableDurabilityTests.cs`
 
 ### Walk-through C: Backup engine full/incremental backup flow
 
@@ -514,23 +513,30 @@ next backup or until the ladder invalidates it — whichever comes first.
 an archive destination. `Aouda.Server` does this when `Archive.Enabled` is true and `Destination`
 is set (standalone `Aouda:Archive`, or a replica-set Backup node's `ThisNode.Archive`).
 
-1. `WalArchiveWorker.RunOnceAsync()` loads the local WAL manifest and the archive manifest.
-2. It archives completed (non-active) segments with compression and content-addressable upload.
-3. Archive slot is advanced after successful archive writes (positions are cumulative byte offsets).
+1. `WalArchiveWorker.RunOnceAsync()` loads the local WAL manifest and **its WAL root's record** in the archive
+   (`wal-archive/<walRootId>.json`, one document per root, written whole by that root's worker alone — **BL-1672, next train**;
+   a destination that still holds the single archive manifest of an earlier build is refused, `FILE_FORMAT_REFUSED: kind=wal-archive-manifest`).
+2. It archives completed (non-active) segments with compression and content-addressable upload. A segment whose blob is already
+   there is written again first when it is old enough for a prune to collect it, and checked after the save that names it
+   (**BL-1769, next train**); a long pass saves its record at least every ten minutes.
+3. Archive slot is advanced after the record that names the segments is saved (positions are cumulative byte offsets). A local
+   destination fsyncs every blob, record and backup file it writes before it returns (**BL-1827, next train**).
 4. Cleanup path removes archived entries older than `WalRetentionDays` while respecting the oldest backup's
-   WAL boundary.
+   WAL boundary, under the same gate as the pass (**BL-1826, next train**), and deletes an abandoned root's record (every
+   restore that starts a new WAL root leaves one) whole once nothing can need it.
 
 `RequireArchiveBeforeDelete = true` is rejected at startup unless archive is enabled and destinationed.
 
 The local PITR window remains write volume even when archiving is off. Archiving extends recovery
 beyond that bound. See [Backup and restore §1](backup.md#1-what-is-and-is-not-available).
 
-Observability: archive cycle, bytes, and error counters are on `GET /api/metrics` (`WalMetrics`);
+Observability: `aouda.wal.archived_bytes_total`, `aouda.wal.archive_errors_total` and, per database, `aouda.wal.archive_lag_bytes` are on
+[`GET /api/admin/metrics`](../reference/http-api.md#admin-metrics-bl-851-next-train) (**BL-851, next train**; there is no `GET /api/metrics`);
 `WalArchiveHealthCheck` degrades when archiving is configured but the worker has not completed a cycle.
 
 Primary tests:
 - `tests/Aouda.Engine.Storage.Tests/WalIntegration/WalArchiveWorkerTests.cs`
-- `tests/Aouda.Engine.Api.Tests/Bl186S05ArchiveWorkerLifecycleTests.cs`
+- `tests/Aouda.Engine.Api.Durability.Tests/Bl186S05ArchiveWorkerLifecycleTests.cs`
 - `tests/Aouda.Server.Tests/Startup/Bl186S05ArchiveWorkerWiringTests.cs`
 
 ## 2.9 Why Aouda is different (differentiators)
@@ -647,7 +653,7 @@ GET /admin/replication/status
 
 Expected result: create-db returns DB options snapshot; replication status returns per-database WAL lag telemetry when replication is configured.
 
-Common mistake: using `/api/admin/metrics` backup counters as if they are backup job controls (they are observability outputs).
+Common mistake: using the `aouda.backup.*` metrics of `GET /api/admin/metrics` as if they were backup job controls (they are observability outputs).
 
 ### A) API coverage matrix
 
@@ -657,8 +663,8 @@ Common mistake: using `/api/admin/metrics` backup counters as if they are backup
 | Create DB with persistence options | `DatabaseManager.CreateDatabaseAsync` (server-side) | `client.databases.create(...)` | `POST /api/databases` | Implemented | Good parity for core options |
 | Per-table durability overrides | `CreateTableAsync(... durability)` / `AlterTableDurabilityAsync` | Schema document `durability.level` | Declarative schema `durability.level`; table GET reports `durability` (**Lead S26, 0.6.0**) | Partial | The level is surfaced; replication / write concern overrides are engine-only |
 | Replication persistence status | `ReplicationState`/host services | `client.admin.replication.status/topology/coverage` | `/admin/replication/*` | Implemented | Monitoring and topology surface available |
-| Backup metrics visibility | Perf + metrics collector | `client.admin.metrics.*` | `GET /api/admin/metrics*` | Implemented | Observability only |
-| Execute backup/restore lifecycle | `BackupEngine`, `RestoreEngine`, `BackupLifecycleManager` | `client.admin.backup.*` | `/admin/backup/*` | Implemented | P16 SA4; PITR via `targetTime` (BL-186 S07) |
+| Backup metrics visibility | `BackupRunStatus` (kept over a restart) | `client.admin.metrics.snapshot()` | `GET /api/admin/metrics` (`aouda.backup.*`, **BL-851, next train**) | Implemented | Observability only |
+| Execute backup/restore lifecycle | `BackupEngine`, `RestoreEngine`, `BackupSetPruner` (retention) | `client.admin.backup.*` | `/admin/backup/*` | Implemented | P16 SA4; PITR via `targetTime` (BL-186 S07) |
 | Archive worker lifecycle controls | `WalArchiveWorker` (started with the engine) | Not exposed | No explicit archive admin routes | Partial | Worker runs when configured; no start/stop HTTP API. Health check covers "configured but not cycling." |
 
 ### B) Missing API matrix
@@ -777,7 +783,7 @@ Suggested tuning sequence:
 | Symptom | Likely cause | What to do |
 |---|---|---|
 | Data path exists but DB cannot open | Invalid/partial directory state or config mismatch | Check server startup logs, validate `DataPath`, verify required DB subdirectories |
-| `CatalogFormatException` at open: "catalog root declares format version N; this build reads format version 12 only" (6 in 0.3.0, 10 in 0.5.0; 12 since **Lead S26, 0.6.0**) | The directory was written by another build: 0.2.x wrote 4, development builds after 0.2.0 wrote 5, 0.5.0 wrote 10, a newer build writes more (**architecture review, RR-A2-4, 0.3.0**). A shard or journal naming another version under the root's format is corruption, not version skew | Export with the build that wrote it and load into a fresh data directory with this build; see [Upgrading from 0.2.x](#27-core-concepts-and-mental-model) |
+| `DATA_DIRECTORY_FORMAT_REFUSED: found=<n> expected=<m> path=<catalog root>` at start, then "catalog root declares format version N; this build reads format version M only" (**BL-1420, 0.12.0**; the engine's `CatalogFormatException` says the same when a database is opened on its own) | The directory was written by another build: 0.2.x wrote 4, development builds after 0.2.0 wrote 5, 0.5.0 wrote 10, a newer build writes more (**architecture review, RR-A2-4, 0.3.0**); [Upgrading](upgrading.md) lists the version of every release. A shard or journal naming another version under the root's format is corruption, not version skew | Export with the build that wrote it and load into a fresh data directory with this build; see [Upgrading from 0.2.x](#27-core-concepts-and-mental-model) |
 | A read fails with `SegmentFormatUnsupportedException` naming a segment | That segment was written by another build — files copied into the data directory by hand (a 0.2.x backup is refused at restore, [Backup](backup.md#10-errors)) | Export with the build that wrote it, and reload |
 | Table create fails for valid schema but path error appears | Table name rejected by `TablePathValidator` constraints | Use directory-safe table name (no separators/reserved chars) |
 | WAL file not growing for a table | The table's effective level is `unlogged` or `memory` (its own, or the database's) | Check `GET .../tables/{table}` → `durability` (`level`, `source`) and the database's `options.durability` (**Lead S26, 0.6.0**) |
@@ -812,10 +818,11 @@ Last verification date (UTC): `2026-03-31` (doc synthesis pass uses task-report 
 | Catalog persistence round-trip | `CatalogPersistenceTests.cs`, `CatalogWalTests.cs` | Pass | Strong | Snapshot + catalog WAL paths |
 | Restart + WAL replay correctness | `EndToEndRestartTests.cs`, `WalReplayDriverTests.cs`, `WalCheckpointIntegrationTests.cs` | Pass | Strong | Core durability behavior |
 | WAL retention and lifecycle | `WalRetentionTests.cs`, slot/lifecycle tests from P4/P6 packages | Pass | Medium/Strong | Good functional coverage |
+| Table-name directory storage | P6 Task4 report-linked tests + `TablePathValidatorTests.cs` | Pass | Strong | Path validation and directory lookup |
 | Per-table durability control | `TableDurabilityTests.cs`, `TableDurabilityPersistenceTests.cs` | Pass | Strong | Override + inheritance + persistence |
 | Backup engine | `BackupEngineTests.cs`, `BackupEngineParallelTests.cs`, `BackupEngineIntegrationTests.cs`, `BackupEngineSlotTests.cs` | Pass | Strong | Full/incremental/slot semantics |
 | Restore + PITR | `RestoreIntegrationTests.cs`, `Bl186S06PitrRecoveryPathTests.cs`, `Bl186S07PitrHttpTests.cs` | Pass | Strong | Exact restore + recovery-path PITR over HTTP |
-| Backup lifecycle retention/GC | `LifecycleIntegrationTests.cs`, `BackupLifecycleManagerTests.cs` | Pass | Strong | Chain-preservation and dry-run safety |
+| Backup retention/GC | `Durability1S12RetentionTests.cs` | Pass | Strong | Whole-set keep/delete, incremental bases kept, dry-run safety, archived WAL and a blob younger than the cutoff never collected |
 | Server persistence config path | `ConfigurationIntegrationTests.cs` | Pass | Medium | Validation and startup config behavior |
 | TS persistence-adjacent API contracts | `../aouda-client-ts/tests/databases.test.ts`, `../aouda-client-ts/tests/admin.test.ts` | Pass | Medium | Client HTTP contract coverage |
 
@@ -869,7 +876,7 @@ Last verification date (UTC): `2026-03-31` (doc synthesis pass uses task-report 
   - `src/Aouda.Engine.Storage/Bootstrap/StorageBootstrap.cs`
   - `src/Aouda.Engine.Storage/Backup/BackupEngine.cs`
   - `src/Aouda.Engine.Storage/Backup/RestoreEngine.cs`
-  - `src/Aouda.Engine.Storage/Backup/BackupLifecycleManager.cs`
+  - `src/Aouda.Engine.Storage/Backup/BackupSetRetention.cs`
   - `src/Aouda.Engine.Storage/WalIntegration/Archive/WalArchiveWorker.cs`
   - `src/Aouda.Server/Configuration/AoudaServerOptions.cs`
   - `src/Aouda.Server/Configuration/DatabaseConfigSection.cs`
@@ -886,7 +893,7 @@ Last verification date (UTC): `2026-03-31` (doc synthesis pass uses task-report 
   - `tests/Aouda.Engine.Storage.Tests/WalCheckpointIntegrationTests.cs`
   - `tests/Aouda.Engine.Storage.Tests/Backup/BackupEngineIntegrationTests.cs`
   - `tests/Aouda.Engine.Storage.Tests/Backup/RestoreIntegrationTests.cs`
-  - `tests/Aouda.Engine.Storage.Tests/Backup/LifecycleIntegrationTests.cs`
+  - `tests/Aouda.Engine.Storage.Tests/Backup/Durability1S12RetentionTests.cs`
   - `tests/Aouda.Engine.Storage.Tests/Backup/PitrFromArchivedWalTests.cs`
   - `tests/Aouda.Server.Tests/ConfigurationIntegrationTests.cs`
   - `../aouda-client-ts/tests/databases.test.ts`

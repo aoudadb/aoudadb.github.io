@@ -21,7 +21,9 @@ docker pull ghcr.io/aoudadb/aouda-server:<version>
 
 You need a token with `read:packages` on the `aoudadb` organisation.
 
-> **If you have seen `image: aouda/server` in older documentation, that image does not exist.** It was never published under that name, and any compose file or chart still naming it will fail to pull.
+> **If you have seen `image: aouda/server` or `aouda/studio` in older documentation, those images do not exist.** They were never published under those names, and any compose file or chart still naming them will fail to pull. Studio's image is **`ghcr.io/aoudadb/aouda-studio`** (**BL-1982, next train**), private in the same way: the repository's `docker-compose.yml` starts it beside the server, so log in to `ghcr.io` before `docker compose up`, or start only the server with `docker compose up aouda`.
+
+**Platforms** (**BL-1982, next train**). The server image is one manifest for **`linux/amd64` and `linux/arm64`**, so the same `docker pull` works on an Arm host (a Graviton instance, an Ampere VM, an Apple-silicon Linux VM); earlier images are `linux/amd64` only. Linux is the supported platform ([Deployment](index.md#supported-platform-bl-1982-next-train)). The Studio image is `linux/amd64` only.
 
 ---
 
@@ -192,6 +194,9 @@ database opens, and the start exits `78`; the message names the replacement and 
 
 | Removed | Declare instead |
 |---|---|
+| Any setting under `Aouda:Auth:Bootstrap` | A key-only operator, as above |
+| The first-admin email and password settings | A first admin by password seed, as above |
+| The keys-file setting (the identities file) | Each key's principal in `databases.<auth>.principals` or `server.principals`, with its `credentials` ([Declared access](../guides/declared-access.md)) |
 | The systemd credentials `aouda-server-key`, `aouda-admin-password` | Remove the `LoadCredential=` line and declare as above |
 
 Before 0.14.0 a declared server key did **not** end setup mode: it was inert until a human created an admin, so a fully
@@ -251,26 +256,18 @@ JSON.
 The answer carries an access and a refresh token, and the server leaves setup mode at once (`/ready` turns `200` with nothing
 else missing).
 
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
-`1` with:
-
-```
-The data directory '/data' is in use by another Aouda process (it holds Server/aouda.lock). Two processes on one data directory are not safe, so nothing was opened. To create the first admin on a running server in setup mode, call POST /api/auth/setup from the server's own host; otherwise stop the server and run this command again.
-```
-
-Before, it succeeded: a second process wrote to the live data directory, and the running server stayed in setup mode until a
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
-command line):
+or with the CLI in the container, which calls the same route:
 
 ```bash
-docker compose stop aouda
-printf '%s' "$ADMIN_PASSWORD" | docker compose run --rm -T --entrypoint aouda aouda \
-# an aouda_ key or a session. GET /api/auth/whoami names the principal.
-docker compose start aouda
+printf '%s' "$ADMIN_PASSWORD" | docker compose exec -T aouda aouda init \
+  --admin-email admin@example.com --admin-password-stdin --server http://localhost:5000
 ```
 
+The command of 0.15 and earlier that wrote the admin into a stopped server's data directory is removed (**BL-1464, 0.16.0**): set up
+through the running server, or declare the operator.
+
 The image carries an `aouda` command on `PATH` (a thin wrapper around `dotnet Aouda.Server.dll`); the image's entrypoint is
-`dotnet Aouda.Server.dll start`, hence `--entrypoint aouda` for a one-off command.
+`dotnet Aouda.Server.dll start`, hence `--entrypoint aouda` for a one-off command in a container of its own.
 
 Or with Docker secrets, which is the better answer for anything long-lived:
 
@@ -283,7 +280,7 @@ secrets:
     file: ./admin-password
 ```
 
-then `--password-file /run/secrets/aouda_admin_password`.
+then `--admin-password-file /run/secrets/aouda_admin_password`, or name the file as the first admin's password seed in the declaration (below).
 
 **Secrets of the declaration from Docker secrets** (**BL-1464, 0.16.0**). The declaration's key root and a password seed can be
 read from a secret file, so they never pass through an environment variable: `"keyRoot": { "file": "/run/secrets/aouda_key_root" }`,
@@ -292,7 +289,7 @@ file's directory, and `$NAME` / `${NAME}` in the path are expanded from the envi
 byte-order mark is ignored, a UTF-16 file such as PowerShell's `Out-File` writes is refused) with one trailing newline ignored; a
 missing, unreadable or empty file stops the start. Docker mounts file-based secrets as `0444` by default, and this source does not
 refuse that. See [Keys that survive a wipe](../guides/keys-that-survive-a-wipe.md#secret-files). The identities file's
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
+`{ "file" }` secrets (**BL-1389, 0.11.0**) went with the identities file, whose setting is refused (`SETTING_REMOVED`).
 
 ---
 
@@ -340,6 +337,18 @@ docker compose logs --no-log-prefix aouda | grep -E '^error +[A-Z_]+' | tail -5 
 docker compose ps -a aouda                                                        # STATUS: Restarting (78) ...
 ```
 
+(**BL-1472, next train**) Every other start that fails — a port already bound, a bind address the container does not have, a data
+volume that is read-only or owned by another uid, a certificate that is not mounted — exits `1`, and its **last line** on standard error
+is the cause, with a code from [the CLI reference](../reference/cli.md#start):
+
+```bash
+docker compose logs --no-log-prefix aouda | grep -E '^aouda start: [A-Z_]+:' | tail -1   # e.g. aouda start: START_DATA_DIRECTORY_UNUSABLE: ...
+```
+
+A restart may clear those (the mount appears, the port is freed), so a restart policy is right for them. `docker stop` during a slow
+start (databases still opening) exits `0` with `START_STOPPED`, not a failure. An exit status of `134` (an unhandled exception) is a
+bug to report; before this release most start failures ended that way.
+
 Check the declaration before you deploy, in the container you deploy, with its environment, secrets and mounts:
 
 ```bash
@@ -353,10 +362,38 @@ when the start would refuse. See [Plan a declaration](../guides/plan.md).
 
 ## Logs
 
-The container logs to stdout, so `docker logs aouda` is all of it. (**BL-1461, 0.14.0**) The one exception is a refused start's two
-lines, which go to standard error; `docker logs` shows both streams.
+The container logs to stdout, so `docker logs aouda` is all of it. (**BL-1461, 0.14.0**) The one exception is a refused or failed
+start's own lines, which go to standard error (a failed start's last line is its `aouda start: <CODE>: …` line, **BL-1472, next
+train**); `docker logs` shows both streams.
 
 ⚠️ **The default log level is `Warning`** for every category except startup narration. If a line the documentation mentions is not appearing, that is usually why — see [Defaults reference](../guides/defaults-reference.md#logging-defaults).
+
+**JSON lines, for a log collector** (**BL-1978, next train**). The console writes text by default. To write one JSON object per line, which Loki, Elastic, Datadog, Splunk and the cloud agents read, name Aouda's formatter:
+
+```bash
+Logging__Console__FormatterName=aouda-json   # an environment variable: a container's `-e`, a Compose `environment:`
+aouda start --output json                     # the same, for one run
+```
+
+⚠️ **The name is `aouda-json`, not `json`.** `json` is the .NET framework's own formatter and the server leaves it as it is; its lines have no timestamp, and PascalCase names (`LogLevel`, `State`) that no field below matches. A line of Aouda's:
+
+```json
+{"timestamp":"2026-11-27T14:02:51.2216466+00:00","level":"Warning","eventId":104,"eventName":"RequestRefused","category":"Aouda.Server.Middleware.RequestLoggingMiddleware","message":"Request refused. Method=GET, Path=/api/databases/nosuchdb, StatusCode=404, Code=DATABASE_NOT_FOUND, RequestId=req-9, CorrelationId=probe123, ElapsedMs=12, Suppressed=0, Endpoint=-","properties":{"method":"GET","path":"/api/databases/nosuchdb","statusCode":404,"code":"DATABASE_NOT_FOUND","requestId":"req-9","correlationId":"probe123","elapsedMs":12,"suppressed":0,"endpoint":"-","serverRole":"Standalone"}}
+```
+
+| Field | Holds |
+|---|---|
+| `timestamp` | When the line was written, ISO 8601, UTC (`Logging:Console:FormatterOptions:UseUtcTimestamp`, `TimestampFormat`) |
+| `level` | `Trace`, `Debug`, `Information`, `Warning`, `Error` or `Critical` |
+| `eventId`, `eventName` | Present when the line has one (a request's refusal is `104`, `RequestRefused`) |
+| `category` | The logger's name: filter on it with `Logging__LogLevel__<category>` |
+| `message` | The rendered text |
+| `exception`, `exceptionType` | The exception, with any key-shaped text replaced by `<redacted>` |
+| `properties` | The named values of the message and of the request it was written in: each key once, `correlationId`, `serverRole` among them |
+
+The formatter's options are under `Logging:Console:FormatterOptions:` (`UseCamelCase`, `IncludeScopes`, `IncludeEventId`, `IncludeException`, `IndentJson`); leave `IndentJson` off for a collector. The default format and the default levels are unchanged: text, and `Warning`.
+
+**A refused request is one line, and the default shows it** (**BL-1978, next train**). A request the server answers with an error that has a code (a `400`, `401`, `403`, `404`, `409`, `429`, `503`) writes `Request refused.` at `Warning`, with the `code`, the `statusCode`, the `requestId` (the caller's `X-Request-Id`, `-` when it sent none), the `correlationId` (the `X-Correlation-ID` the response carries) and the path. A `5xx` other than `503` is written at `Error`. A line is not written for a success, and an answer with no coded body (a route that does not exist) keeps its `Request completed` line at `Information`. A server in a refusal storm does not write a storm: **at most ten lines per code per second** are written at `Warning`, the rest at `Information`, and the next line of the code reports how many lines were left out in `suppressed`; `Logging__LogLevel__Default=Information` brings every line back.
 
 ---
 

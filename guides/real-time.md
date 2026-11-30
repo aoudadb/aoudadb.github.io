@@ -10,9 +10,8 @@ Document status: Approved baseline
 Primary owner: Aouda maintainers
 Last updated: 2026-05-22
 
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
+Coverage phases: P10
 Primary task folders: `docs/tasks/P10/`
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
 Related functionality docs: `docs/dev/Functionality-Overview.md`, `docs/dev/Functionality-HotCold-And-Memory.md`, `docs/dev/Functionality-Schema-Lifecycle.md`
 
 ## Start Here
@@ -147,8 +146,8 @@ If you do nothing:
 | Server `Aouda:WebSocket:HeartbeatInterval` | `20s` | Server heartbeat cadence; also the longest an open session outlives a credential that expired or whose user was disabled (a key revoked on the node ends its sessions there at once; **BL-1001, 0.14.0**, see [Realtime authorization](../reference/http-api.md#realtime-revoked-credential)) |
 | Server `Aouda:WebSocket:IdleTimeout` | `5m` | Idle WebSocket auto-close threshold |
 | Server `Aouda:WebSocket:LongPollWaitTimeout` | `25s` | Default long-poll wait horizon |
-| Server `Aouda:WebSocket:LongPollSessionIdleTimeout` | `2m` | Long-poll session expiry window |
-| Server `Aouda:WebSocket:LongPollMaxQueuedMessages` | `1000` | Queue bound per long-poll session |
+| Server `Aouda:WebSocket:LongPollSessionIdleTimeout` | `2m` | Long-poll session expiry window: a session no request has touched for this long is removed, with its connection slot, its identity's slot and its subscriptions, within a quarter of the window more (at most 30 s); a poll in flight holds it. Its next request is `404` (**BL-1842, next train**) |
+| Server `Aouda:WebSocket:LongPollMaxQueuedMessages` | `1000` | Queue bound per long-poll session. A message that finds it full is not queued: the session ends with `SLOW_CONSUMER` after everything already queued, and the poll after it is `404`; the client reconnects and subscribes fresh (**BL-1633, next train**). Up to 0.17 the oldest queued message was dropped without a word. A snapshot's pages and its `snapshot_complete` are counted apart, against `MaxSubscriptionsPerConnection` × (`MaxSnapshotRows` / `SnapshotPageSize`, rounded up, + 1) messages, so resubscribing every subscription after a reconnect does not fill it (**BL-1981, next train**) |
 | Server `Aouda:WebSocket:LongPollMaxBatchSize` | `128` | Max messages returned per long-poll poll response |
 | Server `Aouda:WebSocket:StreamingWrites:AckInterval` | `500ms` | Periodic write-stream ack cadence |
 | Server `Aouda:WebSocket:StreamingWrites:SoftPendingRows` | `5000` | Above this threshold, rows can be rejected as `STREAM_PAUSED` |
@@ -176,7 +175,7 @@ If you do nothing:
 - Subscription behavior:
   - Snapshot + incremental delivery.
   - User filter evaluation.
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
+  - Row filtering of snapshots and events by the caller's `read` statements, and a re-read of the statements on every subscribe and resume (**BL-1227, 0.9.0**: see [Who may subscribe, and what a subscription sees](#who-may-subscribe-and-what-a-subscription-sees)).
   - Resume semantics with `resume_from` and change-buffer replay/fallback.
 - Write-stream behavior:
   - `stream_open`, `stream_rows`, `stream_ack`, `stream_close`.
@@ -201,7 +200,6 @@ Documented intent that is not currently fully productized:
 - Cross-database subscription surfaces.
 - Exactly-once delivery model and consumer-group semantics.
 - Broker-style stream partition management semantics.
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
 
 ### Reserved / not yet wired
 
@@ -241,6 +239,11 @@ Access is a principal's statements. The credential is an `aouda_` key or a sessi
   - Incremental event with operation (`insert`, `update`, `delete`, `upsert`) and monotonic version.
 - `resume_from`:
   - Client-provided last seen **change-event sequence** used to recover after reconnect. Unchanged by P38.
+- `stream` / `resume_stream` (**BL-1823, next train**):
+  - A version is a number of **one** change stream, which the server starts again at every open of the database's engine (a restart, a
+    restore, an unquarantine, a drop and create, a replica's checkpoint). `snapshot_complete.stream` names it (opaque); a resume sends it
+    back as `resume_stream` beside `resume_from`. A resume of another stream — or a `resume_from` with no `resume_stream` — is answered
+    with a fresh snapshot, never an error.
 - `token` (P38):
   - Optional 42-hex consistency token on `snapshot` / `snapshot_complete` / `change` / heartbeat, **alongside** `version`. Hand it to HTTP `?at_least=` or subscribe `at_least`. Heartbeat `version` is **not** a WAL sequence. See [Freshness](freshness.md).
 - `at-least-once`:
@@ -256,8 +259,20 @@ Access is a principal's statements. The credential is an `aouda_` key or a sessi
     close is delivered). A write already sent when the connection dropped fails with `AoudaConnectionException` — its rows may
     or may not have been written, so check before re-sending them — and the stream carries on on the new connection. Up to
     0.3.x such a write could race the re-open and fail the stream for good ("No open stream with id …"), or hang.
+  - (TypeScript, **BL-1776, BL-1834, next train**) `@aouda/client` pipelines: `write()` resolves when the frame was sent, and `close()` only when
+    the server acknowledged every frame. A refusal, a refused row (`stream_ack` with `errors`) or a connection lost with a frame
+    unacknowledged **ends the stream** with an `AoudaWriteStreamError`, which the next `write()` and every `close()` reject with; no
+    frame is sent again. With every frame acknowledged the stream re-opens on the new connection and goes on. See
+    [write streams](../clients/typescript.md#write-streams).
+  - (**BL-1850, next train**) A frame the server wrote part of and could not finish is answered with an `error` frame
+    `WRITE_APPLIED_RESPONSE_FAILED`, never a capacity code with "retry after": a row refused for capacity after earlier rows of the
+    frame were written (a frame refused for row security is written one row at a time, so its other rows are stored), or an insert
+    transform's copy that failed after the frame's rows were committed. **Do not re-send the frame**: read the table to see what was written.
 - Transport strategy:
-  - primary WebSocket, optional long-poll fallback for restricted environments.
+  - primary WebSocket, optional long-poll fallback for restricted environments. Over the fallback `@aouda/client` sends one stream's
+    frames, and one subscription id's `subscribe` and `unsubscribe`, one after another in the order they were made, so they reach the
+    server in order (**BL-1627, next train**); everything else is sent at once. A client that calls `/send` itself must do the same:
+    the server handles one stream's frames in the order their requests arrive.
 - Bulk loads (**Lead S27b, 0.6.0**: documented; the behaviour is not new):
   - **A bulk load emits no change events on the table it loads.** Its rows become visible at the job's commit, but a
     subscriber to that table receives no `change` event for them, and no other signal: no gap, no notice. A client that
@@ -286,12 +301,11 @@ feeds, not widgets. A subscribe with `resume_from` never shares, and sharing doe
 
 A subscription is a read, and it is held to the rules of the HTTP read it mirrors (**BL-1227, 0.9.0**):
 
-- **The same role check.** `subscribe` is authorized as `POST /query` is: the credential needs `read` on the table, and for a
-  named-query subscription on **every table the named query touches**. A refusal is the code HTTP answers
-  (`INSUFFICIENT_PERMISSIONS`, `AUTHORIZATION_DENIED`, `AUTH_TOKEN_MISSING`), sent as an `error` frame for that subscription.
-  A write stream (`stream_open`) needs `write` on the table. Up to 0.8.0 a subscribe and a `stream_open` asked no role check, so a
-  credential HTTP refused (the anonymous key, a user with no role) could read, and write, a table that has no partition or row
-  security over the socket.
+- **The same check.** `subscribe` is authorized as `POST /query` is: the principal needs a `read` statement on the table, and for a
+  named-query subscription an `execute` statement on **the named query**. A refusal is the code HTTP answers (`AUTH_POLICY_DENIED`,
+  `AUTH_CREDENTIAL_MISSING`), sent as an `error` frame for that subscription.
+  A write stream (`stream_open`) needs `write` on the table. Up to 0.8.0 a subscribe and a `stream_open` asked nothing of the
+  kind, so a credential HTTP refused (a keyless caller, a user who may read nothing) could read, and write, a table over the socket.
 - **The same rows.** A subscription's snapshot returns what an HTTP query by the same credential returns — the rows its `read`
   statements' `where`s admit, with its `filter` — and its change events are judged by the same compiled condition the snapshot
   scans with, so a live event is delivered exactly when the snapshot would have returned its row (up to
@@ -302,10 +316,10 @@ A subscription is a read, and it is held to the rules of the HTTP read it mirror
 - **Permissions are re-read on every `subscribe`**, a first subscribe included. A subscribe whose permissions cannot be read is
   **refused** (`PERMISSION_REVOKED`), or refused with a retryable capacity code (`SERVICE_UNAVAILABLE`, `MEMORY_BUDGET_EXCEEDED`, …)
   when the read is refused for capacity — never admitted on a stale answer.
-- **A grant change reaches an open subscription on the next event.** After a role or grant change, the next event on any table the
+- **A policy change reaches an open subscription on the next event.** After a statement, role or attribute changes, the next event on any table the
   session subscribes to (or its next `subscribe` or `re_auth`) re-keys all of that session's subscriptions before the event is
   delivered: a narrowed one stops receiving what it may no longer see, and one narrowed to nothing, or that no longer passes the
-  role check, ends with an `error` frame `PERMISSION_REVOKED`. A subscription that is **widened** (a grant added) is
+  check, ends with an `error` frame `PERMISSION_REVOKED`. A subscription that is **widened** (a statement added) is
   **not re-snapshotted**: rows that became visible are not pushed, only events from the re-key on. Resubscribe to read the rows
   that were already there.
 - **A resume whose policy admits no row is an open stream.** A `subscribe` with `resume_from` whose statements admit no row of the
@@ -314,14 +328,65 @@ A subscription is a read, and it is held to the rules of the HTTP read it mirror
   `PERMISSION_REVOKED` ends a stream when a re-key takes away the rows it admitted — a resumed stream included. The server keeps
   nothing of a closed connection, so a stream whose rows were taken away while it was disconnected resumes open and is offered no
   row, like one that never had any.
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
-  (operation `insert`, on the first batch the grant decides, and again if the deciding grants change), and once for a re-key that newly uses a grant (operation `rekey`) — **never one per
-  event**. The `cross_partition_access` flag alone
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
+- **Audit.** When an unconditional statement decides what a subscription or a write stream reaches, on a table that another statement
+  restricts with a `where`, one `unconditional_access` row is written: once per subscribe or resume (operation `subscribe`), once per write stream
+  (operation `insert`, on the first batch the statement decides, and again if the deciding statements change), and once for a re-key that newly uses one (operation `rekey`) — **never one per
+  event**. The `cross_partition_access` flag alone writes nothing. See [Audit](../auth/authorization.md#audit).
 
 A subscription on a partitioned table needs the same partition filter as a read, or the `cross_partition_access` flag on the
 `subscribe` message (see the HTTP/protocol examples below, and
 [a subscription that spans partitions](partitioning.md#a-subscription-that-spans-partitions)).
+
+### When the user changes
+
+A realtime connection belongs to the principal that opened it: what is subscribed on it was read as that principal, and the server refuses
+another's `re_auth`. In the TypeScript client (**BL-1854, next train**) a sign-in as another user, or a sign-out, therefore ends every subscription
+and write stream with `AUTH_SESSION_REPLACED`, and what is made after it is on a new connection; a new token of the same user re-authenticates
+the connection, on both transports (**BL-1858, next train**). See
+[When the user changes](../clients/typescript.md#with-authentication). The .NET client does the same (**BL-1856, next train**): its
+subscriptions and write streams end with `AoudaSessionReplacedException` (`AUTH_SESSION_REPLACED`) — see
+[When the user changes](../clients/dotnet.md#when-the-user-changes-bl-1856-next-train).
+
+### When the database is replaced (**BL-1818, next train**)
+
+A subscription belongs to the database as it was when it subscribed. When the server replaces that database's engine while it runs, the
+subscription ends with an `error` frame naming it, on the open connection: the connection, its other subscriptions and its write streams
+stay open, and the subscription's slot under the connection and identity limits is free again. Over WebSocket and long-poll alike.
+
+| What happened to the database | The code | Sent |
+|---|---|---|
+| A set restore (`POST /admin/backup/restore/{id}`), and the database is open after it | `SUBSCRIPTION_DATABASE_REPLACED` | when the restore has finished — the databases reopened, the restored members registered, the declared access converged — so a subscribe sent at once is admitted. A restore that failed or was cancelled after it stopped the engines ends them too |
+| A restore after which the database did not open (it is quarantined) | `DATABASE_QUARANTINED` | when the restore has finished |
+| Quarantined (`POST /api/databases/{db}/quarantine`) | `DATABASE_QUARANTINED` | at the quarantine; an unquarantine does not bring the subscription back |
+| Dropped (and perhaps created again) | `DATABASE_NOT_FOUND` | at the drop |
+| A replica's checkpoint install | `SUBSCRIPTION_DATABASE_REPLACED` | when the database opens again; `DATABASE_NOT_FOUND` if it has not 60 seconds after it closed |
+
+The code is the database's state when the end is sent, not the operation's name: a quarantine followed at once by an unquarantine, or a
+drop followed at once by a create, can end the subscription with `SUBSCRIPTION_DATABASE_REPLACED`, because the database is open again by
+then. Handle all three codes at any point of a subscription's life.
+
+- **Once per subscription, after the last snapshot page it was sent.** A subscription still receiving its snapshot gets the end instead
+  of `snapshot_complete` — or right after it, when the replacement came while `snapshot_complete` was being sent; the snapshot it
+  completed is the replaced engine's, so treat the two alike. One caught before it was registered gets the end instead of its snapshot.
+  Nothing of the replaced engine follows it.
+- **On `SUBSCRIPTION_DATABASE_REPLACED`, subscribe again with no `resume_from`**: a fresh snapshot of the new engine. Its versions may be
+  lower than the ones you held — a version belongs to one engine's stream — so do not drop a snapshot or a change for a lower version.
+  Both SDKs do this by themselves: [`@aouda/client`](../clients/typescript.md#when-the-database-is-replaced-bl-1818-next-train) and
+  [`Aouda.Client`](../clients/dotnet.md#limits-refusals-and-reconnects-bl-1383-0110).
+- **On `DATABASE_QUARANTINED` or `DATABASE_NOT_FOUND`** the database has no engine any more: whether and when it comes back is the
+  operator's. Both SDKs end the subscription with the code.
+- **A subscription opened after the replacement hears every change.** Up to 0.17.1 every subscription of a database whose engine was
+  replaced — and every one opened on it afterwards — got its snapshot and then no change until the server restarted, and one open across
+  the replacement stayed open and silent.
+- **A resume names its stream** (**BL-1823, next train**). A `resume_from` with the `resume_stream` of an engine closed since — a
+  replaced one, or one reopened by a server restart — is answered with a **fresh snapshot** of what the database holds now, under the new
+  stream; it is never told "current" any more. Up to 0.17.1 a bare `resume_from` into such an engine was answered as current or as an
+  empty replay, so what the client missed was lost and rows a restore removed were kept. Both SDKs keep and send the stream by themselves.
+- **A subscription ends with its table** (**BL-1824, next train**). A `DROP TABLE`, a rename (the old name) and a materialized query's
+  drop end every subscription of the name — the table's, a named query's on it, the result's — with `TABLE_NOT_FOUND`, once, after
+  the last snapshot page; the connection stays open. A table made again under the name is another table: subscribe to it again. A
+  materialized result's **publication** ends nothing. Up to 0.17.1 a subscription received the recreated table's rows (judged by the
+  dropped table's policy), and a renamed table's subscription went silent. `TRUNCATE` does not end a subscription (BL-1066).
 
 ### Horizons and range deletes
 
@@ -342,6 +407,7 @@ column lies below it or is null. Both fields are omitted for any other table.
   "id": "sub-candles",
   "version": 100040,
   "row_count": 2880,
+  "stream": "7d0c3f5e9a2b4c61b8e0f1a2d3c4b5a6",
   "token": "01a1b2c3d4e5f60708090a0b0c0d0e0f10111213",
   "horizon": "2026-10-09T00:00:00.0000000Z",
   "horizon_column": "Minute"
@@ -420,15 +486,16 @@ await foreach (var evt in client.GetTable("trades").SubscribeAsync())
 `SubscriptionRangeDeleteEvent`); the async iterator yields the same events (`type: "horizon"` / `"range_delete"`), and its snapshot
 event carries `horizon` and `horizonColumn` (and `horizonColumnType: "date"` on a `Date` column; the notices carry `columnType`).
 `applyNotice(rows, event)` returns the rows a notice keeps; `noticeRemoves(row, event)` answers for one row. Apply it to the
-snapshot too (`applyNotice(rows, snapshotEvent)` in the async iterator). The `onSnapshot` callback receives no horizon (BL-1068), so
-a callback-only client drops those rows at the next `horizon` message instead.
+snapshot too (`applyNotice(rows, snapshotEvent)` in the async iterator). In the callback style the fourth argument of `onSnapshot(rows, version, totalMatches, snapshot)` is that snapshot event, with `horizon`,
+`horizonColumn` and `horizonColumnType` (**BL-1068, next train**; before it the callback received no horizon, and a callback-only client
+dropped those rows at the next `horizon` message instead).
 
 ```typescript
 import { applyNotice } from "@aouda/client";
 
 let rows: Trade[] = [];
 const sub = client.table<Trade>("trades").subscribe({
-  onSnapshot: (snapshot) => { rows = snapshot; },
+  onSnapshot: (snapshot, _version, _total, event) => { rows = applyNotice(snapshot, event); },
   onChange: (event) => { /* insert / update / delete, as before */ },
   onHorizon: (event) => { rows = applyNotice(rows, event); },
   onRangeDelete: (event) => { rows = applyNotice(rows, event); },
@@ -444,11 +511,13 @@ again.
 ### Timestamp columns in a subscription (**IR quote report, 0.10.0**)
 
 A `Timestamp` column arrives as a JSON **number**: .NET ticks since `0001-01-01T00:00:00Z`, UTC (`639298350326250000` is
-`2026-11-09T15:30:32.625Z`). The `snapshot` names the column in `column_types` (`{"DateTime":"Timestamp"}`), and a client keeps that
-for the `change` messages, which do not repeat it. `@aouda/client` hands a `Date`; elsewhere, Unix milliseconds are
+`2026-11-09T15:30:32.625Z`). The `snapshot` names the column in `column_types` (`{"DateTime":"Timestamp"}`), and so does every
+`change` that carries it (**BL-1866, next train**; up to 0.17.1 a change named its array columns only, and a client had to keep the
+snapshot's names — which a resume with no snapshot, or a column made again in another type, read wrongly). Read each message by its own
+`column_types`. `@aouda/client` hands a `Date`; elsewhere, Unix milliseconds are
 `(ticks − 621355968000000000) / 10000`. A column declared `String` is text. Details: [Timestamp semantics](../reference/http-api.md#timestamp-semantics).
 
-(**BL-1391, 0.11.0**) A `Date` column is a JSON number too, a count of days since the Unix epoch, and the `snapshot` now names it as `"Date"` in `column_types` (`{"day":"Date"}`), on every page, so a client can tell it from an `Int32`. The value on the wire is unchanged and a `change` does not repeat the name. `Aouda.Client` reads it: a `Date` cell is a UTC `DateTime` at midnight (as a query result's is) in the snapshot, in a change's `Row` and `PreviousRow` and in a delete's `Key`, and a typed `DateOnly`, `DateOnly?` or `DateTime` property gets the day; a day count a `DateTime` cannot hold ends the subscription naming the column. `@aouda/client` hands a JavaScript `Date` at **00:00:00 UTC** of that day for it, in the snapshot and in every later change's `row` and `prev` (**breaking** for a caller that read the day number itself): read the calendar date with `getUTCFullYear()` / `getUTCMonth()` / `getUTCDate()` or `toISOString().slice(0, 10)`, never the local-time getters. A query result's `Date` column is unchanged, still the day number.
+(**BL-1391, 0.11.0**) A `Date` column is a JSON number too, a count of days since the Unix epoch, and the `snapshot` now names it as `"Date"` in `column_types` (`{"day":"Date"}`), on every page, so a client can tell it from an `Int32`. The value on the wire is unchanged; a `change` names it too (**BL-1866, next train**). `Aouda.Client` reads it: a `Date` cell is a UTC `DateTime` at midnight (as a query result's is) in the snapshot, in a change's `Row` and `PreviousRow` and in a delete's `Key`, and a typed `DateOnly`, `DateOnly?` or `DateTime` property gets the day; a day count a `DateTime` cannot hold ends the subscription naming the column. `@aouda/client` hands a JavaScript `Date` at **00:00:00 UTC** of that day for it, in the snapshot and in every later change's `row` and `prev` (**breaking** for a caller that read the day number itself): read the calendar date with `getUTCFullYear()` / `getUTCMonth()` / `getUTCDate()` or `toISOString().slice(0, 10)`, never the local-time getters. A query result's `Date` column is unchanged, still the day number.
 
 (**BL-1381, 0.11.0**) The C# SDK (`Aouda.Client`) hands a `DateTime` of kind `Utc`, 100 ns tick kept, in the snapshot and in every
 change: `Row`, `PreviousRow` and a delete's `Key` (a `Timestamp` primary key) — also after a reconnect, a gap resume or a
@@ -477,7 +546,7 @@ High-level runtime flow:
    resume reads them — the events a subscriber receives are unchanged (**ColumnarCore S09, 0.2.0**; the older
    per-event entry points are removed).
 2. Subscription manager fans out events to per-subscription channels.
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
+3. Subscription handler combines the user filter with the caller's row conditions and sends `snapshot`/`change`.
 4. Write stream handler validates mode/sequence/security, writes rows, emits `stream_ack`.
 5. Client transports maintain reconnect behavior and re-subscribe/re-open flows.
 
@@ -511,7 +580,7 @@ Key implementation anchors:
 
 1. Client sends `subscribe` message with `id`, `target`, optional filter.
 2. `SubscriptionHandler.HandleSubscribeAsync(...)` validates table/filter and registers subscription first (gap-safety ordering).
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
+3. Handler captures current change sequence and executes the snapshot query with the caller's row conditions applied.
 4. Server sends `snapshot` message.
 5. Registration snapshot version is set; consumer unblocks and emits live `change` events with higher sequence only.
 
@@ -527,9 +596,11 @@ Primary proving tests:
 
 ### Walk-through B: Resume from reconnect (`resume_from`)
 
-1. Re-subscribe includes `resume_from`.
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
-3. Handler compares resume version with current sequence:
+1. Re-subscribe includes `resume_from` and `resume_stream` (the `stream` of the last `snapshot_complete`).
+2. Handler re-reads the caller's statements if the permission version changed.
+3. (**BL-1823, next train**) A `resume_stream` that is not the engine's stream now, or none, is a fresh subscribe: the snapshot below.
+   So is a `resume_from` below the table's history floor — the stream's opening sequence, or where a drop of the name forgot its ring.
+4. Handler compares resume version with current sequence:
    - at-current -> attach to live only,
    - replay available -> deliver buffer events and continue live,
    - replay expired -> send fresh snapshot fallback.
@@ -538,7 +609,8 @@ Access is a principal's statements. The credential is an `aouda_` key or a sessi
      rather than an empty replay (**ColumnarCore S09, 0.2.0**); on an embedded engine the same holds until an
      `OnTableChange` handler (or `NoteExternalChangeListener`) listens to the table. A single write larger than the replay buffer's
      capacity is not retained either: a `resume_from` from before its end gets the snapshot (**BL-723, 0.2.0**).
-4. Consumer continues with sequence gate to avoid duplicates across boundary.
+5. Consumer continues with sequence gate to avoid duplicates across boundary — within one stream: a fresh snapshot of another stream
+   has lower numbers, and is never dropped for them.
 
 Primary anchors:
 
@@ -558,7 +630,7 @@ Primary proving tests:
    - batch limits and payload limits,
    - sequence continuity,
    - backpressure decision (accept/reject/close),
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
+   - the `write` statements' row conditions, on every row.
 4. Accepted rows are inserted/upserted; server emits `stream_ack` with `through` and optional row errors.
 5. `stream_close` closes and removes state, sending `stream_closed`.
 
@@ -611,8 +683,8 @@ Primary proving tests:
 | `Aouda:WebSocket:SubscribeRate:Burst` / `RefillPerSecond` (**BL-1383, 0.11.0**) | int / number | `512` / `32` | `>=1` / `>=0` | server config | Per-identity token bucket on subscribe attempts (one refused for another reason still costs a token); both listeners and long-poll `/send`; independent of `IdentityQuota:Enabled`. Over it: `SUBSCRIBE_RATE_EXCEEDED` with `retry_after_ms` |
 | `Aouda:WebSocket:IdleTimeout` | timespan | `00:05:00` | positive | server config | Idle close threshold |
 | `Aouda:WebSocket:LongPollWaitTimeout` | timespan | `00:00:25` | positive | server config | Max long-poll block |
-| `Aouda:WebSocket:LongPollSessionIdleTimeout` | timespan | `00:02:00` | positive | server config | Session expiry threshold |
-| `Aouda:WebSocket:LongPollMaxQueuedMessages` | int | `1000` | `>=1` | server config | Queue size per long-poll session |
+| `Aouda:WebSocket:LongPollSessionIdleTimeout` | timespan | `00:02:00` | positive | server config | Session expiry threshold; an abandoned session is swept (**BL-1842, next train**) |
+| `Aouda:WebSocket:LongPollMaxQueuedMessages` | int | `1000` | `>=1` | server config | Queue size per long-poll session; past it `SLOW_CONSUMER` and the session ends (**BL-1633, next train**). Snapshot pages are not counted in it (**BL-1981, next train**) |
 | `Aouda:WebSocket:LongPollMaxBatchSize` | int | `128` | `>=1` | server config | Max messages per poll response |
 | `Aouda:WebSocket:StreamingWrites:SoftPendingRows` | int | `5000` | positive | server config | Soft row backpressure threshold |
 | `Aouda:WebSocket:StreamingWrites:ResumePendingRows` | int | `2500` | positive | server config | Unpause row threshold |
@@ -620,6 +692,7 @@ Primary proving tests:
 | `Aouda:WebSocket:StreamingWrites:SoftPendingBytes` | int | `4194304` | positive | server config | Soft byte backpressure threshold |
 | `Aouda:WebSocket:StreamingWrites:ResumePendingBytes` | int | `2097152` | positive | server config | Unpause byte threshold |
 | `Aouda:WebSocket:StreamingWrites:HardPendingBytes` | int | `8388608` | positive | server config | Hard byte close threshold |
+| `Aouda:WebSocket:MaxMessageBytes` | int | `4194304` | `>=65536` | server config | Max bytes of one client message after authentication (a WebSocket message, a long-poll `/send` body); past it `MESSAGE_TOO_LARGE`, never read. Before authentication the bound is 64 KiB, fixed. Raise it with `MaxBatchBytes` (**BL-1938, next train**) |
 | `Aouda:WebSocket:StreamingWrites:MaxBatchRows` | int | `1000` | positive | server config | Max rows per `stream_rows` |
 | `Aouda:WebSocket:StreamingWrites:MaxBatchBytes` | int | `1048576` | positive | server config | Max payload bytes per `stream_rows` |
 | `Aouda:WebSocket:StreamingWrites:AckInterval` | timespan | `00:00:00.500` | positive | server config | Ack interval |
@@ -650,6 +723,7 @@ Configuration precedence and operational notes:
   - Per-subscription user filter and resume values are dynamic request-level values.
 - Safety-gated:
   - Unsupported wire modes are rejected at auth handshake.
+  - Another protocol version is rejected first, before the credential (`PROTOCOL_VERSION_UNSUPPORTED`, **BL-1830, next train**).
   - Batch size/bytes and sequence continuity are validated per frame.
 - Deprecated/reserved:
   - None flagged as deprecated in current code for streaming options.
@@ -717,7 +791,8 @@ await stream.close();
 await sub.unsubscribe();
 ```
 
-Expected result: callback receives snapshot and subsequent changes; write stream returns ack progression via `lastAcknowledgedSeq`.
+Expected result: callback receives snapshot and subsequent changes; write stream returns ack progression via `lastAcknowledgedSeq`, and
+`close()` resolves once every frame is acknowledged.
 
 Common mistake: expecting exactly-once semantics and not deduping by version after reconnect.
 
@@ -734,45 +809,56 @@ Sec-WebSocket-Key: <key>
 **Step 1 — authenticate (client → server):**
 
 ```json
-{"type":"auth","token":"<jwt-or-api-key>","database":"appdb","wire_mode":"json"}
+{"type":"auth","token":"<key-or-session-token>","database":"appdb","wire_mode":"json","protocol_version":3}
 ```
 
 **Step 1 response — `auth_ok` (server → client on success):**
 
 ```json
-{"type":"auth_ok","user_id":"user-123","expires_at":"2026-06-01T00:00:00Z","wire_mode":"json"}
+{"type":"auth_ok","user_id":"user-123","expires_at":"2026-06-01T00:00:00Z","wire_mode":"json",
+ "limits":{"max_subscriptions_per_connection":1024,"max_subscriptions_per_identity":2048,"max_connections_per_identity":16,"subscribe_burst":512,"subscribe_refill_per_second":32},
+ "protocol":{"version":3,"capabilities":[]}}
 ```
 
-Fields: `user_id` (null for API-key auth), `expires_at` (null when no expiry), `wire_mode` (the negotiated wire mode).
+Fields: `user_id` (null for a key), `expires_at` (null when no expiry), `wire_mode` (the negotiated wire mode), `limits`, and
+`protocol.version` — the server's protocol version, the same number as the HTTP header's.
 
-**Which credentials the socket accepts** (**BL-1227, 0.9.0**). The handshake asks the same stores, in the same order, as an HTTP
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
-long-poll connect (up to 0.8.0 both were refused with `AUTH_API_KEY_INVALID` / `AUTH_TOKEN_INVALID`). The socket keeps the store
-that accepted the credential, so `re_auth`, sign-out and revocation reach it. A session the server auth database accepted is
-authorized as HTTP authorizes a data call on the database — a database-level `read` by its grants — and is refused with HTTP's
-code (`auth_error` on the socket, `403` with HTTP's code on long-poll connect). A server key opens the socket; it holds
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
+**The protocol version** (**BL-1830, next train**). `protocol_version` in `auth` names the version the client speaks, `3`. A server of
+another version answers `auth_error` `PROTOCOL_VERSION_UNSUPPORTED` with its own `protocol_version`, then closes the socket — before it
+looks at the database, the wire mode or the credential. Omitted, the handshake goes on. Both SDKs send it, end for good on that refusal
+(no reconnect, no fallback to long poll: long poll is the same server and carries the version in its header), and refuse an `auth_ok`
+whose `protocol.version` is another, or missing. See [HTTP API: Protocol Version](../reference/http-api.md#protocol-version).
+
+**Which credentials the socket accepts** (**BL-1464, 0.16.0**). The ones an HTTP request to that database accepts: a key or a session of
+a principal of the auth database that governs the database, or of `_serverauth`. A credential resolves by itself to one principal (a key by
+its id, a session by its issuer); a valid credential of another auth database is refused `AUTH_WRONG_AUTH_DATABASE`. A socket and a
+long-poll connect need a credential on both listeners: an empty `token` is refused `AUTH_CREDENTIAL_MISSING`, so `anonymous` runs named
+queries over HTTP and does not subscribe. `re_auth`, sign-out and revocation reach the open
+socket ([Revocation](../auth/credentials.md#revocation)). The handshake proves who; what the session may do is asked at each `subscribe` and
+`stream_open`, from the principal's statements, so a socket opens for a principal that may read nothing.
 
 **Step 1 response — `auth_error` (server → client on failure):**
 
 ```json
-{"type":"auth_error","code":"AUTH_INVALID_TOKEN","message":"Token signature verification failed"}
+{"type":"auth_error","code":"AUTH_CREDENTIAL_INVALID","message":"..."}
 ```
 
 **Step 2 — subscribe (client → server):**
 
 ```json
-{"type":"subscribe","id":"sub-orders","target":"orders","resume_from":123}
+{"type":"subscribe","id":"sub-orders","target":"orders","resume_from":123,"resume_stream":"7d0c3f5e9a2b4c61b8e0f1a2d3c4b5a6"}
 ```
 
-`resume_from` is optional. Omit it on a fresh subscription; include the last seen version on reconnect.
+`resume_from` is optional. Omit it on a fresh subscription; include the last seen version on reconnect, with `resume_stream`, the
+`stream` of the last `snapshot_complete` (**BL-1823, next train**). Without `resume_stream`, or with another stream's, the server answers
+a fresh snapshot.
 
 **`cross_partition_access`** (optional boolean, sent only when `true`) (**BL-1227, 0.9.0**) waives the partition-filter guard
 for a subscription that names no partition: a table `subscribe`, or a named-query `subscribe` (`name`, `args`) whose query binds no
 partition key, on a partitioned table that requires a partition filter. Without it that subscribe is refused
 `PARTITION_FILTER_REQUIRED`. It is a **cost waiver, not a grant**: the snapshot and every later event are still what the
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
-own tenant), and one with no grant at all on a table with partition-level security is refused as before.
+caller's `read` statements admit: one whose `where` names the partition column receives only the partitions it admits, and a caller with
+no `read` statement on the table is refused as before.
 The data-plane listener (the browser tier) ignores the flag, so a browser still binds the partition key in a named query. An
 older server ignores the field and answers `PARTITION_FILTER_REQUIRED`.
 
@@ -781,7 +867,9 @@ older server ignores the field and answers `PARTITION_FILTER_REQUIRED`.
 ```
 
 **A subscription that spans partitions.** A subscription with no partition filter would read every partition of the table, so a
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
+partitioned table's guard refuses it unless the flag is set; a caller whose `read` statement has no `where` then receives the events of
+**every** partition, including partitions created after it subscribed, while one whose `where` names the partition column receives
+only those it admits. The rule, and the choice between a per-partition filter, a named query
 and the flag, are in
 [A subscription that spans partitions](partitioning.md#a-subscription-that-spans-partitions).
 
@@ -868,12 +956,12 @@ given), the same body as an HTTP insert; it was `"rows": [{…}]`, which is now 
 POST /api/databases/appdb/stream/longpoll/connect
 Content-Type: application/json
 
-{"token":"<jwt-or-api-key>","wireMode":"json"}
+{"token":"<key-or-session-token>","wireMode":"json"}
 ```
 
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
-(**BL-1223, 0.9.0**). A refused credential answers `401` with `{ "code", "message" }` (`AUTH_TOKEN_INVALID`, `AUTH_TOKEN_EXPIRED`,
-`AUTH_TOKEN_REVOKED`, `AUTH_API_KEY_INVALID`); `500` with `AUTH_DB_UNAVAILABLE` means the auth database could not be read or the
+There is one credential and no second token: a body that carries the old second-token member is `400 INVALID_REQUEST`. To act as a user, send that user's
+session, or a [limited key](../auth/credentials.md#limited-keys) minted from it. A refused credential answers `401` with `{ "code", "message" }` (`AUTH_KEY_MALFORMED`,
+`AUTH_CREDENTIAL_INVALID`, `AUTH_CREDENTIAL_EXPIRED`, `AUTH_CREDENTIAL_REVOKED`); `500` with `AUTH_DB_UNAVAILABLE` means the auth database could not be read or the
 session's permissions could not be resolved — no session is created, and it is **retryable** (**BL-1223, 0.9.0**).
 
 Expected result: `auth_ok` is returned for valid auth, then `snapshot`/`change` messages flow over the chosen transport.
@@ -932,8 +1020,9 @@ Steps:
 4. Let client reconnect and observe resume behavior.
 
 Expected result checks:
-- Reconnect path uses `resume_from`.
-- Either missed buffered changes replay or fresh snapshot fallback occurs.
+- Reconnect path uses `resume_from` with `resume_stream`.
+- Either missed buffered changes replay or fresh snapshot fallback occurs; after a server restart it is always the snapshot (a new
+  stream, **BL-1823, next train**).
 - Client reducer remains consistent via version-based dedup.
 
 ### Scenario 3: WebSocket-restricted environment fallback
@@ -973,7 +1062,11 @@ Recovery/restart expectations:
 
 - Active WS/long-poll sessions are runtime state and are not persisted across restart.
 - Clients should reconnect and re-subscribe after restart.
-- Resume behavior depends on post-restart change-buffer availability for each table.
+- A `resume_from` after a restart can be answered as current or as an empty replay — changes made while the client was away are not
+  delivered (**BL-1823**, open; [When the database is replaced](#when-the-database-is-replaced-bl-1818-next-train)). Subscribe fresh after
+  a restart.
+- A restore, a quarantine, a drop or a replica's checkpoint ends each subscription of the database by name, on the open connection
+  (**BL-1818, next train**): `SUBSCRIPTION_DATABASE_REPLACED` (subscribe again, fresh), `DATABASE_QUARANTINED` or `DATABASE_NOT_FOUND`.
 
 Suggested tuning sequence:
 
@@ -995,6 +1088,7 @@ Suggested tuning sequence:
 | `AUTH_DATABASE_MISMATCH` on auth | Auth payload database does not match route DB | Align `auth.database` with `/api/databases/{db}/ws` |
 | Duplicate-looking changes after reconnect | At-least-once replay path | Deduplicate by event version in client reducer |
 | Resume returns fresh snapshot | Buffer replay expired for requested version | Accept snapshot fallback or increase practical reconnect cadence |
+| `SUBSCRIPTION_DATABASE_REPLACED` (**BL-1818, next train**) | The database was restored, unquarantined, dropped and created, or replaced by a replica's checkpoint | Subscribe again with no `resume_from`; the SDKs do it. See [When the database is replaced](#when-the-database-is-replaced-bl-1818-next-train) |
 | `INVALID_STREAM_SEQUENCE` during writes | Client sequence gap/out-of-order `stream_rows` frames | Ensure contiguous per-stream sequence numbers |
 | Stream closes with backpressure limit code | Pending rows/bytes exceeded hard limit | Reduce batch rate/size; tune streaming write thresholds |
 | Long-poll connect rejects `msgpack` | Long-poll supports JSON mode only | Use `wireMode: "json"` for long-poll |
@@ -1042,7 +1136,7 @@ Last verification context date (UTC): `2026-03-31` (from P10 session reports and
   - User impact: applications must implement version-based dedup/idempotent state transitions.
 - Distinct materialized-query "not ready" error code is not yet surfaced as a dedicated protocol contract.
   - User impact: client error handling for MQ-not-ready vs not-found remains coarse.
-- Long-poll fallback still uses a bounded outbox; WebSocket overflow is `gap` then unregister (or `SLOW_CONSUMER` on the send-path HWM).
+- Long-poll fallback uses a bounded outbox: when it is full the session ends with `SLOW_CONSUMER` (**BL-1633, next train**); WebSocket overflow is `gap` then unregister (or `SLOW_CONSUMER` on the send-path HWM).
 - A `TRUNCATE` sends subscribers nothing — no notice and no row events (pre-existing; the horizon notices do not cover it).
   - User impact: a client cache keeps a truncated table's rows until it subscribes again.
 
@@ -1051,7 +1145,6 @@ Last verification context date (UTC): `2026-03-31` (from P10 session reports and
 - ADRs:
   - `docs/decisions/0020-real-time-streaming.md`
   - `docs/decisions/0023-authentication-and-authorization.md`
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
 - Tasks/reports:
   - `docs/tasks/P10/P10-RealTimeStreaming-Tasks.md`
   - `docs/tasks/P10/P10-S1-ChangeEventFoundation.md`

@@ -17,9 +17,11 @@ Aouda ships multiple artifacts from separate repositories. They do **not** share
 | Aouda server | `ghcr.io/aoudadb/aouda-server` (Docker), `Aouda.Server` (binary) | `aouda` | Release train (not npm SemVer) |
 | TypeScript client | `@aouda/client` (npm) | `aouda-client-ts` | SemVer |
 | .NET client | `Aouda.Client` (NuGet) | `aouda` | SemVer |
-| Studio | `aouda/studio` (Docker), hosted app | `aouda-studio` | App version |
+| Studio | `ghcr.io/aoudadb/aouda-studio` (Docker, private; **BL-1982, next train** — `aouda/studio` was never published), hosted app | `aouda-studio` | App version |
 
 **Release order** when APIs change: server → SDKs → Studio → docs.
+
+**Platforms** (**BL-1982, next train**). The supported platform is **Linux** — the server image is `linux/amd64` + `linux/arm64`, the archives `linux-x64` and `linux-arm64` — and the Windows archives are built but **not supported for production** ([Deployment](../deployment/index.md#supported-platform-bl-1982-next-train)). The SDKs run wherever their runtime does: `@aouda/client` on Node and browsers, `Aouda.Client` on .NET 10; the statement is about where a server runs.
 
 **.NET target.** The server and the .NET packages (`Aouda.Client`, `Aouda.Abstractions`, `Aouda.Embedded`,
 `Aouda.Testing`) target **`net10.0`** (**BL-739, 0.2.0**); every earlier release targets `net8.0`. A NuGet
@@ -28,9 +30,40 @@ package built for `net10.0` does not restore into a `net8.0` project, so an appl
 
 ---
 
+## The protocol version: one rule (**BL-1830, next train**)
+
+A server speaks **one** protocol version, and so does every SDK release: `3` from the next train. It travels in the
+`X-Aouda-Protocol-Version` header of every HTTP and long-poll request and in the realtime `auth` message's `protocol_version`, and the
+server answers with its own in every response's header and in `auth_ok.protocol.version` ([HTTP API: Protocol
+Version](../reference/http-api.md#protocol-version)).
+
+**An SDK and a server of different protocol versions do not talk.** The request is refused — `400 PROTOCOL_VERSION_UNSUPPORTED` on
+HTTP, `auth_error` of that code on the socket — and both SDKs end for good on it (`AoudaProtocolVersionException` in C#,
+`AoudaProtocolVersionError` in TypeScript): no retry, no reconnect, no fallback to long poll. An SDK also refuses a server whose
+`auth_ok` names another version, or none. **There is no window**: use the SDK release published with the server, and move the server,
+the SDKs and Studio's `@aouda/client` pin together. A request that names no version — `curl`, a probe, Hub — is served. The `aouda` CLI and the installer name `3` (**BL-1962, next train**), so a
+CLI talks to a server of its own release: against another, a command prints the server's refusal and exits `1`.
+
+| Release | Protocol version | What a client of another release gets |
+|---|---|---|
+| Server **next train**, `Aouda.Client` **next train**, `@aouda/client` **next major** | `3` | — |
+| Server `0.17.1` and before | `2` (the header accepted `1`–`2`, and nothing moved it on a wire change) | A new SDK (sends `3`) is refused on every HTTP call `400 UNSUPPORTED_VERSION` ("Supported versions: 1-2"); its socket is ended by the SDK (the old `auth_ok` says `1`) |
+| `Aouda.Client` `0.17.1` and before | sends `2` | Against a server of the next train: `400 PROTOCOL_VERSION_UNSUPPORTED` on every data call; a socket opens if nothing else is called (its `auth` names none) |
+| `@aouda/client` `0.17.0` and before, Studio `0.16.0` and before | send `1` | The same |
+
+The protocol version moves by one for every release whose wire contract changed since the last, additive or not; every change
+between two releases shares that one bump. The server's own build holds it to that (**BL-1172, next train**): a generated
+description of every route, body and realtime message is compared with the one the last release recorded, and a change while the
+version is still the released one fails the server's tests — so a wire change cannot ship under an old number. Error codes are not part of
+that description: a new refusal code is not a protocol change.
+
+---
+
 ## Compatibility matrix
 
-Update this table when shipping breaking server, client, or Studio changes.
+History: the matrix below is kept as the record of which releases went together before the protocol version meant something. Its
+*Wire protocol* column is the header's number, which stayed `2` across breaking wire changes up to 0.17.1. Update this table when
+shipping breaking server, client, or Studio changes.
 
 | Server (approx.) | Wire protocol | `@aouda/client` | `Aouda.Client` (NuGet) | Studio (approx.) | Notes |
 |------------------|---------------|-----------------|------------------------|------------------|-------|
@@ -59,7 +92,7 @@ Update this table when shipping breaking server, client, or Studio changes.
 | `0.1.29` | `2` | `≥ 0.1.22` (no TS surface this train — `workingSetTruncated` is C#/`GET` MQ status only; TS parity is a follow-up) | `≥ 0.1.29` | `≥ 0.0.26` | **P50** — a materialized query result is an ordinary table (one read/write path; `QueryMaterializedAsync` Timestamp arrives as `DateTime`; `UpdateMode.Sync` means never-dropped, not dispatch-thread). **BL-502** opt-in bounded Top-N-per-group (`TopNPartitioningEnabled` default off; `workingSetTruncated`). **BL-508** tombstoned PK re-insert, MFA verify in-place, false ingest 503s. Standalone token mint no longer lags itself. |
 | `0.1.28` | `2` | `≥ 0.1.22` (no TS surface — review follow-ups on 0.1.27 durability paths) | `≥ 0.1.28` | `≥ 0.0.26` | **PR #348 review follow-ups** — deletion-mask write failure fails the flush so deleted rows cannot reappear (BL-507); demoted edge tables keep Kind/EdgeConfig in the segment manifest; column-less demoted segments still get a manifest (BL-439 follow-ups). |
 | `0.1.27` | `2` | `≥ 0.1.22` (no TS surface for this train — server durability/MQ fixes and aggregate partitioning settings are config/engine; existing clients keep working) | `≥ 0.1.27` | `≥ 0.0.26` | **Durability and MQ correctness** — backup records WAL-root incarnation for PITR (BL-330/438); demoted cold segments write manifests and rebuild correctly (BL-439/506); checkpoint sync staging path fixed (BL-328); flush fails on hot-segment write error and does not advance redo past in-flight writers (BL-504/500); MQ watermark/token/create-race fixes (BL-487/501/498); over-budget aggregate MQ partitioning (BL-477/491). |
-| `0.1.26` | `2` | `≥ 0.1.22` (no TS surface for this train — admin memory/CPU fields and named-mutation `{ "value": }` are additive wire; existing clients keep working) | `≥ 0.1.26` | `≥ 0.0.26` | **P49 ResourceGovernance** — work is classified (`Interactive` / `Streaming` / `Ingest` / `Background` / `Maintenance`); background yields to live traffic and expands when quiet; a host with headroom gets a faster Aouda (`resourceMode` `Constrained`/`Balanced`/`Abundant`). `GET /api/server/memory` gains `reservedByClass`, `ceilingCountedByClass`, `cpu` (read `source`), `workInFlight`, `resourceMode` / `headroomRatio`. `HotOnly` tables declare `residency.hotOnlyBackstop` (`RefuseWrites` default). Raw-HTTP `PinAllInMemory` is now `400`. Queries over `Aouda:Query:MaxResultRows` and named-query batches over the class ceiling refuse with typed `503`. **BL-479** — named-mutation `values`/`set` may spell `{ "value": <literal> }`; other object nodes fail apply with `NAMED_MUTATION_VALUE_NODE_INVALID`. |
+| `0.1.26` | `2` | `≥ 0.1.22` (no TS surface for this train — admin memory/CPU fields and named-mutation `{ "value": }` are additive wire; existing clients keep working) | `≥ 0.1.26` | `≥ 0.0.26` | **P49 ResourceGovernance** — work is classified (`Interactive` / `Streaming` / `Ingest` / `Background` / `Maintenance`); background yields to live traffic and expands when quiet; a host with headroom gets a faster Aouda (`resourceMode` `Constrained`/`Balanced`/`Abundant`). `GET /api/server/memory` gains `reservedByClass`, `ceilingCountedByClass`, `cpu` (read `source`), `workInFlight`, `resourceMode` / `headroomRatio`. `HotOnly` tables declare `residency.hotOnlyBackstop` (`RefuseWrites` default). Queries over `Aouda:Query:MaxResultRows` and named-query batches over the class ceiling refuse with typed `503`. **BL-479** — named-mutation `values`/`set` may spell `{ "value": <literal> }`; other object nodes fail apply with `NAMED_MUTATION_VALUE_NODE_INVALID`. |
 | `0.1.25` | `2` | `≥ 0.1.22` (no TS surface for this train's server-only work) | `≥ 0.1.25` | `≥ 0.0.26` | **P48 MemoryCeilingHonesty** — the Derive lab OOM-cascade incident: host memory ceiling now reflects real availability (not total RAM) on non-cgroup-bounded hosts; admission also refuses on real CLR heap pressure; a `HeapExhaustionWatchdog` exits a truly heap-dead process so an orchestrator can restart it; new `/api/server/memory` fields, Docker/Helm packaging, [sizing guide](../guides/server-configuration.md). **BL-474** — scan-fed materialized-query rebuild (`:refresh`, restart, schema-change) now accounts its memory honestly instead of risking an OOM, can spill an over-budget accumulator to its shadow table (~3× more groups), and gains a bulk-refresh surface: `POST /api/databases/{db}/materialized-queries:refresh` (`sourceTable`/`staleOnly`/`names`), SDK `RefreshTableAsync`/`RefreshManyAsync`, CLI `--source-table`/`--stale-only`. **BL-470/471/472** and a segment-pin/deletion race (ADR 0047 D-5/D-6) — correctness fixes for a hot segment that could get stuck unable to demote, a cold-merge cohort that could stall forever, and a tier move that could resurrect a duplicate catalog entry after a concurrent merge. |
 | `0.1.22` | `1` | `≥ 0.1.21` (MQ wait APIs / `mqRebuildStatus`; `isStale` / `staleReason`) | `≥ 0.1.22` | `≥ 0.0.25` (pin `@aouda/client` **0.1.21**) | **BL-432** derived-column predicate cold/hot scan gap; **BL-424** hot coalesce row tear; **BL-427** MQ queue-drop staleness (`isStale` / `staleReason`; health Degraded); **BL-419** MQ refresh await + client wait APIs, `MaxConnections` default `0`, `RefreshAwaitTimeout` 120s; **P46** single-pass bulk-load MQ materialization; **BL-423** bounded startup/shutdown; WS auth handshake harden. |
 | `0.1.21` | `1` | `≥ 0.1.20` (`batchParam` on named-mutation insert) | `≥ 0.1.21` | `≥ 0.0.24` | **BL-416** named-mutation batch insert; **BL-417** user-linked custom API keys; **BL-404/405** bulk-load admission lane + empty-response / append-retry fixes; **BL-411–414** PK scan / hot ALTER gaps. Studio pin stays `@aouda/client` **0.1.19** until the next npm cut. |
@@ -77,7 +110,7 @@ Update this table when shipping breaking server, client, or Studio changes.
 
 ### Reading the matrix
 
-- **Wire protocol** — HTTP header `X-Aouda-Protocol-Version`. Server and clients must agree on supported protocol versions.
+- **Wire protocol** — the `X-Aouda-Protocol-Version` header's number. From the next train a server and a client of different numbers do not talk ([the one rule](#the-protocol-version-one-rule-bl-1830-next-train)); up to 0.17.1 the server accepted `1`–`2` and the number did not move on a wire change.
 - **`@aouda/client`** — Minimum npm version for a server generation. Studio may pin a specific patch (see `aouda-studio/package.json`).
 - **`Aouda.Client`** — NuGet version for .NET apps and Hub; tracks API parity with the TS client but versions independently.
 - **Studio** — Requires a server reachable at runtime; build-time dependency is only `@aouda/client`.

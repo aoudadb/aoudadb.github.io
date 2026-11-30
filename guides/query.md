@@ -205,7 +205,7 @@ At a high level:
 
 1. HTTP receives `QueryMessage` in `QueryController.ExecuteQuery`.
 2. `QueryTranslator.Validate` performs request-level checks (database/table presence, `offset`, operators, order-by constraints, recursive `Groups` validation).
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
+3. The caller's `read` statements are asked (`403 AUTH_POLICY_DENIED` with none), and their `where`s compiled into one row condition.
 4. `QueryTranslator.Translate` builds an immutable `TableQuery` chain with:
    - projection,
    - predicate,
@@ -247,7 +247,7 @@ Runtime notes:
    2,048-row vectors holding a selected row.
 4. Validity bitmaps and deletion masks are preserved through decode/projection.
 5. Tests: the differential oracle (`ReadRuleOracle*Tests`) and the reference fuzzer (`ReadFuzz*Tests`) in
-   `tests/Aouda.Engine.Api.Tests/ColumnarRead/`, `tests/Aouda.Engine.Api.Tests/QueryCorrectnessC2IntegrationTests.cs`.
+   `tests/Aouda.Engine.Api.Read.Tests/ColumnarRead/`, `tests/Aouda.Engine.Api.Read.Tests/QueryCorrectnessC2IntegrationTests.cs`.
 
 ### Path C: Aggregate/count with mixed hot+cold and unflushed rows
 
@@ -288,7 +288,7 @@ Runtime notes:
 8. **Routing (**ColumnarRead S18, 0.3.0**):** every one of these reads — rows, columns, aggregates, GROUP BY, the per-key
    collapse — is answered from a materialized query that holds the answer and is current
    ([routing](materialized.md#routing-a-read-to-a-maintained-result)); `WithDirectScan()` reads the table regardless.
-9. Tests/evidence: P4 R10.4 report + `tests/Aouda.Engine.Api.Tests/QueryCorrectnessC2IntegrationTests.cs`; ColumnarRead
+9. Tests/evidence: P4 R10.4 report + `tests/Aouda.Engine.Api.Read.Tests/QueryCorrectnessC2IntegrationTests.cs`; ColumnarRead
    `OneScanAggregateTests`, `GroupByTests`, the differential oracle (`RowGroupAggregates`; S18's `ReadRuleOracleRoutingTests`
    for routing) and the reference fuzzer.
 
@@ -332,7 +332,7 @@ Precedence/override notes:
 - Response format: the JSON answer is always column arrays; `Accept` chooses JSON or column-batch frames (**Lead S12, 0.6.0**: the `format` parameter is gone).
 - Read preference: query parameter overrides header when both are present.
 - Limit handling: request value is normalized by translator (`0` special-case, negative->default, positive->cap).
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
+- Cross-partition behavior: the flag is a cost waiver for the partition-filter guard, not a visibility grant. A caller whose `read` statement has a `where` sees exactly the rows it admits, with the flag or without; a caller with no `read` statement on the table is still refused. There is no rate limit on it, and no setting for one (a leftover key is ignored). (**BL-1227, 0.9.0**) See [Row conditions](../auth/authorization.md#row-conditions).
 
 ### Operator and query-option glossary
 
@@ -535,8 +535,9 @@ What to monitor first:
 - Pruning effectiveness: `Perf.PagesPrunedByMinMax` (row groups skipped by their statistics), `Perf.SegmentsPrunedFully`, bloom counters.
 - Partition pruning and hot-tier hits: `Perf.SegmentsPrunedByPartitionKey`, `Perf.HotSegmentHits` / `HotSegmentMisses`.
 - Parallel execution behavior: `Perf.ParallelSegmentScans`.
-- ⚠️ The `query` subsystem of `/api/admin/metrics` still carries `hotAggregateOps` and `coldAggregateOps`; nothing has
-  moved them since the old scans were deleted (**ColumnarRead, 0.3.0**).
+- On the wire: `aouda.query.rows_scanned_total` (by `tier`), `row_groups_read_total`, `row_groups_pruned_total`,
+  `segments_pruned_total` (by `reason`) and `parallel_scans_total` on [`GET /api/admin/metrics`](../reference/http-api.md#admin-metrics-bl-851-next-train) (**BL-851, next train**;
+  the old `query` subsystem object is gone).
 
 Quick-answer matrix:
 
@@ -555,6 +556,7 @@ Quick-answer matrix:
 | `Database is required` or path/body mismatch | Missing or inconsistent `database` field | Ensure body `database` matches `/api/databases/{db}` route. |
 | `ThenBy() requires OrderBy()` exception | Secondary sort called first | Add `OrderBy()` before `ThenBy()` in query chain. |
 | Query returns fewer rows than expected | Default/capped limit applied | Set explicit `limit` (or `0` when intentionally unbounded). |
+| Cross-partition query rejected | `PARTITION_FILTER_REQUIRED` without the flag; or `AUTH_POLICY_DENIED`: the caller holds no `read` statement on the table (the flag never widens visibility); or the request came through the data-plane listener, which ignores the flag | Send `crossPartitionAccess` on the admin listener, or bind the partition key in the query, or in the statement's `where` |
 | Nested boolean request works over HTTP but not SDK builder | SDK does not expose groups API yet | Use raw protocol payload or flatten conditions; track `BL-044`. |
 | Slow cold predicate query | Limited pruning selectivity or high decode volume | Validate predicate columns, check pruning counters, review data distribution/segment stats. |
 
@@ -574,7 +576,7 @@ Quick-answer matrix:
 | Query translation/validation/defaults | `tests/Aouda.Server.Tests/QueryTranslatorTests.cs` | Pass | Strong | Validates translator rules and normalization. |
 | One scan: pruning rules, top-K, aggregates, routing against a reference model (**ColumnarRead, 0.3.0**) | `tests/Aouda.Engine.Api.Tests/ColumnarRead/ReadRuleOracle*Tests.cs`, `ReadFuzzTests.cs` | — | Strong | Every pruning rule and route has an oracle case, rule on and off. Replaces the deleted `QueryEngineRowWindowBatchTests`, `QueryEnginePrunedExecutionTests` and `RowFilterEngineColdValidityTests` (their engines are gone). |
 | TypeScript query payload mapping | `aouda-client-ts/tests/query-builder.test.ts` | Pass | Strong | Covers builder immutability, operators, order, pagination serialization. |
-| Mixed-state correctness (hot/cold/unflushed) | `tests/Aouda.Engine.Api.Tests/QueryCorrectnessC2IntegrationTests.cs`, `tests/Aouda.Engine.Api.Tests/C2ScenarioMirrorIntegrationTests.cs` | Not run in this pass | Medium | Evidence from prior report cycle; re-run recommended for release gates. |
+| Mixed-state correctness (hot/cold/unflushed) | `tests/Aouda.Engine.Api.Read.Tests/QueryCorrectnessC2IntegrationTests.cs`, `tests/Aouda.Engine.Api.Tests/C2ScenarioMirrorIntegrationTests.cs` | Not run in this pass | Medium | Evidence from prior report cycle; re-run recommended for release gates. |
 
 ## 2.17 Testing gaps and proposed tests
 
@@ -650,8 +652,8 @@ _Updated 2026-04-08 after P14, P15, P16 completion._
 - `aouda-client-ts/src/types.ts`
 - `tests/Aouda.Server.Tests/QueryIntegrationTests.cs`
 - `tests/Aouda.Server.Tests/QueryTranslatorTests.cs`
-- `tests/Aouda.Engine.Api.Tests/ColumnarRead/` (`ReadRuleOracle*Tests`, `ReadFuzzTests`)
-- `tests/Aouda.Engine.Api.Tests/QueryCorrectnessC2IntegrationTests.cs`
+- `tests/Aouda.Engine.Api.Read.Tests/ColumnarRead/` (`ReadRuleOracle*Tests`, `ReadFuzzTests`)
+- `tests/Aouda.Engine.Api.Read.Tests/QueryCorrectnessC2IntegrationTests.cs`
 - `tests/Aouda.Engine.Api.Tests/C2ScenarioMirrorIntegrationTests.cs`
 - `aouda-client-ts/tests/query-builder.test.ts`
 

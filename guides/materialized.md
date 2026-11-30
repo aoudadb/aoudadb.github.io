@@ -157,11 +157,11 @@ What is different in Aouda vs many systems:
   - `../aouda-client-ts/src/streaming/subscription.ts`
   - `../aouda-client-ts/src/tables.ts`
 - Test evidence:
-  - `tests/Aouda.Engine.Api.Tests/MaterializedQueryApiTests.cs`
-  - `tests/Aouda.Engine.Api.Tests/LatestPerKeyApiTests.cs`
-  - `tests/Aouda.Engine.Api.Tests/AggregateApiTests.cs`
-  - `tests/Aouda.Engine.Api.Tests/FilterApiTests.cs`
-  - `tests/Aouda.Engine.Api.Tests/MaterializedQueryAutoRoutingTests.cs`
+  - `tests/Aouda.Engine.Api.Materialized.Tests/MaterializedQueryApiTests.cs`
+  - `tests/Aouda.Engine.Api.Read.Tests/LatestPerKeyApiTests.cs`
+  - `tests/Aouda.Engine.Api.Read.Tests/AggregateApiTests.cs`
+  - `tests/Aouda.Engine.Api.Read.Tests/FilterApiTests.cs`
+  - `tests/Aouda.Engine.Api.Materialized.Tests/MaterializedQueryAutoRoutingTests.cs`
   - `tests/Aouda.Engine.Api.Tests/IncrementalUpdateSubscriptionTests.cs`
   - `tests/Aouda.Engine.Storage.Tests/Materialized/`
   - `tests/Aouda.Engine.Query.Tests/MaterializedQueryMatcherTests.cs`
@@ -313,32 +313,27 @@ results are keyed by identity rather than time, and are not clustered.
 aggregate's window bucket even when another bucket comes first, a `topNPerGroup`'s window column — and its segments are cut by
 time slice ([2.11e](#window-expiry)).
 
-### 2.3.2 Who may read a result: the source's security
+### 2.3.2 Who may read a result: its own statements
 
-(**BL-1227, 0.9.0**) A materialized result carries **its source table's** partition-level and row-level security. A caller is
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
-alone. A grant that names the result table lifts nothing. A holder of one grant is still restricted by the other half — for
-Access is a principal's statements. The credential is an `aouda_` key or a session; `GET /api/auth/whoami` names the principal (**BL-1464, 0.16.0**).
+(**BL-1464, 0.16.0**) **A materialized result is a table of its own for access.** A read of it — the materialized-query endpoint, a `/query`
+on the result — needs a `read` statement on `<db>/table/<result>`, and its rows are the ones that statement's `where` admits; a named query
+over it needs an `execute` statement on the query. **The source table's statements play no part:** a statement on the source alone admits
+nothing of the result, and a caller whose `read` on the source has a `where` is not scoped by it on the result. So write the result's
+statements when you declare the query, with a `where` on a column the result carries (for example the tenant as a `groupBy` column); a wildcard
+(`<db>/table/*`, as the built-in roles hold) covers the results too. Up to 0.15 a result carried its source's security. An
+unconditional statement on a result that another statement restricts is audited as `unconditional_access` (`operation` `materialized-query`).
+See [Row conditions](../auth/authorization.md#row-conditions).
 
-**A materialized query declares no security of its own** (**0.15.0** for the message; the refusal is 0.14.0). The members `authMode`, `permissionColumn`,
-`permissionDimension` and `rlsResolverName` that a table carries are **not members of a materialized query**: in a schema file, `schema apply` or `schema diff` they are
-`400 SCHEMA_UNKNOWN_MEMBER` (`aouda plan`: the same finding, with the JSON pointer of the member). They were never read: whatever a query's definition said, its result was filtered by the source
-table's partition-level and row-level security alone, so a file that carried them changed nothing and still changes nothing once they are deleted. From the 0.15.0 the
-message says so: *"a materialized query has no 'authMode'. The server never read it here: a materialized query's security comes from its source table ... Delete the member; to secure the
-result, set authMode, permissionDimension, permissionColumn, rlsResolverName or partitionLevelSecurity on the source table."*
+**A materialized query declares no security of its own**, and neither does a table (**BL-1464, 0.16.0**). A security member in either is
+`400 SCHEMA_UNKNOWN_MEMBER` (`aouda plan`: the same finding, with the JSON pointer of the member). Delete the member, and write a statement.
 
-**Migration:** delete the member from the materialized query; to secure its result, declare the security on the **source table** (`authMode`, `permissionDimension`, `permissionColumn`,
-`rlsResolverName`, `partitionLevelSecurity` there, as for any table). Nothing about who can read the result changes by deleting the member, because it was ignored. A holder is lifted
-past each half by its own `all-partitions` / `all-rows` grant **on the source table**, as above.
-
-(**BL-418, 0.9.0**) **An embargo holder cannot read a result over the embargoed table.** A result is computed once for every
+(**BL-418, 0.9.0**) **An embargoed caller cannot read a result.** A result is computed once for every
 reader, so it cannot be cut by one caller's delay: its query endpoint, a `/query` or named query that names it, and a subscription to
-it answer `403 AUTH_EMBARGO_UNSUPPORTED` to a credential holding an
-[embargo](../auth/authorization.md#198b-embargo-a-delayed-view-of-a-table-bl-418-090) on the source (or on the result table).
-The holder's reads of the source table itself work, with the cutoff applied as any read's security is — a read the server routes
+it answer `403 AUTH_EMBARGO_UNSUPPORTED` when every statement that admits the caller to the result carries
+[`embargoSeconds`](../auth/authorization.md#embargo); another statement without one lifts it.
+The caller's reads of the source table itself work, with the cutoff applied as any read's row condition is — a read the server routes
 to a result carries that cutoff as part of its question, and is answered from the result only where the routing rules below prove
 the answer equal.
-
 ## 2.4 Availability status (implementation honesty)
 
 ### Available now
@@ -369,7 +364,7 @@ the answer equal.
   - No protocol-level MQ target-kind required.
 - MQ rebuild (P31 / ADR 0036, ingest-fed path P46):
   - `engine.RefreshMaterializedQueryAsync(name, ct)`: explicit on-demand full rebuild using a shadow-build pattern (still a scan of the source). The result table remains readable throughout (with stale data). State transitions `Rebuilding` → `Ready`; errors transition to `Error` (never left in `Rebuilding`).
-  - Auto after `BulkLoadAsync`: (**WorkloadCore S10, 0.3.0**) when `PostLoadMqBehavior.Auto` (the default), the load records a pending job and the table's [deferred pass](#deferred-loads) starts at its commit and brings affected materialized queries of **all four types** (`Aggregate`, `Filter`, `LatestPerKey`/`FirstPerKey`, `TopNPerGroup`) current: a fold of the load's segments for every query the fold can plan, the load's rows applied as inserts for any other query directly over the table, a rebuild for the rest (**WorkloadCore S17, 0.3.0**: a background rebuild job, started after the pass, not inside it). Multi-table and transform loads take the same path. The load does no materialized-query work while its rows stream and is not paced to a drain. Before S10 the queries accumulated during the load's own pass over rows and were published by shadow-swap at commit (the ingest-fed path, P46), with the exception that follows. (**BatchFirst S12, 0.1.40**) When every query over the table is an `Aggregate` or `LatestPerKey`/`FirstPerKey` the engine can fold, the load was folded after its commit by the table's [deferred pass](#deferred-loads) instead, started at once — from the fold the load made while its segments were written (gone in **WorkloadCore S10**: the pass reads the load's segments), or, for a load whose fold the memory governor refused, that spilled, or whose table's queries changed during it, from its segments. (**WorkloadCore S09, 0.3.0**) Every `Auto` load's maintenance runs after the commit point, in the background, and `mqRebuildStatus` at commit is `Pending` or `InProgress`; `:commit` waits for the queries up to `mqWaitMs` and reports `mqStatus`. In 0.2.0 (**ColumnarCore S12**) such a load wrote its queries before it returned, with `mqRebuildStatus` `completed`. `MqRebuildCompleted` waits for it and for the queries built on the results, and each query is visibly behind (`isStale`, `currentLag`, `pendingDeferredJobs`, `current: false`) until it is done. The work under `MqRebuildStatus.InProgress` reads only the load's segments, not a second full scan of the table; a query the pass can neither fold nor apply is rebuilt, by a background rebuild job after the pass (**WorkloadCore S17, 0.3.0**), and `MqRebuildCompleted` waits for that rebuild too. Source tables at durability `memory` (`MemoryOnly` before **Lead S26, 0.6.0**) are a no-op — a bulk load into one is refused. **Do not** also call `:refresh` for those tables — wait on `MqRebuildCompleted` / `mqRebuildStatus` instead ([Bulk load — do not hand-refresh](bulk-load.md)).
+  - Auto after `BulkLoadAsync`: (**WorkloadCore S10, 0.3.0**) when `PostLoadMqBehavior.Auto` (the default), the load records a pending job and the table's [deferred pass](#deferred-loads) starts at its commit and brings affected materialized queries of **all four types** (`Aggregate`, `Filter`, `LatestPerKey`/`FirstPerKey`, `TopNPerGroup`) current: a fold of the load's segments for every query the fold can plan, the load's rows applied as inserts for any other query directly over the table, a rebuild for the rest (**WorkloadCore S17, 0.3.0**: a background rebuild job, started after the pass, not inside it). Multi-table and transform loads take the same path. The load does no materialized-query work while its rows stream and is not paced to a drain. Before S10 the queries accumulated during the load's own pass over rows and were published by shadow-swap at commit (the ingest-fed path, P46), with the exception that follows. (**BatchFirst S12, 0.1.40**) When every query over the table is an `Aggregate` or `LatestPerKey`/`FirstPerKey` the engine can fold, the load was folded after its commit by the table's [deferred pass](#deferred-loads) instead, started at once — from the fold the load made while its segments were written (gone in **WorkloadCore S10**: the pass reads the load's segments), or, for a load whose fold the memory governor refused, that spilled, or whose table's queries changed during it, from its segments. (**WorkloadCore S09, 0.3.0**) Every `Auto` load's maintenance runs after the commit point, in the background, and `mqRebuildStatus` at commit is `Pending` or `InProgress`; `:commit` waits for the queries up to `mqWaitMs` and reports `mqStatus`. In 0.2.0 (**ColumnarCore S12**) such a load wrote its queries before it returned, with `mqRebuildStatus` `completed`. `MqRebuildCompleted` waits for it and for the queries built on the results, and each query is visibly behind (`isStale`, `currentLagMs`, `pendingDeferredJobs`, `current: false`) until it is done. The work under `MqRebuildStatus.InProgress` reads only the load's segments, not a second full scan of the table; a query the pass can neither fold nor apply is rebuilt, by a background rebuild job after the pass (**WorkloadCore S17, 0.3.0**), and `MqRebuildCompleted` waits for that rebuild too. Source tables at durability `memory` (`MemoryOnly` before **Lead S26, 0.6.0**) are a no-op — a bulk load into one is refused. **Do not** also call `:refresh` for those tables — wait on `MqRebuildCompleted` / `mqRebuildStatus` instead ([Bulk load — do not hand-refresh](bulk-load.md)).
   - `BulkLoadJobHandle.MqRebuildStatus` enum (`Pending / InProgress / Completed / Skipped / Failed`) and `MqRebuildCompleted` Task for callers that need to await completion before querying.
   - Replica rebuild: `BulkLoadReplicaCoordinator.MqRebuildScheduler` delegate triggers rebuild after all bulk-load segments are fetched on the replica.
   - HTTP: `POST /api/databases/{db}/materialized-queries/{name}:refresh` with `?await=true/false`.
@@ -610,6 +605,17 @@ DROP COLUMN, RENAME COLUMN and a changed column default mark the results stale *
 after it, so a crash in between cannot bring the old column back (**BL-810, 0.3.0**). A new expression for a derived
 column, and a column's new type, do the same: both rewrite stored values no change event carries. (**0.3.0**)
 
+(**BL-1925, next train**) A source column a materialized query reads is **not renamed** while the query exists: the rename is
+`409 COLUMN_RENAME_REFERENCED`, naming the query, and nothing changes. A query reads a column it names in its definition (a filter,
+`selectColumns`, a group-by, an aggregate's input or order, an order or tie-break) — and a `filter`, `latestPerKey`, `firstPerKey` or
+`topNPerGroup` without `selectColumns` reads every column, since its result holds the whole row. Drop the query, rename the column, and
+create the query again by the new name. Before, the rename went through and rebuilt the result from the stored definition, which still
+named the old column: a filter on it answered an **empty** result reported current, and a query selecting it went to `Error`.
+
+(**BL-1929, next train**) Likewise, a query's **source table** is not renamed while the query exists, and neither is its **result
+table** (the query's name): the rename is `409 TABLE_RENAME_REFERENCED`, naming the query, and nothing changes. Drop the query, rename
+the table, and create the query again over the new name.
+
 A **primary-key change** of the source — a key cleared, changed or gained through a schema apply — marks every result of the table stale and rebuilds it too, because a result's identity follows its source's. A `filter` whose source loses its key rebuilds key-less (rows are then identified by their content), and a key column the result lacks is added. A change that would leave a `topNPerGroup` result without a source key is **refused** with `MATERIALIZED_QUERY_NEEDS_SOURCE_KEY` (a `Failed` entry in a schema apply, whose `reason` starts with the code; the code has no HTTP status of its own): no retry satisfies it — drop the `topNPerGroup` queries first, or keep a primary key.
 
 The answer says where it came from: `QueryStats.RoutedToMaterializedQuery` / `MaterializedQueryName` in the .NET API,
@@ -617,6 +623,7 @@ The answer says where it came from: `QueryStats.RoutedToMaterializedQuery` / `Ma
 `result.stats.routedTo` in the TypeScript SDK.
 `ExplainRoutingAsync` gives the decision with its reason, every candidate's included.
 - A `Rebuilding` MQ state means a rebuild is in progress; reads from the result table return stale but consistent data.
+- A read that starts while the query is dropped and re-created with other columns (or rebuilt more than four times during that one read) is refused `409 MQ_RESULT_REPLACED`: nothing was read, and reading again answers from the current result; both SDKs retry it. A read that starts while the query is dropped is `404 TABLE_NOT_FOUND` (**BL-1932, BL-1936, next train**).
 - Source tables at durability `memory` (`MemoryOnly` before **Lead S26, 0.6.0**) are never subject to MQ auto-rebuild after bulk-load: a bulk load into one is refused.
 
 ## 2.8 How Aouda implements it
@@ -744,7 +751,7 @@ Key implementation anchors:
    - `BulkLoadJobHandle.MqRebuildStatus` tracks rebuild state.
    - `BulkLoadJobHandle.MqRebuildCompleted` task resolves on completion.
 7. Tests:
-   - `BulkLoadMqRefreshTests.cs` (12 tests, `tests/Aouda.Engine.Api.Tests/BulkLoad/`)
+   - `BulkLoadMqRefreshTests.cs` (12 tests, `tests/Aouda.Engine.Api.Durability.Tests/BulkLoad/`)
    - `BulkLoadReplicaCoordinatorMqTests.cs` (6 tests)
 
 ## 2.9 Why Aouda is different (differentiators)
@@ -895,7 +902,7 @@ An aggregate materialized query may declare `computed` columns — physical, alw
         "right": { "type": "colRef", "col": "open" }
       }
     }
-  ],
+  ]
 }
 ```
 
@@ -1086,8 +1093,9 @@ POST /api/databases/appdb/bulk-load:begin
 Content-Type: application/json
 
 {
-  "table": "quotes",
-  "postLoadMqBehavior": "skip"
+  "database": "appdb",
+  "tables": ["quotes"],
+  "options": { "postLoadMqBehavior": "skip" }
 }
 ```
 
@@ -1213,7 +1221,7 @@ ran at 253 k rows/s (67 k on 0.3.0) and all 13 queries were current 440.5 s afte
   checkpoint at startup with the load still owed, and the table's pass brings the load in once the database is open. (**WorkloadCore S10, 0.3.0**) It is **owed work, not holed**: the query is not marked stale
   the way a `Skip` load leaves it, so `staleOnly` does not select it, and the reason reads "N bulk load(s) into its source
   are pending the table's pass…" (before: "A bulk load committed with PostLoadMqBehavior.Deferred; its rows are pending the
-  deferred pass…"). `currentLag` counts from the commit of the oldest load it owes.
+  deferred pass…"). `currentLagMs` (**BL-1477, next train**) counts from the commit of the oldest load it owes.
 - The job is recorded as **pending**: which load, which table, which segments. Those segments are not
   merged by compaction while the job is pending, so the rows a query still owes stay where the load put
   them.
@@ -1444,9 +1452,10 @@ running now or already dead.
 | `MqRebuildPooledRequests` / `MqRebuildPooledQueries` / `MqRebuildSourceGroups` | Pooled refresh usage. `PooledQueries / SourceGroups` is how many queries each traversal served. |
 
 `MqBuildRunBytesWritten` only goes up. **How much scratch is on disk right now** is
-`mqSpillOutstandingBytes` on `GET /api/server/metrics`, with `mqSpillCeilingBytes`,
-`mqSpillCeilingExceeded`, and `mqPublishBacklog` beside it (**BL-624, 0.1.38**). The ceiling is
-`Aouda:MaterializedQueries:Rebuild:MaxOutstandingSpillBytes` (`-1`, the default, derives 10 % of the volume's free space with a
+`aouda.materialized.spill_bytes` on `GET /api/admin/metrics`, per database, with `aouda.materialized.spill_ceiling_bytes` and
+`aouda.materialized.pending_jobs_count` (the bulk loads a pass owes) beside it (**BL-851, next train**; they were `mqSpillOutstandingBytes`,
+`mqSpillCeilingBytes` and `mqPublishBacklog` on `GET /api/server/metrics`, gone; **BL-624, 0.1.38**). The ceiling is
+`Aouda:MaterializedQueries:Rebuild:MaxOutstandingSpillBytes` (`-1`, the default, derives 10 % of the free space of the volume the database's directory is on — a mount below `/` included, **BL-1844, next train** — with a
 1 GiB floor; `0` is unbounded). Crossing it is logged once and counted; it is a report, not a limit — no rebuild is refused and
 none in flight is interrupted. `mqSpillOutstandingBytes` includes the run file a refused or closed chunked rebuild keeps for its
 cursor, and a file left by a restart until its rebuild resumes or discards it (**BL-624, 0.15.0**). `mqPublishBacklog` counts the
@@ -2048,6 +2057,8 @@ Suggested tuning sequence:
 | Symptom | Likely cause | What to do |
 |---|---|---|
 | Query against MQ name returns table not found | MQ not created, not ready, or dropped; same error shape as missing table | Verify MQ status in .NET host and table presence in catalog |
+| A filter MQ over a `Timestamp` or `Date` column is empty (up to 0.17.1) | Its value was written as ISO-8601 text (`"2026-01-01T00:02:00Z"`, `"2026-01-01"`), which a filter compared with the stored ticks or days as values of another type and never matched — built, maintained and rebuilt alike, with no error | (**BL-1990, next train**) A filter compares its value as a time of the column: ISO-8601 (an instant with any offset for a `Timestamp`, `yyyy-MM-dd` for a `Date`) or a number (100-ns ticks; days since 1970-01-01). A definition stored before keeps its text and is read the new way; its result, kept from its checkpoint, still lacks the rows it missed: refresh it once (`POST …/materialized-queries/{name}:refresh`) |
+| A filter MQ does not answer a read whose constant looks the same (**BL-1768, next train**) | A filter result answers a read only when the read's constant **is** the filter's, as a value of the column's type: a `Double` as doubles (`0.3` is not `0.30000000000000004`, `0` is not `1e-40`), an integer, `Timestamp` or `Date` as exact 64-bit integers (a filter written `1e18` is not an integer and does not route), a `Bool`, a `String` (by `eq`) or a `Guid` by value; any other column type does not route | Write the filter's constant as the reads write it. Up to 0.17.1 the two were compared as decimals: a result `d eq 0` answered `d eq 1e-40` with no row, `d lt 0.3` answered `d lt 0.30000000000000004` without a row, and `d gt 1e29` answered `500` |
 | Base query does not auto-route | No compatible MQ, MQ not ready, or predicate/shape mismatch — or (**ColumnarRead S18, 0.3.0**) the MQ is stale, has updates queued, or has not yet incorporated the newest writes (under a continuous write load it often has not), or the database has no WAL | Use `ExplainRoutingAsync` and inspect matcher conditions; `stats.routedTo` says when a read was routed. A read that goes to the table returns the same answer |
 | MQ result update lag spikes | Async queue pressure or maintainer exceptions | Check queue/lag/error counters and consider `Sync` for critical flows |
 | Duplicate rows after compaction/flush on MQ result table | Known unresolved engine bug from P11 R8 | Track/fix through P11 handoff; do not relax correctness assertions |
@@ -2070,7 +2081,7 @@ Last verification date (UTC): `2026-03-31`.
 | Query matcher/routing logic | `dotnet test tests/Aouda.Engine.Query.Tests --no-build --filter "FullyQualifiedName~MaterializedQueryMatcherTests" --verbosity minimal` | Pass (`21/21`) | 2026-03-31 | Confirms matcher contract and routing eligibility logic |
 | .NET client streaming MQ subscription tests | `dotnet test tests/Aouda.Client.Tests --no-build --filter "FullyQualifiedName~MaterializedQuerySubscriptionApiTests" --verbosity minimal` | Pass (`2/2`) | 2026-03-31 | Confirms standard table subscription path for MQ result names |
 | TypeScript streaming subscription tests | `npm test -- tests/streaming/subscription.test.ts` (in `../aouda-client-ts`) | Pass (`5/5`) | 2026-03-31 | Confirms TS subscribe flow behavior and message handling |
-| Known unresolved correctness issue | `tests/Aouda.Engine.Api.Tests/MaterializedQueryFlushIntegrationTests.cs` (tracked via P11 report) | Fail (known bug) | 2026-03-31 | Duplicate-row bug after flush; engine fix pending |
+| Known unresolved correctness issue | `tests/Aouda.Engine.Api.Materialized.Tests/MaterializedQueryFlushIntegrationTests.cs` (tracked via P11 report) | Fail (known bug) | 2026-03-31 | Duplicate-row bug after flush; engine fix pending |
 
 ## 2.16 Test coverage matrix
 
@@ -2172,13 +2183,13 @@ Last verification date (UTC): `2026-03-31`.
   - `../aouda-client-ts/src/tables.ts`
   - `../aouda-client-ts/src/materialized.ts` (P31 TS refresh)
 - Tests:
-  - `tests/Aouda.Engine.Api.Tests/MaterializedQueryApiTests.cs`
-  - `tests/Aouda.Engine.Api.Tests/LatestPerKeyApiTests.cs`
-  - `tests/Aouda.Engine.Api.Tests/AggregateApiTests.cs`
-  - `tests/Aouda.Engine.Api.Tests/FilterApiTests.cs`
-  - `tests/Aouda.Engine.Api.Tests/MaterializedQueryAutoRoutingTests.cs`
+  - `tests/Aouda.Engine.Api.Materialized.Tests/MaterializedQueryApiTests.cs`
+  - `tests/Aouda.Engine.Api.Read.Tests/LatestPerKeyApiTests.cs`
+  - `tests/Aouda.Engine.Api.Read.Tests/AggregateApiTests.cs`
+  - `tests/Aouda.Engine.Api.Read.Tests/FilterApiTests.cs`
+  - `tests/Aouda.Engine.Api.Materialized.Tests/MaterializedQueryAutoRoutingTests.cs`
   - `tests/Aouda.Engine.Api.Tests/IncrementalUpdateSubscriptionTests.cs`
-  - `tests/Aouda.Engine.Api.Tests/MaterializedQueryFlushIntegrationTests.cs`
+  - `tests/Aouda.Engine.Api.Materialized.Tests/MaterializedQueryFlushIntegrationTests.cs`
   - `tests/Aouda.Engine.Api.Tests/BulkLoad/BulkLoadMqRefreshTests.cs` (P31 — 12 tests)
   - `tests/Aouda.Engine.Replication.Tests/BulkLoadReplicaCoordinatorMqTests.cs` (P31 — 6 tests)
   - `tests/Aouda.Engine.Storage.Tests/Materialized/`
