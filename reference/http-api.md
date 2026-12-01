@@ -5663,10 +5663,26 @@ Returns current runtime configuration snapshot.
     "incremental": true
   },
   "logging": {
-    "level": "Information"
+    "level": "Warning",
+    "levelSource": "startup",
+    "categories": {},
+    "effectiveLevels": [
+      { "category": "Default", "level": "Warning", "provider": null },
+      { "category": "Aouda.Server.Observability.BulkLoadCommitLog", "level": "Information", "provider": null },
+      { "category": "Aouda.Server.Startup", "level": "Information", "provider": null }
+    ]
   }
 }
 ```
+
+`logging` (**next train**) is the levels in force, read from the filters the server's loggers use:
+
+| Field | Meaning |
+|-------|---------|
+| `level` | The level written for a category no rule names (the default). Before this change it was the last saved string, `Information` on a server never patched, which logged at `Warning` |
+| `levelSource` | `runtime` when `logging.level` was set by `PATCH`; `startup` when the levels the server started with apply (configuration's `Logging:LogLevel`, else the [shipped levels](../guides/defaults-reference.md#logging-defaults)) |
+| `categories` | The per-category levels set by `PATCH`, by category |
+| `effectiveLevels` | Every level rule in force, the default first: `category` (a logger-name prefix, `Default` for the fallback), `level`, and `provider` (`null`: every log provider; a name when configuration scoped the rule to one, as `Logging:Console:LogLevel`) |
 
 #### `PATCH /admin/config`
 
@@ -5680,6 +5696,7 @@ Patch mutable runtime config values.
 - `backup.destination`
 - `backup.incremental`
 - `logging.level`
+- `logging.categories` (**next train**)
 
 **`memory.maxHotBytes` and `memory.maxPageCacheBytes` govern**. They are the same server-wide caps as
 `Aouda:Memory:MaxHotBytes` (`T10`) and `Aouda:Memory:MaxPageCacheBytes` (`T12`): a PATCH takes effect at once on every database,
@@ -5690,6 +5707,21 @@ They are saved and apply again after a restart; a saved `0` is "not set", so the
 `memory.maxTotalRamBytes` alone saves no cap. If the PATCH also resizes `memory.maxTotalRamBytes` and the resize is rejected, the
 caps are put back too. Before, both were validated, saved and echoed by `GET /admin/config`, and changed nothing.
 
+**`logging.level` and `logging.categories` change what the server logs** (**next train**), at once — every logger, those already
+made included — and again after a restart (they are saved in `_settings` before they are applied). Before, `logging.level` was
+validated, saved and echoed, and reached no logger; a level saved by such a server is not applied at start (`GET` answered
+`Information` whatever the server logged at, so a saved level may not be one anybody chose): set it again.
+
+- `logging.level` is one of `Trace`, `Debug`, `Information`, `Warning`, `Error`, `Critical`, `None` (any case; a number is refused).
+  It **replaces every startup level rule** — configuration's `Logging:LogLevel` (a provider's too) and the shipped levels — as any
+  `Logging:LogLevel` replaces the shipped ones. `null` removes it: the startup levels apply again.
+- `logging.categories` is a merge patch of per-category levels over what is in force: a category with a level sets it, a category
+  with `null` removes it, `"categories": null` removes them all. A category is a logger-name prefix matched without case, as in
+  `Logging:LogLevel` (`Aouda.Engine` covers `Aouda.Engine.Storage.…`); one `*` is allowed. Refused: a blank or padded name, `Default`
+  (set `logging.level`), a control character, more than one `*`, more than 256 characters, more than 100 categories.
+- With no runtime `level`, the categories overlay the startup levels, which otherwise stand. With one, they tune it:
+  `{"level":"Information","categories":{"Microsoft.AspNetCore":"Warning"}}` keeps the framework's per-request lines out.
+
 **Request body** (all fields optional):
 
 ```json
@@ -5698,7 +5730,8 @@ caps are put back too. Before, both were validated, saved and echoed by `GET /ad
     "maxTotalRamBytes": 1073741824
   },
   "logging": {
-    "level": "Warning"
+    "level": "Warning",
+    "categories": { "Aouda.Engine.Storage": "Debug", "Microsoft.AspNetCore": null }
   }
 }
 ```
@@ -5709,7 +5742,7 @@ caps are put back too. Before, both were validated, saved and echoed by `GET /ad
 
 | Status | When |
 |--------|------|
-| `400 Bad Request` | Unsupported/immutable fields, invalid values (e.g., non-positive memory cap), invalid log level |
+| `400 Bad Request` | Unsupported/immutable fields, invalid values (e.g., non-positive memory cap), an invalid log level or category (the message names `logging.level` or `logging.categories`); nothing changes |
 | `503 Service Unavailable` | (**BL-1016, 0.4.0**) A save was refused (`WAL_CAPACITY_EXCEEDED`, `MEMORY_BUDGET_EXCEEDED`); `Retry-After` is set. Every section the request sets is saved before any is applied, and one saved before a later refusal is put back, so nothing changes — retry. (0.3.0 applied the change, answered `200` and lost it at the next start; a refused save of `memory.maxTotalRamBytes` was a `409`.) |
 
 #### `GET /admin/config/schema`
@@ -5727,7 +5760,8 @@ Returns mutable and immutable config field paths.
     "backup.cronExpression",
     "backup.destination",
     "backup.incremental",
-    "logging.level"
+    "logging.level",
+    "logging.categories"
   ],
   "immutableFields": [
     "dataPath",
@@ -5809,9 +5843,31 @@ All endpoints are under `/admin/node`.
   "osDescription": "Microsoft Windows 10.0.26200",
   "processorCount": 16,
   "workingSetBytes": 180000000,
-  "gcHeapBytes": 42000000
+  "gcHeapBytes": 42000000,
+  "disk": {
+    "totalBytes": 790487887872,
+    "freeBytes": 499797565440,
+    "dataBytes": 134305057,
+    "dataMeasuredAtUtc": "2026-12-01T23:13:35.86+00:00"
+  },
+  "cpu": {
+    "processPercent": 3.04,
+    "coresUsed": 0.853,
+    "windowSeconds": 9.98
+  }
 }
 ```
+
+`disk` and `cpu` (**next train**). A figure the server cannot read is `null`, never `0`.
+
+| Field | Meaning |
+|-------|---------|
+| `disk.totalBytes`, `disk.freeBytes` | The volume the data path is on: its size, and the bytes available to the server (the probe the WAL size governor reads; on Linux the mount the data directory is on) |
+| `disk.dataBytes` | The sum of the data directory's file sizes (links not followed). Measured at most once every 30 s, off the request; `null` when the walk does not finish within 5 s, and then not tried again for 5 minutes |
+| `disk.dataMeasuredAtUtc` | When `dataBytes` was measured |
+| `cpu.processPercent` | The server process's CPU time over the window, as a percentage of every core (`processorCount`), 0–100 |
+| `cpu.coresUsed` | The same in cores (2.5 = two and a half cores busy on average) |
+| `cpu.windowSeconds` | The window: the time since the previous sample, normally at most 10 s |
 
 #### `GET /admin/node/logs`
 
