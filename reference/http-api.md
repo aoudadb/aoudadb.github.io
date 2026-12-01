@@ -2956,6 +2956,92 @@ export interface Schema {
 export type TableName = 'orders' | 'customers';
 ```
 
+#### `GET /api/databases/{db}/tables/{name}/stats`
+
+(**StudioControl S02, next train**) One table's rows, memory, segments by tier and residency policy — what it costs now and where
+its data lives.
+
+**Who may call it:** `read` on the table **on every row** — a statement with no `where` and no embargo. The numbers are whole-table
+totals, so a caller whose read is row-conditional (or embargoed) is refused `403 AUTH_POLICY_DENIED` here, although it may read the
+table's rows and schema. No credential: `401`. A table that does not exist (names are exact, case included): `404 TABLE_NOT_FOUND`.
+
+**Response:**
+
+```json
+{
+  "name": "orders",
+  "kind": "tabular",
+  "rowCount": 2000,
+  "memory": { "hotBytes": 0, "writeBufferBytes": 0, "cacheBytes": 65536, "totalBytes": 65536 },
+  "storage": {
+    "hotSegments": 0,
+    "coldSegments": 2,
+    "coldBytesOnDisk": 18432,
+    "coldSegmentsSized": 2,
+    "lastDemotedUtc": "2026-12-01T10:00:00Z"
+  },
+  "policy": { "storageTemperature": "Auto", "residency": { "hotOnlyBackstop": "RefuseWrites" } },
+  "asOf": "2026-12-01T10:00:01Z"
+}
+```
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `name`, `kind` | string | The table, and `tabular` or `edge`. |
+| `rowCount` | number | The total live row count — the same number as `GET …/tables`. |
+| `memory.hotBytes` | number | Bytes of the table's hot (in-memory) segments. |
+| `memory.writeBufferBytes` | number | Bytes of rows written and not yet flushed to a segment. |
+| `memory.cacheBytes` | number | Bytes of the table's pages in the database's read cache. |
+| `memory.totalBytes` | number | The sum of the three. `0` means nothing of the table is resident. The database-wide consumers the server charges per kind (primary-key index, key map, bloom filters, dictionaries, vector indexes) are **not** in it; `GET /api/server/memory` has them per database. |
+| `storage.hotSegments` | number | Hot segments (in memory, also flushed to disk). |
+| `storage.coldSegments` | number | Cold segments (compressed, on disk). |
+| `storage.coldBytesOnDisk` | number | The compressed column bytes of the `coldSegmentsSized` cold segments whose size the server holds. |
+| `storage.coldSegmentsSized` | number | How many cold segments `coldBytesOnDisk` covers. When it is below `coldSegments`, `coldBytesOnDisk` is a **lower bound**: the catalog records no byte size per segment, and a segment whose metadata the server evicted contributes nothing. |
+| `storage.lastDemotedUtc` | string, optional | The newest demotion to cold; absent when no cold segment records one. |
+| `policy` | object | The table's residency policy, the shape of `GET …/tables/{name}`'s `policy` (and of `PUT …/policy`'s answer). |
+| `asOf` | string | When the numbers were read (UTC). They are a moment's reading: memory moves with every write, flush and demotion. |
+
+Reading the stats changes nothing: it reads no segment, rebuilds no metadata and does not mark any metadata as used (so a dashboard
+polling it does not keep a table resident).
+
+#### `GET /api/databases/{db}/tables:stats`
+
+(**StudioControl S02, next train**) The same answer for every table of the database the caller may read on every row, in one call.
+
+**Query Parameters:**
+
+| Param | Default | Description |
+|-------|---------|-------------|
+| `includeSystemTables` | `false` | Also list materialized query result tables (as `GET …/tables`). |
+
+**Who may call it:** any credential the database's auth database accepts (no credential: `401`; a disabled principal's:
+`401 AUTH_CREDENTIAL_REVOKED`; another auth database's: `403 AUTH_WRONG_AUTH_DATABASE`). The list holds only the tables the caller may read on every row (as the one-table route decides
+it); a table it may not read is not named and not counted, and a caller who may read none gets an empty list.
+
+**Response:**
+
+```json
+{
+  "database": "mydb",
+  "tables": [
+    {
+      "name": "orders",
+      "kind": "tabular",
+      "rowCount": 2000,
+      "memory": { "hotBytes": 0, "writeBufferBytes": 0, "cacheBytes": 65536, "totalBytes": 65536 },
+      "storage": { "hotSegments": 0, "coldSegments": 2, "coldBytesOnDisk": 18432, "coldSegmentsSized": 2, "lastDemotedUtc": "2026-12-01T10:00:00Z" },
+      "policy": { "storageTemperature": "Auto", "residency": { "hotOnlyBackstop": "RefuseWrites" } },
+      "asOf": "2026-12-01T10:00:01Z"
+    }
+  ],
+  "count": 1,
+  "asOf": "2026-12-01T10:00:01Z"
+}
+```
+
+Each entry is the one-table route's answer. An operator who wants these numbers for every database calls this route per database
+(`GET /api/databases` lists them); `GET /api/server/memory` has the per-database budget, usage and pressure.
+
 #### `POST /api/databases/{db}/tables`
 
 Create a new table. (**BL-1977, next train**) Its column names are unique without case: `Region` and `region` in one request are
