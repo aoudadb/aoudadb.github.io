@@ -1,0 +1,36 @@
+# Operability S03: the public docs' pull-request check. Prepared in aouda's tools/ci/workflows/docs/; the maintainer copies it to
+# aoudadb.github.io's .github/workflows/ (aouda's tools/ci/README.md). The repository is public: read-only, no secret, and `pull_request`
+# (never pull_request_target), so a fork's change runs with nothing to steal. check-next-train.py needs the private aouda changelog and is
+# not run here (scripts/ci.sh says so); aouda's nightly runs it against this repository (`lane.sh docs-seam`).
+name: Docs CI
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # check-code-fences.py --base, and the sweep checks, read history
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.3"
+          bundler-cache: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install jsonschema
+      - env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: scripts/ci.sh --base "$BASE"
