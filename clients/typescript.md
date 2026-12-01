@@ -2122,7 +2122,7 @@ for await (const entry of stream) {
 const caps = await client.admin.capabilities();   // GET /admin/capabilities (StudioControl S01): needs manage on the server
 caps.version;            // the server's version
 caps.mode;               // 'standalone' | 'clustered'
-caps.backupProviders;    // the destination providers the server names, e.g. ['local']
+caps.backupProviders;    // the destination providers the server can use: ['local'], plus 's3' when its provider is registered
 caps.features.runtimeConfig === true;   // a feature a server does not know is ABSENT, not false: compare with === true
 ```
 
