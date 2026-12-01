@@ -308,6 +308,25 @@ benchmarks were found running this way).
 
 ⚠️ **Turn one category up, not `Default`.** `Default=Debug` on a busy server produces a volume that is hard to read and expensive to keep, and the line you are looking for is usually in one namespace.
 
+### Changing levels while the server runs
+
+`PATCH /admin/config` (or Studio's server settings) changes the levels at once, without a restart, and they are saved and applied
+again at every start (**next train**; before it, `logging.level` was saved and echoed and changed nothing). The caller needs
+`manage` on `server`.
+
+```json
+{ "logging": { "categories": { "Aouda.Engine.Storage": "Debug" } } }
+```
+
+- **`logging.categories`** raises or lowers one category (a logger-name prefix, as in `Logging:LogLevel`) over the levels the server
+  started with, which otherwise stand: the shipped levels above, or your configuration's. A category given `null` is removed;
+  `"categories": null` removes them all. At most 100; `Default` is not a category (use `logging.level`), and a name holds at most one `*`.
+- **`logging.level`** replaces **every** startup level, as any `Logging:LogLevel` replaces the shipped ones: `"Debug"` is Debug for
+  every category, the startup narration and `Microsoft.AspNetCore` included, until you tune it with `categories` (for example
+  `{"Microsoft.AspNetCore": "Warning"}`). `"level": null` removes it and the startup levels apply again.
+- `GET /admin/config` answers the levels in force: `logging.level` (the level of a category no rule names), `levelSource` (`runtime`
+  or `startup`), `categories`, and `effectiveLevels`, every rule in force. See [the HTTP API](../reference/http-api.md#patch-adminconfig).
+
 ### Where the lines go
 
 Aouda logs to the console, structured as JSON. Under systemd that is `journalctl -u aouda`; under Docker it is `docker logs`; under the Windows SCM it is the service's stdout. There is no file sink by default and no log rotation to configure, because there is no file.
