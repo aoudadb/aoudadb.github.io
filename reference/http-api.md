@@ -3014,8 +3014,8 @@ polling it does not keep a table resident).
 |-------|---------|-------------|
 | `includeSystemTables` | `false` | Also list materialized query result tables (as `GET …/tables`). |
 
-**Who may call it:** any credential the database's auth database accepts (no credential: `401`; another auth database's:
-`403 AUTH_WRONG_AUTH_DATABASE`). The list holds only the tables the caller may read on every row (as the one-table route decides
+**Who may call it:** any credential the database's auth database accepts (no credential: `401`; a disabled principal's:
+`401 AUTH_CREDENTIAL_REVOKED`; another auth database's: `403 AUTH_WRONG_AUTH_DATABASE`). The list holds only the tables the caller may read on every row (as the one-table route decides
 it); a table it may not read is not named and not counted, and a caller who may read none gets an empty list.
 
 **Response:**
