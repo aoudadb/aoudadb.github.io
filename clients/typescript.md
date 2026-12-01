@@ -2028,9 +2028,28 @@ const plan = await client.admin.backup.prune();
 for (const set of plan.sets) console.log(set.backupId, set.keep ? 'kept' : 'deleted', set.rules);
 await client.admin.backup.prune({ execute: true });
 
-// Schedule
+// Schedule: getSchedule also answers the next run and the last run; setSchedule sends only the three schedule fields,
+// so a value read back can be passed as it is
 const schedule = await client.admin.backup.getSchedule();
-await client.admin.backup.setSchedule({ cronExpression: '0 2 * * *', incremental: schedule.incremental });
+console.log(schedule.nextRunUtc, schedule.lastRun?.state);
+await client.admin.backup.setSchedule({ ...schedule, cronExpression: '0 2 * * *' });
+
+// Start a backup without waiting for it, then follow the job (StudioControl S05)
+const job = await client.admin.backup.trigger({ async: true, incremental: true });
+let now = job;
+while (now.state === 'running') {
+  await new Promise((r) => setTimeout(r, 1000));
+  now = await client.admin.backup.job(job.jobId);
+  console.log(now.progress.phase, `${now.progress.databasesDone}/${now.progress.databasesTotal}`);
+}
+console.log(now.state === 'succeeded' ? now.result?.backupId : now.error?.code);
+
+// The run history: newest first, the finished runs kept over a restart
+const { runs } = await client.admin.backup.runs();
+
+// Test a destination: a failure is the answer (ok: false), not a rejection
+const test = await client.admin.backup.testDestination({ destination: 's3://bucket/backups' });
+if (!test.ok) console.error(test.failedStep, test.code, test.message);
 
 // A backup error carries the server's code and a `remedyText`: what to do, as an instruction
 try {
@@ -2042,6 +2061,11 @@ try {
 }
 ```
 
+- **`trigger({ async: true })`, `job`, `runs` and `testDestination`** (**StudioControl S05, next train**): an async trigger answers once the
+  backup is admitted, with the running `BackupJob` (the refusals are the same, at once; it is sent once, never re-sent); `job(id)` is
+  `404 BACKUP_JOB_NOT_FOUND` for an id the server process does not know (a restart forgets jobs; `runs()` keeps every finished run by the
+  same id). `getSchedule` and `setSchedule` answer `BackupScheduleStatus` (`nextRunUtc`, `lastRun`). `testDestination` waits up to
+  `BACKUP_DESTINATION_TEST_TIMEOUT_MS` (90 s: the server bounds each of its four steps at 15 s).
 - **`show`, `prune`, `getRetention` and `setRetention`**, the `{ backupId, targetTime }` form of `restore` and **`remedyText`** are new.
   `setSchedule` takes `cronExpression` — a `cron` property was never part of the contract and is refused by the compiler (this page used to show it).
 - **A backup call that runs long is not cut off at the client's 30 s default.** `trigger`, `restore` (both forms) and an *executed*
@@ -2098,7 +2122,7 @@ for await (const entry of stream) {
 const caps = await client.admin.capabilities();   // GET /admin/capabilities (StudioControl S01): needs manage on the server
 caps.version;            // the server's version
 caps.mode;               // 'standalone' | 'clustered'
-caps.backupProviders;    // the destination providers the server names, e.g. ['local']
+caps.backupProviders;    // the destination providers the server can use: ['local'], plus 's3' when its provider is registered
 caps.features.runtimeConfig === true;   // a feature a server does not know is ABSENT, not false: compare with === true
 ```
 
