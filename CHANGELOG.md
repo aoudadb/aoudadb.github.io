@@ -13,6 +13,10 @@ Public, user-facing release notes. Engine phase status lives in the server
 
 ## Unreleased
 
+## 0.18.0 — 2026-12-01
+
+Intended train with server **0.18.0**, `@aouda/client` **0.18.0** and `Aouda.Client` **0.18.0**. Not tagged. Studio's `@aouda/client` pin stays **0.16.0** until that client is on npm. Protocol **3**. Data-directory format **23**.
+
 - **`Aouda:Memory:FlushAlwaysHotFirst` and `Aouda:Catalog:Residency:EvictionEnabled` are removed (BL-1831).** The first switched in the hot-first flush from before P53, the second turned off the eviction of a table's catalog residency (a shard is pure cache); a flush always writes the one representation the ceiling admits, and eviction is always on. A configuration that still sets either gets a start-up warning that nothing reads it. See [Defaults reference](guides/defaults-reference.md).
 - **A definition change is admitted at the WAL's refusal line (BL-2024).** With definition changes logged (BL-2017), a materialized query's create, and every named query's or named mutation's change, was refused with `503 WAL_CAPACITY_EXCEEDED` once the WAL reached `T27`; it is admitted up to `MaxWalBytes` again, so a create under a full WAL succeeds and its build waits for room. [Sizing](guides/sizing.md).
 - **A request body sent with a content type the route does not read is `415 REQUEST_CONTENT_TYPE_UNSUPPORTED` (BL-1927).** `text/plain`, or no `Content-Type`, where a route reads JSON was the framework's ProblemDetails with no `code`; it is now in the route's own error envelope with the code, like the other request-body refusals. Both SDKs send JSON, so nothing changes for a call made through them.
