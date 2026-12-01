@@ -311,8 +311,8 @@ benchmarks were found running this way).
 ### Changing levels while the server runs
 
 `PATCH /admin/config` (or Studio's server settings) changes the levels at once, without a restart, and they are saved and applied
-again at every start (**next train**; before it, `logging.level` was saved and echoed and changed nothing). The caller needs
-`manage` on `server`.
+again at every start (**next train**; before it, `logging.level` was saved and echoed and changed nothing, and a level saved then
+is not applied: set it again). The caller needs `manage` on `server`.
 
 ```json
 { "logging": { "categories": { "Aouda.Engine.Storage": "Debug" } } }

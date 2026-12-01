@@ -5590,7 +5590,8 @@ caps are put back too. Before, both were validated, saved and echoed by `GET /ad
 
 **`logging.level` and `logging.categories` change what the server logs** (**next train**), at once — every logger, those already
 made included — and again after a restart (they are saved in `_settings` before they are applied). Before, `logging.level` was
-validated, saved and echoed, and reached no logger.
+validated, saved and echoed, and reached no logger; a level saved by such a server is not applied at start (`GET` answered
+`Information` whatever the server logged at, so a saved level may not be one anybody chose): set it again.
 
 - `logging.level` is one of `Trace`, `Debug`, `Information`, `Warning`, `Error`, `Critical`, `None` (any case; a number is refused).
   It **replaces every startup level rule** — configuration's `Logging:LogLevel` (a provider's too) and the shipped levels — as any
@@ -5739,7 +5740,7 @@ All endpoints are under `/admin/node`.
 | Field | Meaning |
 |-------|---------|
 | `disk.totalBytes`, `disk.freeBytes` | The volume the data path is on: its size, and the bytes available to the server (the probe the WAL size governor reads; on Linux the mount the data directory is on) |
-| `disk.dataBytes` | The sum of the data directory's file sizes (links not followed). Measured at most once every 30 s, off the request; `null` when the walk does not finish within 5 s |
+| `disk.dataBytes` | The sum of the data directory's file sizes (links not followed). Measured at most once every 30 s, off the request; `null` when the walk does not finish within 5 s, and then not tried again for 5 minutes |
 | `disk.dataMeasuredAtUtc` | When `dataBytes` was measured |
 | `cpu.processPercent` | The server process's CPU time over the window, as a percentage of every core (`processorCount`), 0–100 |
 | `cpu.coresUsed` | The same in cores (2.5 = two and a half cores busy on average) |
