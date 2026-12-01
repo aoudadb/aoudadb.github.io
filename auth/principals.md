@@ -86,7 +86,8 @@ It works with `"enabled": false`: password self-signup and issuer sign-in are se
 - **Precedence.** A named trust that matches the token wins: an operator listed by name is that principal. Entries of two auth databases
   that one token could match are refused when written (`409 AUTH_OIDC_TRUST_OVERLAP`) and at the exchange.
 - **The session** is an OIDC session: until the token's `exp`, at most an hour, `aal1`, no refresh token. It ends at once — over HTTP and
-  realtime — when an entry it matched is removed or its issuer, audience or claims change.
+  realtime — when an entry it matched is removed or its issuer, audience or claims change. The principal stops holding that entry's
+  roles and statements at the same moment, for its other sessions too, until a token of it matches the entry again.
 - **Keeping someone out.** Disable the principal: the exchange refuses a disabled principal, and it stays the same principal. Deleting it
   ends its sessions, but its next exchange creates it again.
 - `PUT …/signup` with `oidc` needs `manage` on the auth database and to hold what the entries grant; a `jwks.file` also needs `manage` on
