@@ -1147,6 +1147,23 @@ policy.retention; // { keep: '30d' }
 policy.horizon;   // e.g. '2026-09-16T08:41:00Z'
 ```
 
+**Storage and memory** (**StudioControl S02, next train**): `tables.stats(name)` reads one table's `rowCount`, its `memory`
+(`hotBytes`, `writeBufferBytes`, `cacheBytes`, `totalBytes`), its `storage` by tier (`hotSegments`, `coldSegments`, `coldBytesOnDisk`,
+`coldSegmentsSized`, `lastDemotedUtc`) and its residency `policy` (`TableStats`); `tables.statsAll()` reads the same for every table the
+caller may read, in one call (`TableStatsListResponse`; `{ includeSystemTables: true }` adds materialized-query result tables). Both need
+read on **every row** of a table: a read with a `where` or an embargo is `403 AUTH_POLICY_DENIED` for `stats` and leaves the table out of
+`statsAll`. `coldBytesOnDisk` is a lower bound when `coldSegmentsSized < coldSegments`. See
+[the HTTP API](../reference/http-api.md#get-apidatabasesdbtablesnamestats).
+
+```typescript
+const orders = await client.tables.stats('orders');
+orders.memory.totalBytes;       // what the table holds in memory now
+orders.storage.coldSegments;    // segments on disk, compressed
+
+const { tables } = await client.tables.statsAll();
+const biggest = [...tables].sort((a, b) => b.memory.totalBytes - a.memory.totalBytes).slice(0, 10);
+```
+
 ### Declarative Schema Operations
 
 `client.schema` provides the full diff / apply / export / history surface for declarative schema management:
