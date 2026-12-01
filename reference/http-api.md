@@ -4990,7 +4990,10 @@ A backup is one **set**: every database of the server, the auth database first, 
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `POST` | `/admin/backup/trigger` | Back up every database as one set |
+| `POST` | `/admin/backup/trigger` | Back up every database as one set; with `async: true`, answer at once with the job |
+| `GET` | `/admin/backup/jobs/{id}` | A backup job: phase, progress, outcome (**StudioControl S05, next train**) |
+| `GET` | `/admin/backup/runs` | The run history (**StudioControl S05, next train**) |
+| `POST` | `/admin/backup/destination:test` | Write, read back and delete a probe at the destination (**StudioControl S05, next train**) |
 | `GET` | `/admin/backup/list` | List the sets |
 | `GET` | `/admin/backup/{id}` | One set, with each member's cut and branches |
 | `POST` | `/admin/backup/restore/{id}` | Restore a set: exactly, or with a `targetTime` in the body |
@@ -4998,7 +5001,7 @@ A backup is one **set**: every database of the server, the auth database first, 
 | `POST` | `/admin/backup/prune` | Apply the retention policy; a dry run unless `execute` is `true` |
 | `GET` | `/admin/backup/retention` | The saved retention policy |
 | `PUT` | `/admin/backup/retention` | Save the retention policy |
-| `GET` | `/admin/backup/schedule` | The backup schedule |
+| `GET` | `/admin/backup/schedule` | The backup schedule, its next run and the last run |
 | `PUT` | `/admin/backup/schedule` | Update the schedule |
 
 #### The error envelope
@@ -5034,17 +5037,20 @@ Every error the backup controller raises is a JSON body with `error` (the messag
 | `BACKUP_BUFFERS_UNSEALED` | 503 | a write buffer could not be sealed for the backup |
 | `BACKUP_BRANCH_UNAVAILABLE` | 409 | a branch could not be captured |
 | `BACKUP_DATABASE_NOT_OPEN` | 409 | backup: a registered database is not open — listed in `Aouda:SkipDatabases`, or quarantined; the message names it and why, and no set was taken (**BL-1953, next train**; it was `400 BACKUP_DESTINATION_UNAVAILABLE`) |
+| `BACKUP_JOB_NOT_FOUND` | 404 | `jobs/{id}`: the server process does not know the job — a process keeps its running job and its newest 20 finished ones in memory, and a restart forgets them; the run history (`GET /admin/backup/runs`) has every finished run by the same id (**StudioControl S05, next train**) |
 
 #### `POST /admin/backup/trigger`
 
-Back up every database of the server as one set. Returns when the set is committed.
+Back up every database of the server as one set. Returns when the set is committed — or, with `async: true`, as soon as the backup is
+admitted (**StudioControl S05, next train**).
 
 **Request body** (optional):
 ```json
 {
   "destination": "./backups",
   "incremental": true,
-  "baseBackupId": null
+  "baseBackupId": null,
+  "async": false
 }
 ```
 
@@ -5053,6 +5059,7 @@ Back up every database of the server as one set. Returns when the set is committ
 | `destination` | string? | null | Override the destination. Null: the schedule's destination, else `Aouda:Archive:Destination`, else `<data path>/backups` |
 | `incremental` | bool | true | false = full backup |
 | `baseBackupId` | string? | null | Specific base backup ID; null = most recent |
+| `async` | bool | false | true = answer `202` with the running job (below) once the backup is admitted; follow it with `GET /admin/backup/jobs/{id}`. An older server refuses the member (`400 REQUEST_MEMBER_UNKNOWN`) |
 
 **Response** (`202 Accepted`):
 ```json
@@ -5071,6 +5078,24 @@ Back up every database of the server as one set. Returns when the set is committ
 ```
 
 The counts are totals over the members. An incremental backup records its base in `basedOn`.
+
+**Response with `async: true`** (`202 Accepted`) — the job, running (the shape of [`GET /admin/backup/jobs/{id}`](#get-adminbackupjobsid)):
+```json
+{
+  "jobId": "job-20261201-100000-0123456789abcdef",
+  "state": "running",
+  "trigger": "manual",
+  "startedUtc": "2026-12-01T10:00:00+00:00",
+  "endedUtc": null,
+  "progress": { "phase": "starting", "databasesTotal": 0, "databasesDone": 0, "filesTotal": 0, "filesProcessed": 0, "bytesTotal": 0, "bytesProcessed": 0 },
+  "result": null,
+  "error": null
+}
+```
+
+The refusals below are answered the same way with or without `async`, at once: a backup that was not admitted is never a job. A failure
+after admission is the job's `error`. There is no cancel (**BL-1773**); a server that stops cancels a running job and waits for it,
+within its stop timeout, before it closes the databases — the job ends `failed` and its run is saved in the history.
 
 **Errors:**
 
@@ -5289,11 +5314,15 @@ Get the current backup schedule.
 {
   "cronExpression": "0 2 * * *",
   "destination": "/var/aouda/archive",
-  "incremental": true
+  "incremental": true,
+  "nextRunUtc": "2026-12-02T02:00:00+00:00",
+  "lastRun": null
 }
 ```
 
-`cronExpression` is null when no schedule is set.
+`cronExpression` is null when no schedule is set. `nextRunUtc` (**StudioControl S05, next train**) is the next occurrence of the cron
+expression after now, in UTC (the schedule's zone); null with no schedule. The scheduler checks once a minute, so a run starts within a
+minute of it. `lastRun` is the newest run of the [run history](#get-adminbackupruns) that is not running, or null.
 
 #### `PUT /admin/backup/schedule`
 
@@ -5308,7 +5337,8 @@ Update (or disable) the backup schedule. Saved to the server's `_settings` datab
 }
 ```
 
-Set `cronExpression` to null to disable scheduled backups.
+Set `cronExpression` to null to disable scheduled backups. The body takes these three members only: `nextRunUtc` and `lastRun`, sent
+back from a `GET`, are refused `400 REQUEST_MEMBER_UNKNOWN`.
 
 **Response** (`200 OK`): Returns the updated schedule (same shape as GET).
 
@@ -5318,6 +5348,95 @@ Set `cronExpression` to null to disable scheduled backups.
 |--------|------|
 | 400 Bad Request | `BACKUP_SCHEDULE_INVALID`: `cronExpression` is not a valid 5-field cron expression |
 | 503 Service Unavailable | (**BL-1016, 0.4.0**) The save was refused (`WAL_CAPACITY_EXCEEDED`, `MEMORY_BUDGET_EXCEEDED`); `Retry-After` is set and the schedule is unchanged — retry. (0.3.0 answered `200` and the schedule reverted at the next start.) |
+
+#### `GET /admin/backup/jobs/{id}`
+
+A backup run as this server process knows it (**StudioControl S05, next train**). Every run that takes the backup lock is a job — an
+async trigger's, a synchronous one's and the schedule's — so a run in the [history](#get-adminbackupruns) that is `running` can be
+followed here by its `runId`.
+
+**Response** (`200 OK`):
+```json
+{
+  "jobId": "job-20261201-100000-0123456789abcdef",
+  "state": "succeeded",
+  "trigger": "manual",
+  "startedUtc": "2026-12-01T10:00:00+00:00",
+  "endedUtc": "2026-12-01T10:00:01.2+00:00",
+  "progress": { "phase": "complete", "databasesTotal": 3, "databasesDone": 3, "filesTotal": 53, "filesProcessed": 53, "bytesTotal": 87871, "bytesProcessed": 87871 },
+  "result": { "backupId": "backup-2026-12-01-100000-e1638d21", "createdUtc": "2026-12-01T10:00:00.1+00:00", "basedOn": null, "totalBytes": 87871, "newBytes": 87871, "fileCount": 53, "newFileCount": 53, "blobsUploaded": 53, "blobsSkipped": 0, "durationSeconds": 0.9 },
+  "error": null
+}
+```
+
+| Field | Description |
+|-------|-------------|
+| `state` | `running`, then `succeeded` (with `result`, the synchronous trigger's answer) or `failed` (with `error`: `{ code, message }` — the code the synchronous trigger would have answered, or a server-wide refusal's such as `DISK_FULL`). `succeeded` only for a committed set |
+| `trigger` | `manual` or `schedule` |
+| `progress.phase` | `starting`; the engine's phase of the database reported last (`creatingCheckpoint`, `buildingManifest`, `uploadingBlobs`, `writingManifest`); `writingSetRecord` once every database is done; `complete`. A failed job keeps the phase it failed in |
+| `progress.databasesDone` / `databasesTotal` | The set's progress |
+| `progress.files*` / `bytes*` | The **new** files and bytes of the databases that have reached their upload, summed; they grow as databases start |
+
+A process keeps its running job and its newest 20 finished jobs in memory; an id it does not know is `404 BACKUP_JOB_NOT_FOUND`.
+
+#### `GET /admin/backup/runs`
+
+The run history (**StudioControl S05, next train**): the newest runs first, at most 50, manual and scheduled. A run is in it once it has
+taken the backup lock — a trigger refused before (`BACKUP_IN_PROGRESS`, `BACKUP_ENGINE_NOT_READY`, a provider not registered) is not a
+run. Finished runs are kept in the server's `_settings` database and survive a restart; a `running` line is never saved (`_settings` is
+in the set being taken), so a run cut off by a restart is not in the history after it. Like the last-backup time of
+`GET /health/detailed`, the history is the settings database's: a restore brings back the history as it was when the set was taken.
+
+**Response** (`200 OK`):
+```json
+{
+  "runs": [
+    {
+      "runId": "job-20261201-020000-89abcdef01234567",
+      "trigger": "schedule",
+      "async": false,
+      "state": "failed",
+      "startedUtc": "2026-12-01T02:00:00+00:00",
+      "endedUtc": "2026-12-01T02:00:00.4+00:00",
+      "durationSeconds": 0.4,
+      "result": null,
+      "error": { "code": "BACKUP_DESTINATION_UNAVAILABLE", "message": "Backup destination for 'sales' is not accessible: …" }
+    }
+  ]
+}
+```
+
+`state` is `running` (this process's run), `succeeded` (with `result`) or `failed` (with `error`).
+
+#### `POST /admin/backup/destination:test`
+
+Test a destination (**StudioControl S05, next train**): the server opens it, writes a small probe file at its base
+(`.aouda-destination-probe-<id>`, which no backup listing reads), reads it back (the bytes must be the ones written) and deletes it.
+Each step is bounded at 15 seconds; the first that fails ends the test. A probe a failed `write` or `read` may have left is deleted,
+best effort, before the answer.
+
+**Request body** (optional): `{ "destination": "s3://bucket/backups" }` — absent or null: the destination a trigger would use. An
+`s3://` destination uses the server's S3 settings (`Aouda:Archive:S3`, else the AWS SDK's default credentials).
+
+**Response** (`200 OK`), also when the test fails:
+```json
+{
+  "destination": "s3://bucket/backups",
+  "provider": "s3",
+  "ok": false,
+  "steps": [
+    { "step": "open", "ok": true, "elapsedMs": 3.1 },
+    { "step": "write", "ok": false, "elapsedMs": 118.4 }
+  ],
+  "failedStep": "write",
+  "code": "BACKUP_DESTINATION_UNAVAILABLE",
+  "message": "The probe could not be written: Access Denied"
+}
+```
+
+`ok: true` has the four steps `open`, `write`, `read`, `delete` and null `failedStep`, `code` and `message`. A destination whose provider
+this server does not have (`azure://`, `gcs://`, or `s3://` without the provider) fails at `open`. No configured access key id or secret
+access key is in the answer or in the server's log line for the test: they are replaced by `[redacted]` wherever they occur.
 
 #### Branch routes during a backup
 
@@ -5608,10 +5727,26 @@ Returns current runtime configuration snapshot.
     "incremental": true
   },
   "logging": {
-    "level": "Information"
+    "level": "Warning",
+    "levelSource": "startup",
+    "categories": {},
+    "effectiveLevels": [
+      { "category": "Default", "level": "Warning", "provider": null },
+      { "category": "Aouda.Server.Observability.BulkLoadCommitLog", "level": "Information", "provider": null },
+      { "category": "Aouda.Server.Startup", "level": "Information", "provider": null }
+    ]
   }
 }
 ```
+
+`logging` (**next train**) is the levels in force, read from the filters the server's loggers use:
+
+| Field | Meaning |
+|-------|---------|
+| `level` | The level written for a category no rule names (the default). Before this change it was the last saved string, `Information` on a server never patched, which logged at `Warning` |
+| `levelSource` | `runtime` when `logging.level` was set by `PATCH`; `startup` when the levels the server started with apply (configuration's `Logging:LogLevel`, else the [shipped levels](../guides/defaults-reference.md#logging-defaults)) |
+| `categories` | The per-category levels set by `PATCH`, by category |
+| `effectiveLevels` | Every level rule in force, the default first: `category` (a logger-name prefix, `Default` for the fallback), `level`, and `provider` (`null`: every log provider; a name when configuration scoped the rule to one, as `Logging:Console:LogLevel`) |
 
 #### `PATCH /admin/config`
 
@@ -5625,6 +5760,7 @@ Patch mutable runtime config values.
 - `backup.destination`
 - `backup.incremental`
 - `logging.level`
+- `logging.categories` (**next train**)
 
 **`memory.maxHotBytes` and `memory.maxPageCacheBytes` govern**. They are the same server-wide caps as
 `Aouda:Memory:MaxHotBytes` (`T10`) and `Aouda:Memory:MaxPageCacheBytes` (`T12`): a PATCH takes effect at once on every database,
@@ -5635,6 +5771,21 @@ They are saved and apply again after a restart; a saved `0` is "not set", so the
 `memory.maxTotalRamBytes` alone saves no cap. If the PATCH also resizes `memory.maxTotalRamBytes` and the resize is rejected, the
 caps are put back too. Before, both were validated, saved and echoed by `GET /admin/config`, and changed nothing.
 
+**`logging.level` and `logging.categories` change what the server logs** (**next train**), at once — every logger, those already
+made included — and again after a restart (they are saved in `_settings` before they are applied). Before, `logging.level` was
+validated, saved and echoed, and reached no logger; a level saved by such a server is not applied at start (`GET` answered
+`Information` whatever the server logged at, so a saved level may not be one anybody chose): set it again.
+
+- `logging.level` is one of `Trace`, `Debug`, `Information`, `Warning`, `Error`, `Critical`, `None` (any case; a number is refused).
+  It **replaces every startup level rule** — configuration's `Logging:LogLevel` (a provider's too) and the shipped levels — as any
+  `Logging:LogLevel` replaces the shipped ones. `null` removes it: the startup levels apply again.
+- `logging.categories` is a merge patch of per-category levels over what is in force: a category with a level sets it, a category
+  with `null` removes it, `"categories": null` removes them all. A category is a logger-name prefix matched without case, as in
+  `Logging:LogLevel` (`Aouda.Engine` covers `Aouda.Engine.Storage.…`); one `*` is allowed. Refused: a blank or padded name, `Default`
+  (set `logging.level`), a control character, more than one `*`, more than 256 characters, more than 100 categories.
+- With no runtime `level`, the categories overlay the startup levels, which otherwise stand. With one, they tune it:
+  `{"level":"Information","categories":{"Microsoft.AspNetCore":"Warning"}}` keeps the framework's per-request lines out.
+
 **Request body** (all fields optional):
 
 ```json
@@ -5643,7 +5794,8 @@ caps are put back too. Before, both were validated, saved and echoed by `GET /ad
     "maxTotalRamBytes": 1073741824
   },
   "logging": {
-    "level": "Warning"
+    "level": "Warning",
+    "categories": { "Aouda.Engine.Storage": "Debug", "Microsoft.AspNetCore": null }
   }
 }
 ```
@@ -5654,7 +5806,7 @@ caps are put back too. Before, both were validated, saved and echoed by `GET /ad
 
 | Status | When |
 |--------|------|
-| `400 Bad Request` | Unsupported/immutable fields, invalid values (e.g., non-positive memory cap), invalid log level |
+| `400 Bad Request` | Unsupported/immutable fields, invalid values (e.g., non-positive memory cap), an invalid log level or category (the message names `logging.level` or `logging.categories`); nothing changes |
 | `503 Service Unavailable` | (**BL-1016, 0.4.0**) A save was refused (`WAL_CAPACITY_EXCEEDED`, `MEMORY_BUDGET_EXCEEDED`); `Retry-After` is set. Every section the request sets is saved before any is applied, and one saved before a later refusal is put back, so nothing changes — retry. (0.3.0 applied the change, answered `200` and lost it at the next start; a refused save of `memory.maxTotalRamBytes` was a `409`.) |
 
 #### `GET /admin/config/schema`
@@ -5672,7 +5824,8 @@ Returns mutable and immutable config field paths.
     "backup.cronExpression",
     "backup.destination",
     "backup.incremental",
-    "logging.level"
+    "logging.level",
+    "logging.categories"
   ],
   "immutableFields": [
     "dataPath",
@@ -5700,7 +5853,7 @@ Returns feature and provider capability metadata for Studio and MCP clients.
 {
   "version": "0.1.0",
   "mode": "standalone",
-  "backupProviders": ["local"],
+  "backupProviders": ["local", "s3"],
   "features": {
     "clusterLifecycle": true,
     "backupManagement": true,
@@ -5714,6 +5867,10 @@ Returns feature and provider capability metadata for Studio and MCP clients.
   }
 }
 ```
+
+`backupProviders` names the destination providers this server can use: `local` always, `s3` when the S3 provider is registered (a
+server does that at start). It was `["local"]` whatever the server could do (**StudioControl S05, next train**). `azure` and `gcs` are not
+implemented.
 
 `features.insertColumnBatch` (**ColumnarCore S06, 0.2.0**): `POST …/tables/{name}/rows` reads the column-batch
 frame as well as JSON (see [`POST …/rows`](#post-apidatabasesdbtablesnamerows)). Absent on a server that predates it.
@@ -5750,9 +5907,31 @@ All endpoints are under `/admin/node`.
   "osDescription": "Microsoft Windows 10.0.26200",
   "processorCount": 16,
   "workingSetBytes": 180000000,
-  "gcHeapBytes": 42000000
+  "gcHeapBytes": 42000000,
+  "disk": {
+    "totalBytes": 790487887872,
+    "freeBytes": 499797565440,
+    "dataBytes": 134305057,
+    "dataMeasuredAtUtc": "2026-12-01T23:13:35.86+00:00"
+  },
+  "cpu": {
+    "processPercent": 3.04,
+    "coresUsed": 0.853,
+    "windowSeconds": 9.98
+  }
 }
 ```
+
+`disk` and `cpu` (**next train**). A figure the server cannot read is `null`, never `0`.
+
+| Field | Meaning |
+|-------|---------|
+| `disk.totalBytes`, `disk.freeBytes` | The volume the data path is on: its size, and the bytes available to the server (the probe the WAL size governor reads; on Linux the mount the data directory is on) |
+| `disk.dataBytes` | The sum of the data directory's file sizes (links not followed). Measured at most once every 30 s, off the request; `null` when the walk does not finish within 5 s, and then not tried again for 5 minutes |
+| `disk.dataMeasuredAtUtc` | When `dataBytes` was measured |
+| `cpu.processPercent` | The server process's CPU time over the window, as a percentage of every core (`processorCount`), 0–100 |
+| `cpu.coresUsed` | The same in cores (2.5 = two and a half cores busy on average) |
+| `cpu.windowSeconds` | The window: the time since the previous sample, normally at most 10 s |
 
 #### `GET /admin/node/logs`
 
