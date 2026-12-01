@@ -5030,7 +5030,8 @@ The counts are totals over the members. An incremental backup records its base i
 ```
 
 The refusals below are answered the same way with or without `async`, at once: a backup that was not admitted is never a job. A failure
-after admission is the job's `error`. There is no cancel (**BL-1773**).
+after admission is the job's `error`. There is no cancel (**BL-1773**); a server that stops cancels a running job and waits for it,
+within its stop timeout, before it closes the databases — the job ends `failed` and its run is saved in the history.
 
 **Errors:**
 
@@ -5347,7 +5348,8 @@ in the set being taken), so a run cut off by a restart is not in the history aft
 
 Test a destination (**StudioControl S05, next train**): the server opens it, writes a small probe file at its base
 (`.aouda-destination-probe-<id>`, which no backup listing reads), reads it back (the bytes must be the ones written) and deletes it.
-Each step is bounded at 15 seconds; the first that fails ends the test.
+Each step is bounded at 15 seconds; the first that fails ends the test. A probe a failed `write` or `read` may have left is deleted,
+best effort, before the answer.
 
 **Request body** (optional): `{ "destination": "s3://bucket/backups" }` — absent or null: the destination a trigger would use. An
 `s3://` destination uses the server's S3 settings (`Aouda:Archive:S3`, else the AWS SDK's default credentials).
