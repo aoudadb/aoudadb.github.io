@@ -160,7 +160,7 @@ If you do nothing:
   - `Standalone`, `Primary`, `Secondary`, `Hidden`, `Backup`, `Arbiter`.
   - Role-aware write blocking and fencing-token validation for write endpoints.
 - WAL streaming and catch-up:
-  - Streaming protocol with HMAC and CRC, **version 7** (**BL-2017, next train**; 6 since 0.16.0, the v4 message layouts since
+  - Streaming protocol with CRC over mutual TLS (no HMAC: **BL-1546, next train**), **version 7** (**BL-2017, next train**; 6 since 0.16.0, the v4 message layouts since
     **BL-980, 0.4.0**). A replica and its primary speak one version: a primary closes a handshake of any other version without a
     response and logs one warning naming both (`Refusing a replication handshake of protocol version 6 from <endpoint>: this
     primary speaks version 7 only`). There is no rolling upgrade — run every node on the same build.
@@ -209,7 +209,6 @@ If you do nothing:
 
 ### Planned / proposed
 
-- mTLS for inter-node auth (ADR direction; keyfile/HMAC is current implementation).
 - Dynamic cluster membership changes without restart.
 - Cloud control plane orchestration (layered model in ADR, not server-shipped).
 - Temperature-aware read routing as end-to-end server/client behavior.
@@ -248,7 +247,7 @@ If you do nothing:
 |---|---|---|---|---|---|
 | Replica set roles and write gating | Yes | No | No | P4 E0 report + `WriteGuardFilter` + server tests | Secondary/hidden/backup reject writes |
 | Heartbeat, election, fencing failover loop | Exists in code; not supported | No | No | P4 E4 report + election tests | Election port is replication port + 1; not proven end to end |
-| WAL stream replication (steady-state) | Yes | No | No | P4 E1 report + streaming tests | HMAC + CRC + ACK paths |
+| WAL stream replication (steady-state) | Yes | No | No | P4 E1 report + streaming tests | CRC + ACK paths, over mutual TLS 1.3 (**BL-1546, next train**) |
 | Too-far-behind checkpoint bootstrap | Yes | Yes | No | P4 E2 report + checkpoint tests; `ReplicaCheckpointBootstrapTests` (two nodes) | Every open database, per-database positions (**BL-763, 0.3.0**) |
 | Replica WAL replay into storage/catalog | Yes | No | No | P4 E3 report + replica state machine code/tests | Includes DDL and Tx frame handling |
 | Hidden replica read preference behavior | Yes | No | No | P4 E6 report + `HiddenReplicaQueryTests` | Non-hidden cannot serve `Hidden` preference |
@@ -417,7 +416,7 @@ Key implementation anchors:
 | Setting | Type | Default | Allowed values | Where set | Notes |
 |---|---|---|---|---|---|
 | `Aouda:ReplicaSet:Name` | string | `""` | non-empty for cluster mode | appsettings/env | Empty/null means standalone |
-| `Aouda:ReplicaSet:Members` | string[] | `[]` | `host:port` entries | appsettings/env | Static membership list |
+| `Aouda:ReplicaSet:Members` | string[] | `[]` | `host:port` entries | appsettings/env | Static membership list. Each member on its own host: two members on one host are refused, `SETTING_INVALID` (a certificate names a host; **BL-1546, next train**) |
 | `Aouda:ReplicaSet:ThisNode:ServerId` | Guid? | `null` | valid GUID | appsettings/env | Auto-generated if unset |
 | `Aouda:ReplicaSet:ThisNode:Address` | string? | `null` | `host:port` | appsettings/env | Should match member list entry |
 | `Aouda:ReplicaSet:ThisNode:Priority` | int | `5` | `0..100` | appsettings/env | Higher number is more preferred for primary election; `0` means never candidate |
@@ -430,7 +429,11 @@ Key implementation anchors:
 | `...Subscriptions[*].Tables.Mode` | enum | `All` | `All`, `Include`, `Exclude` | appsettings/env | Include/Exclude require names |
 | `...Subscriptions[*].Tables.TableNames` | string[] | `[]` | non-empty for Include/Exclude | appsettings/env | Resolved to `TableId` at connect |
 | `Aouda:ReplicaSet:ThisNode:Archive:*` | object | n/a | see archive fields | appsettings/env | Effective archive config on a backup node; starts `WalArchiveWorker` when enabled + destinationed |
-| `Aouda:ReplicaSet:KeyFile` | string? | `null` | file path | appsettings/env | HMAC keyfile auth when set. Read as the other secret files are (**BL-1425, 0.12.0**): `$NAME` expanded, relative to the working directory, strict UTF-8, one trailing newline removed and no other trimming ([secret files](keys-that-survive-a-wipe.md#secret-files)). ⚠️ Without it nothing on the replication port is authenticated — see the warning in §2.10.1 |
+| `Aouda:ReplicaSet:Tls:CertFile` | path | none | PEM: this node's certificate (and intermediates) | appsettings/env | **Required** when a replica set is configured (or the node will join one). TLS 1.3, both the TLS server and client authentication key usages, a SAN naming this node's host (`ThisNode:Address`) and no other member's, no wildcard, issued by `Tls:CAFile`. Re-read every 60 s when it changes (**BL-1546, next train**) |
+| `Aouda:ReplicaSet:Tls:PrivateKeyFile` | path | none | PEM, unencrypted | appsettings/env | **Required**. The key of `CertFile`: ECDSA P-256 / P-384 or RSA ≥ 2048. A file readable by group or others is a warning (**BL-1546, next train**) |
+| `Aouda:ReplicaSet:Tls:CAFile` | path | none | PEM: one or two CA certificates | appsettings/env | **Required**. The set's whole trust (never the system store); two during a CA rotation (**BL-1546, next train**) |
+| `Aouda:ReplicaSet:ListenAddress` | IP literal | none | `10.0.0.5`, `::1`, `0.0.0.0` | appsettings/env | **Required**. The interface both replication listeners bind (the stream port and `ReplicationPort + 1`); a host name is refused (**BL-1546, next train**) |
+| `Aouda:ReplicaSet:KeyFile` | — | — | — | — | **Removed** (**BL-1546, next train**): the start is refused with `SETTING_REMOVED`, naming the three `Tls` settings. A saved cluster state that still carries it refuses the start too. The three paths are read as the other secret files are ([secret files](keys-that-survive-a-wipe.md#secret-files)) and a pasted key is shown as `<redacted>` |
 | `Aouda:ReplicaSet:HeartbeatIntervalMs` | int | `2000` | positive | appsettings/env | Heartbeat period |
 | `Aouda:ReplicaSet:ElectionTimeoutMs` | int | `10000` | positive | appsettings/env | Failure/election threshold |
 | `Aouda:ReplicaSet:ReplicationPort` | int | `5433` | `1..65535` | appsettings/env | WAL stream port; election uses `+1` |
@@ -472,27 +475,20 @@ Election priority rule:
 
 This is a concrete 3-node local setup to get replication communication working.
 
-#### Step 1: create a shared keyfile
+#### Step 1: mint the certificates
 
-Use the same keyfile on all nodes.
-
-{: .warning }
-**Always set `KeyFile`.** It is optional and has no default, and without it the replication port authenticates nothing. The port
-listens on every interface, so any host that can reach it can subscribe to every replicated database and receive its WAL stream, and
-can make the primary build and send a full checkpoint image of those databases; a replica also accepts whatever a host posing as its
-primary sends. The server only logs a warning at startup. A keyfile signs the handshake, the checkpoint request and manifest, heartbeats and votes,
-but the link is not encrypted (no TLS): keep the replication port (and the election port, `ReplicationPort + 1`) on a private network
-or behind a firewall either way. Failing closed without a key is open work (**BL-1210**).
-
-```powershell
-# Windows PowerShell
-[Convert]::ToBase64String((1..64 | ForEach-Object {Get-Random -Max 256})) | Set-Content cluster.key
-```
+The members authenticate each other with mutual TLS 1.3; a member refuses to start without its certificate, its key, the set's CA and
+a listen address, and there is no unauthenticated mode (**BL-1546, next train**). Each member is on its own host: here three loopback
+addresses (all of `127.0.0.0/8` is loopback). Mint a CA and one certificate per member, each naming its member's host:
 
 ```bash
-# Linux/macOS
-openssl rand -base64 64 > cluster.key
+aouda replication certs --member 127.0.0.1:5433 --member 127.0.0.2:5434 --member 127.0.0.3:5435 --out ./replication-tls
 ```
+
+This writes `replication-tls/ca.crt` (every node), `replication-tls/<host>/node.crt` and `node.key` (that node only) and
+`replication-tls/ca-private/ca.key` (keep it off the nodes). The certificates are valid 90 days (`--days`); `/health` degrades 14 days
+before they expire, and a renewed file is used without a restart. A peer without a valid certificate gets a TLS alert and nothing else,
+and the node logs `replication peer refused: <REASON> from <endpoint>`.
 
 #### Step 2: create per-node configs
 
@@ -506,16 +502,21 @@ Node 1 (`appsettings.node1.json`, preferred primary):
     "ReplicaSet": {
       "Name": "local-rs",
       "Members": [
-        "127.0.0.1:5001",
-        "127.0.0.1:5002",
-        "127.0.0.1:5003"
+        "127.0.0.1:5433",
+        "127.0.0.2:5434",
+        "127.0.0.3:5435"
       ],
-      "KeyFile": "./cluster.key",
+      "ListenAddress": "127.0.0.1",
+      "Tls": {
+        "CertFile": "./replication-tls/127.0.0.1/node.crt",
+        "PrivateKeyFile": "./replication-tls/127.0.0.1/node.key",
+        "CAFile": "./replication-tls/ca.crt"
+      },
       "ReplicationPort": 5433,
       "HeartbeatIntervalMs": 2000,
       "ElectionTimeoutMs": 10000,
       "ThisNode": {
-        "Address": "127.0.0.1:5001",
+        "Address": "127.0.0.1:5433",
         "Priority": 10,
         "Hidden": false,
         "Backup": false
@@ -535,16 +536,21 @@ Node 2 (`appsettings.node2.json`, secondary):
     "ReplicaSet": {
       "Name": "local-rs",
       "Members": [
-        "127.0.0.1:5001",
-        "127.0.0.1:5002",
-        "127.0.0.1:5003"
+        "127.0.0.1:5433",
+        "127.0.0.2:5434",
+        "127.0.0.3:5435"
       ],
-      "KeyFile": "./cluster.key",
+      "ListenAddress": "127.0.0.2",
+      "Tls": {
+        "CertFile": "./replication-tls/127.0.0.2/node.crt",
+        "PrivateKeyFile": "./replication-tls/127.0.0.2/node.key",
+        "CAFile": "./replication-tls/ca.crt"
+      },
       "ReplicationPort": 5434,
       "HeartbeatIntervalMs": 2000,
       "ElectionTimeoutMs": 10000,
       "ThisNode": {
-        "Address": "127.0.0.1:5002",
+        "Address": "127.0.0.2:5434",
         "Priority": 5,
         "Hidden": false,
         "Backup": false
@@ -564,16 +570,21 @@ Node 3 (`appsettings.node3.json`, secondary):
     "ReplicaSet": {
       "Name": "local-rs",
       "Members": [
-        "127.0.0.1:5001",
-        "127.0.0.1:5002",
-        "127.0.0.1:5003"
+        "127.0.0.1:5433",
+        "127.0.0.2:5434",
+        "127.0.0.3:5435"
       ],
-      "KeyFile": "./cluster.key",
+      "ListenAddress": "127.0.0.3",
+      "Tls": {
+        "CertFile": "./replication-tls/127.0.0.3/node.crt",
+        "PrivateKeyFile": "./replication-tls/127.0.0.3/node.key",
+        "CAFile": "./replication-tls/ca.crt"
+      },
       "ReplicationPort": 5435,
       "HeartbeatIntervalMs": 2000,
       "ElectionTimeoutMs": 10000,
       "ThisNode": {
-        "Address": "127.0.0.1:5003",
+        "Address": "127.0.0.3:5435",
         "Priority": 5,
         "Hidden": false,
         "Backup": false
@@ -642,7 +653,8 @@ Expected:
 
 Common setup mistakes:
 - `ThisNode.Address` does not match the exact entry in `Members`.
-- Different `KeyFile` content across nodes.
+- A certificate whose SAN is not the node's host in `Members`, or one issued by another CA than the others' `Tls:CAFile` (the peers log `PEER_NOT_A_MEMBER` / `CERT_NOT_TRUSTED`; **BL-1546, next train**).
+- Two members on one host (refused at start, `SETTING_INVALID` naming `Aouda:ReplicaSet:Members`).
 - Mismatched `ReplicaSet.Name`.
 - Reused `DataPath` between nodes.
 
@@ -758,7 +770,7 @@ When to use:
 Steps:
 1. Configure the same `ReplicaSet.Name` and full `Members` list on all nodes, and run the same Aouda build on all of them.
 2. Set each node `ThisNode.Address`; keep one node with highest `Priority`.
-3. Configure `KeyFile` on all nodes.
+3. Configure `Tls:CertFile`, `Tls:PrivateKeyFile`, `Tls:CAFile` and `ListenAddress` on all nodes (`aouda replication certs` mints them; **BL-1546, next train**).
 4. Start servers and call:
    - `GET /admin/replication/topology`
    - `GET /admin/replication/status` on each node.
@@ -854,7 +866,7 @@ Recovery/restart expectations:
 - If WAL history is unavailable, checkpoint bootstrap path is used.
 
 Suggested tuning sequence:
-1. Stabilize replica set membership, keyfile auth, and role behavior first.
+1. Stabilize replica set membership, mutual TLS between members, and role behavior first.
 2. Tune write concern defaults (`One` -> `Majority`) for critical DBs.
 3. Apply per-table subscriptions to reduce unnecessary replica traffic.
 4. Tune health thresholds for operational alerting sensitivity.
