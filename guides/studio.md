@@ -691,7 +691,7 @@ Aouda.Server must allow `https://studio.aouda.com` as a browser origin. The defa
 
 | Config state | Allowed browser origins |
 |---|---|
-| Nothing set (defaults) | `https://hub.aouda.dev`, `https://studio.aouda.com`, plus optional `AOUDA_STUDIO_ORIGIN` |
+| Nothing set (defaults) | `https://hub.aouda.com`, `https://studio.aouda.com`, plus optional `AOUDA_STUDIO_ORIGIN` |
 | `AOUDA_CORS_ORIGINS` set | **Only** the comma-separated list — defaults NOT merged in |
 | `AOUDA_STUDIO_ORIGIN` set (no `CorsOrigins`) | Defaults **plus** the custom origin appended |
 
@@ -699,7 +699,7 @@ Aouda.Server must allow `https://studio.aouda.com` as a browser origin. The defa
 
 ```bash
 # Correct: include all origins you need
-AOUDA_CORS_ORIGINS=https://studio.aouda.com,https://hub.aouda.dev,http://localhost:3000
+AOUDA_CORS_ORIGINS=https://studio.aouda.com,https://hub.aouda.com,http://localhost:3000
 
 # Alternative: add one extra origin without replacing defaults
 AOUDA_STUDIO_ORIGIN=http://localhost:3000
