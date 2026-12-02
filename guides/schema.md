@@ -176,7 +176,7 @@ If you do not configure schema management explicitly:
 
 ### Available now
 
-- Imperative DDL API for table and column lifecycle (`/api/tables` surfaces).
+- Imperative DDL API for table and column lifecycle (the `/api/databases/{db}/tables` routes).
 - Declarative schema API:
   - `POST /schema/diff`
   - `POST /schema/apply`

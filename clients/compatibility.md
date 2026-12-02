@@ -129,7 +129,7 @@ While `@aouda/client` is `0.x`:
   the new build (or re-create it). In particular: the replication stream speaks **protocol v4 only** — a primary closes a
   v1 / v2 / v3 handshake unanswered, so every node runs the same build; an application database accepts only access tokens
   carrying its URL issuer (`{base}/api/databases/{db}`) — a token issued as `"aouda"` is `401`, while `"aouda"` remains
-  the issuer of the server auth database's own tokens; `GET /api/tables` drops `rowCountIsExact`;
+  the issuer of the server auth database's own tokens; `GET /api/databases/{db}/tables` drops `rowCountIsExact`;
   `Aouda.Client` treats a `415` on an insert frame as an error rather than re-sending JSON; and `Decimal(p,s)` is the only
   decimal type (LoadSpeed S13) — a data directory with an undeclared `Decimal` column is refused at open, a `Decimal`
   column or C# `decimal` property that does not declare its precision and scale is refused, and the column-batch frame's 128-bit
