@@ -1098,6 +1098,7 @@ Lists databases visible to the caller.
       "createdAt": "2026-06-26T10:00:00.0000000Z",
       "options": {
         "maxMemoryShareBytes": null,
+        "memoryWeight": 1,
         "defaultTemperature": "Auto",
         "durability": "strict",
         "replicationMode": "Replicate"
@@ -1125,6 +1126,7 @@ Lists databases visible to the caller.
 | `auth.enabled` | `boolean` | `true` when this database is linked to an auth database. Always present on list/get/create. |
 | `auth.database` | `string` \| `null` | Linked auth database name, or `null` when unlinked. |
 | `auth.keys` | omitted | Create, get and list omit `keys`. Linking a database mints no key (**BL-1464, 0.16.0**). A key is minted on a principal. |
+| `options.memoryWeight` | `number` | (**StudioControl S03, next train**) The database's relative weight in the split of the server's memory budget between databases: `1` unless a declaration or [`PATCH /api/databases/{db}`](#patch-apidatabasesdb) set it. |
 | `options.durability` | `string` | The level the database **runs at** while it is open, else the one it will open at (the registry's) (**BL-1745, next train**). A declared level is in force from the restart that reads it; before, the engine kept the last start's level for one more restart while this member already said the new one. |
 
 **Internal database definition:**
@@ -1166,6 +1168,7 @@ Direct lookup of a specific database by name. Returns the database if it exists 
   "createdAt": "2026-06-26T10:00:00.0000000Z",
   "options": {
     "maxMemoryShareBytes": null,
+    "memoryWeight": 1,
     "defaultTemperature": "Auto",
     "durability": "strict",
     "replicationMode": "Replicate"
@@ -1275,6 +1278,56 @@ nothing is created or deleted (**BL-1829, next train**).
 ```
 
 Poll `GET /api/databases/{name}` until `state=Active` before schema apply.
+
+---
+
+#### `PATCH /api/databases/{db}`
+
+(**StudioControl S03, next train**) Changes a database's memory share cap or memory weight after create.
+
+**Credentials:** `manage` on `server`, as [`POST /api/databases`](#post-apidatabases): the split of the server's memory between databases
+is a server resource, and raising one database's weight or cap takes memory from every other. `manage` on the database alone is refused.
+Refused on a read-only node (`503 READ_ONLY`), as drop and quarantine are.
+
+**Request body** — every member optional, at least one present; a member left out (or `null`) is unchanged:
+
+```json
+{ "maxMemoryShareBytes": 1073741824, "memoryWeight": 2 }
+```
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `maxMemoryShareBytes` | number | Cap on the database's share of the server's memory budget, in bytes. `0` removes the cap; negative is `400`. |
+| `memoryWeight` | number | The database's relative weight in the split of the server's memory budget between databases: greater than `0`, at most `1000000`. |
+
+Any other member — `durability`, `replicationMode`, the write concern — is `400 REQUEST_MEMBER_UNKNOWN`: those are set at create or by
+the declaration. So is `defaultTemperature`: a database's default temperature does not decide the temperature of a new table yet (a
+table created without one is `Auto`), so a change here would do nothing. An empty body or a value out of range is `400 INVALID_REQUEST`; an unknown (or dropping) database `404
+DATABASE_NOT_FOUND`; an internal database (`_serverauth`, `_settings`) `400`; a database that is not `Active` (quarantined) `400`.
+
+**Success (200):**
+
+```json
+{
+  "database": { "name": "myapp", "state": "Active", "options": { "maxMemoryShareBytes": 1073741824, "memoryWeight": 2, "defaultTemperature": "Auto", "durability": "strict", "replicationMode": "Replicate" }, "…": "…" },
+  "effects": { "maxMemoryShareBytes": "live", "memoryWeight": "live" },
+  "restartRequired": []
+}
+```
+
+`database` is the database as [`GET /api/databases/{name}`](#get-apidatabasesname) answers it, after the change. `effects` says, for
+each member the request named, what it did:
+
+| Effect | Meaning |
+|--------|---------|
+| `live` | In force now. The database is open: every database's share of the server's memory was recomputed and pushed (each one's budget, read cache cap, hot-byte budget and ceiling). Usage above a smaller share is brought down by the server's memory pass over the next seconds, not by this request. |
+| `restartRequired` | Saved; in force when the database next opens (a server start). Listed in `restartRequired` too. |
+| `unchanged` | The request restated the current value; nothing was written. |
+
+**409 `DECLARED_IN_CONFIGURATION`:** the database is declared in the declaration file, and the start writes every operational member
+of a declared database from the file, so a runtime change would not survive a restart. A member whose value would change is refused,
+the message's pointer naming it (`/databases/myapp/memoryWeight`); a member that restates the current value passes. Change the file
+instead (a reload lists the change under `restartRequired`; a restart applies it).
 
 ---
 
@@ -3224,8 +3277,17 @@ schema file owns both. Restate them and change only the residency fields, or cha
 | `targetMemoryBytes` | integer? | Per-table hot-byte budget. On a `HotOnly` table this is the **pin's reservation size**; on an `Auto` table it is a demotion target. |
 | `memoryFilter` | string? | JSON predicate naming which rows are preferred-hot. Operators: `eq`, `ne`, `lt`, `lte`, `gt`, `gte`. Affects demotion *ordering* only: a segment whose statistics rule out every row for the filter is demoted first. (**ColumnarRead S14, 0.3.0**: the server now applies it; before, the preference only ever took effect in the engine's tests.) |
 | `hotOnlyBackstop` | string? | What happens when honouring a `HotOnly` pin would breach the ceiling: `RefuseWrites` (default) or `DemoteAnyway`. |
+| `memoryIntent` | string? | (**StudioControl S03, next train**) The in-memory representation intent: `Auto` (default — the engine keeps a mutation-heavy table's write buffer mutable and seals an append-mostly one), `Mutable` (never sealed to immutable hot segments) or `Immutable` (sealed eagerly), any case. |
+| `sealRows` | integer? | (**StudioControl S03, next train**) The write-buffer row count at which an append-mostly table is sealed to an immutable hot segment (default `2000`). `0` returns it to the default. |
+| `sealBytes` | integer? | (**StudioControl S03, next train**) The write-buffer size in bytes at which it is sealed, checked before `sealRows` (default `1048576`). `0` returns it to the default. |
 
 A member the body does not have is `400 REQUEST_MEMBER_UNKNOWN`, naming it; to keep a table resident, set `storageTemperature: "HotOnly"` (**BL-1832, next train**).
+
+(**StudioControl S03, next train**) A body that sets `sealRows`, `sealBytes` or `memoryIntent` may leave `storageTemperature` out, as
+one that sets only `retention` may. The three take effect at once — the running server seals by the new thresholds from the next
+check, not from the next start — and are not owned by a schema file (BL-1177's limit does not cover them). A table an upsert write
+stream feeds stays mutable while it does, whatever the thresholds; an explicit `memoryIntent` replaces that. A negative threshold or an
+intent that is not one of the three names is `400 INVALID_REQUEST`.
 
 ⚠️ **Sentinel convention — omitted is not the same as cleared.** `null` / omitted means *leave
 unchanged*. `0` **clears** a `memoryRowCap` or `targetMemoryBytes`; `""` clears a `memoryFilter`. A
@@ -3242,7 +3304,8 @@ than here: see [Hot/Cold Storage](../guides/hot-cold.md#mq-result-tables).
 — a burst can exceed the target between sweeps. The process ceiling is the hard one.
 
 (**Horizon, 0.5.0**) The policy detail carries `retention` and `horizon` (the instant, UTC, below which the table's rows are
-gone) when the table has retention; both are omitted otherwise.
+gone) when the table has retention; both are omitted otherwise. (**StudioControl S03, next train**) It always carries `memoryIntent`,
+`sealRows` and `sealBytes` — here, on `GET …/tables/{name}` and on the stats routes.
 
 **Response:** `200 OK` with policy detail
 
