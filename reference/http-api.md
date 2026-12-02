@@ -4,7 +4,7 @@ nav_order: 1
 parent: "Reference"
 ---
 
-# Aouda Wire Protocol — protocol version 3
+# Aouda Wire Protocol — protocol version 4
 
 > **Canonical location.** This file is the public wire / HTTP API reference (formerly multi-repo `WIRE-PROTOCOL.md`). Prefer the client SDKs (`Aouda.Client`, `@aouda/client`) for application code; use this document for endpoint shapes and protocol details. Do not recreate `WIRE-PROTOCOL.md` copies in other Aouda repos.
 
@@ -19,7 +19,7 @@ This document specifies the JSON-based wire protocol for Aouda client-server com
 
 ## Protocol Version
 
-The protocol version is **one number, `3`** (**BL-1830, next train**), for every transport: the `X-Aouda-Protocol-Version` header on
+The protocol version is **one number, `4`** (**BL-1830, next train**), for every transport: the `X-Aouda-Protocol-Version` header on
 HTTP and long poll, the realtime `auth` message's `protocol_version` member, and `auth_ok.protocol.version`. It moves by one for every
 release whose wire contract changed since the last, additive or not. **There is no window and no negotiation**: a server speaks one
 version, and a request naming another is refused. The client SDKs send it on every request; use the SDK release published with the
@@ -27,13 +27,13 @@ server.
 
 ### Request Header
 ```
-X-Aouda-Protocol-Version: 3
+X-Aouda-Protocol-Version: 4
 ```
 
 ### Response Header
 All responses, refusals included, carry the server's version (a browser may read it: it is a CORS-exposed header):
 ```
-X-Aouda-Protocol-Version: 3
+X-Aouda-Protocol-Version: 4
 ```
 
 ### What the server does with it
@@ -42,7 +42,7 @@ X-Aouda-Protocol-Version: 3
 |---|---|
 | Nothing (no header) | Served. `curl`, probes, a browser's OIDC redirect and a replica join name none. The `aouda` CLI and the installer name `3` (**BL-1962, next train**): against a server of another version a command prints the server's refusal and exits `1`. |
 | `3` exactly | Served. |
-| Anything else — another number (`1`, `2`, `4`), an empty value, `+3`, `03`, `3.0`, text, two values (`3, 3`) or two header lines | `400 Bad Request`, code `PROTOCOL_VERSION_UNSUPPORTED`, no `Retry-After`: no retry can succeed. |
+| Anything else — another number (`1`, `2`, `3`), an empty value, `+4`, `04`, `4.0`, text, two values (`4, 4`) or two header lines | `400 Bad Request`, code `PROTOCOL_VERSION_UNSUPPORTED`, no `Retry-After`: no retry can succeed. |
 
 The refusal is checked on every route (data, auth, admin, long poll, `/health`, `/ready`, an unknown path) on both listeners, before
 setup mode, the WebSocket upgrade, authentication and the controllers: a refused request reads and writes nothing. On the data-plane
@@ -58,10 +58,10 @@ off by default; `Logging__LogLevel__Aouda.Server.Middleware.ProtocolVersionCheck
 
 ```json
 {
-  "error": "This server speaks protocol version 3; the request names 2.",
+  "error": "This server speaks protocol version 4; the request names 3.",
   "code": "PROTOCOL_VERSION_UNSUPPORTED",
   "requestId": "6f1c0a2b9d3e4f50",
-  "remedy": "Use a client of protocol version 3 — the SDK release published with this server — or send X-Aouda-Protocol-Version: 3."
+  "remedy": "Use a client of protocol version 4 — the SDK release published with this server — or send X-Aouda-Protocol-Version: 4."
 }
 ```
 
@@ -71,8 +71,8 @@ value that is not a version"): it is a caller-chosen string.
 ### On the realtime connection
 
 A browser cannot set a header on a WebSocket upgrade, so the version also travels in the [`auth` message](#websocket-auth):
-`"protocol_version": 3`. Absent, the handshake goes on (as a request with no header is served); `3` (the JSON integer) is served;
-anything else — `2`, `4`, `"3"`, `null`, `3.0`, a MessagePack float — is answered `auth_error` with code `PROTOCOL_VERSION_UNSUPPORTED`
+`"protocol_version": 4`. Absent, the handshake goes on (as a request with no header is served); `4` (the JSON integer) is served;
+anything else — `2`, `3`, `"4"`, `null`, `4.0`, a MessagePack float — is answered `auth_error` with code `PROTOCOL_VERSION_UNSUPPORTED`
 and the server's `protocol_version`, then the close (`1008`), before the database, the wire mode or the credential are looked at (no
 failed key is counted for it). The check reads the raw message, so an `auth` that also has a member the server does not take is told
 its version first. `auth_ok.protocol.version` is the same number; an SDK refuses a server whose `auth_ok` names another, or none. Long
@@ -89,7 +89,7 @@ The protocol requires a **`database`** field in all request bodies that target a
 | Header | Required | Description |
 |--------|----------|-------------|
 | `Content-Type` | Yes (for POST/PUT) | Must be `application/json` |
-| `X-Aouda-Protocol-Version` | No | The protocol version the client speaks: `3`. None named is served; any other value is `400 PROTOCOL_VERSION_UNSUPPORTED` ([Protocol Version](#protocol-version)). (**BL-1830, next train**) |
+| `X-Aouda-Protocol-Version` | No | The protocol version the client speaks: `4`. None named is served; any other value is `400 PROTOCOL_VERSION_UNSUPPORTED` ([Protocol Version](#protocol-version)). (**BL-1830, next train**) |
 | `X-Request-Id` | No | Correlation ID (echoed in response) |
 | `X-Read-Preference` | No | Read preference for query routing |
 | `X-Aouda-Token` | No | Consistency token (`AtLeast`). 42-character lowercase hex. Query `at_least` **wins** when both are sent. Empty value is `TOKEN_MALFORMED`. **Not** the fencing header `X-Aouda-Current-Token`. |
@@ -103,7 +103,7 @@ All API responses include:
 
 | Header | Description |
 |--------|-------------|
-| `X-Aouda-Protocol-Version` | The server's protocol version (`3`), on every response, refusals included |
+| `X-Aouda-Protocol-Version` | The server's protocol version (`4`), on every response, refusals included |
 | `X-Served-By` | Address of the server that handled the request |
 | `X-Server-Role` | Current role (Primary, Secondary, Hidden, Standalone) |
 | `X-Request-Id` | Echoed from request if provided |
@@ -5051,7 +5051,7 @@ last database's number).
   "server": {
     "version": "0.18.0",
     "commit": null,
-    "protocolVersion": 3,
+    "protocolVersion": 4,
     "dataDirectoryFormat": 23,
     "runtime": ".NET 10.0.1",
     "os": "Linux 7.0.0",
@@ -6440,7 +6440,7 @@ Authenticate the connection and optionally negotiate wire mode.
 | `token` | string | Yes | The caller's own credential: one key or one session token. A second credential field is `auth_error` `REQUEST_MEMBER_UNKNOWN` (**BL-1664, next train**; `INVALID_REQUEST` up to 0.17) and the value is not read. |
 | `database` | string | Yes | Database name this connection is scoped to. |
 | `wire_mode` | string? | No | Requested encoding: `"json"` (default) or `"msgpack"`. |
-| `protocol_version` | number? | No | The protocol version the client speaks: the integer `3`. Any other value (`2`, `"3"`, `null`, `3.0`) is `auth_error` `PROTOCOL_VERSION_UNSUPPORTED` before anything else of the message is looked at; omitted, the handshake goes on. Both SDKs send it. (**BL-1830, next train**) |
+| `protocol_version` | number? | No | The protocol version the client speaks: the integer `4`. Any other value (`2`, `3`, `"4"`, `null`, `4.0`) is `auth_error` `PROTOCOL_VERSION_UNSUPPORTED` before anything else of the message is looked at; omitted, the handshake goes on. Both SDKs send it. (**BL-1830, next train**) |
 
 **Example:**
 ```json
@@ -6449,7 +6449,7 @@ Authenticate the connection and optionally negotiate wire mode.
   "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
   "database": "my_db",
   "wire_mode": "json",
-  "protocol_version": 3
+  "protocol_version": 4
 }
 ```
 
@@ -6714,7 +6714,7 @@ Successful authentication acknowledgement.
 | `expires_at` | string? | ISO 8601 UTC token expiry. Null if the token does not expire. |
 | `wire_mode` | string? | Negotiated wire mode: `"json"` or `"msgpack"`. Null means `"json"`. |
 | `limits` | object | The limits that apply to this connection's identity: `max_subscriptions_per_connection`, `max_subscriptions_per_identity`, `max_connections_per_identity`, `subscribe_burst`, `subscribe_refill_per_second`. `0` means that limit does not apply to this connection (a database with no auth has no per-identity limit). |
-| `protocol` | object | `version` — the server's protocol version, `3`, the same number as the HTTP header's (**BL-1830, next train**; it was a separate streaming number, `1`, that nothing refused on) — and `capabilities`, the optional message types the server takes (none yet). **An SDK refuses an `auth_ok` whose `protocol.version` is another, or that has no `protocol`**, and ends the connect with its protocol-version error. |
+| `protocol` | object | `version` — the server's protocol version, `4`, the same number as the HTTP header's (**BL-1830, next train**; it was a separate streaming number, `1`, that nothing refused on) — and `capabilities`, the optional message types the server takes (none yet). **An SDK refuses an `auth_ok` whose `protocol.version` is another, or that has no `protocol`**, and ends the connect with its protocol-version error. |
 
 **Example:**
 ```json
@@ -6730,7 +6730,7 @@ Successful authentication acknowledgement.
     "subscribe_burst": 512,
     "subscribe_refill_per_second": 32
   },
-  "protocol": { "version": 3, "capabilities": [] }
+  "protocol": { "version": 4, "capabilities": [] }
 }
 ```
 
@@ -6764,8 +6764,8 @@ The protocol-version refusal (**BL-1830, next train**), then the close (`1008`).
 {
   "type": "auth_error",
   "code": "PROTOCOL_VERSION_UNSUPPORTED",
-  "message": "This server speaks protocol version 3; the auth message names 2. Use a client of protocol version 3 — the SDK release published with this server — or send \"protocol_version\": 3 in auth.",
-  "protocol_version": 3
+  "message": "This server speaks protocol version 4; the auth message names 3. Use a client of protocol version 4 — the SDK release published with this server — or send \"protocol_version\": 3 in auth.",
+  "protocol_version": 4
 }
 ```
 
@@ -7861,4 +7861,5 @@ the header "stays `2`" was a wire change the old header did not move for — whi
 | 2.18 | 0.9.0 (Hardening, BL-1018) | **Token allowance (breaking on the wire):** an application access token's `iss` is its auth database's URL on every linked database, and `aud` is an array — the [allowance](#the-token-allowance), the databases the token may open (it was the auth database's name). Sign-in and password reset give the databases on which the user holds a role (none: `403`); their new optional `databases` field, and native `authorize`'s, narrows it (`400 INVALID_REQUEST` for anything but a non-empty subset). A token, refresh or native code used outside its allowance is `401 AUTH_DATABASE_NOT_IN_ALLOWANCE` (new code). The OIDC discovery document at a linked database names the auth database's issuer. Server-auth tokens are unchanged. `X-Aouda-Protocol-Version` stays `2`. |
 | 2.19 | 0.14.0 (ADR 0072) | **Formulas (additive on the wire):** the column type `Expression` with `drives` (create table, add column, the column listing, `…/schema`, schema documents); a formula is the column's value, a JSON object in JSON rows (the canonical text in column-batch frames); the `cellRef` expression node (valid only in a formula, with its shorthands) and thirteen new functions; [`POST …/tables/{table}/explain`](#explain-a-formula-cell); a token read of a table with an `Expression` column judged by the formula maintainer's progress; new codes `FORMULA_COLUMN_INVALID`, `FORMULA_INVALID`, `FORMULA_REFERENCE_INVALID`, `FORMULA_REFERENCE_NOT_PRIMARY_KEY`, `FORMULA_CYCLE`, `FORMULA_DEPTH_EXCEEDED`, `FORMULA_LIMIT_EXCEEDED` (400), `FORMULA_REFERENCE_NOT_READABLE` (403), `FORMULA_VALUE_WRITE_REFUSED`, `FORMULA_TABLE_REFERENCED` (409), `FORMULA_TOKEN_REQUIRES_PRIMARY` (421), `FORMULA_NOT_MAINTAINED` (503), `EXPR_CELLREF_NOT_ALLOWED`, `EXPR_CELLREF_INVALID`. `X-Aouda-Protocol-Version` stays `2`. A server of an earlier train refuses the `Expression` type and has no `explain` route (`404`). |
 | 2.20 | next train (Operability S19, **BL-1830**) | **The protocol version means something (breaking on the wire):** one number, `3`, for every transport — the `X-Aouda-Protocol-Version` header and the realtime `auth` message's new `protocol_version`, echoed in `auth_ok.protocol.version` (which was a separate streaming `1`). There is no window: a request naming another version, or naming one badly (empty, repeated, `+3`, `03`, `3.0`, text), is `400 PROTOCOL_VERSION_UNSUPPORTED` with a `remedy` and no `Retry-After` on every route, readable by a cross-origin caller; on the socket `auth_error` with that code and the server's `protocol_version`, before the credential is looked at. A request that names no version is served. `UNSUPPORTED_VERSION` and the range check (1–2) are gone. Both SDKs send it on every request, treat the refusal as terminal, and refuse an `auth_ok` of another version. **An old client** (`Aouda.Client` ≤ 0.17.1 sends `2`, `@aouda/client` ≤ 0.17.0 and Studio ≤ 0.16.0 send `1`) **is refused on every data call**. |
+| 2.21 | next train, after 0.18.0 (StudioControl) | **StudioControl's routes and answers (breaking on the wire; protocol `3` → `4`):** the wire gains `PATCH /api/databases/{db}`, the table `stats`, `flush`, `demote` and database `checkpoint` routes, the backup `jobs`, `runs` and `destination:test` routes, the seal-threshold and memory-intent members of the table policy, and the backup schedule answers `BackupScheduleStatusDto`. `X-Aouda-Protocol-Version`, the realtime `auth` message's `protocol_version` and `auth_ok.protocol.version` are `4`. A client that names protocol `3` (`Aouda.Client` and `@aouda/client` of 0.18.0) is refused `400 PROTOCOL_VERSION_UNSUPPORTED` naming both versions on every request, and on the socket with `auth_error` of that code. |
 
