@@ -4,7 +4,7 @@ nav_order: 1
 parent: "Reference"
 ---
 
-# Aouda Wire Protocol — protocol version 3
+# Aouda Wire Protocol — protocol version 4
 
 > **Canonical location.** This file is the public wire / HTTP API reference (formerly multi-repo `WIRE-PROTOCOL.md`). Prefer the client SDKs (`Aouda.Client`, `@aouda/client`) for application code; use this document for endpoint shapes and protocol details. Do not recreate `WIRE-PROTOCOL.md` copies in other Aouda repos.
 
@@ -19,7 +19,7 @@ This document specifies the JSON-based wire protocol for Aouda client-server com
 
 ## Protocol Version
 
-The protocol version is **one number, `3`** (**BL-1830, next train**), for every transport: the `X-Aouda-Protocol-Version` header on
+The protocol version is **one number, `4`** (**BL-1724, next train**; `3` in 0.18.0 — the wire moved after it: a bulk load's removed replication options and per-replica progress), for every transport: the `X-Aouda-Protocol-Version` header on
 HTTP and long poll, the realtime `auth` message's `protocol_version` member, and `auth_ok.protocol.version`. It moves by one for every
 release whose wire contract changed since the last, additive or not. **There is no window and no negotiation**: a server speaks one
 version, and a request naming another is refused. The client SDKs send it on every request; use the SDK release published with the
@@ -27,13 +27,13 @@ server.
 
 ### Request Header
 ```
-X-Aouda-Protocol-Version: 3
+X-Aouda-Protocol-Version: 4
 ```
 
 ### Response Header
 All responses, refusals included, carry the server's version (a browser may read it: it is a CORS-exposed header):
 ```
-X-Aouda-Protocol-Version: 3
+X-Aouda-Protocol-Version: 4
 ```
 
 ### What the server does with it
@@ -58,10 +58,10 @@ off by default; `Logging__LogLevel__Aouda.Server.Middleware.ProtocolVersionCheck
 
 ```json
 {
-  "error": "This server speaks protocol version 3; the request names 2.",
+  "error": "This server speaks protocol version 4; the request names 3.",
   "code": "PROTOCOL_VERSION_UNSUPPORTED",
   "requestId": "6f1c0a2b9d3e4f50",
-  "remedy": "Use a client of protocol version 3 — the SDK release published with this server — or send X-Aouda-Protocol-Version: 3."
+  "remedy": "Use a client of protocol version 4 — the SDK release published with this server — or send X-Aouda-Protocol-Version: 4."
 }
 ```
 
@@ -89,7 +89,7 @@ The protocol requires a **`database`** field in all request bodies that target a
 | Header | Required | Description |
 |--------|----------|-------------|
 | `Content-Type` | Yes (for POST/PUT) | Must be `application/json` |
-| `X-Aouda-Protocol-Version` | No | The protocol version the client speaks: `3`. None named is served; any other value is `400 PROTOCOL_VERSION_UNSUPPORTED` ([Protocol Version](#protocol-version)). (**BL-1830, next train**) |
+| `X-Aouda-Protocol-Version` | No | The protocol version the client speaks: `4` (**BL-1724, next train**; `3` in 0.18.0). None named is served; any other value is `400 PROTOCOL_VERSION_UNSUPPORTED` ([Protocol Version](#protocol-version)). (**BL-1830, next train**) |
 | `X-Request-Id` | No | Correlation ID (echoed in response) |
 | `X-Read-Preference` | No | Read preference for query routing |
 | `X-Aouda-Token` | No | Consistency token (`AtLeast`). 42-character lowercase hex. Query `at_least` **wins** when both are sent. Empty value is `TOKEN_MALFORMED`. **Not** the fencing header `X-Aouda-Current-Token`. |
@@ -103,7 +103,7 @@ All API responses include:
 
 | Header | Description |
 |--------|-------------|
-| `X-Aouda-Protocol-Version` | The server's protocol version (`3`), on every response, refusals included |
+| `X-Aouda-Protocol-Version` | The server's protocol version (`4`; **BL-1724, next train**), on every response, refusals included |
 | `X-Served-By` | Address of the server that handled the request |
 | `X-Server-Role` | Current role (Primary, Secondary, Hidden, Standalone) |
 | `X-Request-Id` | Echoed from request if provided |
@@ -6149,8 +6149,8 @@ The protocol-version refusal (**BL-1830, next train**), then the close (`1008`).
 {
   "type": "auth_error",
   "code": "PROTOCOL_VERSION_UNSUPPORTED",
-  "message": "This server speaks protocol version 3; the auth message names 2. Use a client of protocol version 3 — the SDK release published with this server — or send \"protocol_version\": 3 in auth.",
-  "protocol_version": 3
+  "message": "This server speaks protocol version 4; the auth message names 3. Use a client of protocol version 4 — the SDK release published with this server — or send \"protocol_version\": 4 in auth.",
+  "protocol_version": 4
 }
 ```
 
