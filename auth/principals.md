@@ -57,6 +57,42 @@ That is the default. **A signed-up principal can do nothing until the applicatio
 
 `signup` is one setting per auth database, read and written at `GET` / `PUT /api/auth/{authDatabase}/signup`. A change applies to every signup principal at its next request: the roles and statements are resolved, not copied. `POST /api/databases/{db}/auth/signup` reads the **governing** auth database's setting. Closed is `403 AUTH_SIGNUP_DISABLED`.
 
+### Organisation sign-in: `signup.oidc` (**BL-1623, next train**)
+
+`signup.oidc` lets the people of an external issuer — an organisation in Aouda Hub, a tenant of an identity provider — sign in to an
+application auth database without being listed one by one. Each entry names an `issuer`, an `audience`, the `claims` a token must carry,
+and the `roles` and `statements` its principals hold (the exact members are in the [declaration reference](../reference/declaration.md#signupoidc-bl-1623-next-train)).
+It works with `"enabled": false`: password self-signup and issuer sign-in are separate.
+
+```json
+{ "enabled": false, "roles": [], "statements": [],
+  "oidc": [ { "name": "hub-members", "issuer": "https://hub.aouda.com", "audience": "hub:6f0c2a7e-1b3d-4c5e-9f70-2a4b6c8d0e12",
+              "claims": { "org": "8a1d5e20-4f6b-4c3a-9e7d-1b2c3d4e5f60" }, "roles": ["analyst"],
+              "attributesFromClaims": { "hub_org": "org" } } ] }
+```
+
+- **Who the principal is.** The first `POST /api/auth/oidc/token` with a token that matches an entry (and no named trust) creates a
+  `source: signup` principal named `oidc-` and 16 characters derived from the issuer and the subject, and records the issuer and the
+  subject on it. Every later exchange finds it by those and nothing else. It never takes over a principal by name or by e-mail: if the
+  derived name is already held by another principal, the exchange is refused. Its `description` is `unverified: ` and the token's
+  `preferred_username`, for display only.
+- **What it may do.** The setting's `roles` and `statements`, plus those of every entry the token matched, resolved at each request. Its
+  attributes come from `attributesFromClaims` and are rewritten at each exchange, so a lowered role in the issuer reaches the server at
+  the next exchange.
+- **Pinned.** An entry with no `claims` is refused (`400 AUTH_SIGNUP_OIDC_UNPINNED`) unless it says `"unpinned": true`.
+- **Never administration.** An entry's statements, and the roles it names, are publicly reachable: no `manage` (no `admin`), and no
+  unconditional read of a restricted table without `unrestricted` (`400 AUTH_PUBLIC_UNRESTRICTED`). `_serverauth` refuses `signup.oidc`
+  whatever `enabled` says; operators come in as named [OIDC trusts](credentials.md#oidc).
+- **Precedence.** A named trust that matches the token wins: an operator listed by name is that principal. Entries of two auth databases
+  that one token could match are refused when written (`409 AUTH_OIDC_TRUST_OVERLAP`) and at the exchange.
+- **The session** is an OIDC session: until the token's `exp`, at most an hour, `aal1`, no refresh token. It ends at once — over HTTP and
+  realtime — when an entry it matched is removed or its issuer, audience or claims change. The principal stops holding that entry's
+  roles and statements at the same moment, for its other sessions too, until a token of it matches the entry again.
+- **Keeping someone out.** Disable the principal: the exchange refuses a disabled principal, and it stays the same principal. Deleting it
+  ends its sessions, but its next exchange creates it again.
+- `PUT …/signup` with `oidc` needs `manage` on the auth database and to hold what the entries grant; a `jwks.file` also needs `manage` on
+  `server`.
+
 ## Attributes
 
 An attribute is a named list of values on a principal. A statement's `where` reads it as `attributes.<name>`. Values are strings, numbers or booleans. Caps are enforced when the attribute is written (`400 AUTH_ATTRIBUTE_CAP`).
