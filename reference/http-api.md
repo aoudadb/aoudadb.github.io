@@ -997,6 +997,9 @@ Auth errors use the shape of [the auth error envelope](#auth-error-envelope), wh
 | `DISK_FULL` | 507 | The disk the request had to write to is full — the WAL, a bulk load's files, the backup target. The request was **not applied** (a WAL write is cut back to where it started; a bulk load stops before its commit point; a backup publishes nothing). `Retry-After: 30`; there is no estimate of when an operator frees space. Answered by every write endpoint, a bulk load's `:commit` and `:append` (an `:append` once the job has failed with it), `POST /admin/backup/trigger`, and `POST /admin/backup/restore` before it changes anything, naming the bytes it needs and the bytes free, with no database name in the message. Retry after freeing space; no restart is needed — except when the full disk failed a WAL `fsync` (or the cut-back itself): the log then stops and answers `WAL_FAILED` until a restart. A **schema change** (a create, an added or altered column, a policy) refused by a full disk at its WAL append is the other exception (**BL-1632, next train**): the catalog already holds it, so the log stops (`WAL_FAILED` for every later write) and the restart logs the change before the database serves — the change is there after the restart; read the schema before applying it again. The SDKs do not re-send a write refused with a `507` (a write is re-sent only after a refusal that proves it was not applied — the memory, WAL-capacity, server-at-capacity and start-up refusals — or a connection that never opened): it surfaces as the error; retry after `Retry-After`. |
 | `WAL_FAILED` | 503 | A write or an `fsync` of the database's WAL failed earlier, and the log refuses every write until the database is reopened — a later sync cannot prove the failed range reached the disk. The request was **not applied**. `Retry-After: 60`. Clears only at a restart of the server (or of the database); read the log for the first failure. The SDKs do not re-send a write refused with it (it is not among the refusals that prove "not applied" to them, above); retry after `Retry-After`. |
 | `PROMOTION_INCOMPLETE` | 409 | `POST /api/databases/{db}/tables/{name}/promote-all-cold-for-update`: some of the table's cold segments were not promoted for update (a segment whose rows could not be loaded, or that a coalesce replaced meanwhile). The message gives the counts and `details` each segment's status; the segments that were promoted **stay promoted**, and a second call is idempotent. Before, such a call answered `200 { "promoted": n }` counting every attempt. A capacity refusal part-way keeps its own status and code and says how many were promoted before it |
+| `DEMOTION_INCOMPLETE` | 409 | (**StudioControl S04, next train**) `POST /api/databases/{db}/tables/{name}:demote`: at least one of the table's eligible hot segments could not be demoted (its cold copy or its catalog change failed). The message gives the counts and `details` each segment's status and a failed one's reason; the segments that were demoted **stay demoted**, and a second call asks what is still hot |
+| `MAINTENANCE_NOT_APPLICABLE` | 409 | (**StudioControl S04, next train**) A maintenance operation does not apply to its target and nothing was done: a flush or a demotion of a table of durability `memory` (its rows are never written to segments), a demotion of a `HotOnly` table (the demotion sweep would promote its segments back), a checkpoint of a database with no WAL. The message says which |
+| `MAINTENANCE_TIMED_OUT` | 503 | (**StudioControl S04, next train**) A flush, demotion or checkpoint did not finish within the request's `timeoutSeconds` (default 30, at most 120) and was stopped there, with `Retry-After`. What it did stays done — rows flushed stay flushed, segments demoted stay demoted; a checkpoint stopped before its write moved no redo start. The message says what was done. Retry, with a longer `timeoutSeconds` if the work is large |
 | `BATCH_PARTIALLY_APPLIED` | 503 | (**Lead group 3 review, 0.6.0**) `POST …/tables/{name}/rows/batch` only: operation `k` (`k` ≥ 1) was refused for capacity. Operations `0` to `k − 1` **were applied**; operation `k` and the ones after it were not. `details` names `appliedOperations=k`, `totalOperations=n` and the refusal's own code. **No `Retry-After`**, deliberately: re-sending the whole batch would apply its first `k` operations twice. Re-send only the remaining operations (`operations[k..]`) as a new batch. A refusal of operation `0` is still the plain `MEMORY_BUDGET_EXCEEDED` / `WAL_CAPACITY_EXCEEDED` with `Retry-After`: nothing was applied. It used to be that plain refusal whatever `k` was, which both SDKs re-send |
 | `BATCH_ROW_DENIED_PREFIX_APPLIED` | 403 | (**BL-1303, 0.9.0; BL-1464, 0.16.0**, the renamed code) `POST …/tables/{name}/rows/batch` only: the row condition of the caller's statements refused operation `k` (`k` ≥ 1) after operations `0` to `k − 1` were applied. The refused row was not written; later operations did not run. `details` names `appliedOperations=k`, `totalOperations=n` and `refusalCode=AUTH_ROW_DENIED`. **No `Retry-After`**. Do not re-send the batch as-is. A refusal of operation 0 is `403 AUTH_ROW_DENIED` and applies nothing |
 | `REQUEST_TIMEOUT` | 504 | The request ran past the server's request timeout (`Aouda:RequestTimeoutMs`, 30 s by default; the bulk-load `:append` / `:commit` and `:refresh` endpoints have their own). A data write answered `504` — an insert, update, delete or upsert on a table's `rows`, a `rows/batch`, a named mutation, a branch insert, an edge or vector insert — **applied nothing**: the timeout is honoured only before the write's commit point, so it is safe to retry. A write the server had already applied when the timeout fired is answered `500 WRITE_APPLIED_RESPONSE_FAILED` instead (do not re-send it). Before, a timeout inside a table, branch, database, graph, vector or query endpoint was answered `500 INTERNAL_ERROR` "Failed to …", which a client could not tell from a bug, and an applied write that then timed out was answered `504`. (This row used to name the code `TIMEOUT`; the server has always sent `REQUEST_TIMEOUT`.) |
@@ -1342,6 +1345,44 @@ Clears the quarantine and reopens the database: `204 No Content` when it opens. 
 | `503` | `LEGACY_WAL_PRESENT` | A leftover `insert.wal` from an older layout is in the database; it is refused again and the database stays quarantined |
 | `503` | `RESTORE_INCOMPLETE` | A restore of this database did not complete; it stays quarantined until a restore of it completes |
 | `503` | `DATABASE_QUARANTINED` | The reopen was refused again and the database stays quarantined; the message says why. For a damaged WAL segment it is the coded refusal `FILE_FORMAT_REFUSED: kind=wal-segment`, naming the segment and the position and the way on: `salvagePastCorruptWal=true`, or a restore |
+
+---
+
+#### `POST /api/databases/{db}/checkpoint`
+
+(**StudioControl S04, next train**) Flushes every table of the database into segments and writes a checkpoint **now** — what the
+server's own checkpoint does when its log grows or its interval passes — so the next open replays the write-ahead log from a later
+position. Needs `manage` on that database; refused on a node that cannot accept writes (`503 READ_ONLY`). No body.
+
+| Query parameter | Default | Meaning |
+|---|---|---|
+| `timeoutSeconds` | `30` | The longest the server works on the request, `1`–`120`. Past it the checkpoint is stopped: `503 MAINTENANCE_TIMED_OUT`; the tables it flushed stay flushed and no checkpoint is written |
+
+**Response:**
+
+```json
+{
+  "database": "mydb",
+  "redoStartBefore": 1024,
+  "redoStartAfter": 90210,
+  "walHeadPosition": 90400,
+  "durationMs": 33,
+  "asOf": "2026-12-02T10:00:02Z"
+}
+```
+
+`redoStart*` is the write-ahead-log position the next open replays from; `walHeadPosition` is the log's head when the checkpoint
+returned. **The checkpoint frees no log space by itself:** retention deletes the log below the redo start once the next flush has
+moved its delete boundary, one flush behind the checkpoint (BL-1707) — the log of a database shrinks after its next flush, not after
+this call.
+
+| Status | Code | Condition |
+|--------|------|-----------|
+| `400` | `INVALID_REQUEST` | `timeoutSeconds` outside `1`–`120` |
+| `404` | `DATABASE_NOT_FOUND` | Database does not exist |
+| `409` | `MAINTENANCE_NOT_APPLICABLE` | The database has no write-ahead log; nothing was done |
+| `503` | `MAINTENANCE_TIMED_OUT` | Stopped at `timeoutSeconds` (with `Retry-After`) |
+| `503` | `READ_ONLY` | This node does not accept writes; checkpoint on the primary |
 
 ---
 
@@ -3041,6 +3082,87 @@ it); a table it may not read is not named and not counted, and a caller who may 
 
 Each entry is the one-table route's answer. An operator who wants these numbers for every database calls this route per database
 (`GET /api/databases` lists them); `GET /api/server/memory` has the per-database budget, usage and pressure.
+
+#### `POST /api/databases/{db}/tables/{name}:flush`
+
+(**StudioControl S04, next train**) Flushes the table's write buffer into segments **now**, whatever its flush thresholds — the whole
+buffer in one flush, as the server's own checkpoint does. Needs `manage` on the table's database (a table takes no `manage`; every
+table administration route is gated so); refused on a node that cannot accept writes (`503 READ_ONLY`). No body. The table name is
+exact (case-sensitive).
+
+| Query parameter | Default | Meaning |
+|---|---|---|
+| `timeoutSeconds` | `30` | The longest the server works on the request, `1`–`120`. Past it the flush is stopped: `503 MAINTENANCE_TIMED_OUT`; the rows it flushed stay flushed |
+
+**Response:**
+
+```json
+{
+  "database": "mydb",
+  "table": "orders",
+  "rowsBufferedBefore": 50000,
+  "rowsBufferedAfter": 0,
+  "complete": true,
+  "durationMs": 412,
+  "asOf": "2026-12-02T10:00:00Z"
+}
+```
+
+`complete` is `true` when every buffer of the table (rows, and its edge or vector buffers) is empty and no flush of it is writing.
+Rows written while the flush ran stay buffered (`rowsBufferedAfter`), as do rows of a flush the memory budget refused; the background
+flush takes them later. The flush first waits for the database's flushes running now (never for queued ones).
+
+| Status | Code | Condition |
+|--------|------|-----------|
+| `400` | `INVALID_REQUEST` | `timeoutSeconds` outside `1`–`120` |
+| `404` | `TABLE_NOT_FOUND` | No table of that exact name |
+| `409` | `MAINTENANCE_NOT_APPLICABLE` | The table's durability is `memory`: its rows are never written to segments; nothing was done |
+| `503` | `MAINTENANCE_TIMED_OUT` | Stopped at `timeoutSeconds` (with `Retry-After`) |
+| `503` | `READ_ONLY` | This node does not accept writes |
+
+#### `POST /api/databases/{db}/tables/{name}:demote`
+
+(**StudioControl S04, next train**) Demotes the table's eligible hot segments to cold **now**: every segment the catalog records as
+sealed and hot, oldest first, through the server's own demotion (the one its sweep and its memory broker use). Each segment is
+answered. Same gate, refusal and `timeoutSeconds` as `:flush`; past the bound no further segment is demoted, and those demoted stay
+demoted.
+
+**Response:**
+
+```json
+{
+  "database": "mydb",
+  "table": "orders",
+  "eligible": 2,
+  "demoted": 1,
+  "notDemoted": 1,
+  "bytesReleased": 65536,
+  "segments": [
+    { "segmentId": 3, "status": "Pinned", "bytesReleased": 0, "message": "Segment is pinned and cannot be demoted." },
+    { "segmentId": 4, "status": "Success", "bytesReleased": 65536 }
+  ],
+  "durationMs": 40,
+  "asOf": "2026-12-02T10:00:01Z"
+}
+```
+
+`status` is the server's: `Success` and `AlreadyCold` (another demotion moved it meanwhile) count as `demoted`; `Pinned`,
+`SupersededByMerge` (merged into another segment meanwhile; its rows are there), `NotFound` and `Unsealed` are left as they are and
+count as `notDemoted` — not failures. Rows still in the write buffer are in no segment yet: flush first. `ColdManifestUnavailable`,
+`CatalogUpdateFailed` and `Failed` (the demotion threw) are failures and make the call `409 DEMOTION_INCOMPLETE`. A demoted segment's
+rows are read from disk afterwards, and the table's policy may promote a segment back as it is read.
+
+| Status | Code | Condition |
+|--------|------|-----------|
+| `400` | `INVALID_REQUEST` | `timeoutSeconds` outside `1`–`120` |
+| `404` | `TABLE_NOT_FOUND` | No table of that exact name |
+| `409` | `DEMOTION_INCOMPLETE` | A segment could not be demoted; `details` names each segment; the demoted ones stay demoted |
+| `409` | `MAINTENANCE_NOT_APPLICABLE` | The table is `HotOnly` (the sweep would promote it back: set `storageTemperature` first) or of durability `memory` (no segments); nothing was done |
+| `503` | `MAINTENANCE_TIMED_OUT` | Stopped at `timeoutSeconds` (with `Retry-After`) |
+| `503` | `READ_ONLY` | This node does not accept writes |
+
+There is no "compact now": the server merges small hot segments and cold partitions in the background by its own thresholds; an
+operator merge with rules of its own is not available (BL-2044).
 
 #### `POST /api/databases/{db}/tables`
 
