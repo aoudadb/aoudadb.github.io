@@ -636,7 +636,7 @@ The route table is the action and resource each route asks. A principal is allow
 
 | Route family | Action | Resource |
 |---|---|---|
-| `GET` rows, query, count, aggregate, export, subscribe, graph read, vector read | `read` | `<db>/table/<table>` |
+| A row read: `POST …/query` (rows, count, aggregate), a subscription, a graph read, a vector read, `GET …/vectors/{column}:export` | `read` | `<db>/table/<table>` |
 | `POST` rows, update, upsert, `rows/batch` | `write` | `<db>/table/<table>` |
 | Bulk load, seed, a branch insert, `POST …/edge-tables` | `write` | `<db>/table/*`: a statement naming one table does not cover it |
 | List tables, `GET /api/databases/{db}`, schema diff, export and history, list branches, materialized queries and jobs | `read` | `<db>/table/*`: a statement naming one table does not cover it |
@@ -679,7 +679,7 @@ X-Read-Preference: Primary
 
 ### Query Parameter (takes precedence over header)
 ```
-GET /api/query?readPreference=Secondary
+POST /api/databases/mydb/query?readPreference=Secondary
 ```
 
 ### Valid Values
@@ -1436,6 +1436,110 @@ this call.
 | `409` | `MAINTENANCE_NOT_APPLICABLE` | The database has no write-ahead log; nothing was done |
 | `503` | `MAINTENANCE_TIMED_OUT` | Stopped at `timeoutSeconds` (with `Retry-After`) |
 | `503` | `READ_ONLY` | This node does not accept writes; checkpoint on the primary |
+
+#### `GET /api/databases/{db}/inspect`
+
+(**StudioControl S15**; the route is older) A **catalog-only** report on one database: it reads the catalog and the write-ahead-log
+manifest, never opens an engine and never replays the log, so it answers for a database that is **quarantined** or will not open. Needs
+`manage` on that database. No body, no query parameters.
+
+**Response** `200 OK` (a member that does not apply is absent, not `null`):
+
+```json
+{
+  "name": "mydb",
+  "root": "primary",
+  "state": "Quarantined",
+  "quarantineReason": "OpenFailed",
+  "quarantinedAtUtc": "2026-12-02T09:15:00Z",
+  "quarantineMessage": "FILE_FORMAT_REFUSED: kind=wal-segment …",
+  "tableCount": 2,
+  "tableNames": ["orders", "customers"],
+  "legacyWalBytes": 0,
+  "walBytesOnDisk": 67108864,
+  "walBytesReclaimable": 33554432,
+  "earliestRecoverablePitrPosition": 1048576,
+  "segmentCount": 12,
+  "walHeadPosition": 90400,
+  "redoStartPosition": 90210,
+  "resumePosition": 90210,
+  "corruptPosition": 90300,
+  "projectedRecoveryBytes": 190,
+  "slots": [{ "name": "backup", "type": "Backup", "lastConsumedPosition": 1048576 }],
+  "openAttempts": { "attemptCount": 3, "inProgress": false, "lastError": "…", "lastAttemptUtc": "2026-12-02T09:15:00Z", "resumePosition": 90210, "reason": "…" },
+  "branches": []
+}
+```
+
+| Field | Type | Description |
+|---|---|---|
+| `name`, `root` | string | The database, and which log the report describes: `primary` for the database's own, a branch's name for a report in `branches`. |
+| `state` | string | The registry's state (for example `Active`, `Quarantined`). Absent in a branch's report. |
+| `quarantineReason`, `quarantinedAtUtc`, `quarantineMessage` | string, string, string | Why and when the database was quarantined, and the message the refusal gave. Absent when it is not quarantined (a branch's report carries none). |
+| `tableCount`, `tableNames` | number, string[] | The tables in the catalog. |
+| `legacyWalBytes` | number | Bytes of a leftover `insert.wal` from an older layout (such a file makes an unquarantine refuse with `LEGACY_WAL_PRESENT`). |
+| `walBytesOnDisk` | number | Bytes of write-ahead-log segments on disk. |
+| `walBytesReclaimable` | number | Bytes of whole segments below the lowest slot position, which retention may delete; `0` when there are no slots (an empty slot list does not mean everything is reclaimable). |
+| `earliestRecoverablePitrPosition` | number, optional | The backup slot's position: the earliest log position a point-in-time restore can reach. Absent when no backup slot exists. |
+| `segmentCount` | number | WAL segments in the manifest. |
+| `walHeadPosition`, `redoStartPosition`, `resumePosition`, `corruptPosition` | number, optional | The log's head, where the next open replays from, where an interrupted open resumes, and the first damaged position. Each is absent when the catalog does not hold it. |
+| `projectedRecoveryBytes` | number | The log bytes the next open would replay (head less redo start). |
+| `slots` | array | The WAL slots (`name`, `type`, `lastConsumedPosition`) that hold the log. |
+| `openAttempts` | object, optional | When the server tried to open the database: `attemptCount`, `inProgress`, `lastError`, `lastAttemptUtc`, `resumePosition`, `reason`. |
+| `branches` | array | The same report for each branch's own log. |
+
+| Status | Code | Condition |
+|---|---|---|
+| `404` | `DATABASE_NOT_FOUND` | The database does not exist |
+
+SDK: `client.databases.inspect(db)` ([TypeScript client](../clients/typescript.md)).
+
+#### `GET /api/databases/{db}/jobs` and `GET /api/databases/{db}/jobs/{jobId}`
+
+(**StudioControl S15**; the routes are older) The server's persisted background jobs that belong to a database, as `PendingJobStore`
+holds them: a column rewrite after a type change, a database drop that survives a crash, and the like. They are read-only; there is no
+route that starts, cancels or retries a job. (**Bulk-load** sessions are not here: see [Bulk Load](#bulk-load-api); backup jobs are
+`GET /admin/backup/jobs/{id}`.) Needs `read` on every table of the database (`<db>/table/*`; a statement naming one table does not
+cover it).
+
+`GET …/jobs` answers `200 OK`:
+
+```json
+{
+  "database": "mydb",
+  "jobs": [
+    {
+      "id": "0b6f3c5e-6a4e-4f52-9a49-0a8f5f4f6a10",
+      "type": "ColumnRewrite",
+      "state": "Running",
+      "createdAt": "2026-12-02T09:00:00Z",
+      "startedAt": "2026-12-02T09:00:01Z",
+      "params": { "databaseName": "mydb", "tableName": "orders" }
+    }
+  ]
+}
+```
+
+`GET …/jobs/{jobId}` answers one such job object (`jobId` is a GUID).
+
+| Field | Type | Description |
+|---|---|---|
+| `id` | string | The job's GUID. |
+| `type` | string | The job type, for example `ColumnRewrite`, `PkIndexRebuild` or `DropDatabase`. |
+| `state` | string | `Pending`, `Running`, `Done`, `Failed` or `Interrupted` (cut off by a shutdown; it is run again at the next start). |
+| `createdAt` | string | When it was queued (UTC). |
+| `startedAt`, `completedAt` | string, optional | When it started and ended; absent until then. |
+| `error` | string, optional | Why a `Failed` job failed. |
+| `params` | object or string | The job's parameters as the server stored them: the parsed JSON object, or the raw text when it is not JSON. Its members depend on `type`. |
+
+Which jobs a database lists: a `ColumnRewrite` or `DropDatabase` job only when its parameters name this database (a job whose
+parameters are missing or malformed is left out, not shown under every database); a job of another type whose parameters name no database
+is listed under every database.
+
+| Status | Code | Condition |
+|---|---|---|
+| `404` | `DATABASE_NOT_FOUND` | The database does not exist |
+| `404` | `NOT_FOUND` | (`…/jobs/{jobId}`) No such job, or the job belongs to another database |
 
 ---
 
@@ -2731,6 +2835,8 @@ not stamp identity, so a stamp column is not filled before that check. A refusal
 
 ### Tables Endpoints
 
+(**StudioControl S15**) The server serves every table route under `/api/databases/{db}`. This page used to head four of them `GET /api/tables`, `GET /api/tables/{name}`, `GET /api/tables/{name}/schema` and `GET /api/schema/relationships`; those paths were never served (they answer `404`), and the SDKs and Studio have always called the `/api/databases/{db}/…` form.
+
 🔒 **A table that schema apply created refuses HTTP DDL in every `InferenceMode`** (**BL-1177, 0.7.1**; before, only in
 `Extend`). `DELETE` and `PATCH` of the table, `PUT …/options`, add, alter, reorder or drop of a column, and a `PUT …/policy` that
 changes `storageTemperature` or `retention` answer `400 DECLARATIVE_SCHEMA_DDL_FORBIDDEN`. A `PUT …/policy` that restates the current
@@ -2738,7 +2844,7 @@ temperature and changes only `memoryRowCap`, `targetMemoryBytes`, `memoryFilter`
 declares no residency. A table created by `POST …/tables` is not affected. `InferenceMode` decides only what an insert into a
 missing table does: `Off` and `On` answer `404`, and `Extend` creates the table. Creating the table needs an unconditional `write` on it: a `write` with a `where` is `403 AUTH_POLICY_DENIED` and nothing is created.
 
-#### `GET /api/tables`
+#### `GET /api/databases/{db}/tables`
 
 List all tables with statistics.
 
@@ -2776,11 +2882,12 @@ List all tables with statistics.
 | `rowCount` | number | Total row count across all segments — always the exact total. (**BL-980, 0.4.0**) `rowCountIsExact` is gone: a catalog segment entry without a row count (only an older build wrote one) is refused rather than counted as a lower bound, so the flag had nothing left to say. Both SDKs drop it (`TableSummary.rowCountIsExact` in `@aouda/client`). (**Horizon, 0.5.0**) It is the stored count: on a table with [retention](../guides/retention.md) it includes rows hidden below the horizon until they leave the table. |
 | `createdAt` | string | ISO 8601 timestamp when table was created. (**BL-980, 0.4.0**) Always set — including for a table a replica or a point-in-time replay registered from the log, which carried none before |
 | `lastModifiedAt` | string | ISO 8601 timestamp when table/data was last modified. (**BL-980, 0.4.0**) Always set, as `createdAt` |
-| `sizeBytes` | number | Approximate size in bytes across all segments |
+| `sizeBytes` | number | The on-disk size of the table's **resident** segments only (**BL-375**): it under-reports, or is `0`, for a table whose segment metadata the server evicted, so show it only when it is above `0`. For what a table holds in memory and on disk use [`GET …/tables/{name}/stats`](#get-apidatabasesdbtablesnamestats) |
 | `policy` | object | Storage policy |
+| `kind` | string | `tabular`, or `edge` for an edge table (created by `POST …/edge-tables`) |
 | `keyMapResident` | boolean, optional | (**ColumnarMerge S05, 0.2.0**) `true` when the table's key map covers every tier, so an insert or upsert checks whether a key exists without reading a segment; `false` while it is still loading, when the server's memory governor refused it, or when it evicted part of the map to make room (**WorkloadCore, 0.3.0**) — existence is then checked by reading segments, correctly and more slowly. Absent for a table without a key map (no primary key, or a `pkUniqueness` other than `Strict`). |
 
-#### `GET /api/tables/{name}`
+#### `GET /api/databases/{db}/tables/{name}`
 
 Get table detail with columns.
 
@@ -2858,7 +2965,7 @@ from a database since reopened at `memory` reads `unlogged`. `policy.residency.d
 | `targetColumn` | string | Name of the column in the target table |
 | `source` | string | `"declared"` (explicit) or `"inferred"` (from naming conventions) |
 
-#### `GET /api/tables/{name}/schema`
+#### `GET /api/databases/{db}/tables/{name}/schema`
 
 Get enhanced schema introspection with aggregated key arrays and relationships.
 This endpoint is optimized for schema exploration tools like Aouda Studio.
@@ -2944,7 +3051,7 @@ carries names and keys but not the declarative `derived` expression or check con
 full declarative document use `GET /api/databases/{db}/schema/export` (see
 [Schema management](../guides/schema.md)).
 
-#### `GET /api/schema/relationships`
+#### `GET /api/databases/{db}/schema/relationships`
 
 Get all tables and relationships for ERD visualization.
 
@@ -3405,6 +3512,8 @@ schema file owns both. Restate them and change only the residency fields, or cha
 
 A member the body does not have is `400 REQUEST_MEMBER_UNKNOWN`, naming it; to keep a table resident, set `storageTemperature: "HotOnly"` (**BL-1832, next train**).
 
+**A request that changes only a residency member must still name `storageTemperature`** (**StudioControl S15**, from S08's finding). A body that sets `memoryRowCap`, `targetMemoryBytes`, `memoryFilter` or `hotOnlyBackstop` and nothing else, with `storageTemperature` missing or empty, is `400 INVALID_REQUEST` (`Invalid storageTemperature ''. Valid values: Auto, HotOnly, ColdPreferred.`) and nothing changes. The temperature may be left out only when the same body sets `retention`, `sealRows`, `sealBytes` or `memoryIntent`. To change one residency member without moving the temperature, **restate the table's current temperature** (read it from `GET …/tables/{name}`): on a table schema apply created that restatement is accepted, as the section's opening paragraph says. A client that reads the temperature and then sends it can undo a temperature changed by someone else in between.
+
 (**StudioControl S03, next train**) A body that sets `sealRows`, `sealBytes` or `memoryIntent` may leave `storageTemperature` out, as
 one that sets only `retention` may. The three take effect at once — the running server seals by the new thresholds from the next
 check, not from the next start — and are not owned by a schema file (BL-1177's limit does not cover them). A table an upsert write
@@ -3538,6 +3647,36 @@ a named query or mutation naming it failed `COLUMN_NOT_FOUND`, and a statement o
 ```
 
 **Response:** `200 OK` with column detail
+
+#### `PUT /api/databases/{db}/tables/{name}/columns:order`
+
+(**StudioControl S15**; the route is older) Reorder a table's columns: the order `GET …/tables/{name}` lists and `SELECT *` returns.
+Needs `manage` on the database. Like every table and column DDL it is refused `400 DECLARATIVE_SCHEMA_DDL_FORBIDDEN` on a table schema
+apply created, and refused on a node that does not accept writes.
+
+**Request:**
+
+```json
+{
+  "database": "mydb",
+  "columns": ["id", "customer_id", "total", "created_at"]
+}
+```
+
+| Field | Type | Description |
+|---|---|---|
+| `database` | string | Required; must be the database in the path. |
+| `columns` | string[] | Required, non-empty: **every** column of the table, once each, in the new order. |
+
+**Response:** `204 No Content`.
+
+| Status | Code | Condition |
+|---|---|---|
+| `400` | `MISSING_DATABASE` | `database` is missing from the body |
+| `400` | `INVALID_REQUEST` | `database` differs from the path; `columns` missing or empty; a name that is not a column of the table, a name twice, or a list that omits a column (the message says which) |
+| `400` | `DECLARATIVE_SCHEMA_DDL_FORBIDDEN` | The table was created by schema apply |
+| `404` | `TABLE_NOT_FOUND` | The table does not exist |
+| `503` | `MEMORY_BUDGET_EXCEEDED`, `WAL_CAPACITY_EXCEEDED` | A capacity refusal; retry as the answer says |
 
 #### `DELETE /api/databases/{db}/tables/{name}/columns/{columnName}`
 
@@ -4857,6 +4996,32 @@ million rows, bytes allocated per row, share of wall time paused for GC.
 `budgetDerivation` — so an orchestrator can key on them without polling this route. (**WorkloadCore S17, 0.3.0**)
 `resourceMode`, `headroomRatio`, `headroomGovernedBytes`, `workingSetHighWaterBytes` and `workingSetSource` are removed from
 those details with the resource mode.
+
+#### `POST /api/server/shutdown`
+
+(**StudioControl S15**; the route is older) Asks the server to stop gracefully (the host's stop: databases close, an async backup job is
+waited for within the stop timeout). It is what `aouda stop` calls. No body.
+
+**Two gates, both must pass:** the caller needs `manage` on `server` (like the rest of `/api/server/*`), **and** the request must come
+from **this machine** — its remote address a loopback address (or, when the server cannot tell, its accepted socket bound to a loopback
+address). A request through a reverse proxy on another host, or from another machine, is `403 AUTH_POLICY_DENIED` with the message *The
+shutdown route takes requests from this machine only.* and the server keeps running. There is no way to enable it for a remote caller.
+
+**Response:** `202 Accepted`
+
+```json
+{ "status": "shutting down" }
+```
+
+`202` means the stop was requested, not that the process has ended: the connection may drop while the server finishes. Poll
+`GET /health` until it stops answering.
+
+| Status | Code | Condition |
+|---|---|---|
+| `401` | `AUTH_CREDENTIAL_MISSING` | No credential (when a server auth database exists) |
+| `403` | `AUTH_POLICY_DENIED` | The credential does not hold `manage` on `server`, or the caller is not on this machine |
+
+SDK: `client.admin.server.shutdown()` ([TypeScript client](../clients/typescript.md)).
 
 ---
 
@@ -7572,7 +7737,7 @@ same. **Send the load again from `:begin`** after `Retry-After`: its idempotency
 | Member | Present | What it is |
 |---|---|---|
 | `table` | always | The locked table; of a job over several, the one that is held. |
-| `activeJobId` | always | The job that holds it. Its beginner may [`:abort`](#post-jobidabort) it, and its beginner or a principal holding `manage` on the database may [`:force-abort`](#post-jobidforce-abort) it. Its id lets nobody else append to, commit or abort it. |
+| `activeJobId` | always | The job that holds it. Its beginner may [`:abort`](#post-jobidabort) it, and its beginner or a principal holding `manage` on the database may [`:force-abort`](#post-bulk-loadforce-abort) it. Its id lets nobody else append to, commit or abort it. |
 | `waitedMs` | always | How long this job waited; `0` under `"failFast"`. |
 | `holderState` | the holder was begun on this server | Its state, as `GET {jobId}` names it. Absent for an embedded load. |
 | `holderIdleSeconds` | as above | How long ago it last made progress. |
@@ -7639,7 +7804,7 @@ List the sessions this credential began. Another credential's job is omitted, no
 
 Abort an in-flight session. The beginning principal only: another is `403 AUTH_POLICY_DENIED` with remedy `none` and the job is not aborted (**BL-1278, BL-1170, 0.9.0**). A missing job is `404 BULK_LOAD_JOB_NOT_FOUND` — and so is a job of the database as it was before a drop and create, a restore in place or a reopen (**BL-1649, next train**).
 
-### `POST {jobId}:force-abort`
+### `POST bulk-load:force-abort`
 
 Operator abort of an in-flight session. The beginning principal, or one that holds `manage` on the database. Anyone else is `403 AUTH_POLICY_DENIED` and the job is not aborted (**BL-1278, BL-1170, 0.9.0**). Releases table locks and records the abort reason in the WAL.
 
