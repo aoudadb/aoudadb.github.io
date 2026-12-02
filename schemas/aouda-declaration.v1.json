@@ -55,7 +55,7 @@
           },
           "onWriteConcernTimeout": {
             "type": "string",
-            "description": "Fail, Degrade or DegradeAndLog (the default)."
+            "description": "Fail, Degrade or DegradeAndLog; unset, Fail on a replica-set member and DegradeAndLog on a standalone."
           },
           "defaultTemperature": {
             "type": "string",
