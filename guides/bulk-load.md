@@ -96,19 +96,17 @@ Scope boundaries:
 
 | Setting / behavior | Default | Practical impact |
 |---|---|---|
-| Engine `ReplicationMode` | `LogShipSegments` | Emits per-segment (`BulkSegmentCommitted`) and closing (`BulkLoadCommitted`) WAL frames. |
-| Engine `WriteConcern` | `WriteConcern.One` | Commit returns after primary durability; multi-replica barriers are not fully wired in engine path yet. |
-| Engine `WriteConcernTimeout` | `5m` | Timeout marks concern failure; committed data is not rolled back. |
+| Engine `ReplicationMode`, `ForceSingleNodeReplicationBypass`, `WriteConcern`, `WriteConcernTimeout` | — | (**BL-1724, next train**) Removed. Every `strict` load writes its per-segment (`BulkSegmentCommitted`) and closing (`BulkLoadCommitted`) WAL frames and replicates with the log; a load's write concern is the server's `:commit` `writeConcern`, waited for as an ordinary write's. Over HTTP the old options are refused `400 BULK_LOAD_OPTION_REMOVED`. |
 | Engine `ConflictPolicy` | `Block` | Concurrent writes wait on bulk-load table lock instead of immediate failure. |
 | Engine `DeferIndexBuild` | `true` | Deferred CSC/quantization/PK reconcile work can continue after row-stream commit. |
 | Engine `LockAcquisitionTimeout` | `30s` | How long a load waits for a table another load holds (`ConflictPolicy` `Block`). (**BL-1743, next train**) Embedded, the load then throws `TableLockedForBulkLoadException` (`TableName`, `ActiveJobId`, `Waited`) — under `FailFast` at once, with `Waited` zero; under `Block` it was a `TimeoutException`. Over HTTP it is `409 BULK_LOAD_TABLE_LOCKED`; no HTTP field sets the wait. |
-| Engine `BulkLoadResumeWindow` | `null` -> watchdog default `5m` | In-flight jobs are aborted by watchdog after window expiry. |
+| Engine `BulkLoadResumeWindow` | `null` -> watchdog default `5m` | In-flight jobs are aborted by watchdog after window expiry. (**BL-1164, next train**) Only while the job waits for its rows: once its rows have ended it commits or fails on its own, however long it waits behind earlier jobs for its commit point, and a job the watchdog aborted fails uncommitted at its next row or at its rows' end. Before, a job queued in the commit order past the window had an abort written for it and then committed. |
 | Server `Aouda:BulkLoad:MaxRowsPerAppend` | `100000` | Hard cap per `:append` call. |
 | Server `Aouda:BulkLoad:MaxQueuedAppendBytes` | `67108864` (64 MB) | (**IngestAtSpeed S10, 0.1.40**) How many bytes of decoded rows a job may hold for the engine before an `:append` waits (TCP backpressure follows). The queued rows are charged to the memory governor. One batch always fits an empty queue. Before this, the queue was bounded at `4 × MaxRowsPerAppend` rows, whatever their width, and charged nothing. |
 | Server `Aouda:BulkLoad:SessionRetentionMinutes` | `10` | Completed/failed/aborted sessions remain queryable for 10 minutes before sweep. Idempotency does not depend on this (see the next row). |
 | Server `Aouda:BulkLoad:IdempotencyWindowMinutes` | `10` | How long after **commit** a `:begin` with the same idempotency key answers with the committed job (`alreadyCompleted: true`) instead of loading again. This holds after the session has been swept and after a server restart, because committed keys are journalled per database (`bulk-load-idempotency.log`; **Lead S20a, 0.6.0**: the key is in the job's commit record itself — the catalog record that publishes its segments — so nothing is written after the commit and a crash right after it cannot lose the key; the side file is gone, and a data directory written before this release is refused at open, catalog format 11). (**IngestAtSpeed S02, 0.1.40.** Before this, the setting was read nowhere: a key stopped matching once `SessionRetentionMinutes` swept its session, and at any restart. A retried `:begin` then committed the whole window a second time.) (**BL-1649, next train**) A key belongs to the database **as it is**, not to its name: dropping the database and creating it again, restoring it in place from a backup taken before the job, or dropping the job's table frees the key, and the same key loads again (`alreadyCompleted: false`) — before, the new database answered the dropped one's job, `alreadyCompleted: true` with a token, over a table with none of its rows. A quarantine and reopen keeps it (the database's records are the same), and so does a restore from a backup that holds the job. `TRUNCATE` and `DELETE` do not free it: the job committed, and its key replays it for the window. A key whose job loaded several tables, some of which have been dropped since, is refused `409 BULK_LOAD_JOB_EXISTS` (below). A job in flight when its database is dropped and created again is not the new database's: every call on it answers `404 BULK_LOAD_JOB_NOT_FOUND`, and `:list` and `GET {jobId}` do not show it. |
 | Server `Aouda:BulkLoad:AllowWritePermission` | `false` | Bulk load remains admin-only unless compatibility mode is enabled. |
-| Cluster `Aouda:BulkLoad:ForceLogShipBulkLoad` | `false` | When true, non-log-ship replication modes are rejected. |
+| Cluster `Aouda:BulkLoad:ForceLogShipBulkLoad`, `…:SegmentRetention`, `…:VotingMemberCount` | — | (**BL-1724, next train**) Removed: there is no replication mode to forbid, no segment held from compaction for replicas, and no bulk-load acknowledgement count. A value for any of them refuses the start (`SETTING_REMOVED`, naming it). |
 | Client `AppendBatchSize` | `50000` | Client sends up to 50K rows per append, then honors server lower cap if returned. |
 | Client `WriteConcern` | `Acknowledged` | Maps to server `acknowledged` commit concern request. |
 | Engine / client `IdentityInsert` | `false` | Default bulk-load path **allocates** autoIncrement IDs: a missing, `null` or `0` value gets the next id from the column's counter, as an ordinary insert does, and an explicit non-zero value is stored as given (**IngestAtSpeed S02, 0.1.40**; before, such rows were stored as `0`). Set `true` for seed/reseed with explicit IDs (including `0`); the counter advances only after a successful commit. |
@@ -119,7 +117,7 @@ Scope boundaries:
 | Cluster `Aouda:BulkLoad:JobShapeWarnSegmentThreshold` | `64` | Segment count above which, combined with a low median rows/segment, a job's commit logs one advisory warning. See `2.13`. |
 | Cluster `Aouda:BulkLoad:JobShapeWarnMedianRowsPerSegmentThreshold` | `1000` | Median rows/segment below which the same warning can fire. |
 
-**Frames.** Every `strict` load writes its WAL frames — one table or several, `skipReplication` included (no replica fetches it); there is no setting that elides them. An `os` load and a load into a database without a WAL write none. A point-in-time restore brings back a `strict` load committed before its target ([Backup and restore](backup.md#4-what-a-point-in-time-restore-returns)).
+**Frames.** Every `strict` load writes its WAL frames — one table or several; there is no setting that elides them ((**BL-1724, next train**): the `skipReplication` mode, which wrote them too, is removed). An `os` load and a load into a database without a WAL write none. A point-in-time restore brings back a `strict` load committed before its target ([Backup and restore](backup.md#4-what-a-point-in-time-restore-returns)).
 
 ### Frames and a multi-table load
 
@@ -127,7 +125,10 @@ A load's commit point is its closing frame when it writes frames (every `strict`
 record when it does not. A multi-table load is atomic either way:
 
 - **With frames** — one closing frame names every table's segments; a crash before it leaves none of the job, a crash after it
-  leaves all of it. `skipReplication` changes nothing here: it means no replica fetches the job, not that it writes no frame.
+  leaves all of it. (**BL-1164, next train**) A job that ends without its closing frame is closed in the log too: a job that fails after
+  writing a frame writes a `BulkLoadAborted` for itself, and the open after a crash writes one (`lost at recovery`) for every job its log
+  leaves open — with a segment or accept frame and no closing frame, accepted or not — right after its epoch's first frame and before
+  anything else it writes. A replica replaying the log then settles the job as the primary did.
 - **Without frames** — a `strict` job in a database with no WAL (`unlogged` or `memory`). The job writes one catalog record per
   table, in turn, behind a marker file that is durable before the first. If the process dies between two of them, the next open
   finds the marker and **drops the whole job** — every segment it wrote, in every table — and `GET .../bulk-load/{jobId}` answers
@@ -310,8 +311,7 @@ difference is *when* the work is paid — per load, or once for many — not how
 | Capability | Evidence | Current state |
 |---|---|---|
 | Full server-side in-flight session reconstruction after restart | `BulkLoadSessionRegistry.AdoptInFlight` comment + `BL-067` | Not implemented (returns `null`) |
-| Complete multi-node write-concern barrier in engine path | `AoudaEngine.BulkLoadAsync` comment around `WriteConcern` handling | Partial (throws timeout for non-`One` on multi-node) |
-| Accurate topology-based skip-replication guard in HTTP layer | `BulkLoadController.IsMultiNodeCluster` stub | Not implemented (currently hardcoded single-node) |
+| A load's write concern | (**BL-1724, next train**) The server's write-concern wait at the closing frame's end, as an ordinary write's | The engine's stub (a timeout thrown on a replicating database, without waiting) is deleted |
 | P2P replica segment fan-out | ADR 0030 open questions, `BL-066` | Not implemented |
 | Segment-level dedup on retried loads | ADR 0030 open questions, `BL-069` | Not implemented |
 
@@ -344,14 +344,13 @@ difference is *when* the work is paid — per load, or once for many — not how
 | Row-WAL bypass bulk ingest | Yes | No | No | `AoudaEngine.BulkLoad.cs`, `BulkLoadCoordinator.cs` | Segment/job frames carry durability contract. |
 | Segment-level WAL frame (`BulkSegmentCommitted`) | Yes | No | No | `WalTag.cs`, `WalPayloads.Encode/TryDecodeBulkSegmentCommitted` | Includes per-file BLAKE3 bytes. |
 | Closing-frame atomic commit (`BulkLoadCommitted`) | Yes | No | No | `WalPayloads.Encode/TryDecodeBulkLoadCommitted`, coordinator commit path | Job-level atomic close unit. |
-| Abort frame (`BulkLoadAborted`) | Yes | No | No | `WalPayloads.Encode/TryDecodeBulkLoadAborted`, watchdog/force-abort paths | Used by watchdog and operator abort. |
+| Abort frame (`BulkLoadAborted`) | Yes | No | No | `WalPayloads.Encode/TryDecodeBulkLoadAborted`, watchdog/force-abort paths | Used by watchdog and operator abort; (**BL-1164, next train**) by a framed job that fails, and by the open for every job its log leaves open. |
 | Multi-table atomic bulk load | Yes | No | No | `AoudaEngine.BulkLoadAsync` (`AdditionalTables`), controller `_table` checks | Requires a `_table` discriminator column in the append body. Atomic in both ways a job can commit: one closing frame in a database with a WAL, and, in a database without one, a per-job marker that makes the next open drop a half-committed job whole ([Frames and a multi-table load](#frames-and-a-multi-table-load)). |
 | Lock conflict policy (`Block`/`FailFast`) | Yes | No | No | `BulkLoadOptions`, `TableLoadLockManager`, controller errors | Exposed to client/CLI. |
 | Durable cursor contract (`rowsDurablyCommitted`) | Yes | Yes | No | Protocol DTOs + controller/client code | Server session cursor is updated at commit; append-time cursor granularity is incomplete in Stage 1. |
 | Resume watchdog lifecycle | Yes | No | No | `BulkLoadResumeWatchdog`, lifecycle tests | Default resume window 5 minutes. |
 | Replica apply state machine | Yes | No | No | `BulkLoadReplicaCoordinator`, `FrameApplier` handlers | Includes acquired/fetching/staged/committed/aborted. |
 | Replica segment fetch | No | No | Yes | — | (**BL-1193, 0.9.0**) The checkpoint protocol's unused `0x20`/`0x21` messages and `BulkSegmentFetcher` were removed; a replica's fetch of a load's segments is **BL-1116**. |
-| Cluster policy `ForceLogShipBulkLoad` | Yes | No | No | `BulkLoadClusterSettings`, coordinator/controller checks, tests | Rejects skip/snapshot modes when enabled. |
 | HTTP admin list + force-abort | Yes | No | No | `BulkLoadController` routes + list-route tests | Powering Studio admin workflow. |
 | .NET client API (`BulkLoadAsync`, `BulkLoadMultiTableAsync`) | Yes | No | No | `AoudaClient.cs`, `BulkLoadCoordinator.cs` | Includes progress + deferred work behavior. |
 | Typed exception family | Yes | No | No | `src/Aouda.Client/Exceptions/BulkLoadExceptions.cs` | Lock, cursor mismatch, discriminator, duplicate PK, invalid options. |
@@ -386,8 +385,9 @@ difference is *when* the work is paid — per load, or once for many — not how
 1. Bulk load bypasses per-row WAL framing by design; this is not optional.
 2. A load that reaches `BulkLoadCommitted` has a single, explicit WAL position for commit.
 3. Multi-table jobs require a `_table` discriminator column in every append body: each row names its table.
-4. `ForceLogShipBulkLoad=true` disallows skip/snapshot replication modes.
-5. Aborts are WAL-visible (`BulkLoadAborted`), from either watchdog timeout or operator force-abort.
+4. (**BL-1724, next train**) There is no replication mode: every load replicates with the database's log (`ForceLogShipBulkLoad` is removed).
+5. Aborts are WAL-visible (`BulkLoadAborted`), from either watchdog timeout or operator force-abort — (**BL-1164, next train**) and from a
+   framed job that fails, and from the open for every job its log leaves open.
 6. A `strict` load's segment files are fsynced before its commit point — the closing frame, or on a single node the commit record —
    so a committed load survives a power loss (an `os` load's are not: [A load's durability](#a-loads-durability-strict-or-os-lead-s26c-060),
    **Lead S26c, 0.6.0**). The files of a job's segments sync in parallel while the job runs, and the commit waits
@@ -1010,12 +1010,12 @@ Tests: `BulkLoadControllerBeginTests`, `BulkLoadControllerAppendTests`, `BulkLoa
 4. On closing frame tag 61, coordinator transitions to staged/committed depending on fetched set completeness. (**Lead S18a, 0.6.0**) The replica's tokens stop below that frame until it is committed there (ADR 0065 `D-5`); later frames still apply. ⚠️ No server constructs the coordinator or the fetcher yet (**BL-1116**): the steps above run in tests only.
 5. Tag 62 marks job aborted and replica state transitions accordingly.
 
-Tests: `BulkLoadReplicaCoordinatorTests`, `BulkLoadCompactionWatermarkTests`.
+Tests: `BulkLoadReplicaCoordinatorTests`. ((**BL-1724, next train**) `BulkLoadCompactionWatermarkTests` went with the compaction hold it tested.)
 
 #### Path C: Watchdog timeout / force-abort
 
 1. Engine registers in-flight job in `BulkLoadResumeWatchdog` when bulk load starts.
-2. If job exceeds resume window without successful close, watchdog emits `BulkLoadAborted`.
+2. If job exceeds resume window while it waits for its rows, watchdog emits `BulkLoadAborted`, and the job fails at its next row or its rows' end (**BL-1164, next train**: a job whose rows have ended is no longer watched).
 3. The principal that began the job, or one that holds `manage` on the database beside `write` on `<db>/table/*`, can force-abort via `POST .../bulk-load:force-abort`, which also emits an abort frame. Anyone else is `403 AUTH_POLICY_DENIED` and the job is not aborted (**BL-1278, BL-1170, 0.9.0**).
 4. Registry marks session aborted after durable WAL abort emission.
 
@@ -1038,10 +1038,9 @@ Tests: `BulkLoadWatchdogLifecycleTests`, `BulkLoadListRouteTests` (`force-abort`
 
 | Setting | Type | Default | Allowed values | Where set | Notes |
 |---|---|---|---|---|---|
-| `BulkLoadOptions.ReplicationMode` | enum | `LogShipSegments` | `LogShipSegments`, `SkipReplication`, `MarkForSnapshot` | Engine API / HTTP begin options / client | Cluster policy can override by rejection. |
-| `BulkLoadOptions.ForceSingleNodeReplicationBypass` | bool | `false` | `true/false` | Engine/API/client | Safety key for skip-replication mode. |
-| `BulkLoadOptions.WriteConcern` | enum | `One` | `One`, `Majority`, `All` | Engine API (and HTTP commit request) | Engine multi-node barrier path is incomplete today. |
-| `BulkLoadOptions.WriteConcernTimeout` | `TimeSpan` | `5m` | positive duration | Engine/API/client | Timeout does not roll back committed load. |
+| `BulkLoadOptions.ReplicationMode`, `ForceSingleNodeReplicationBypass` | — | — | — | — | (**BL-1724, next train**) Removed from the engine API and both SDKs; over HTTP refused `400 BULK_LOAD_OPTION_REMOVED`. |
+| `BulkLoadOptions.WriteConcern` | enum | `One` | `One`, `Majority`, `All` | Client (the HTTP commit request) | (**BL-1724, next train**) Waited for by the server as an ordinary write's; the engine's own option is removed. A timeout does not roll back the committed load. |
+| `BulkLoadOptions.WriteConcernTimeout` | `TimeSpan` | `5m` | positive duration | Client | Sent as `writeConcernTimeoutMs`, which the server does not read: the table's or database's timeout bounds the wait. |
 | `BulkLoadOptions.AdditionalTables` | list | `null` | table names | Engine/API/client | Enables multi-table atomic load. |
 | `BulkLoadOptions.DeferIndexBuild` | bool | `true` | `true/false` | Engine/API/client | Deferred work reported in progress DTO. |
 | `BulkLoadOptions.EmbeddingModelVersion` | string? | `null` | any non-empty string for vector tables | Engine/API/client | Required for vector-bearing tables: refused at `:begin` with `400 BULK_LOAD_INVALID_OPTIONS` when missing (it failed the job at its first `:append` and `:commit` before). |
@@ -1059,7 +1058,7 @@ Tests: `BulkLoadWatchdogLifecycleTests`, `BulkLoadListRouteTests` (`force-abort`
 | `Aouda:BulkLoad:SessionRetentionMinutes` | int | `10` | `>=1` | Server config | Retention for terminal sessions. |
 | `Aouda:BulkLoad:IdempotencyWindowMinutes` | int | `10` | `>=1` | Server config | How long after commit an idempotency key replays its committed job, across session sweeps and restarts (**IngestAtSpeed S02, 0.1.40**). |
 | `Aouda:BulkLoad:AllowWritePermission` | bool | `false` | `true/false` | Server config | Compatibility gate for write-only principals. |
-| `Aouda:BulkLoad:ForceLogShipBulkLoad` | bool | `false` | `true/false` | Cluster/server config | Rejects non-log-ship modes. |
+| `Aouda:BulkLoad:ForceLogShipBulkLoad`, `…:SegmentRetention`, `…:VotingMemberCount` | — | — | — | — | (**BL-1724, next train**) Removed; a value refuses the start (`SETTING_REMOVED`). |
 | `BulkLoadOptions.RequestTimeout` — *since 0.1.22* | `TimeSpan` | `10m` | positive duration | Client | Deadline for each individual bulk-load HTTP call. Deliberately not `AoudaClientOptions.Timeout` (30 s), which is sized for point operations and cannot cover a `:commit` that seals a million rows. Governs one call, not the job. A caller-supplied `HttpClient` keeps its own `HttpClient.Timeout`, which caps this. |
 | `BulkLoadOptions.MaxAppendBytes` — *since 0.1.22* | int | `8 MiB` | `>=0` (`0` disables) | Client | Maximum serialized size of one `:append` body. A chunk closes at this bound or `AppendBatchSize` rows, whichever comes first. Raising `AppendBatchSize` alone does not send larger appends — this is the bound that governs, and it is what keeps a wide row under ASP.NET's 30 MB request-body limit (which answers with a body-less `413`). (**LoadScan, 0.5.0**) The C# client builds the next `:append` body while the previous one is in flight — still one `:append` at a time, in order — so your row source is read at most one body ahead of what the server has accepted, and two bodies may be held at once. Your source is read on a thread-pool thread, by one call at a time. A load that fails or is cancelled stops reading your rows before it returns — and waits for the row your source is producing to do so: an iterator that waits for its rows (a feed) should honour its cancellation token (`[EnumeratorCancellation]`), or a failed load returns only when the feed's next row arrives. |
 | `Aouda:BulkLoad:StreamingRequestTimeoutMs` — *since 0.1.22* | int | `600000` | `>=0` (`0` disables) | Server config | Request deadline for `:append` and `:commit` only. These two opt out of `Aouda:RequestTimeoutMs` (30 s), which still governs every other endpoint. Not the bound on an abandoned session — `SessionIdleTimeoutMinutes` is. |
@@ -1078,9 +1077,8 @@ policy re-sends an `:append` on its own. Before Lead S21a the server applied eve
 `:append` duplicated every row the first attempt landed — silently (see the [HTTP reference](../reference/http-api.md#a-jobs-frames-are-numbered-lead-s21a-060)).
 
 Precedence notes:
-- Begin-time options (`BulkLoadOptionsDto`) set per-job ingest and replication behavior.
+- Begin-time options (`BulkLoadOptionsDto`) set per-job ingest behavior ((**BL-1724, next train**): no replication behavior — every load replicates with the log).
 - Commit-time body carries write-concern request (`BulkLoadCommitRequest.WriteConcern`).
-- Cluster policy (`ForceLogShipBulkLoad`) can invalidate request-level replication mode.
 
 ---
 
@@ -1117,7 +1115,6 @@ var handle = await client.BulkLoadAsync(
     {
         IdempotencyKey = "orders-2026-05-19-b1",
         WriteConcern = WriteConcern.Majority,
-        ReplicationMode = BulkLoadReplicationMode.LogShipSegments
     },
     ct);
 
@@ -1136,7 +1133,6 @@ var seedHandle = await client.BulkLoadAsync(
     {
         IdentityInsert = true,
         IdempotencyKey = "orders-reseed-2026-07-31",
-        ForceSingleNodeReplicationBypass = true
     },
     ct);
 ```
@@ -1162,7 +1158,6 @@ Content-Type: application/json
   "tables": ["orders"],
   "idempotencyKey": "orders-reseed-2026-07-31",
   "options": {
-    "replicationMode": "logShipSegments",
     "identityInsert": true
   }
 }
@@ -1186,7 +1181,7 @@ When to use: high-volume ingest into one table with retry safety.
 
 Steps:
 1. Choose stable idempotency key (`dataset-batch-id`).
-2. Run `.NET` `BulkLoadAsync` with `ReplicationMode=LogShipSegments`.
+2. Run `.NET` `BulkLoadAsync`.
 3. Monitor returned `BulkLoadJobHandle` and, if deferred work is not awaited, poll progress.
 
 Expected checks:
@@ -1245,8 +1240,7 @@ See also: ordinary multi-row insert `identityInsert` in [HTTP API](../reference/
 What to monitor first:
 - In-flight jobs (`bulk-load:list`).
 - Job state transitions (`acquired`, `appending`, `committing`, `deferred`, `completed`, `failed`, `aborted`).
-- Replication fetch pressure and lag counters for bulk load.
-- Cluster policy violations (`Perf.BulkLoadReplicationModeOverriddenTotal`).
+- Replication lag (a load's store travels with the log; there is no per-load fetch to watch).
 
 Recovery expectations:
 - Failed/aborted sessions remain in registry until sweeper retention expires.
@@ -1260,7 +1254,7 @@ Quick-answer matrix:
 | Why does append return 400 for valid JSON rows? | Usually `MaxRowsPerAppend` cap or missing `_table` in multi-table jobs. |
 | Why did commit return concern timeout but still load data? | Concern barrier timed out; primary durability may still be complete. |
 | Why is resumed cursor not advancing during append? | Current server session cursor update is commit-centric in Stage 1. |
-| Why was replication mode rejected? | Cluster has `ForceLogShipBulkLoad=true`. |
+| Why is `replicationMode` refused? | (**BL-1724, next train**) The option is removed (`400 BULK_LOAD_OPTION_REMOVED`): every load replicates with the log. Drop it. |
 
 ### Reading `:commit completed` and the job-shape warning
 
@@ -1395,7 +1389,8 @@ Both thresholds are configurable (`Aouda:BulkLoad:JobShapeWarnSegmentThreshold`,
 | "Bulk load is not supported for table '…' at durability 'memory'" (**Lead S26, 0.6.0**) | The table's durability level is `memory` (no data files) — `MemoryOnly` before | Load into a table at another level; a table cannot be altered to or from `memory` after it is created. |
 | `400 BULK_LOAD_INVALID_OPTIONS` on `:begin`, the message naming a durability level (**Lead S26c, 0.6.0**) | The level is not `strict` or `os` (lower case); or `os` for a multi-table job, a table with vector columns, or an edge or vector table | Send `strict` or `os`, or omit it. A multi-table load, or a load into an edge or vector table, needs `durability: "strict"` in an `os` database (omitted, it inherits `os`). |
 | `GET {jobId}` answers `lost` with `durability: "os"` (**Lead S26c, 0.6.0**) | The server lost power before it had synced the job; at the next open its files did not match its commit record, so it was dropped whole | Load it again with the same idempotency key: it no longer names a commit. |
-| `BulkLoadInvalidOptions` on begin with `skipReplication` | Multi-node safety/policy check failed | Use `logShipSegments` or explicit bypass where allowed. |
+| `400 BULK_LOAD_OPTION_REMOVED` on `:begin` (**BL-1724, next train**) | The request names `replicationMode` or `forceSingleNodeReplicationBypass` | Remove the option. |
+| `400 BULK_LOAD_FRAMELESS_ON_REPLICATED_DATABASE` on `:begin` (**BL-1162, next train**) | An `os` load (named, or an `os` database's default) on a `Replicate` database of a replica-set member: it writes no WAL frame, so no replica would get its rows | Load at `durability: "strict"`. |
 | `BulkLoadMissingDiscriminator` during append | Multi-table load row missing `_table` | Give every row a `_table` value within the declared table set. |
 | `415 ROW_OBJECTS_UNSUPPORTED` on append | The body is NDJSON (`application/x-ndjson`), no longer read (**Lead S12, 0.6.0**) | Send column-batch frames, or the rows as one JSON column-array body (`application/json`); upgrade the client library. |
 | `BulkLoadCursorMismatch` from client | Client send position diverges from server durable cursor expectations | Retry from returned durable cursor and keep same idempotency key. |
@@ -1413,7 +1408,6 @@ Both thresholds are configurable (`Aouda:BulkLoad:JobShapeWarnSegmentThreshold`,
 
 | Verification scope | Command | Result | Date (UTC) | Notes |
 |---|---|---|---|---|
-| Engine force-log policy | `dotnet test tests/Aouda.Engine.Api.Tests --filter BulkLoadForceLogShipTests` | Not run in S2 session | 2026-05-19 | Source evidence reviewed from test file. |
 | Watchdog lifecycle | `dotnet test tests/Aouda.Engine.Api.Tests --filter BulkLoadWatchdogLifecycleTests` | Not run in S2 session | 2026-05-19 | Source evidence reviewed from test file. |
 | HTTP begin/commit/list/force-abort | `dotnet test tests/Aouda.Server.Tests --filter "BulkLoadControllerBeginTests|BulkLoadControllerCommitTests|BulkLoadListRouteTests"` | Not run in S2 session | 2026-05-19 | Integration tests exist and were inspected. |
 | Replica coordinator state machine | `dotnet test tests/Aouda.Engine.Replication.Tests --filter BulkLoadReplicaCoordinatorTests` | Not run in S2 session | 2026-05-19 | Concurrency and cancellation behavior covered. |
@@ -1428,7 +1422,6 @@ Both thresholds are configurable (`Aouda:BulkLoad:JobShapeWarnSegmentThreshold`,
 | HTTP commit semantics | `tests/Aouda.Server.Tests/BulkLoad/BulkLoadControllerCommitTests.cs` | Not run in S2 session | Strong | Covers success, duplicate commit, invalid write concern, jobId mismatch. |
 | Admin list and force-abort routes | `tests/Aouda.Server.Tests/BulkLoad/BulkLoadListRouteTests.cs` | Not run in S2 session | Strong | Covers list snapshots and terminal-state force-abort behavior. |
 | Replica state machine and fetch concurrency | `tests/Aouda.Engine.Replication.Tests/Replay/BulkLoadReplicaCoordinatorTests.cs` | Not run in S2 session | Strong | Covers staged/committed transitions, concurrency, dedup, cancellation. |
-| Cluster force-log policy | `tests/Aouda.Engine.Api.Durability.Tests/BulkLoad/BulkLoadForceLogShipTests.cs` | Not run in S2 session | Medium | Confirms policy rejection and perf counter increments. |
 | Watchdog lifecycle integration | `tests/Aouda.Engine.Api.Durability.Tests/BulkLoad/BulkLoadWatchdogLifecycleTests.cs` | Not run in S2 session | Medium | Verifies registration/clear/dispose paths. |
 | Client protocol orchestration and error mapping | `tests/Aouda.Client.Tests/BulkLoad/BulkLoadCoordinatorTests.cs` | Not run in S2 session | Medium | Covers the append content type, cursor mismatch, deferred polling. |
 
@@ -1439,7 +1432,6 @@ Both thresholds are configurable (`Aouda:BulkLoad:JobShapeWarnSegmentThreshold`,
 | Gap | Why it matters | Proposed test | Priority |
 |---|---|---|---|
 | Server append-time durable cursor progression | Cursor contract is currently commit-centric in session registry | End-to-end test asserting non-zero `rowsDurablyCommitted` progression during append | High |
-| HTTP topology safety gate | `IsMultiNodeCluster` is stubbed false | Server integration test with injected multi-node topology stub expecting skip-replication rejection | High |
 | Admin .NET convenience surface | Routes exist but public client helper not evident | Client API tests for typed list/force-abort helper methods once added | Medium |
 | Restart resume adoption flow | `AdoptInFlight` not implemented | Crash/restart integration test for idempotency resume from WAL-reconstructed in-flight job | High |
 
@@ -1450,8 +1442,6 @@ Both thresholds are configurable (`Aouda:BulkLoad:JobShapeWarnSegmentThreshold`,
 - **Persistent bulk-load sessions across restart are not implemented** (`BL-067`); current registry is in-memory.
 - **P2P bulk segment fan-out is not implemented** (`BL-066`); primary-centric segment serving remains default.
 - **Segment-level dedup across retried loads is not implemented** (`BL-069`).
-- **HTTP multi-node safety gate is currently stubbed** (`IsMultiNodeCluster` returns false in controller helper), so strict runtime topology rejection is incomplete.
-- **Engine write concern beyond primary on multi-node is partial**; current path throws timeout for non-`One` in multi-node mode.
 - **TypeScript and Studio bulk-load admin surfaces are referenced by completion docs but not source-verified in this repository snapshot.**
 
 ---
@@ -1481,7 +1471,6 @@ Both thresholds are configurable (`Aouda:BulkLoad:JobShapeWarnSegmentThreshold`,
 - `src/Aouda.Client/Internal/BulkLoadCoordinator.cs`
 - `src/Aouda.Client/Exceptions/BulkLoadExceptions.cs`
 - `src/Aouda.Cli/Commands/TableBulkLoadCommand.cs`
-- `tests/Aouda.Engine.Api.Durability.Tests/BulkLoad/BulkLoadForceLogShipTests.cs`
 - `tests/Aouda.Engine.Api.Durability.Tests/BulkLoad/BulkLoadWatchdogLifecycleTests.cs`
 - `tests/Aouda.Engine.Replication.Tests/Replay/BulkLoadReplicaCoordinatorTests.cs`
 - `tests/Aouda.Server.Tests/BulkLoad/BulkLoadControllerBeginTests.cs`
