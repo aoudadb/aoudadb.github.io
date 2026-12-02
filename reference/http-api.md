@@ -179,7 +179,7 @@ No credential on the admin listener: `401 AUTH_CREDENTIAL_MISSING` with remedy `
 }
 ```
 
-`credential.type` is `key`, `derived-key`, `limited-key`, or `session`. A session adds `signedInWith` (`password` or `oidc`), `aal`, and for `oidc` also `issuer` and `subject`. `from` is `principal`, `role:<name>`, or `signup`. A stored key's `id` is the public id. Nothing in the body is a secret.
+`credential.type` is `key`, `derived-key`, `limited-key`, or `session`. A session adds `signedInWith` (`password` or `oidc`), `aal`, and for `oidc` also `issuer` and `subject`, and `signupEntries` for one that signed up through `signup.oidc` (**BL-1623, next train**). `from` is `principal`, `role:<name>`, or `signup`. A stored key's `id` is the public id. Nothing in the body is a secret.
 
 <a id="access-routes"></a>
 
@@ -202,8 +202,8 @@ Prefix `/api/auth/{authDatabase}` on the admin listener. `{authDatabase}` is com
 | `GET` | `…/roles/{name}` | `manage` on `<auth>/role/<name>` | | |
 | `PATCH` | `…/roles/{name}` | the same | members replaced | A `name` that is not a string is `400`. A rename is one write. |
 | `DELETE` | `…/roles/{name}` | the same | | Built-ins are `409 AUTH_BUILTIN_READ_ONLY` |
-| `GET` | `…/signup` | `manage` on `<auth>` | | `{ "enabled": false, "roles": [], "statements": [] }` is the default |
-| `PUT` | `…/signup` | the same | `{ "enabled", "roles"?, "statements"? }` | The whole setting. `enabled` is required. |
+| `GET` | `…/signup` | `manage` on `<auth>` | | `{ "enabled": false, "roles": [], "statements": [], "oidc": [] }` is the default |
+| `PUT` | `…/signup` | the same | `{ "enabled", "roles"?, "statements"?, "oidc"? }` | The whole setting. `enabled` is required. `oidc`: [`signup.oidc` entries](../reference/declaration.md#signupoidc-bl-1623-next-train) (**BL-1623, next train**): `400 AUTH_SIGNUP_OIDC_UNPINNED`, `409 AUTH_OIDC_TRUST_OVERLAP`, `409 AUTH_OIDC_JWKS_CONFLICT`. |
 
 Store refusals: `403 AUTH_POLICY_DENIED` when `manage` or coverage fails; `400 AUTH_PUBLIC_UNRESTRICTED` for public reach; `400 AUTH_POLICY_INVALID` for a strict-reader problem, the governance rule, or an unknown role; `400 AUTH_ATTRIBUTE_CAP` for an attribute cap; `409 AUTH_NAME_TAKEN` when the name is taken without regard to case; `404 AUTH_PRINCIPAL_NOT_FOUND`, `AUTH_ROLE_NOT_FOUND`, or `AUTH_CREDENTIAL_NOT_FOUND`. A path segment that fails its grammar is `400` and is not echoed. A `2xx` that wrote a statement naming a column its table lacks carries `warnings: [{ "code": "AUTH_STATEMENT_COLUMN_UNKNOWN" | "AUTH_STATEMENT_ARRAY_COLUMN", "pointer", "message" }]`.
 
@@ -245,7 +245,7 @@ Open sockets end as [Revocation](../auth/credentials.md#revocation) describes: o
 
 #### OIDC exchange
 
-`POST /api/auth/oidc/token` on both listeners, rate-limited as a sign-in. No credential. Body `{ "token": "<the issuer's JWT>" }`. `200` `{ "accessToken", "expiresAt", "principal" }`. The session lasts until the token's `exp`, at most one hour, and has no refresh token. Every refusal is `401` with a fixed message that does not quote the token. A trust that matches two principals is refused.
+`POST /api/auth/oidc/token` on both listeners, rate-limited as a sign-in. No credential. Body `{ "token": "<the issuer's JWT>" }`. `200` `{ "accessToken", "expiresAt", "principal" }`. The session lasts until the token's `exp`, at most one hour, and has no refresh token. Every refusal is `401` with a fixed message that does not quote the token. A trust that matches two principals is refused. A token that no named trust matches and a `signup.oidc` entry does signs up, or finds, the principal of its issuer and subject (**BL-1623, next train**).
 
 <a id="sessions"></a>
 
