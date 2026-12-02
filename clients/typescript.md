@@ -1125,12 +1125,12 @@ await client.databases.drop('events');
 
 #### Memory options after create (**StudioControl S03, next train**)
 
-`client.databases.update(name, { maxMemoryShareBytes?, memoryWeight?, defaultTemperature? })` sends `PATCH /api/databases/{db}` with
-the members set and answers `{ database, effects, restartRequired }`. Per member, `effects` is `'live'` (the share split is in force
-now), `'restartRequired'` (in force when the database next opens), `'stored'` (`defaultTemperature`: saved and shown, but no table is
-created at it yet) or `'unchanged'`. `maxMemoryShareBytes: 0` removes the cap. It needs `manage` on the **server**; on a database the
-declaration file declares, a member that would change is refused `409 DECLARED_IN_CONFIGURATION`. `DatabaseOptionsInfo.memoryWeight`
-reads the weight.
+`client.databases.update(name, { maxMemoryShareBytes?, memoryWeight? })` sends `PATCH /api/databases/{db}` with the members set and
+answers `{ database, effects, restartRequired }`. Per member, `effects` is `'live'` (the share split is in force now),
+`'restartRequired'` (in force when the database next opens) or `'unchanged'`. `maxMemoryShareBytes: 0` removes the cap. It needs
+`manage` on the **server**; on a database the declaration file declares, a member that would change is refused
+`409 DECLARED_IN_CONFIGURATION`. `DatabaseOptionsInfo.memoryWeight` reads the weight. A database's `defaultTemperature` is not
+changed this way: no new table takes it yet.
 
 ```typescript
 const { effects, database } = await client.databases.update('events', { memoryWeight: 2, maxMemoryShareBytes: 1 << 30 });

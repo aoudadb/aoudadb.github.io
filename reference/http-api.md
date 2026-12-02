@@ -1283,7 +1283,7 @@ Poll `GET /api/databases/{name}` until `state=Active` before schema apply.
 
 #### `PATCH /api/databases/{db}`
 
-(**StudioControl S03, next train**) Changes a database's memory share cap, memory weight or default temperature after create.
+(**StudioControl S03, next train**) Changes a database's memory share cap or memory weight after create.
 
 **Credentials:** `manage` on `server`, as [`POST /api/databases`](#post-apidatabases): the split of the server's memory between databases
 is a server resource, and raising one database's weight or cap takes memory from every other. `manage` on the database alone is refused.
@@ -1292,25 +1292,25 @@ Refused on a read-only node (`503 READ_ONLY`), as drop and quarantine are.
 **Request body** — every member optional, at least one present; a member left out (or `null`) is unchanged:
 
 ```json
-{ "maxMemoryShareBytes": 1073741824, "memoryWeight": 2, "defaultTemperature": "ColdPreferred" }
+{ "maxMemoryShareBytes": 1073741824, "memoryWeight": 2 }
 ```
 
 | Field | Type | Notes |
 |-------|------|-------|
 | `maxMemoryShareBytes` | number | Cap on the database's share of the server's memory budget, in bytes. `0` removes the cap; negative is `400`. |
 | `memoryWeight` | number | The database's relative weight in the split of the server's memory budget between databases: greater than `0`, at most `1000000`. |
-| `defaultTemperature` | string | `Auto`, `HotOnly` or `ColdPreferred` (any case). |
 
 Any other member — `durability`, `replicationMode`, the write concern — is `400 REQUEST_MEMBER_UNKNOWN`: those are set at create or by
-the declaration. An empty body or a value out of range is `400 INVALID_REQUEST`; an unknown (or dropping) database `404
+the declaration. So is `defaultTemperature`: a database's default temperature does not decide the temperature of a new table yet (a
+table created without one is `Auto`), so a change here would do nothing. An empty body or a value out of range is `400 INVALID_REQUEST`; an unknown (or dropping) database `404
 DATABASE_NOT_FOUND`; an internal database (`_serverauth`, `_settings`) `400`; a database that is not `Active` (quarantined) `400`.
 
 **Success (200):**
 
 ```json
 {
-  "database": { "name": "myapp", "state": "Active", "options": { "maxMemoryShareBytes": 1073741824, "memoryWeight": 2, "defaultTemperature": "ColdPreferred", "durability": "strict", "replicationMode": "Replicate" }, "…": "…" },
-  "effects": { "maxMemoryShareBytes": "live", "memoryWeight": "live", "defaultTemperature": "stored" },
+  "database": { "name": "myapp", "state": "Active", "options": { "maxMemoryShareBytes": 1073741824, "memoryWeight": 2, "defaultTemperature": "Auto", "durability": "strict", "replicationMode": "Replicate" }, "…": "…" },
+  "effects": { "maxMemoryShareBytes": "live", "memoryWeight": "live" },
   "restartRequired": []
 }
 ```
@@ -1321,8 +1321,7 @@ each member the request named, what it did:
 | Effect | Meaning |
 |--------|---------|
 | `live` | In force now. The database is open: every database's share of the server's memory was recomputed and pushed (each one's budget, read cache cap, hot-byte budget and ceiling). Usage above a smaller share is brought down by the server's memory pass over the next seconds, not by this request. |
-| `restartRequired` | Saved; in force when the database next opens (a server start, or an unquarantine). Listed in `restartRequired` too. |
-| `stored` | Saved, shown, exported — and read by nothing yet: `defaultTemperature` does not decide the temperature of a new table (a table created without one is `Auto`). |
+| `restartRequired` | Saved; in force when the database next opens (a server start). Listed in `restartRequired` too. |
 | `unchanged` | The request restated the current value; nothing was written. |
 
 **409 `DECLARED_IN_CONFIGURATION`:** the database is declared in the declaration file, and the start writes every operational member
