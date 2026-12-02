@@ -147,7 +147,7 @@ If you do nothing:
 | `Databases:{db}:ReplicationMode` | `Replicate` | DB participates in replication by default |
 | `Databases:{db}:WriteConcern` | `One` | No ACK wait on writes by default |
 | `Databases:{db}:WriteConcernTimeoutMs` | `5000` | Timeout used when concern > `One` |
-| `Databases:{db}:OnWriteConcernTimeout` | `DegradeAndLog` | Timeout degrades by default when concern > `One` |
+| `Databases:{db}:OnWriteConcernTimeout` | `DegradeAndLog` | Timeout degrades by default when concern > `One` — (**w:majority by membership, next train**) no longer true: unset, it is `Fail` on a replica-set member and `DegradeAndLog` on a standalone |
 | Query read preference | `Primary` | Query parameter/header defaults to primary semantics |
 | Health threshold `ReplicationLagDegradedBytes` | `10000000` | Degraded health threshold for a database's replication lag, in bytes of the log (**BL-1843, next train**) |
 | Health threshold `ReplicationLagUnhealthyBytes` | `60000000` | Unhealthy health threshold for a database's replication lag, in bytes (**BL-1843, next train**) |
@@ -158,7 +158,7 @@ If you do nothing:
 
 - Replica set foundation and role model:
   - `Standalone`, `Primary`, `Secondary`, `Hidden`, `Backup`, `Arbiter`.
-  - Role-aware write blocking and fencing-token validation for write endpoints.
+  - Role-aware write blocking and fencing-token validation for write endpoints. (**BL-1442, next train**) No longer true: the fencing token is deleted; the term fences writes at each database's log.
 - WAL streaming and catch-up:
   - Streaming protocol with CRC over mutual TLS (no HMAC: **BL-1546, next train**), **version 7** (**BL-2017, next train**; 6 since 0.16.0, the v4 message layouts since
     **BL-980, 0.4.0**). A replica and its primary speak one version: a primary closes a handshake of any other version without a
@@ -186,7 +186,7 @@ If you do nothing:
 - Election and failover mechanics:
   - Heartbeat protocol and failure detection. (**BL-980, 0.4.0**) An election heartbeat must carry its profile, hints,
     hidden flag and per-database fields; one missing any of them is not accepted.
-  - Priority-based election with quorum and fencing token step-down.
+  - Priority-based election with quorum and fencing token step-down. (**BL-1442, next train**) The fencing token is deleted: the term is the one fence.
   - Role transition wiring in server startup service.
 - Routing controls:
   - Query endpoint supports `readPreference` query parameter and `X-Read-Preference` header.
@@ -269,11 +269,11 @@ If you do nothing:
 - WAL replication:
   - Aouda replicates WAL frames, not reconstructed table state snapshots.
 - Fencing token:
-  - Monotonic token used to prevent stale-primary writes in split-brain-like conditions.
+  - Monotonic token used to prevent stale-primary writes in split-brain-like conditions. (**BL-1442, next train**) Deleted: the election term is the one fence, reported as `term` in `/admin/replication/status`.
 - Read preference:
   - Query-time routing intent (`Primary`, `Secondary`, `Hidden`, etc.) validated by serving node role.
 - Write concern:
-  - Write durability target based on secondary ACK counts (`One`, `Majority`, `All`).
+  - Write durability target based on secondary ACK counts (`One`, `Majority`, `All`). (**w:majority by membership, next train**) Counted by membership — ⌊N/2⌋ + 1 voting members among the data-bearing ones, never the connected replicas; refused on an `os` database (**BL-1167, next train**).
 - Database subscriptions:
   - Secondary can choose which databases and tables it receives.
 - Replication slots:
@@ -443,12 +443,12 @@ Key implementation anchors:
 | `databases.<db>.replicationMode` | string | `Replicate` | `Replicate`, `DoNotReplicate` | `aouda.json` (**BL-1463, 0.16.0**) | Source-side DB replication switch |
 | `databases.<db>.writeConcern` | string | `One` | `One`, `Majority`, `All` | `aouda.json` (**BL-1463, 0.16.0**) | DB write concern default |
 | `databases.<db>.writeConcernTimeoutMs` | int | `5000` | `>=100` | `aouda.json` (**BL-1463, 0.16.0**) | Used for concern > `One` |
-| `databases.<db>.onWriteConcernTimeout` | string | `DegradeAndLog` | `Fail`, `Degrade`, `DegradeAndLog` | `aouda.json` (**BL-1463, 0.16.0**) | Timeout behavior |
+| `databases.<db>.onWriteConcernTimeout` | string | `DegradeAndLog` ((**w:majority by membership, next train**) unset: `Fail` on a replica-set member, `DegradeAndLog` on a standalone) | `Fail`, `Degrade`, `DegradeAndLog` | `aouda.json` (**BL-1463, 0.16.0**) | Timeout behavior |
 | `Aouda:Health:Thresholds:ReplicationLagDegradedBytes` | long | `10000000` | positive | appsettings/env | Health degraded threshold: bytes a database may be behind the primary (**BL-1843, next train**; it was `…DegradedSeconds`, `10`, which compared the bytes at an assumed 1 MB/s) |
 | `Aouda:Health:Thresholds:ReplicationLagUnhealthyBytes` | long | `60000000` | positive | appsettings/env | Health unhealthy threshold, in bytes (**BL-1843, next train**; it was `…UnhealthySeconds`, `60`) |
 | Query parameter `readPreference` | string | `Primary` behavior | `Primary`, `PrimaryPreferred`, `Secondary`, `SecondaryPreferred`, `Nearest`, `Hidden`, `SecondaryWithMaxLag` (case-insensitive; unknown values silently default to `Primary`) | per request | Overrides header when both set |
 | Header `X-Read-Preference` | string | unset | same values as `readPreference` query parameter | per request | Used when query param absent |
-| Header `X-Aouda-Fencing-Token` | int string | unset | integer token | per request | Validated on write endpoints |
+| Header `X-Aouda-Fencing-Token` | int string | unset | integer token | per request | Validated on write endpoints — (**BL-1442, next train**) no longer: the fencing token is deleted |
 
 Configuration precedence and operational notes:
 
@@ -877,14 +877,14 @@ Suggested tuning sequence:
 | Which secondary is behind, per database? | `GET /admin/replication/status` on the primary (`members[].perDatabaseStatus[db].lagBytes`; `null` is unknown) (**BL-1477, next train**) |
 | How far behind is this node, per database? | `GET /admin/replication/status` on it (`perDatabaseLag`) |
 | Why is write latency suddenly higher? | Check write concern level and `WriteConcernWait*` counters |
-| How do I detect stale-primary write attempts? | Look for fencing token conflicts (`409 STALE_FENCING_TOKEN`) |
+| How do I detect stale-primary write attempts? | Look for fencing token conflicts (`409 STALE_FENCING_TOKEN`) — (**BL-1442, next train**) no longer: a deposed primary's writes are refused `421 NOT_PRIMARY` at its log |
 
 ## 2.14 Troubleshooting by symptom
 
 | Symptom | Likely cause | What to do |
 |---|---|---|
 | Writes return `503 READ_ONLY` | Request hit non-primary node | Route writes to current primary; inspect topology |
-| Writes return `409 STALE_FENCING_TOKEN` | Client's fencing token is older than the node's current one (for example after a primary change) | Refresh token/state and target current primary |
+| Writes return `409 STALE_FENCING_TOKEN` | Client's fencing token is older than the node's current one (for example after a primary change) | Refresh token/state and target current primary — (**BL-1442, next train**) no longer returned: the fencing token is deleted |
 | Query returns `421 Misdirected Request` | Requested read preference not satisfiable on node | Use topology read candidates or adjust preference |
 | Hidden node does not serve default reads | Expected behavior (`Hidden` requires explicit preference) | Query with `readPreference=Hidden` only for hidden workloads |
 | `writeConcern=majority` frequently degrades | Insufficient ACK quorum or timeout too short | Check subscriber counts, lag, timeout config |
@@ -934,7 +934,7 @@ _Updated 2026-04-08 after P16 completion._
 ### Resolved gaps
 
 - ~~Dynamic cluster membership~~ — ✅ **Resolved (P16 Epic A, task A.3)**: full cluster lifecycle REST APIs at `/admin/cluster/` — join, leave, promote, failover, drain, config. Runtime cluster state persists to `cluster-state.json`. Join-on-startup via `--join` CLI flag. See `docs/tasks/P16/P16-SA3-Cluster-Lifecycle-APIs-And-Witness.md`.
-- ~~Witness/arbiter node role~~ — ✅ **Resolved (P16 Epic A, task A.8)**: `NodeConfig.Arbiter = true`, participates in elections but stores no data. CLI: `--role witness`.
+- ~~Witness/arbiter node role~~ — ✅ **Resolved (P16 Epic A, task A.8)**: `NodeConfig.Arbiter = true`, participates in elections but stores no data. CLI: `--role witness`. (**w:majority by membership, next train**) `ThisNode:Arbiter` is removed (refused at start, `SETTING_REMOVED`): the set names its arbiter, identically on every member, `Aouda:ReplicaSet:TieBreaker:Arbiter`, and a set's shape is checked at start (one data-bearing member takes no tie-breaker; nor do three or more when odd).
 - ~~Cloud control plane orchestration~~ — ✅ **Resolved (P16 Epics F)**: Hub control plane with `IClusterProvisioner`, K8s operator reconciling `AoudaCluster` CRD objects. See `docs/tasks/P16/P16-Completion-Report.md` §7.
 - ~~No first-class cluster management from Studio~~ — ✅ **Resolved (P16 Epic C)**: Studio cluster ops (add/remove node, promote, failover), topology visualization, node detail views.
 - ~~No Kubernetes deployment~~ — ✅ **Resolved (P16 Epic E)**: Helm chart (`charts/aouda-cluster/`) with StatefulSet, replication bootstrap settings, witness support (chart reference only; `replicaCount > 1` is not supported). See `docs/dev/Functionality-Cloud-And-Hub.md` §5.

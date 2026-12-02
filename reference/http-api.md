@@ -947,6 +947,7 @@ Auth errors use the shape of [the auth error envelope](#auth-error-envelope), wh
 | `SCHEMA_SERVER_TIME_COLUMN_NOT_BINDABLE` | 400 | A named mutation's `values` / `set` / `setExpr` names a server-time column (**NativeClients, 0.4.0**) |
 | `SCHEMA_UNKNOWN_MEMBER` | 400 | (**BL-1460, 0.14.0**) A schema document (`schema/apply`, `schema/diff`, their request bodies, a schema file read by the CLI or at start, an `--env` overlay) has a member the format does not have, or a known member in another case: member names are case-sensitive. Nothing is applied. `error` names every such member with its JSON pointer and, when one is close, the member meant: `unknown member 'nulable' at /tables/orders/columns/status; did you mean 'nullable'?`. At most 20 are listed, then `and N more.`; a name over 64 characters is cut to 64 plus `…` and gets no suggestion. Fix: rename or remove the member. Before, it was dropped without a word. (**BL-1659, next train**) A member of a request body outside a schema document — a table create, a materialized-query create, a removed access-model member — is `REQUEST_MEMBER_UNKNOWN` |
 | `SCHEMA_OVERLAY_MEMBER_NOT_ALLOWED` | — | (**BL-1460, 0.14.0**) An environment overlay (`<base>.<env>.json`) carries a member the merge does not apply: anything but `$schema`, `extends`, `settings.durability` and an existing table's `policy` and `durability`. Raised where an overlay is read (`aouda plan`, the CLI's `--env`, the start's `SchemaEnvironment`), not by an HTTP endpoint; `aouda plan` and the start report it as the finding `SCHEMA_OVERLAY_INVALID` ([Declaration Finding Codes](plan-codes.md)). Fix: move the member to the base file. Before, it was dropped |
+| `WRITE_CONCERN_UNSUPPORTED_FOR_DURABILITY` | 400 | (**BL-1167, next train**) `writeConcern` `majority` or `all` (asked, or the table's or database's default) on a database at durability `os`; `details`: `database=… writeConcern=… durability=os`. Nothing is inserted |
 | `EXPRESSION_OVERFLOW` | 400 | (**BL-1481, 0.15.0**) A `setExpr`, or a derived column's expression, overflowed 64-bit integer or 18-digit decimal arithmetic for a row; nothing written |
 | `TRANSFORM_DERIVED_READONLY` | 400 | Caller supplied a value for a derived column (including an identity or server-time stamp). At `…/bulk-load/:append`, also when `set-identity` was removed from a table's transform since `:begin` and a frame carries a value in such a column |
 
@@ -957,6 +958,7 @@ Auth errors use the shape of [the auth error envelope](#auth-error-envelope), wh
 | `MISDIRECTED_REQUEST` | 421 | Request sent to wrong server based on **role** (read preference). Distinct from `TOKEN_FETCH_PRIMARY`. |
 | `WRITE_NOT_ALLOWED` | 403 | Write operations not allowed on this server |
 | `NOT_PRIMARY` | 421 | Server is not the primary |
+| `WRITE_CONCERN_UNSUPPORTED_FOR_DURABILITY` | 400 | (**BL-1167, next train**) A write asked `writeConcern` `majority` or `all` on a database at durability `os` (or a table's or the database's default is so); nothing was written. A table created or altered with such a default in an `os` database is refused the same way, and a declared `os` database with one refuses the start. |
 | `TOKEN_MALFORMED` | 400 | Consistency token undecodable, empty, or wrong version (a 42-character version-1 token: `version 1 found, 2 expected`, **consistency token 2, next train**). Error body/header carry the node's observed token. Both SDKs forget the stored token (**consistency token 2, next train**). |
 | `TOKEN_FOREIGN_DATABASE` | 400 | Token issued for a different database. Do not retry the same string. |
 | `TOKEN_EPOCH_SUPERSEDED` | 409 | The token is not on the branch this node holds: failover or a crash lost the write, a point-in-time recovery undid it, or the database was restored, wiped or re-created (another WAL root). (**consistency token 2, next train**: a token of a future term is no longer superseded — it waits like any token not yet applied.) **Never waited.** Do not retry the same token; both SDKs forget it. |
@@ -3411,7 +3413,7 @@ The `id` column (an `autoIncrement` key) is left out of `columns`, so both rows'
 | `columns` | string[] | Yes | (**Lead S12, 0.6.0**) The column names. See [column arrays](#column-arrays-the-write-body). |
 | `data` | array[] | Yes | (**Lead S12, 0.6.0**) One array of values per column, all the same length. |
 | `absent` | object? | No | (**Lead S12, 0.6.0**) Per column, the rows whose cell is not given (not null). |
-| `writeConcern` | string? | No | Write-concern override for this request. Allowed: `"one"`, `"majority"`, `"all"`. Null/omitted = use table/database default. |
+| `writeConcern` | string? | No | Write-concern override for this request. Allowed: `"one"`, `"majority"`, `"all"`. Null/omitted = use table/database default. (**w:majority by membership, next train**) On a replica-set member, `majority` waits until ⌊N/2⌋ + 1 of the set's voting members (`Members`, the arbiter included), counted among the data-bearing ones and the primary included, hold the write durably in their logs — a number fixed by the configuration, never by which replicas are connected; `all` waits for every data-bearing member. A standalone server waits for nothing (`writeConcernStatus` is null). (**BL-1167, next train**) On a database at durability `os`, `majority` and `all` are refused `400 WRITE_CONCERN_UNSUPPORTED_FOR_DURABILITY` before anything is written (an `os` member's writes are durable in the page cache only, so no majority holds them through a power loss); `one` is accepted. |
 | `identityInsert` | bool? | No | When `true`, enable **identity-insert** for this request (SQL Server `IDENTITY_INSERT` / Bond `isAutoIncrementDisabled: true`). Every `autoIncrement` column must be given (not absent) and non-null on every row; values (including literal `0`) are stored as-is with **no** ID allocation; after a **successful** insert the runtime counter advances to `max(inserted)` per autoIncrement column so subsequent normal inserts do not collide. Null/`false` = default behavior: `0` means auto-generate and `generatedValues` returns the allocated id; **omitting** the column (leaving it out of `columns`, or listing the row in `absent`) means the same as `0`. An explicit non-zero id without the flag is stored, and the counter moves past it before the insert commits, so a later generated id cannot repeat it (**ColumnarMerge S02, 0.2.0**) — as a JSON integer, a numeric string (`"300"`) or an integral number (`5.0`, `1e2`) alike, each stored as that integer (**BL-703, 0.2.0**; a string id used to be stored without moving the counter, and a fractional form failed with a `500`). |
 
 **Response:** `200 OK`
@@ -3516,9 +3518,9 @@ like every other error of this endpoint, and an empty body is `400 MISSING_DATAB
 |-------|------|-------------|
 | `requested` | string | The write concern level that was requested. |
 | `achieved` | string | The write concern level that was actually achieved. |
-| `acksReceived` | number | Number of secondary ACKs received. |
-| `acksRequired` | number | Number of secondary ACKs required. |
-| `wasDegraded` | boolean | Whether the write was degraded due to timeout. |
+| `acksReceived` | number | Number of secondary ACKs received. (**w:majority by membership, next train**) Members whose acknowledgement counts: each counts once, and only for the stream connection it was made on. |
+| `acksRequired` | number | Number of secondary ACKs required. (**w:majority by membership, next train**) By membership: ⌊N/2⌋ for `majority` (the primary is the one more), every other data-bearing member for `all`. |
+| `wasDegraded` | boolean | Whether the write was degraded due to timeout. (**w:majority by membership, next train**) A concern not met is answered by the table's or database's `onWriteConcernTimeout`: `Degrade` / `DegradeAndLog` degrade it here, `Fail` answers `504 WRITE_CONCERN_TIMEOUT` instead — `Fail` is the default on a replica-set member, `DegradeAndLog` on a standalone. A primary demoted or shut down while the write waits answers the same way at once, never `achieved`. |
 
 **Errors:**
 
@@ -5189,7 +5191,10 @@ Get replication status: this node's own, and the replica set's members as this n
   "currentPrimary": null,
   "walPosition": 1000,
   "lagBytes": 0,
-  "fencingToken": 0,
+  "term": 3,
+  "writeMajority": "available",
+  "writeMajorityHeard": ["node-a:5433", "node-b:5433", "node-c:5433"],
+  "writeMajorityNeeded": 2,
   "canAcceptWrites": true,
   "perDatabaseLag": {
     "app": {
@@ -5244,6 +5249,8 @@ Get replication status: this node's own, and the replica set's members as this n
 ```
 
 The top-level `lagBytes` is this node's, the largest of its databases; `0` on a primary and on a standalone server.
+
+(**BL-1442, next train**) `term` is this node's durable election term, the one counter a replica set fences with; it replaces `fencingToken`, which carried the same number. (**w:majority by membership, next train**) `writeMajority` is `"available"` on the primary of a replica set while it hears, within `ElectionTimeoutMs`, enough data-bearing members to achieve a `w:majority` write (`writeMajorityHeard`, itself first, against `writeMajorityNeeded`, ⌊N/2⌋ + 1), and `"unavailable"` while it does not; the primary logs `WRITE_MAJORITY_UNAVAILABLE set=<name> heard=<k> needed=<m>` and `WRITE_MAJORITY_AVAILABLE …` once per change, and the gauge `aouda.replication.write_majority_available_state` follows it. All three are `null` on any other node.
 
 `perDatabaseLag` has one entry per database this node has a position for, and is this node's own view. `primaryPosition` is the
 primary's position as this node knows it — on a primary and on a standalone server its own (**BL-1477, next train**; it was `0` there, or
@@ -7034,7 +7041,7 @@ the server stops before the job's commit point, or its commit fails, nothing of 
 | `jobId` | string | Yes | — | Job identifier (also in the path). |
 | `nextSequence` | number? | No | — | (**Lead S21a, 0.6.0**) The frames this client sent (the number after its last). When given, the commit is refused `409 BULK_LOAD_CURSOR_MISMATCH` — nothing committed, the job still open — unless the job applied exactly these; `details` name the job's `nextSequence`. Omitted: the job commits what it applied. Both SDKs send it (`@aouda/client` from **Lead S22, 0.6.0**). |
 | `waitForDeferredWork` | bool | No | `false` | If `true`, the response is held until all post-processing (PK index rebuild, CSC mirror, RaBitQ encodings) completes. |
-| `writeConcern` | string? | No | the table's, else the database's | Replication barrier. Allowed: `"acknowledged"`, `"majority"`, `"all"`. (**BL-1724, next train**) A load's write concern is an ordinary write's: resolved from this member, else the table's, else the database's, and waited for at the end of the job's closing frame by the server's one write-concern wait, bounded by the table's or database's `writeConcernTimeoutMs`. A server that is in no replica set waits for nothing and answers `writeConcernAchieved: "one"`, `writeConcernTimedOut: false`. Until the train nothing waited: a `majority` / `all` load on a `Replicate` database was answered `writeConcernTimedOut: true` at once, and on a `DoNotReplicate` one as achieved. (Replication itself is not supported yet — [Replication](../guides/replication.md).) |
+| `writeConcern` | string? | No | the table's, else the database's | Replication barrier. Allowed: `"acknowledged"`, `"majority"`, `"all"`. (**BL-1167, next train**) `majority` / `all` on a database at durability `os` is refused `400 WRITE_CONCERN_UNSUPPORTED_FOR_DURABILITY` before anything is committed. (**BL-1724, next train**) A load's write concern is an ordinary write's: resolved from this member, else the table's, else the database's, and waited for at the end of the job's closing frame by the server's one write-concern wait, bounded by the table's or database's `writeConcernTimeoutMs`. A server that is in no replica set waits for nothing and answers `writeConcernAchieved: "one"`, `writeConcernTimedOut: false`. Until the train nothing waited: a `majority` / `all` load on a `Replicate` database was answered `writeConcernTimedOut: true` at once, and on a `DoNotReplicate` one as achieved. (Replication itself is not supported yet — [Replication](../guides/replication.md).) |
 | `writeConcernTimeoutMs` | number? | No | — | Not read: the wait is bounded by the table's or database's `writeConcernTimeoutMs`, as an ordinary write's is. On timeout, `:commit` still answers `200 OK` with `writeConcernTimedOut: true` and `writeConcernAchieved: "one"`: the load is committed and durable on this node. |
 | `mqWaitMs` | number? | No | `0` (**LoadSpeed M.2, 0.4.0**; `30000` in 0.3.0) | (**WorkloadCore S09, 0.3.0**) How long `:commit` waits, after the load is durable and its table locks are released, for every materialized query the load's rows reach to be current for the load. `0` = do not wait. `0`–`600000`; outside that, `400 BULK_LOAD_INVALID_OPTIONS`, checked before anything is committed. The answer is `mqStatus` below. |
 | `wait` | string? | No | `"visible"` | (**Lead S30, 0.6.0**) `"visible"`: answered once the job is committed. `"accepted"`: answered once the job is accepted, before its commit point — not durable yet (see above). Any other value is refused `400 BULK_LOAD_INVALID_OPTIONS`. Also taken by a body's end frame that commits its job. |
