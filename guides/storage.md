@@ -142,7 +142,7 @@ If you run server defaults and do not set per-database overrides:
 | `DatabaseConfigSection.DefaultTemperature` | `Auto` | New tables default to temperature automation |
 | `DatabaseConfigSection.WriteConcern` | `One` | Primary ACK semantics by default |
 | `DatabaseConfigSection.WriteConcernTimeoutMs` | `5000` | 5s timeout for stronger concerns |
-| `DatabaseConfigSection.OnWriteConcernTimeout` | `DegradeAndLog` | Timeout degrades instead of hard fail by default |
+| `DatabaseConfigSection.OnWriteConcernTimeout` | unset: `Fail` on a replica-set member, `DegradeAndLog` on a standalone (**w:majority by membership, next train**) | Timeout degrades instead of hard fail by default on a standalone; fails (`504`) on a member |
 | `ArchiveConfig.Enabled` | `false` | No standalone WAL archive worker by default |
 | `ArchiveConfig.WalRetentionDays` | `7` | 7-day archive retention when enabled (not the local PITR window) |
 | `ArchiveConfig.RequireArchiveBeforeDelete` | `false` | Local WAL may prune without waiting for archive unless set |
@@ -564,7 +564,7 @@ Primary tests:
 | `databases.<db>.maxMemoryShareBytes` | long? | `null` | null or non-negative | `aouda.json` (**BL-1463, 0.16.0**) | Cap on the db's share of the server budget (`MaxMemoryBytes` is refused at startup: "no longer supported") |
 | `databases.<db>.writeConcern` | string | `One` | `One`,`Majority`,`All` | `aouda.json` (**BL-1463, 0.16.0**) | ACK semantics |
 | `databases.<db>.writeConcernTimeoutMs` | int | `5000` | >=100 | `aouda.json` (**BL-1463, 0.16.0**) | Timeout for higher write concerns |
-| `databases.<db>.onWriteConcernTimeout` | string | `DegradeAndLog` | `Fail`,`Degrade`,`DegradeAndLog` | `aouda.json` (**BL-1463, 0.16.0**) | Timeout policy |
+| `databases.<db>.onWriteConcernTimeout` | string | unset: `Fail` on a replica-set member, `DegradeAndLog` on a standalone (**w:majority by membership, next train**) | `Fail`,`Degrade`,`DegradeAndLog` | `aouda.json` (**BL-1463, 0.16.0**) | Timeout policy |
 | `CreateDatabaseRequest.durability` | string? | null -> `strict` | `strict`,`os`,`unlogged`,`memory` | HTTP create-db payload | (**Lead S26, 0.6.0**) `enableWal` / `dataDurability` are refused (400 `INVALID_REQUEST`) |
 | `CreateDatabaseRequest.replicationMode` | string | `Replicate` | `Replicate`,`DoNotReplicate` | HTTP create-db payload | API default |
 | `CreateDatabaseRequest.defaultTemperature` | string? | null -> `Auto` | valid temperature enum | HTTP create-db payload | Optional |
