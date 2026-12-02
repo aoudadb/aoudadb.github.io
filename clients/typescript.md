@@ -1171,8 +1171,8 @@ await client.databases.unquarantine('events', { salvagePastCorruptWal: true });
 ```
 
 An unknown database is `404` `DATABASE_NOT_FOUND` on all three. The server's own pages for these routes are
-[the HTTP API](../reference/http-api.md#post-apidatabasesdbquarantine); `inspect` has no section there yet: its answer is the
-`DatabaseInspectReport` type, with every member of the report the server writes.
+[the HTTP API](../reference/http-api.md#post-apidatabasesdbquarantine); `inspect` is
+[`GET /api/databases/{db}/inspect`](../reference/http-api.md#get-apidatabasesdbinspect), whose answer is the `DatabaseInspectReport` type.
 
 **Checkpoint now** (**StudioControl S04, next train**): `databases.checkpoint(db, { timeoutSeconds? })` flushes every table and writes a
 checkpoint (`DatabaseCheckpointResult`: `redoStartBefore`, `redoStartAfter`, `walHeadPosition`). It needs `manage` on the database. The
@@ -1257,7 +1257,10 @@ changed; it is not retried. Drop or redefine them, rename, then re-create them b
 **Residency and sealing** (**StudioControl S03, next train**): `updatePolicy` sends every member that is set — `hotOnlyBackstop`,
 `memoryFilter`, `memoryRowCap`, `targetMemoryBytes` (before, the call dropped these four although the server took them) and the new
 `sealRows`, `sealBytes` and `memoryIntent` (`'Auto'`, `'Mutable'` or `'Immutable'`). A body that sets one of the last three may omit
-`storageTemperature`. Omitted is unchanged; `0` clears a cap or budget and returns a seal threshold to its default; `''` clears the
+`storageTemperature`; **a body that changes only `memoryRowCap`, `targetMemoryBytes`, `memoryFilter` or `hotOnlyBackstop` must still name
+`storageTemperature`**, or the server answers `400 INVALID_REQUEST` (`updatePolicy` does not add it for you: read the table's current
+temperature, as `client.tables.get(name)` returns it, and send it back; a temperature changed by someone else in between is undone). See
+[the HTTP API](../reference/http-api.md#put-apidatabasesdbtablesnamepolicy). Omitted is unchanged; `0` clears a cap or budget and returns a seal threshold to its default; `''` clears the
 filter. The returned `TablePolicy` carries `memoryIntent`, `sealRows` and `sealBytes`.
 
 ```typescript
@@ -1973,7 +1976,7 @@ const memory = await client.admin.server.memory();      // GET /api/server/memor
 
 `admin.server.shutdown()` (**StudioControl S01**) asks the server to stop gracefully: `POST /api/server/shutdown`, `202 { status: 'shutting down' }`.
 The server takes it from **its own machine only** (a caller anywhere else is `403` `AUTH_POLICY_DENIED`), and the client never sends it a
-second time after a transient failure.
+second time after a transient failure. See [the HTTP API](../reference/http-api.md#post-apiservershutdown).
 
 `admin.metrics.snapshot()` is the [admin metrics contract](../reference/http-api.md#admin-metrics-bl-851-next-train) (**BL-851, next train**): an object
 keyed by metric name, each `{ type, unit, points }`. `METRICS` is the catalogue (type, unit, labels and one sentence per metric) and
