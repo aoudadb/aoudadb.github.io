@@ -3708,10 +3708,12 @@ one. `then` is taken where it is TRUE; `else` where it is FALSE **or UNKNOWN** �
 `not` are three-valued (SQL `CASE`). A `when` that is no predicate (a number, a string, arithmetic, `upper(…)`) is `400
 QUERY_EXPR_TYPE`; an unknown function in it is `400 SCHEMA_EXPR_UNKNOWN_FUNCTION`. Up to this train `when` was a where clause
 (`{"and":[{"column":"score","op":"gt","value":100}]}`); that form is now refused (`400 INVALID_REQUEST`: a node without a `type`), on
-every route and in a schema document, and a data directory that stores one is refused at start (format 25, `aouda dump` / `aouda load`
-to cross it). `{"column":"x","op":"gt","value":1}` is `{"type":"call","fn":"gt","args":[{"type":"colRef","col":"x"},{"type":"literal","value":1}]}`;
-`in`, `nin`, `like`, `isNull`, `isNotNull` and `ignoreCase` are not evaluated in an expression yet (`400 SCHEMA_EXPR_UNKNOWN_FUNCTION`);
-write `in` as an `or` of `eq`s until they are.
+every route and in a schema document; a data directory written before this train is refused at start whatever it holds (format 25,
+`aouda dump` / `aouda load` to cross it). `{"column":"x","op":"gt","value":1}` is `{"type":"call","fn":"gt","args":[{"type":"colRef","col":"x"},{"type":"literal","value":1}]}`;
+`in`, `nin`, `like`, `isNull` and `isNotNull` are not evaluated in an expression yet (`400 SCHEMA_EXPR_UNKNOWN_FUNCTION`), nor is
+`"ignoreCase": true` (refused with `QUERY_EXPR_TYPE`); write `in` as an `or` of `eq`s until they are. A derived column whose `when` is a
+column declared other than `Bool` is refused at apply (`QUERY_EXPR_TYPE`); a `when` whose value in a row is no Boolean fails that write
+(`400`).
 
 (**next train**) A `conditional`'s `when` compares a `Timestamp` or `Date` column as a time, as the same predicate in a `where`
 does — in a `setExpr`, a `selectExpr`, a derived column, and a route's or a tee's `when`: the literal may be ISO-8601 text (an instant
