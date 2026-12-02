@@ -220,7 +220,7 @@ The map is charged what it actually holds, its dictionary's capacity included (*
 flat 64 bytes per key, which a heap census measured at 84 on a working load). The memory comes from the same governed budget as the rest
 of the key index, and more RAM means more tables answered from memory: when the governor refuses, a table
 simply keeps checking keys by reading its segments — correct, and slower — and `keyMapResident: false` on
-`GET /api/tables` says so. The map is rebuilt in the background after a restart; nothing is stored on disk.
+`GET /api/databases/{db}/tables` says so. The map is rebuilt in the background after a restart; nothing is stored on disk.
 
 The map is also memory the server takes back when something else needs it (**WorkloadCore, 0.3.0**): under
 pressure it evicts the map's partitions — one per cold segment — **least recently used first, across every table of the

@@ -3500,7 +3500,7 @@ schema file owns both. Restate them and change only the residency fields, or cha
 | Field | Type | Description |
 |---|---|---|
 | `database` | string | Required. |
-| `storageTemperature` | string | `Auto`, `HotOnly` or `ColdPreferred`. |
+| `storageTemperature` | string? | `Auto`, `HotOnly` or `ColdPreferred`. Omitted = unchanged when the body sets any other policy member (see below). |
 | `retention` | object? | (**Horizon, 0.5.0**) `{ "keep": "30d" }`: declares or changes the table's [retention](../guides/retention.md). Omitted = unchanged. A body that sets only `retention` may leave `storageTemperature` out (the temperature is kept). Once declared, retention **cannot be removed**: an omitted or `null` `retention` leaves it as it is (only the embedded `SetTablePolicyAsync` refuses a policy without it); a longer `keep` leaves the horizon where it is. Refused (`400`) on a table whose first cluster column is not a `Timestamp` or `Date`, on a table a windowed query completes from, and on a table a query reads that does not group by the retention column (BL-1060). |
 | `memoryRowCap` | integer? | Cap on resident (hot) rows for this table. |
 | `targetMemoryBytes` | integer? | Per-table hot-byte budget. On a `HotOnly` table this is the **pin's reservation size**; on an `Auto` table it is a demotion target. |
@@ -3512,7 +3512,7 @@ schema file owns both. Restate them and change only the residency fields, or cha
 
 A member the body does not have is `400 REQUEST_MEMBER_UNKNOWN`, naming it; to keep a table resident, set `storageTemperature: "HotOnly"` (**BL-1832, next train**).
 
-**A request that changes only a residency member must still name `storageTemperature`** (**StudioControl S15**, from S08's finding). A body that sets `memoryRowCap`, `targetMemoryBytes`, `memoryFilter` or `hotOnlyBackstop` and nothing else, with `storageTemperature` missing or empty, is `400 INVALID_REQUEST` (`Invalid storageTemperature ''. Valid values: Auto, HotOnly, ColdPreferred.`) and nothing changes. The temperature may be left out only when the same body sets `retention`, `sealRows`, `sealBytes` or `memoryIntent`. To change one residency member without moving the temperature, **restate the table's current temperature** (read it from `GET …/tables/{name}`): on a table schema apply created that restatement is accepted, as the section's opening paragraph says. A client that reads the temperature and then sends it can undo a temperature changed by someone else in between.
+**A request that changes only a residency member may leave `storageTemperature` out** (**StudioControl IR, next train**; it was `400 INVALID_REQUEST`, S08's finding). A body that sets `memoryRowCap`, `targetMemoryBytes`, `memoryFilter` or `hotOnlyBackstop` without `storageTemperature` keeps the table's temperature, as a body that sets `retention`, `sealRows`, `sealBytes` or `memoryIntent` does; on a table schema apply created it is served, since the temperature the file owns is not changed. A body that sets no member at all still needs `storageTemperature` (`400 INVALID_REQUEST`, `Invalid storageTemperature ''. Valid values: Auto, HotOnly, ColdPreferred.`).
 
 (**StudioControl S03, next train**) A body that sets `sealRows`, `sealBytes` or `memoryIntent` may leave `storageTemperature` out, as
 one that sets only `retention` may. The three take effect at once — the running server seals by the new thresholds from the next
