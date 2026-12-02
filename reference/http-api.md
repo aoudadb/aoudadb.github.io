@@ -92,7 +92,7 @@ The protocol requires a **`database`** field in all request bodies that target a
 | `X-Aouda-Protocol-Version` | No | The protocol version the client speaks: `4` (**BL-1724, next train**; `3` in 0.18.0). None named is served; any other value is `400 PROTOCOL_VERSION_UNSUPPORTED` ([Protocol Version](#protocol-version)). (**BL-1830, next train**) |
 | `X-Request-Id` | No | Correlation ID (echoed in response) |
 | `X-Read-Preference` | No | Read preference for query routing |
-| `X-Aouda-Token` | No | Consistency token (`AtLeast`). 42-character lowercase hex. Query `at_least` **wins** when both are sent. Empty value is `TOKEN_MALFORMED`. **Not** the fencing header `X-Aouda-Current-Token`. |
+| `X-Aouda-Token` | No | Consistency token (`AtLeast`). 66-character lowercase hex (**consistency token 2, next train**; 42 before). Query `at_least` **wins** when both are sent. Empty value is `TOKEN_MALFORMED`. **Not** the fencing header `X-Aouda-Current-Token`. |
 | `X-Aouda-Wait-Ms` | No | Freshness wait budget in milliseconds (query `waitMs` wins). Default 250 when a token or lag budget is in play. Cap 30 000. |
 | `X-Aouda-On-Exceeded` | No | `wait` \| `fetchPrimary` \| `fail` (query `onExceeded` wins). Default is **role-aware** (BL-525): `wait` on `Primary`/`Standalone`, `fetchPrimary` on a secondary. An explicit value is never rewritten. |
 | `Authorization` | On the admin listener, yes. On the data-plane listener, no: no credential acts as `anonymous`. (**BL-1464, 0.16.0**) | `Bearer` one key (`aouda_<id>_<secret>`) or one session token. Sign-up, sign-in, refresh and password reset take no credential; a bearer on those routes is ignored. |
@@ -108,7 +108,7 @@ All API responses include:
 | `X-Server-Role` | Current role (Primary, Secondary, Hidden, Standalone) |
 | `X-Request-Id` | Echoed from request if provided |
 | `X-Auth-Database` | **On 401 auth errors only (optional).** Legacy/discovery hint. Clients should use the same auth context as the request: server auth → `POST /api/auth/signin`; app auth → `POST /api/databases/{db}/auth/signin`. Omitted when not applicable. |
-| `X-Aouda-Token` | Observed consistency token (42-hex). Set on mutation and read success **and** on `TOKEN_*` errors. Same value as JSON `token`. Distinct from `X-Aouda-Current-Token` (integer fencing token on writes in a replica set). |
+| `X-Aouda-Token` | Observed consistency token (66-hex, **consistency token 2, next train**; 42 before). Set on mutation and read success **and** on `TOKEN_*` errors. Same value as JSON `token`. Distinct from `X-Aouda-Current-Token` (integer fencing token on writes in a replica set). |
 
 <a id="access-principals-credentials-and-policy"></a>
 
@@ -709,7 +709,7 @@ Lag query parameters (AND-ed when both byte and time bounds are set): `maxLagByt
 
 User guide: [Freshness and replica consistency](../guides/freshness.md).
 
-The token is an opaque sortable **42-character lowercase hex** string. Semantics are `AtLeast` (lower bound), never point-in-time `AsOf`.
+The token is an opaque sortable **66-character lowercase hex** string (**consistency token 2, next train**: version 2 — it was 42 characters, version 1, which is now refused `400 TOKEN_MALFORMED`, `version 1 found, 2 expected`). Semantics are `AtLeast` (lower bound), never point-in-time `AsOf`. It names the database's **branch** — its WAL root and the term of the epoch its position lies in — so it is covered only on that branch, at or below the position the node has applied: a token from before a restore, a wiped data directory or a re-created database, of a write a crash lost from an `os` database's unsynced tail, or of a write a point-in-time recovery undid is `TOKEN_EPOCH_SUPERSEDED`; a token of an epoch the node has not seen yet waits (`onExceeded`). A standalone server opens a new epoch at every start. See [what a token survives](../guides/freshness.md#what-a-token-survives).
 
 | Mechanism | Details |
 |-----------|---------|
@@ -957,9 +957,9 @@ Auth errors use the shape of [the auth error envelope](#auth-error-envelope), wh
 | `MISDIRECTED_REQUEST` | 421 | Request sent to wrong server based on **role** (read preference). Distinct from `TOKEN_FETCH_PRIMARY`. |
 | `WRITE_NOT_ALLOWED` | 403 | Write operations not allowed on this server |
 | `NOT_PRIMARY` | 421 | Server is not the primary |
-| `TOKEN_MALFORMED` | 400 | Consistency token undecodable, empty, or wrong version. Error body/header carry the node's observed token. |
+| `TOKEN_MALFORMED` | 400 | Consistency token undecodable, empty, or wrong version (a 42-character version-1 token: `version 1 found, 2 expected`, **consistency token 2, next train**). Error body/header carry the node's observed token. Both SDKs forget the stored token (**consistency token 2, next train**). |
 | `TOKEN_FOREIGN_DATABASE` | 400 | Token issued for a different database. Do not retry the same string. |
-| `TOKEN_EPOCH_SUPERSEDED` | 409 | Failover lost the write, or future term. **Never waited.** Do not retry the same token. |
+| `TOKEN_EPOCH_SUPERSEDED` | 409 | The token is not on the branch this node holds: failover or a crash lost the write, a point-in-time recovery undid it, or the database was restored, wiped or re-created (another WAL root). (**consistency token 2, next train**: a token of a future term is no longer superseded — it waits like any token not yet applied.) **Never waited.** Do not retry the same token; both SDKs forget it. |
 | `TOKEN_UNSATISFIED` | 409 | Token or lag budget still unmet after `waitMs` (or immediately when `onExceeded=fail`). Never a stale answer. (**ADR 0072, 0.14.0**) On a read of a table with an `Expression` column the wait is for the formula maintainer to recompute every commit up to the token, and it is `TOKEN_UNSATISFIED` whatever `onExceeded` says. |
 | `TOKEN_FETCH_PRIMARY` | 421 | Replica cannot satisfy the freshness contract; retry against the current primary (`GET /admin/replication/topology`). Server does not proxy. |
 | `FORMULA_TOKEN_REQUIRES_PRIMARY` | 421 | (**ADR 0072, 0.14.0**) A consistency token on a read or subscribe of a table with an `Expression` column reached a replica, which computes no formulas and cannot judge it. Send the read to the primary, or read without a token. |
