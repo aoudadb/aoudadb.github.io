@@ -1174,6 +1174,15 @@ An unknown database is `404` `DATABASE_NOT_FOUND` on all three. The server's own
 [the HTTP API](../reference/http-api.md#post-apidatabasesdbquarantine); `inspect` has no section there yet: its answer is the
 `DatabaseInspectReport` type, with every member of the report the server writes.
 
+**Checkpoint now** (**StudioControl S04, next train**): `databases.checkpoint(db, { timeoutSeconds? })` flushes every table and writes a
+checkpoint (`DatabaseCheckpointResult`: `redoStartBefore`, `redoStartAfter`, `walHeadPosition`). It needs `manage` on the database. The
+log below the new redo start is deleted by the server's retention after the next flush, not by this call. See
+[the HTTP API](../reference/http-api.md#post-apidatabasesdbcheckpoint).
+
+```typescript
+const { redoStartBefore, redoStartAfter } = await client.databases.checkpoint('events');
+```
+
 ### Table Operations
 
 ```typescript
@@ -1293,6 +1302,24 @@ orders.storage.coldSegments;    // segments on disk, compressed
 
 const { tables } = await client.tables.statsAll();
 const biggest = [...tables].sort((a, b) => b.memory.totalBytes - a.memory.totalBytes).slice(0, 10);
+```
+
+**Maintenance now** (**StudioControl S04, next train**): `tables.flush(name)` flushes a table's write buffer into segments whatever its
+thresholds (`TableFlushResult`: `rowsBufferedBefore`, `rowsBufferedAfter`, `complete`); `tables.demote(name)` demotes its eligible hot
+segments to cold, oldest first, and answers each (`TableDemoteResult`: `eligible`, `demoted`, `notDemoted`, `bytesReleased`,
+`segments[].status`); `databases.checkpoint(db)` is under [Databases](#databases). All need `manage` on the database and are refused on a
+read-only node (`503 READ_ONLY`). `{ timeoutSeconds }` (1–120, default 30) bounds the server's work: past it the server stops and answers
+`503 MAINTENANCE_TIMED_OUT`, and what it did stays done. The client waits for that answer whatever its own `timeout`, and never sends a
+maintenance call again by itself. A pinned segment is reported `Pinned` and left hot; a segment that fails makes `demote` a
+`409 DEMOTION_INCOMPLETE` (the demoted ones stay demoted); a `HotOnly` table, or a flush or demotion of a `memory`-durability table, is
+`409 MAINTENANCE_NOT_APPLICABLE`. See [the HTTP API](../reference/http-api.md#post-apidatabasesdbtablesnameflush).
+
+```typescript
+const flushed = await client.tables.flush('orders');
+flushed.complete;               // every buffered row is in a segment now
+
+const result = await client.tables.demote('orders', { timeoutSeconds: 90 });
+for (const s of result.segments) console.log(s.segmentId, s.status);   // Success | Pinned | …
 ```
 
 ### Declarative Schema Operations
