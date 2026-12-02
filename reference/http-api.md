@@ -1424,7 +1424,7 @@ Execute a query against a table.
 `groups` contains nested `WhereClause` objects that are AND-combined with the top-level `and`/`or`. Use `groups` to express nested boolean logic (e.g. `AND(OR(...))`). Each group can itself contain `and`, `or`, and nested `groups`.
 
 **A `where` is read strictly.** The two rules below hold wherever a where clause is accepted: `POST …/query`
-and `…/query/count` (with `aggregates` and `groupBy` too), each `joins[].where`, a `setExpr` `conditional`'s `when`, `PATCH` and
+and `…/query/count` (with `aggregates` and `groupBy` too), each `joins[].where`, `PATCH` and
 `DELETE …/tables/{name}/rows`, `POST …/rows/batch`, and a WebSocket or long-poll `subscribe` `filter` (below). Up to 0.16.0 a where the
 server could not read was not refused: it filtered less, or nothing.
 
@@ -1454,7 +1454,8 @@ server could not read was not refused: it filtered less, or nothing.
   'name': a JSON object is not a filter operand — compare with a String value.* (*a JSON array in an in/nin list is not a filter
   operand* for a member; *only in and nin take a list* for an array elsewhere). The same on every surface that takes a condition:
   `…/query`, `…/query/count`, each `joins[].where`, `PATCH`, `DELETE`, `…/rows/batch`, a nested group, a `setExpr` or `selectExpr`
-  `conditional`'s `when` (the latter `400 SCHEMA_EXPR_UNKNOWN_FUNCTION`, the code of a bad operator there), and a subscription's
+  `conditional`'s `when` (an object or an array literal compared there — the `when` is an expression (**ADR 0076 D-4, next train**) —
+  `400 SCHEMA_EXPR_UNKNOWN_FUNCTION`), and a subscription's
   `filter` (`INVALID_SUBSCRIPTION_FILTER`, structured or shorthand, before a snapshot). A named query's or mutation's parameter that a
   condition reads, given an object, is `400 NAMED_QUERY_BIND_FAILED` naming the parameter; a named mutation's `values` / `set`
   parameter for an `Expression` column is the formula, a JSON object, and is written as one. **A definition is refused at apply or create**: `schema/apply` (a dry
@@ -1475,7 +1476,8 @@ server could not read was not refused: it filtered less, or nothing.
   holds a null at 'where.and[0]': …*; a subscription `filter` with one is `INVALID_SUBSCRIPTION_FILTER`. Up to 0.16.0 it answered
   `500 INTERNAL_ERROR`.
 - **A condition's `param` or `whenParamPresent` is `400 INVALID_REQUEST` where nothing binds a parameter** (**BL-1785, next train**) —
-  every route above, a `selectExpr` or `setExpr` `conditional`'s `when` included, and a subscription `filter`
+  every route above, a `param` node in a `selectExpr` or `setExpr` `conditional`'s `when` included (its path ends in the node's,
+  `setExpr.name.when.args[1]`), and a subscription `filter`
   (`INVALID_SUBSCRIPTION_FILTER`). The `error` names the condition: *A condition at 'where.and[0]' has "param" or "whenParamPresent":
   only a named query or mutation binds parameters; send "value".* Nothing is read or written. Up to 0.17 the server read only `value`
   there, so `{"column": "name", "op": "ne", "param": "p"}` was `name ne null` — *is not null* — and a `DELETE` by it removed every row
@@ -3694,10 +3696,22 @@ Each value in `setExpr` is an expression node:
 { "type": "colRef", "col": "columnName" }
 { "type": "literal", "value": <any> }
 { "type": "coalesce", "args": [<node>, ...] }
-{ "type": "conditional", "when": <predicate>, "then": <node>, "else": <node> }
+{ "type": "conditional", "when": <node of type Bool>, "then": <node>, "else": <node> }
 { "type": "call", "fn": "<name>", "args": [<node>, ...] }
 { "type": "cellRef", "table": "t", "key": { "col": { "type": "literal", "value": <v> }, ... }, "column": "c" }
 ```
+
+**A `conditional`'s `when` is an expression node of type `Bool`** (**ADR 0076 D-4, next train**): a comparison
+(`{"type":"call","fn":"gt","args":[{"type":"colRef","col":"score"},{"type":"literal","value":100}]}`, and `eq`, `ne`, `gte`, `lt`,
+`lte`), `and` / `or` (two or more arguments) and `not` over predicates, a `Bool` column or literal, or an `if` / `coalesce` that yields
+one. `then` is taken where it is TRUE; `else` where it is FALSE **or UNKNOWN** — a comparison with a null is unknown, and `and` / `or` /
+`not` are three-valued (SQL `CASE`). A `when` that is no predicate (a number, a string, arithmetic, `upper(…)`) is `400
+QUERY_EXPR_TYPE`; an unknown function in it is `400 SCHEMA_EXPR_UNKNOWN_FUNCTION`. Up to this train `when` was a where clause
+(`{"and":[{"column":"score","op":"gt","value":100}]}`); that form is now refused (`400 INVALID_REQUEST`: a node without a `type`), on
+every route and in a schema document, and a data directory that stores one is refused at start (format 25, `aouda dump` / `aouda load`
+to cross it). `{"column":"x","op":"gt","value":1}` is `{"type":"call","fn":"gt","args":[{"type":"colRef","col":"x"},{"type":"literal","value":1}]}`;
+`in`, `nin`, `like`, `isNull`, `isNotNull` and `ignoreCase` are not evaluated in an expression yet (`400 SCHEMA_EXPR_UNKNOWN_FUNCTION`);
+write `in` as an `or` of `eq`s until they are.
 
 (**next train**) A `conditional`'s `when` compares a `Timestamp` or `Date` column as a time, as the same predicate in a `where`
 does — in a `setExpr`, a `selectExpr`, a derived column, and a route's or a tee's `when`: the literal may be ISO-8601 text (an instant
