@@ -82,7 +82,7 @@ Every secret the server reads from a file goes through one reader.
 | Setting | A relative path resolves against | Permission check |
 |---|---|---|
 | `keyRoot`, `previousKeyRoot` and a password seed `{ "file": PATH }` | the directory of `aouda.json` | none |
-| `Aouda:ReplicaSet:KeyFile` | the process's working directory | none |
+| `Aouda:ReplicaSet:Tls:CertFile`, `Tls:PrivateKeyFile`, `Tls:CAFile` (the removed `KeyFile` is refused, `SETTING_REMOVED`; **BL-1546, next train**) | the process's working directory | none (a key file readable by group or others is a warning) |
 
 - **Path.** `$NAME` and `${NAME}` expand from the environment. An unset variable fails the start naming the variable. A path that contains a key is shown as `<redacted>`.
 - **Content.** Strict UTF-8. A UTF-8 byte-order mark is removed. UTF-16 (what PowerShell's `Out-File` writes) is refused. Exactly one trailing newline is removed. Nothing left is an error.
