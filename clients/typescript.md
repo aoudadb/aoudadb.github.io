@@ -1123,6 +1123,21 @@ const all = await client.databases.list({ includeInternal: true });
 await client.databases.drop('events');
 ```
 
+#### Memory options after create (**StudioControl S03, next train**)
+
+`client.databases.update(name, { maxMemoryShareBytes?, memoryWeight? })` sends `PATCH /api/databases/{db}` with the members set and
+answers `{ database, effects, restartRequired }`. Per member, `effects` is `'live'` (the share split is in force now),
+`'restartRequired'` (in force when the database next opens) or `'unchanged'`. `maxMemoryShareBytes: 0` removes the cap. It needs
+`manage` on the **server**; on a database the declaration file declares, a member that would change is refused
+`409 DECLARED_IN_CONFIGURATION`. `DatabaseOptionsInfo.memoryWeight` reads the weight. A database's `defaultTemperature` is not
+changed this way: no new table takes it yet.
+
+```typescript
+const { effects, database } = await client.databases.update('events', { memoryWeight: 2, maxMemoryShareBytes: 1 << 30 });
+effects.memoryWeight;              // 'live'
+database.options.memoryWeight;     // 2
+```
+
 #### Inspect, quarantine, unquarantine (StudioControl S01)
 
 A database the server could not open, or an operator took out of service, is **quarantined**: it is not served, and the state is
@@ -1238,6 +1253,16 @@ mutation, or an access-policy statement names the table or reads the column (a s
 `where` reads). The message names each definition and nothing was
 changed; it is not retried. Drop or redefine them, rename, then re-create them by the new name. See
 [the HTTP API](../reference/http-api.md) (`COLUMN_RENAME_REFERENCED`). Before, the same `409` was a plain `AoudaApiError`.
+
+**Residency and sealing** (**StudioControl S03, next train**): `updatePolicy` sends every member that is set — `hotOnlyBackstop`,
+`memoryFilter`, `memoryRowCap`, `targetMemoryBytes` (before, the call dropped these four although the server took them) and the new
+`sealRows`, `sealBytes` and `memoryIntent` (`'Auto'`, `'Mutable'` or `'Immutable'`). A body that sets one of the last three may omit
+`storageTemperature`. Omitted is unchanged; `0` clears a cap or budget and returns a seal threshold to its default; `''` clears the
+filter. The returned `TablePolicy` carries `memoryIntent`, `sealRows` and `sealBytes`.
+
+```typescript
+await client.tables.updatePolicy('events', { memoryRowCap: 100_000, sealRows: 10_000, memoryIntent: 'Immutable' });
+```
 
 **Retention** (**Horizon, 0.5.0**): `policy.retention` on `createTable` and `retention` on `updatePolicy` declare that a table
 keeps only its recent rows — `{ keep: '90d' }`, a whole number of `m` / `h` / `d` / `w` (`TableRetention`). The first cluster column
