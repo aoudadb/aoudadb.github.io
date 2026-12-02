@@ -43,7 +43,7 @@ Schema lifecycle is where reliability breaks first in fast teams:
 
 Aouda's schema lifecycle combines both worlds:
 
-- Start fast with HTTP DDL, the C# client's `AutoCreateSchema`, or `InferenceMode: Extend` (an insert creates a missing table).
+- Start fast with HTTP DDL, the C# client's `AutoCreateSchema`, or `Aouda:Schema:InferenceMode` `Inferred` / `Open` (an insert creates a missing table), on tables whose [`schemaEvolution`](#schema-evolution) lets a write add the columns it names (**BL-1179, next train**).
 - Move to declarative desired-state with schema diff/apply workflows.
 - Keep runtime truth in the server catalog.
 - Apply destructive changes only by explicit opt-in.
@@ -109,13 +109,15 @@ Aouda's schema lifecycle combines both worlds:
 
 ## 2.3 Defaults and zero-config behavior
 
-If you do not configure schema management explicitly:
+If you do not configure schema management explicitly (**BL-1179, next train**):
 
-- Server `InferenceMode` defaults to `On`, which answers `404` to an insert into a missing table. Only `Extend` creates a table on
-  insert.
-- A table that schema apply created refuses HTTP DDL in every mode (**BL-1177, 0.7.1**). See the table below.
-- The C# client reconciles a typed insert by default and does not drop columns the model omits (`ReconcilePolicy` defaults to
-  `Safe`). A typed update does not reconcile. (**BL-1178, 0.9.0**) See the warning below.
+- Every table is **`declarative`** unless it or its database says otherwise: only `schema apply` changes its shape, and every other
+  change — an explicit DDL call, or a write that names a column the table lacks — answers `409 SCHEMA_EVOLUTION_FORBIDDEN`. See
+  [Schema evolution](#schema-evolution).
+- Server `InferenceMode` defaults to `Off`, which answers `404 TABLE_NOT_FOUND` to an insert into a missing table. `Inferred` and `Open`
+  create the table from the insert, with that setting.
+- The C# client changes no table: there is no reconcile to turn on or off. `AutoCreateSchema` creates the table `inferred`, and a typed
+  insert tells the server the types of the columns the table lacks (the write's `shape`). See [Writes add columns](#writes-add-columns).
 - Runtime schema truth is always the server catalog, not a file.
 - Declarative safety still defaults to non-destructive:
   - API apply defaults to `allowDestructive = false`.
@@ -123,52 +125,86 @@ If you do not configure schema management explicitly:
 
 | Setting / behavior | Default | Allowed values | Practical impact |
 |---|---|---|---|
-| `Aouda:Schema:InferenceMode` | `On` | `Off`, `On`, `Extend` | What an insert into a missing table does: `Off` and `On` answer `404`, `Extend` creates the table. It does not decide the declarative DDL lock |
-| `AOUDA_SCHEMA_INFERENCE_MODE` | unset | `Off`, `On`, `Extend`; or unset (no override) | No override unless explicitly set |
+| Table `schemaEvolution` | the database's, which is `declarative` | `declarative`, `inferred`, `open` | Who may change the table's shape (below). Written into the table when it is created; changing the database's default changes no existing table (**BL-1179, next train**) |
+| Database `schemaEvolution` | `declarative` | `declarative`, `inferred`, `open` | The setting a table created without one takes: `POST /api/databases`, the declaration file's `databases.<name>.schemaEvolution`, or an embedded host's database options |
+| `Aouda:Schema:InferenceMode` | `Off` | `Off`, `Inferred`, `Open` | What an insert into a missing table does: `Off` answers `404`, `Inferred` and `Open` create the table with that setting. `On` and `Extend` are gone: a server configured with either refuses to start, naming the new values (**BL-1179, next train**) |
+| `AOUDA_SCHEMA_INFERENCE_MODE` | unset | `Off`, `Inferred`, `Open`; or unset (no override) | No override unless explicitly set |
 | Apply option `allowDestructive` | `false` | `true`, `false` | Drop operations are skipped unless explicitly allowed |
 | Apply option `dryRun` | `false` | `true`, `false` | Apply executes unless dry-run requested — and refused where the apply would refuse whatever the rows are (**BL-1494, 0.15.0**) |
 | CLI `schema history` pagination | `limit=50`, `offset=0` | Any non-negative integer for `limit` and `offset` | Newest-first history default view |
 | CLI output mode | human-readable | `human-readable` (default), `json` (via `--json` flag) | Use `--json` when machine parsing is needed |
-| C# `AutoReconcileSchema` / `ReconcilePolicy` | `true` / `Safe` | `true`, `false` / `Safe`, `Unsafe` | The first typed insert adds missing columns and drops none. `Unsafe` is opt-in and drops non-key columns the model omits. A typed update does not reconcile. (**BL-1178, 0.9.0**) Set `false` for declarative tables |
 
-### What `InferenceMode` decides, and what it does not
+### Schema evolution
 
-| Mode | Insert into a missing table | HTTP DDL on a table schema apply created | HTTP DDL on any other table |
+A table's `schemaEvolution` says who may change its shape (**BL-1179, next train**; ADR 0020 `CS-9`). It is the table's, not the
+server's mode, and the engine enforces it, so the HTTP routes, a write stream, a bulk load and the embedded API answer alike.
+
+| `schemaEvolution` | Who may change the table's shape | A write naming a column the table lacks | Explicit DDL (the HTTP routes below) |
 |---|---|---|---|
-| `Off` | `404`; the message names `InferenceMode is Off` | refused, `400 DECLARATIVE_SCHEMA_DDL_FORBIDDEN` (**BL-1177, 0.7.1**) | allowed |
-| `On` (default) | `404` | refused, `400 DECLARATIVE_SCHEMA_DDL_FORBIDDEN` (**BL-1177, 0.7.1**) | allowed |
-| `Extend` | the table is inferred from the rows and created | refused, `400 DECLARATIVE_SCHEMA_DDL_FORBIDDEN` | allowed |
+| **`declarative`** (the default) | schema apply only | refused, `409 SCHEMA_EVOLUTION_FORBIDDEN` | refused, `409 SCHEMA_EVOLUTION_FORBIDDEN` |
+| **`inferred`** | schema apply, explicit DDL, and writes that **add** a column | the column is added, then the write runs | allowed |
+| **`open`** | as `inferred`, and a write may **widen** a column's type | the column is added | allowed |
 
-- **Creating a missing table needs an unconditional `write`**: under `Extend`, a caller whose `write` carries a `where` gets `403 AUTH_POLICY_DENIED` and nothing is created, because the table does not exist yet to apply the condition to.
-- **`InferenceMode` decides only what an insert into a missing table does.** `On` does not create a missing table; only `Extend`
-  does. `Off` and `On` differ only in the `404`'s message.
-- **The declarative lock belongs to the table, not the mode.** A table that schema apply *created* refuses HTTP DDL in every mode:
-  drop or rename the table, its options, add, alter, reorder or drop a column, and a policy change to `storageTemperature` or
-  `retention`. Change these through `schema apply`. The residency knobs (`memoryRowCap`, `targetMemoryBytes`, `memoryFilter`,
-  `hotOnlyBackstop`) have no place in the file, so `PUT …/policy` that restates the current temperature and changes only them is
-  still served. (**BL-1177, 0.7.1**: before this, only `Extend` refused. In `On` and `Off`, HTTP DDL stayed open on a table the
-  file had just applied, including `DELETE` of a column.) `Off` stops inference. It was never the lock.
-- A table that HTTP DDL created stays open to HTTP DDL in every mode, even after an apply later extends it. Only a table the apply
-  created is locked.
-- The lock is logged with the table's create, so a replica, the primary it is promoted to, and a point-in-time restore hold it too
-  (**BL-1177, 0.7.1**; before, all three held the table open, even in `Extend`).
+- **"Explicit DDL" is exactly this set**: `DELETE …/tables/{name}`, `PATCH …/tables/{name}` (rename), `PUT …/tables/{name}/policy`,
+  `PUT …/tables/{name}/options`, `POST …/tables/{name}/columns`, `PATCH …/columns/{col}`, `PUT …/columns:order` and
+  `DELETE …/columns/{col}`, and the `ISchemaOperations` calls that make them. Nothing else changes with the setting: truncate, a delete,
+  an index or a named query on the table are not shape.
+- **The refusal is `409 SCHEMA_EVOLUTION_FORBIDDEN`.** Its message names the table, its setting and the change refused (the route, or the
+  columns a write named), and what to do. It replaces `400 DECLARATIVE_SCHEMA_DDL_FORBIDDEN` (gone) and the `400 INVALID_REQUEST` a write
+  with an unknown column got. A database whose declaration file names a `schema` answers `409 DECLARED_IN_CONFIGURATION` first.
+- **Where it is set.**
+  - On create: `POST …/tables` takes `schemaEvolution`; omitted, the table takes its database's default, written into the table at
+    create. A table created over HTTP with no setting is therefore `declarative`, and **cannot be altered, renamed or dropped over HTTP
+    until it is released** (below).
+  - The database's default: `schemaEvolution` on `POST /api/databases`, `databases.<name>.schemaEvolution` in the declaration file
+    ([Declared databases](declared-databases.md)), or the embedded host's database options. It is not an `Aouda:Databases:<name>:…`
+    setting.
+  - A schema file: a table's `schemaEvolution` (`declarative` for every table a file declares unless it says otherwise). `schema apply`
+    sets it on create and **adopts** it on an existing table the file names: the plan lists `schemaEvolution: open → declarative`.
+  - Later: `PUT …/tables/{name}/options` with `{ "schemaEvolution": "inferred" }`. On a `declarative` table that body, **alone**, is the one
+    change the route takes (any other member answers `409 SCHEMA_EVOLUTION_FORBIDDEN`); it needs `manage` on the database, is logged, and
+    never happens as a side effect of a client. The TypeScript client's `tables.updateTableOptions("t", { schemaEvolution: "inferred" })`
+    and Studio's **Schema evolution** card on a table's schema page send it.
+  - Read back: `GET …/tables/{name}` returns `schemaEvolution`.
+- **The setting is replicated and logged** with the table's create (a replica and a point-in-time restore hold it). The data directory's
+  catalog format moved with it: a directory written by an earlier build is refused at start (`DATA_DIRECTORY_FORMAT_REFUSED`); dump it with the
+  old build and load it into the new one.
 
-> **⚠️ `Unsafe` drops non-key columns your model does not declare. The default is `Safe`.** (**BL-1178, 0.9.0**)
->
-> `Aouda.Client` defaults to `AutoReconcileSchema = true` with `ReconcilePolicy = Safe`. Before the first typed insert, the client
-> adds the columns the model has and the table lacks, and it does not drop a column the model omits. A typed update does not
-> reconcile. `Unsafe` is opt-in: it drops non-key columns the model does not declare, including a derived column (`SearchText`), a
-> server-stamped column, and any column you left off the row type on purpose. It never drops a primary-key column.
->
-> **Set `AutoReconcileSchema = false` on every client that writes to tables from `aouda.schema.json`.** From the 0.9.0
-> (**BL-1177**), the server refuses HTTP DDL on a schema-applied table. A default (`Safe`) client no longer tries to drop a column
-> the model omits, so that insert succeeds and the column stays. An explicit `Unsafe` client fails that drop with
-> `AoudaSchemaException` and the column survives. On 0.7.0 and earlier the default was `Unsafe`: in `On` or `Off`, the drop
-> succeeded and the write reported success. That is how a green apply lost its derived columns at the first service start.
->
-> **Bulk load does not reconcile.** On a table HTTP DDL created, an explicit `Unsafe` insert can still drop a non-key column that a
-> bulk load of the same model keeps. `Safe` is no fix for a class that has a property the table lacks: the add is refused on a
-> declarative table too, and the first write throws. Turn reconcile off.
+### Writes add columns
+
+On an `inferred` or `open` table, a write that names a column the table lacks adds it (**BL-1179, next train**; ADR 0020 `CS-10`) — an
+insert, an update's `set`, a batch's updates, a write stream's `stream_rows`, and a bulk load at its begin. The column is **nullable** (earlier rows
+read null) and is added before the write's rows are validated, in the same request.
+
+- **Its type** is the write's `shape` when it names the column — `{ "At": "Timestamp", "Amount": "Decimal(18,4)" }`, spelled as a column
+  definition spells a type, a member of an insert body, `PATCH …/rows`, `stream_open` and a bulk load's `:begin` — and otherwise what the values
+  say: a JSON integer is `Int64`, a fraction `Double`, text `String`, all `null` `String`. **A date is text and `1.0` is an integer in JSON**, so name those
+  in a `shape`. A `shape` entry for a column the table already has, of another type, is `400 INVALID_REQUEST` (a type mismatch): a shape types only the columns a
+  write adds. An array, vector or `Expression` type is refused there, and a write adds none of them (add one first, with `POST …/columns` or schema apply); a column-batch
+  frame carries no `shape` and takes its columns' kinds. An update's `setExpr` target the table lacks needs a `shape` entry.
+- **Who may add a column by writing**: `write` on the table **without a row condition**. A row-scoped writer gets `403 AUTH_POLICY_DENIED`
+  naming the grant, and nothing is added or widened. Setting a table `inferred` or `open` is the `manage` holder's consent that unconditional writers extend it.
+- **A column stays** when the write is refused afterwards (a type mismatch in another column, a duplicate key, a row the row rule denies): adding a column is its
+  own catalog change, not part of the rows' transaction. Two writers adding one column with one type are both served; with two types the second is `400`.
+- **`open` widens**: a number a column cannot hold widens the column to the narrowest of the lossless promotions that holds every value of the write
+  (`Int32` → `Int64`, an integer or `Float32` → `Double`, …) — the change `PATCH …/columns/{col}` makes, authorized and refused as an add is. A text value in a number column, a narrowing
+  and a conversion that rewrites data are never inferred; on `inferred` the same write is the type mismatch it always was.
+- **A bulk load's columns are fixed at its `:begin`.** `:begin` takes a `shape` for a job of one table and adds those columns; a frame naming any other column its table lacks is refused whole.
+  A job whose pinned column changed type, or went away, before `:commit` is refused `409 BULK_LOAD_SCHEMA_CHANGED` (naming table, column and both types), nothing visible — begin it again.
+  A column added meanwhile does not refuse it.
+
+**The C# client changes no table.** Its schema reconcile — `AutoReconcileSchema`, `ReconcilePolicy` and their `Safe` / `Unsafe` policies, which
+added and dropped columns before a typed insert and retried a `COLUMN_NOT_FOUND` — is deleted (**BL-1179, next train**). A typed insert tells the server what
+its row type has: the first typed insert of a (table, row type) reads the table's columns once and sends the row type's types for the ones the table lacks as the insert's `shape`; every later
+insert sends none. A table the client creates (`AutoCreateSchema`) is `inferred`. A row type with an extra property writes to an `inferred` or `open` table and is
+`409 SCHEMA_EVOLUTION_FORBIDDEN` on a `declarative` one; a typed update sends no shape and reads no table, and **nothing the client does ever drops a column**. A property of a
+row type that is an array adds no column (a write adds none); a column the row type does not have is left alone, a derived column included. The client no longer compares the row type's types with the table's: a value that does not fit is the server's refusal.
+
+> **Migrating** (**BL-1179, next train**). Delete `AutoReconcileSchema` and `ReconcilePolicy` from options and configuration: the C# client reads neither (a configuration that still names them is ignored by
+> the binder). A table created without a setting is `declarative`, so a table a client or Studio still alters is created with `schemaEvolution` named, or released afterwards (`PUT …/options` with
+> `{"schemaEvolution": "inferred"}`). A database a service creates for tests should say `"schemaEvolution": "inferred"` at `POST /api/databases` (or `CreateDatabaseOptions.SchemaEvolution`).
+
+---
 
 ---
 
@@ -190,8 +226,8 @@ If you do not configure schema management explicitly:
   - query-time defaults for missing historical values,
   - cold-page aligned backfill support for new columns.
 - Branch lifecycle with schema diff/merge and copy-on-write segment sharing (server-side branch endpoints and engine support).
-- `InferenceMode: Extend`: an insert into a missing table infers and creates it (BL-022).
-- The declarative DDL lock: a table schema apply created refuses HTTP DDL in every `InferenceMode` (**BL-1177, 0.7.1**; before, only in `Extend`).
+- `InferenceMode` `Inferred` / `Open`: an insert into a missing table infers and creates it with that `schemaEvolution` (BL-022; **BL-1179, next train**).
+- The per-table `schemaEvolution` (`declarative` by default), enforced by the engine: a `declarative` table refuses explicit DDL and unknown write columns with `409 SCHEMA_EVOLUTION_FORBIDDEN` (**BL-1179, next train**; it replaces the lock of a table schema apply created, **BL-1177, 0.7.1**).
 - **`autoIncrement` toggle on existing columns** — the `UpdateColumnAutoIncrement` change type enables toggling `autoIncrement` on or off for any existing integer-type column via the declarative schema apply path or the Studio "Toggle AutoId" action. The counter recovers from the column's MAX existing value on first insert after enabling. Available via `POST /schema/apply`, Studio UI, and (Studio-internal) schema export→patch→apply pattern. Tracked in BL-126.
 - **Identity-insert (request-scoped / job-scoped)** — supply explicit IDs on an `autoIncrement` column **without** flipping the schema flag. Ordinary insert: `identityInsert: true` on `POST …/rows` (BL-130). Large ingest: `options.identityInsert: true` on bulk-load `:begin` (BL-131). Complementary to BL-126 (toggle = permanent Auto↔Manual; identity-insert = one request/job). See [Getting Started](../getting-started/index.md), [HTTP API](../reference/http-api.md), [Bulk Load](../guides/bulk-load.md).
 
@@ -214,7 +250,7 @@ If you do not configure schema management explicitly:
 |---|---|---|---|---|
 | P4 | `P4-EpicA-Task3-SchemaManagementApi-Report.md` | Core imperative table/column/policy HTTP management | Declarative desired-state not yet in this phase | N/A |
 | P7 | `BL025-Fix2-AddColumnColdBackfill-Report.md` | Correct add-column behavior over cold segments with aligned backfill | Further performance tuning can continue | N/A |
-| P8 | `P8-DeclarativeSchemaManagement-Tasks.md`, C.4 report, F.2/F.3/F.4 reports | Declarative schema diff/apply/export/history, migration history, CLI integration, branch isolation/merge/COW sharing | `InferenceMode: Extend` deferred; CLI seed command still stub on .NET tool | `docs/BACKLOG.md` (BL-022) |
+| P8 | `P8-DeclarativeSchemaManagement-Tasks.md`, C.4 report, F.2/F.3/F.4 reports | Declarative schema diff/apply/export/history, migration history, CLI integration, branch isolation/merge/COW sharing | `InferenceMode` inference deferred (since built: `Inferred` / `Open`); CLI seed command still stub on .NET tool | `docs/BACKLOG.md` (BL-022) |
 
 ---
 
@@ -222,7 +258,7 @@ If you do not configure schema management explicitly:
 
 | Capability | Implemented | Partial | Missing | Primary evidence | Notes |
 |---|---|---|---|---|---|
-| Insert-time table creation (`Extend`) | Yes | No | No | `SchemaOptions.cs`, `TablesController.cs` | Default is `On`, which, like `Off`, answers `404` to an insert into a missing table |
+| Insert-time table creation (`Inferred` / `Open`) | Yes | No | No | `SchemaOptions.cs`, `TablesController.cs` | Default is `Off`, which answers `404` to an insert into a missing table; the created table takes the mode's `schemaEvolution` (**BL-1179, next train**) |
 | Declarative DDL lock | Yes | No | No | `TablesController.RejectIfDeclarativeSchemaDdlForbidden` | Every mode (**BL-1177, 0.7.1**); only tables apply created |
 | Imperative table and column lifecycle APIs | Yes | No | No | `TablesController.cs`, P4 report | Mature and well-tested |
 | Declarative schema diff/apply/export/history APIs | Yes | No | No | `SchemaController.cs`, P8 C.4 report | Includes markdown diff format |
@@ -372,7 +408,7 @@ Key anchors:
 
 | Surface | Key | Default | Effect |
 |---|---|---|---|
-| startup config | `Aouda:Schema:InferenceMode` | `On` | What an insert into a missing table does (`Off`, `On`, `Extend`). The declarative DDL lock does not depend on it (**BL-1177, 0.7.1**) |
+| startup config | `Aouda:Schema:InferenceMode` | `Off` | What an insert into a missing table does (`Off`, `Inferred`, `Open`). The table's `schemaEvolution` does not depend on it (**BL-1179, next train**; `On` and `Extend` were deleted) |
 | Env var | `AOUDA_SCHEMA_INFERENCE_MODE` | unset | Overrides server inference mode |
 
 ### B) CLI context resolution
@@ -883,7 +919,7 @@ Console.WriteLine($"Changes: {diff.Summary.TotalChanges} ({diff.Summary.SafeChan
 |---|---|
 | `ApiApply` | Schema apply via REST API (`POST /schema/apply`). Primary source under the current model. |
 | `ManualDdl` | Change applied directly to the catalog outside of schema apply (e.g. via Studio or direct DDL endpoint). |
-| `Inference` | Change applied by inference (auto-create on first insert, `InferenceMode = Extend`). |
+| `Inference` | Change applied by inference (auto-create on first insert under `InferenceMode` `Inferred` or `Open`; a write that adds or widens a column). |
 | `BranchMerge` | Change applied by merging a branch into the parent catalog. |
 | `DeclaredApply` | The server applied the schema file a declared database names (`databases.<db>.schema`), at start (**BL-1388, 0.11.0**). |
 
@@ -1026,9 +1062,8 @@ A result past 18 digits is an error, never a wrapped value and never a silent `D
 **Declaring the column for a C# enum.** A C# enum binds to its **underlying** integral type, which
 is `Int32` unless the enum says otherwise — so `enum RoomType { Direct, Group, Public }` needs
 `"type": "Int32"`, not `"Byte"`, however small its values are. Declaring `Byte` there leaves the
-schema and the model permanently disagreeing: the C# client's `AutoReconcileSchema` refuses the
-write with `AoudaSchemaException` rather than silently narrowing, and will not migrate the column
-on its own. Either declare `Int32`, or give the enum a `: byte` base. Full mapping table and the
+schema and the model permanently disagreeing: a typed insert of a value that does not fit the column is the
+server's refusal rather than a silent narrowing, and nothing migrates the column on its own. Either declare `Int32`, or give the enum a `: byte` base. Full mapping table and the
 reasoning: [Getting started § how a C# property becomes a column
 type](../getting-started/index.md#how-a-c-property-becomes-a-column-type).
 
@@ -1123,13 +1158,13 @@ with the list above (**BL-1460, 0.14.0**: the JSON Schema offered it and the rea
 
 ### Scenario 1: Inference-first prototype -> declarative baseline
 
-1. Use server `InferenceMode=Extend` in development (or HTTP DDL, or the C# client's `AutoCreateSchema`).
+1. Use server `InferenceMode=Inferred` (or `Open`) in development (or HTTP DDL with `"schemaEvolution": "inferred"`, or the C# client's `AutoCreateSchema`).
 2. Build and iterate with inferred table creation.
 3. Export schema:
    - `dotnet aouda schema export --server http://localhost:5433 --database myapp --output aouda.schema.json`
 4. Commit exported schema to git.
-5. Switch production/shared environments to `InferenceMode=Off` (or `On`), apply the file there, and set
-   `AutoReconcileSchema = false` on C# service clients (see [what `InferenceMode` decides](#what-inferencemode-decides-and-what-it-does-not)).
+5. Switch production/shared environments to `InferenceMode=Off`, apply the file there: its tables are `declarative`, so no client or
+   Studio changes their shape, and a write naming an unknown column is `409 SCHEMA_EVOLUTION_FORBIDDEN` (see [Schema evolution](#schema-evolution)).
 
 Expected result:
 - Teams keep prototyping speed early.
@@ -1260,7 +1295,7 @@ Expected result:
   - monitor branch count and branch lifecycle cleanup,
   - verify branch deletion cleanup for catalog/tables/WAL branch paths.
 - Key operational checks:
-  - `InferenceMode` is set intentionally per environment,
+  - `InferenceMode` and the databases' `schemaEvolution` are set intentionally per environment,
   - destructive applies are gated by process, not ad-hoc CLI usage,
   - schema history is reviewed as part of release diagnostics.
 
@@ -1270,10 +1305,12 @@ Expected result:
 
 | Symptom | Likely cause | What to do |
 |---|---|---|
-| Insert fails with "table does not exist... InferenceMode is Off" | Inference disabled on server | Create via schema apply or direct DDL endpoint |
-| `DECLARATIVE_SCHEMA_DDL_FORBIDDEN` on a table or column call | Schema apply created the table, and HTTP DDL is refused there in every mode (**BL-1177, 0.7.1**) | Change the schema file and re-apply |
-| `AoudaSchemaException: … under declarative schema management. Automatic reconciliation cannot drop column …` on a typed insert | An explicit `Unsafe` reconcile tried to drop a column the model does not declare, such as a derived or server-stamped column. The default is `Safe` and does not try. (**BL-1178, 0.9.0**) | Leave `ReconcilePolicy` at `Safe`, or set `AutoReconcileSchema = false` |
-| A derived or server-stamped column vanished after the first typed insert (0.7.0 and earlier) | The default then was `Unsafe`, and it dropped the column; `On` / `Off` did not lock the table | Re-apply the schema. From this train the default is `Safe` (**BL-1178, 0.9.0**) |
+| Insert fails with "table does not exist... InferenceMode is Off" | Inference disabled on server | Create via schema apply or direct DDL endpoint, or set `Aouda:Schema:InferenceMode` to `Inferred` |
+| `409 SCHEMA_EVOLUTION_FORBIDDEN` on a table or column call, or on a write naming a column | The table is `declarative` (the default of a table created without a setting; every table a schema file declares): only schema apply changes its shape (**BL-1179, next train**) | Change the schema file and re-apply, or release the table: `PUT …/tables/{name}/options` with `{"schemaEvolution": "inferred"}` (`manage`) |
+| A typed insert is `409 SCHEMA_EVOLUTION_FORBIDDEN` for a property the table lacks | The table is `declarative` and the row type has a property it does not | Add the column in the schema file, or release the table as above |
+| An insert naming a new column is `403 AUTH_POLICY_DENIED` | The principal's `write` carries a `where`; adding or widening a column needs `write` without one | Grant `write` on the table without a condition, or add the column first |
+| `409 BULK_LOAD_SCHEMA_CHANGED` at `:commit` | A column the job pinned at `:begin` changed type or was dropped meanwhile; nothing of the job is visible | Begin the load again |
+| A typed insert is `400` for an array property the table lacks | A write adds scalar columns only | Add the array column first: `POST …/columns` or schema apply |
 | `schema apply` reports skipped operations | Destructive changes present without opt-in | Re-run only after approval with `--allow-destructive` |
 | `schema validate` returns drift | Desired file and runtime catalog differ | Run `schema diff`, then apply or reconcile |
 | CLI says no schema file found | discovery path mismatch | run from repo root or pass `--file` |

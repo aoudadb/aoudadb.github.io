@@ -846,7 +846,8 @@ table", since 0.9.0). The `error` names the column, its type and the clause: `AR
 | `FILE_FORMAT_REFUSED` | 503 | (**BL-1744, next train**) A table cannot be read or written because one of its files is of another version or is damaged: the answer names the file (`Table <id> cannot be read: FILE_FORMAT_REFUSED: found=<n> expected=<m> file=<name>.`; the path is not shown), is `503` with **no `Retry-After`** (a retry meets the same file), and stays until the directory is restored from a backup or opened by the build that wrote it ([Upgrading](../guides/upgrading.md#other-refusals)). The server has not changed anything. Before, such a table answered `500 INTERNAL_ERROR` with the refusal in `details` |
 | `TABLE_EXISTS` | 409 | A table with the specified name already exists |
 | `COLUMN_EXISTS` | 409 | A column with the specified name already exists. (**BL-1977, next train**) Names are compared without case: `region` exists in a table that has `Region`, so `POST …/columns` with `region` and a rename (`PATCH …/columns/{c}` with `newName`) of another column to `REGION` are refused, the message naming the spelling the table holds; a column renamed to its own name in another case is not. A schema apply's add of such a name is a failed entry. Before, only an exact match was refused, and a grant whose `where` read `region` (matched without case) silently read the new, empty column |
-| `DECLARATIVE_SCHEMA_DDL_FORBIDDEN` | 400 | HTTP DDL rejected because schema apply created the table. Change it through `POST …/schema/apply`. Applies in every `InferenceMode` (**BL-1177, 0.7.1**). Before, it applied only in `Extend`, and `On` / `Off` accepted the call |
+| `SCHEMA_EVOLUTION_FORBIDDEN` | 409 | (**BL-1179, next train**) The table's `schemaEvolution` refuses the change: a `declarative` table (the default; every table a schema file declares) refuses HTTP DDL and a write naming a column it lacks. The message names the table, its setting and the change. Change it through `POST …/schema/apply`, or release the table: `PUT …/tables/{name}/options` with `{"schemaEvolution": "inferred"}`. It replaces `DECLARATIVE_SCHEMA_DDL_FORBIDDEN` (400, **BL-1177, 0.7.1**), which is gone, and the `400 INVALID_REQUEST` of a write with an unknown column. See [Schema evolution](../guides/schema.md#schema-evolution) |
+| `BULK_LOAD_SCHEMA_CHANGED` | 409 | (**BL-1179, next train**) A bulk load's `:commit` (or the body that commits): a column the job pinned at `:begin` changed type or was dropped, or its table was dropped or created again. Nothing of the job is visible; `details` is `table; column; pinned type; current type`. Begin the load again |
 | `PARTITION_KEY_FIXED` | 400 | (**BL-1199, 0.9.0**) A table's partition key is fixed when the table is created. Refused: dropping (`DELETE …/columns/{c}`) or renaming (`PATCH …/columns/{c}` with `newName`) a partition-key column, and a schema document (`POST …/schema/apply`, its dry run, or a branch merge) that changes a table's `partitionKey` or a column's `partitionFunction`, or drops, renames or adds a key column. The message names every reason; nothing was applied. Drop and re-create the table to change its key. Before, schema apply ran the column changes and returned a warning beside the result, and the column routes applied them |
 | `DATABASE_NOT_FOUND` | 404 | The specified database does not exist |
 | `DATABASE_EXISTS` | 409 | A database with the specified name already exists |
@@ -1232,6 +1233,7 @@ Creates a new operator-facing database. The `isInternal` flag cannot be set by c
   "replicationMode": "Replicate",
   "maxMemoryShareBytes": null,
   "defaultTemperature": "Auto",
+  "schemaEvolution": "inferred",
   "kind": "data",
   "auth": { "enabled": true }
 }
@@ -1244,6 +1246,7 @@ Creates a new operator-facing database. The `isInternal` flag cannot be set by c
 | `replicationMode` | string | No | `Replicate` (default) or `DoNotReplicate`. |
 | `maxMemoryShareBytes` | number \| null | No | Cap on this database's share of the server's memory budget, in bytes (null: no cap). Responses carry it as `options.maxMemoryShareBytes`. |
 | `defaultTemperature` | string | No | `Auto`, `HotOnly`, `ColdPreferred`. |
+| `schemaEvolution` | string | No | The setting a table created in this database without one takes (**BL-1179, next train**): `declarative` (default), `inferred` or `open`; anything else is `400`. See [Schema evolution](../guides/schema.md#schema-evolution). Responses carry it as `options.schemaEvolution`. |
 | `kind` | string | No | `"auth"` creates a standalone auth database. `"data"` or omit for a data database; both may include `auth`. `kind: "auth"` together with an `auth` object is rejected (400). |
 | `auth.enabled` | bool | No | Shorthand: link to the single existing auth database (400 if none or more than one). |
 | `auth.database` | string | No | Link to (or create) a named auth database. |
@@ -2639,12 +2642,13 @@ not stamp identity, so a stamp column is not filled before that check. A refusal
 
 ### Tables Endpoints
 
-🔒 **A table that schema apply created refuses HTTP DDL in every `InferenceMode`** (**BL-1177, 0.7.1**; before, only in
-`Extend`). `DELETE` and `PATCH` of the table, `PUT …/options`, add, alter, reorder or drop of a column, and a `PUT …/policy` that
-changes `storageTemperature` or `retention` answer `400 DECLARATIVE_SCHEMA_DDL_FORBIDDEN`. A `PUT …/policy` that restates the current
-temperature and changes only `memoryRowCap`, `targetMemoryBytes`, `memoryFilter` or `hotOnlyBackstop` is served, because the schema file
-declares no residency. A table created by `POST …/tables` is not affected. `InferenceMode` decides only what an insert into a
-missing table does: `Off` and `On` answer `404`, and `Extend` creates the table. Creating the table needs an unconditional `write` on it: a `write` with a `where` is `403 AUTH_POLICY_DENIED` and nothing is created.
+🔒 **A `declarative` table refuses HTTP DDL** (**BL-1179, next train**; ADR 0020 `CS-9`; it replaces the lock on a table schema apply created, **BL-1177, 0.7.1**). Every table has a
+`schemaEvolution` — `declarative` (the default), `inferred` or `open` — and the engine, not the route, enforces it. On a `declarative` table `DELETE` and `PATCH` of the table, `PUT …/options`
+(except the setting alone, below), add, alter, reorder or drop of a column, and a `PUT …/policy` that changes `storageTemperature` or `retention` answer
+`409 SCHEMA_EVOLUTION_FORBIDDEN`; so does a write that names a column the table lacks. A `PUT …/policy` that restates the current temperature and changes only `memoryRowCap`,
+`targetMemoryBytes`, `memoryFilter` or `hotOnlyBackstop` is served, because the schema file declares no residency. A database whose declaration file names a `schema` answers
+`409 DECLARED_IN_CONFIGURATION` first. See [Schema evolution](../guides/schema.md#schema-evolution). `Aouda:Schema:InferenceMode` decides only what an insert into a
+missing table does: `Off` (the default) answers `404 TABLE_NOT_FOUND`, `Inferred` and `Open` create the table with that setting (`On` and `Extend` are refused at start). Creating the table needs an unconditional `write` on it: a `write` with a `where` is `403 AUTH_POLICY_DENIED` and nothing is created.
 
 #### `GET /api/tables`
 
@@ -2730,9 +2734,12 @@ Get table detail with columns.
   "durability": {
     "level": "strict",
     "source": "database"
-  }
+  },
+  "schemaEvolution": "declarative"
 }
 ```
+
+(**BL-1179, next train**) `schemaEvolution` is the table's setting — `declarative`, `inferred` or `open` — always present; see [Schema evolution](../guides/schema.md#schema-evolution).
 
 (**Lead S26, 0.6.0**) `durability` is the level the table's writes actually get — `strict`, `os`, `unlogged` or `memory` —
 and `source` says where it came from: `table` when the table named its own level, `database` when it inherits the database's. It
@@ -2991,9 +2998,14 @@ Create a new table. (**BL-1977, next train**) Its column names are unique withou
   ],
   "policy": {
     "storageTemperature": "Auto"
-  }
+  },
+  "schemaEvolution": "inferred"
 }
 ```
+
+(**BL-1179, next train**) `schemaEvolution` (`declarative`, `inferred` or `open`; anything else is `400 INVALID_REQUEST`) is the new table's setting. Omitted, the table takes its
+database's default (`declarative` unless the database names another), written into the table at create. A `declarative` table cannot be altered, renamed or dropped over HTTP until
+it is released with `PUT …/options`.
 
 A `Decimal` column carries `"precision"` and `"scale"` — `1 ≤ precision ≤ 18`, `0 ≤ scale ≤ precision` — to declare
 `Decimal(p,s)` (**ColumnarCore S13, 0.2.0**; see [Data types](#data-types)). (**LoadSpeed S13, 0.4.0; breaking**)
@@ -3059,8 +3071,8 @@ rename, the graph and vector creates and the schema apply accepted any name.
 #### `DELETE /api/databases/{db}/tables/{name}`
 
 Delete a table. A `__mqbuild_*` name is `404 TABLE_NOT_FOUND` (**BL-1468, 0.14.0**): a materialized query's build table is not
-addressable. Refused `400 DECLARATIVE_SCHEMA_DDL_FORBIDDEN` on a table schema apply created (**BL-1177, 0.7.1**). To drop that
-table, remove it from the schema file and apply with `allowDestructive: true`. Needs `manage` on the database.
+addressable. Refused `409 SCHEMA_EVOLUTION_FORBIDDEN` on a `declarative` table (**BL-1179, next train**; it was `400 DECLARATIVE_SCHEMA_DDL_FORBIDDEN` on a table schema apply created, **BL-1177, 0.7.1**). To drop
+such a table, remove it from the schema file and apply with `allowDestructive: true`, or release it first (`PUT …/options`). Needs `manage` on the database.
 
 (**BL-1814, next train**) The table's edges and vectors still in their write buffers go with it. Before, they stayed: every flush of them
 failed, so every [backup](../guides/backup.md) was refused `BACKUP_BUFFERS_UNSEALED` naming the dropped table, the WAL could not be
@@ -3111,11 +3123,35 @@ the query's result).
 
 **Response:** `200 OK` with table detail
 
+#### `PUT /api/databases/{db}/tables/{name}/options`
+
+Change a table's options: its `culture` and, from **BL-1179, next train**, its `schemaEvolution`. Needs `manage` on the database; a database whose declaration names a `schema`
+answers `409 DECLARED_IN_CONFIGURATION`. A security member is `400 REQUEST_MEMBER_UNKNOWN` (a table carries no security).
+
+**Request:**
+
+```json
+{ "database": "mydb", "schemaEvolution": "inferred" }
+```
+
+| Field | Type | Required | Notes |
+|-------|------|----------|-------|
+| `database` | string | Yes | Database name; must match the path. |
+| `culture` | string \| null | No | IETF culture tag; `null` clears it; omitted leaves it. |
+| `schemaEvolution` | string | No | The table's new setting — `declarative`, `inferred` or `open` (anything else is `400 INVALID_REQUEST`); omitted leaves it. |
+
+**On a `declarative` table the setting, sent alone, is the one change this route takes** — it releases the table (**BL-1179, next train**). Any other member beside it, or no
+`schemaEvolution` at all, is `409 SCHEMA_EVOLUTION_FORBIDDEN`, and nothing is applied. Leaving `declarative` is therefore an explicit, privileged act of a principal that holds `manage`,
+never the side effect of a client; a `schema apply` that names the table sets it back (the plan lists `schemaEvolution: inferred → declarative`). The change is logged and
+replicated. It is also how a table created by `POST …/tables` without a setting (so `declarative`, in a database that names no other default) is made alterable over HTTP.
+
+**Response:** `200 OK` with the table detail, `schemaEvolution` included.
+
 #### `PUT /api/databases/{db}/tables/{name}/policy`
 
 Update table storage policy and per-table residency. Works on **any** table, including a
 materialized query's result table (whose name is the query's name). The one limit (**BL-1177, 0.7.1**): on a table schema apply
-created, a request that **changes** `storageTemperature` or `retention` is refused `400 DECLARATIVE_SCHEMA_DDL_FORBIDDEN`, because the
+created, or on any `declarative` table, a request that **changes** `storageTemperature` or `retention` is refused `409 SCHEMA_EVOLUTION_FORBIDDEN` (**BL-1179, next train**; it was `400 DECLARATIVE_SCHEMA_DDL_FORBIDDEN`), because the
 schema file owns both. Restate them and change only the residency fields, or change them in the file.
 
 **Request:**
@@ -3272,10 +3308,8 @@ a named query or mutation naming it failed `COLUMN_NOT_FOUND`, and a statement o
 
 #### `DELETE /api/databases/{db}/tables/{name}/columns/{columnName}`
 
-Drop a column. Refused `400 DECLARATIVE_SCHEMA_DDL_FORBIDDEN` on a table schema apply created, in every `InferenceMode`
-(**BL-1177, 0.7.1**). An explicit `Unsafe` insert reconcile (`AutoReconcileSchema` + `ReconcilePolicy = Unsafe`) issues this
-DELETE for each non-key column its row type omits. A typed update does not reconcile, so it does not issue this DELETE.
-(**BL-1178, 0.9.0**)
+Drop a column. Refused `409 SCHEMA_EVOLUTION_FORBIDDEN` on a `declarative` table (**BL-1179, next train**; it was `400 DECLARATIVE_SCHEMA_DDL_FORBIDDEN` on a table schema apply created, **BL-1177, 0.7.1**).
+No client issues this DELETE by itself: the C# client's reconcile, which issued it for each non-key column a row type omitted, is deleted (**BL-1179, next train**).
 
 (**BL-1178, 0.9.0**) Dropping the last column is `400 INVALID_REQUEST`. The message names the table and the column
 (`Dropping column 'n' would leave table 't' with no columns.`), and the column stays. A primary key is dropped when another
@@ -3414,6 +3448,7 @@ The `id` column (an `autoIncrement` key) is left out of `columns`, so both rows'
 | `data` | array[] | Yes | (**Lead S12, 0.6.0**) One array of values per column, all the same length. |
 | `absent` | object? | No | (**Lead S12, 0.6.0**) Per column, the rows whose cell is not given (not null). |
 | `writeConcern` | string? | No | Write-concern override for this request. Allowed: `"one"`, `"majority"`, `"all"`. Null/omitted = use table/database default. |
+| `shape` | object? | No | (**BL-1179, next train**) `{ "<column>": "<type>" }`: the type of each column this insert **adds** to an `inferred` or `open` table, spelled as a column definition spells it (`"Int64"`, `"Timestamp"`, `"Decimal(18,4)"`; an array, vector or `Expression` type is `400`). A column the insert names that the table lacks and this does not name is typed by its values. An entry for a column the table has, of another type, is `400 INVALID_REQUEST` (a type mismatch). A column-batch frame has no `shape`: its columns take the frame's kinds. See [Writes add columns](../guides/schema.md#writes-add-columns). |
 | `identityInsert` | bool? | No | When `true`, enable **identity-insert** for this request (SQL Server `IDENTITY_INSERT` / Bond `isAutoIncrementDisabled: true`). Every `autoIncrement` column must be given (not absent) and non-null on every row; values (including literal `0`) are stored as-is with **no** ID allocation; after a **successful** insert the runtime counter advances to `max(inserted)` per autoIncrement column so subsequent normal inserts do not collide. Null/`false` = default behavior: `0` means auto-generate and `generatedValues` returns the allocated id; **omitting** the column (leaving it out of `columns`, or listing the row in `absent`) means the same as `0`. An explicit non-zero id without the flag is stored, and the counter moves past it before the insert commits, so a later generated id cannot repeat it (**ColumnarMerge S02, 0.2.0**) — as a JSON integer, a numeric string (`"300"`) or an integral number (`5.0`, `1e2`) alike, each stored as that integer (**BL-703, 0.2.0**; a string id used to be stored without moving the counter, and a fractional form failed with a `500`). |
 
 **Response:** `200 OK`
@@ -3555,6 +3590,8 @@ Update rows matching a WHERE filter.
   "writeConcern": "majority"
 }
 ```
+
+(**BL-1179, next train**) A `set` that names a column an `inferred` or `open` table lacks adds it (nullable), typed by the optional `"shape": { "<column>": "<type>" }` — the same spelling as an insert's — or, for a plain value, by the value; a `setExpr` target the table lacks needs a `shape` entry (`400` otherwise). A `declarative` table answers `409 SCHEMA_EVOLUTION_FORBIDDEN`. The batch route's updates (`POST …/rows/batch`) add by their `set` values only: they have no `shape`. See [Writes add columns](../guides/schema.md#writes-add-columns).
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
@@ -6015,6 +6052,7 @@ Open a write stream to a table for continuous high-throughput inserts without pe
 | `id` | string | Yes | Client-assigned stream ID. Must be unique per connection. |
 | `table` | string | Yes | Target table name. |
 | `mode` | string | Yes | `"insert"` or `"upsert"`. |
+| `shape` | object? | No | (**BL-1179, next train**) `{ "<column>": "<type>" }`: the types of the columns the stream's frames add to an `inferred` or `open` table (as an insert's `shape`). A frame naming a column the table lacks adds it, typed by this entry or by the frame's values; on a `declarative` table the frame is refused with an `error` message coded `SCHEMA_EVOLUTION_FORBIDDEN`. |
 
 **Example:**
 ```json
@@ -6598,6 +6636,7 @@ Allocate a bulk-load session and acquire table locks. Returns a `jobId` that all
 | `database` | string | Yes | Database name (must match `{db}` in path). |
 | `tables` | string[] | Yes | Tables this load writes to. Index 0 is the primary table. Single-element array for single-table loads. When more than one table is listed, each row in `:append` calls must carry a `"_table"` discriminator field naming its destination. Empty array is rejected (400). |
 | `options` | object? | No | Load options (see below). |
+| `shape` | object? | No | (**BL-1179, next train**) `{ "<column>": "<type>" }`: the columns the job adds to its **one** table at its begin, on an `inferred` or `open` table (the types spelled as an insert's `shape`); a `declarative` table answers `409 SCHEMA_EVOLUTION_FORBIDDEN`, and more than one table is `400 BULK_LOAD_INVALID_OPTIONS`. The job's columns are fixed at its begin: a frame naming any other column its table lacks is refused whole, and a column the job pinned that changes type before `:commit` refuses the commit `409 BULK_LOAD_SCHEMA_CHANGED`. Adding needs an unconditional `write` (which `:begin` already requires), and `409 DECLARED_IN_CONFIGURATION` applies. |
 | `idempotencyKey` | string? | No | The job's resume handle. A `:begin` with the key of a job **in flight** resumes it (`nextSequence`); with the key of a job that **committed** within `Aouda:BulkLoad:IdempotencyWindowMinutes` it replays that job (`alreadyCompleted: true`) and loads nothing; with the key of a job that failed or was aborted it starts a new job, for that job's beginner only (another credential: `403 AUTH_POLICY_DENIED`). Scoped to the database. (**BL-1649, next train**) A key belongs to the database **as it is**: a drop and create, a restore in place from a backup taken before the job, or a drop of the job's table frees it — the same key starts a new job; a quarantine and reopen, or a restore from a backup that holds the job, keeps it; `TRUNCATE` and `DELETE` do not free it. See [idempotency keys](#idempotency-keys-bl-1649-next-train). (This row read "Not produced (BL-1464…)", the text of an auth row, until **BL-1649**.) |
 
 **Load options:**
@@ -6999,6 +7038,7 @@ Content-Type: application/json
 | `INVALID_REQUEST` | 400 | A JSON body that is not valid column arrays (it appends nothing), or a malformed frame (the frames before it stay credited). A frame `Double` cell that is NaN or ±Infinity, as `POST …/rows` refuses it: *"Column 'px' row 2 of frame 0 is NaN: a Double cell must be finite (JSON cannot carry NaN or Infinity). None of the frame's rows was applied."* — it was stored. A JSON array or object for a scalar column, naming the column and the row. |
 | `BULK_LOAD_CURSOR_MISMATCH` | 409 | (**Lead S21a, 0.6.0**) The body's first frame is above the job's next number: frames between them were never applied. Nothing of the body is applied; `details` name `nextSequence`. (It was documented as "resumed below `rowsDurablyCommitted`", which no server answered.) (**Lead S21b, 0.6.0**) Also a body whose end frame commits and names fewer frames than the job holds: nothing committed. |
 | `BULK_LOAD_INVALID_STATE` | 409 | The job is committing, committed, aborted or failed. (**Lead S21b, 0.6.0**) `details` name the state (`state=Committing`, …): a body sent again while its own commit runs reads `Committing` — wait, then `:begin` with the job's key. |
+| `BULK_LOAD_SCHEMA_CHANGED` | 409 | (**BL-1179, next train**) A body that commits the job, when a column the job pinned at `:begin` changed type or went away (as `:commit`). |
 | `BULK_LOAD_PREDECESSOR_NOT_COMMITTED` | 409 | (**Lead S21b, 0.6.0**) A body that commits a job begun with `afterJobId`: the job it follows failed or was aborted, so this one is not committed and none of its rows is loaded. `details` name `afterJobId`. Also answered by `:commit`. |
 | `BULK_LOAD_COMMIT_QUEUED` | 409 | (**Lead group 5 review, 0.6.0**) A body whose end frame commits its job, for a job still queued behind another load on its tables: the body's frames were applied (`details`: `nextSequence`, `rowsAppended`), nothing was committed, and the job is open. Send `:commit`; send no row again. |
 | `BULK_LOAD_LOST` | — | (**Lead S30, 0.6.0**) Not a response's status: the `errorCode` of a job `GET {jobId}` reports `"lost"` — answered `accepted` by `:commit` (`wait: "accepted"`), then lost before its commit point. Nothing of it is durable; load it again. (**Lead S26c, 0.6.0**) Also an `"os"` job dropped at the open after a power loss (`durability: "os"`): load it again with the same idempotency key. |
@@ -7096,6 +7136,7 @@ queries current, read with the commit's `token` (which waits for them, as for an
 | `BULK_LOAD_JOB_NOT_FOUND` | 404 | (**BL-1778, next train**) The job's database closed under this `:commit` — dropped, restored in place, quarantined, or the server stopped — before the job's commit point. Nothing of it was committed and none of its files are left: run the load again from `:begin` once the database is open. It was `500 INTERNAL_ERROR`. Also (**BL-1649, next train**) a job of the database as it was before a drop and create, a restore in place or a reopen ([idempotency keys](#idempotency-keys-bl-1649-next-train)), and a job that is not found or whose session expired. |
 | `BULK_LOAD_TABLE_LOCKED` | 409 | (**BL-1743, next train**) Another job holds one of the job's tables, as at `:append`; nothing was committed. `Retry-After` is set, and the same `:commit` again answers the same. See [a table another load holds](#a-table-another-load-holds-bulk_load_table_locked). It was `500 INTERNAL_ERROR`. |
 | `WRITE_CONFLICT` | 409 | (**BL-1743, next train**) A job whose keys are checked at its commit (`validation: "strict"`, or a table with an Expression column) waited 30 s for the writes in flight on its table and they had not finished. Nothing was committed: send the load again from `:begin`. It was `500 INTERNAL_ERROR`. |
+| `BULK_LOAD_SCHEMA_CHANGED` | 409 | (**BL-1179, next train**) A column the job pinned at `:begin` changed type or was dropped, or its table was dropped or created again; nothing of the job is visible. `details`: `table; column; pinned; now`. Begin the load again. A column added meanwhile does not refuse the job. |
 | `BULK_LOAD_PREDECESSOR_NOT_COMMITTED` | 409 | The job it follows (`afterJobId`) did not commit — (**BL-1743, next train**) or had not taken its tables within the 30 s this one waits for it (it was `500 INTERNAL_ERROR`). Nothing was committed. |
 | `BULK_LOAD_DUPLICATE_PK` | 409 | (**Lead S27a, 0.6.0**) A job at `validation: "strict"` — or any job, in a table with an Expression column (**BL-1488, 0.15.0**) — holds a primary key twice, or one the table already holds. Nothing of it was committed; the message names the table and the key, and `details` is `{"table", "sampleKeys", "totalDuplicateCount", "withinJob"}` (the check stops at the first key). Deduplicate the source and load it again, load at `"coerce"`, or upsert the rows. The check waits for the writes that were in flight on the table when the job began to commit, so an insert racing the load and the load never both write one key. |
 | `INVALID_REQUEST` | 400 | (**Lead S27a, 0.6.0**) A row the engine refused (a column the table does not have, a missing key): the same rule as `:append`'s frame check, for a row that reached the engine another way. Nothing committed. |

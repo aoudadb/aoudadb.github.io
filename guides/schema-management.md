@@ -293,30 +293,28 @@ npx @aouda/client schema export --server http://localhost:5433 --database myapp 
 
 Then add `"$schema": "https://aouda.io/schema/v1.json"` at the top and set `database` to your database name. Commit this file; it becomes your desired state.
 
-### Step 2: Choose `InferenceMode`, and turn off client reconcile
+### Step 2: Choose `InferenceMode`, and keep the file's tables `declarative`
 
-`InferenceMode` decides one thing: what an insert into a missing table does. See [the mode table](schema.md#what-inferencemode-decides-and-what-it-does-not)
-and [ADR 0019](https://github.com/aoudadb/aouda/blob/main/docs/decisions/0019-declarative-schema-management.md). With **`Off`** or
-**`On`** (the default):
+`InferenceMode` decides one thing: what an insert into a missing table does. See [Schema evolution](schema.md#schema-evolution)
+and [ADR 0019](https://github.com/aoudadb/aouda/blob/main/docs/decisions/0019-declarative-schema-management.md) (its inference table is superseded by
+[ADR 0020](https://github.com/aoudadb/aouda/blob/main/docs/decisions/0020-real-time-streaming.md) `CS-9`–`CS-11`). With **`Off`** (the default; **BL-1179, next train**):
 
 - Inserts to a **non-existent table** return `404`.
 - **New tables** must be created by running `schema apply` (or by direct DDL).
 - Your schema file is the single place you define tables and columns.
 
-**`Extend`** creates a missing table from the first insert's rows. That helps in development. It does not suit an environment whose
-tables the file owns.
+**`Inferred`** and **`Open`** create a missing table from the first insert's rows, with that `schemaEvolution`. That helps in development. It does not suit an
+environment whose tables the file owns.
 
-**A table that `schema apply` created is locked against HTTP DDL in every mode** (**BL-1177, 0.7.1**). Dropping or renaming the
-table, changing its options, its policy's temperature or retention, and adding, altering, reordering or dropping a column are all
-answered `400 DECLARATIVE_SCHEMA_DDL_FORBIDDEN`. Residency tuning (`memoryRowCap` and the rest) is not in the file, and it stays
-open. Before this change only `Extend` refused, so in `On` a client could delete a column from a table
-the file had just applied. `Off` stops inference. It is not the lock.
+**What keeps a client from changing a table the file owns is the table's `schemaEvolution`, which is `declarative` for every table the file declares** (**BL-1179, next train**;
+a table's `schemaEvolution` in the file says otherwise). Dropping or renaming the table, changing its options, its policy's temperature or retention, and adding, altering,
+reordering or dropping a column are all answered `409 SCHEMA_EVOLUTION_FORBIDDEN`, and so is a write that names a column the table lacks. Residency tuning (`memoryRowCap` and the
+rest) is not in the file, and it stays open. It replaces the lock of **BL-1177, 0.7.1**, which was `400 DECLARATIVE_SCHEMA_DDL_FORBIDDEN`. A `schema apply` that names a table adopts the
+file's setting (the plan lists `schemaEvolution: inferred → declarative`), so a table released by hand is declarative again at the next apply.
 
-> **⚠️ Set `AutoReconcileSchema = false` on every C# client that writes to these tables.** `Aouda.Client` defaults to
-> `AutoReconcileSchema = true` with `ReconcilePolicy = Unsafe`. Its first typed write to a table drops every column the model does not
-> declare: a derived `SearchText`, a server stamp, any column left off the row type. Since BL-1177 that write fails with
-> `AoudaSchemaException` on a schema-applied table instead of deleting the column. On 0.7.0 and earlier, the column was deleted and
-> the write succeeded. Bulk load does not reconcile, so a bulk-loaded table and a typed-insert table can end up with different columns.
+> **The C# client no longer needs switching off.** It has no reconcile: a typed insert sends the types of the columns the table lacks, and a `declarative` table answers an extra
+> property of the row type `409 SCHEMA_EVOLUTION_FORBIDDEN` (an `AoudaException` with that `ErrorCode`), where it used to add the column or drop one. Nothing a client does drops a column.
+> A row type that has only the table's columns writes as before. Delete `AutoReconcileSchema` and `ReconcilePolicy` from your options and configuration.
 
 ### Step 3: Use the file for all changes
 
@@ -378,5 +376,5 @@ lost its filter and returned every row. A table's `description` was refused in 0
 ### Summary
 
 - **Quick start**: Add `aouda.schema.json`, run `schema diff` / `schema apply` with either `dotnet aouda` or `npx @aouda/client`.
-- **Migration**: Export existing schema → optionally set InferenceMode to Off → set `AutoReconcileSchema = false` on C# clients → do all changes via the file and `schema apply`.
+- **Migration**: Export existing schema → optionally set InferenceMode to Off → name `"schemaEvolution": "declarative"` for the tables the file owns (the default) → do all changes via the file and `schema apply`.
 - **CI/CD**: See [Schema CI/CD Guide](schema-cicd.md) for workflows (PR diff comment, apply on merge/release).
