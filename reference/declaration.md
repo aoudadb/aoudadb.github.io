@@ -96,9 +96,53 @@ operators in `server.roles` and `server.principals`. What they mean — statemen
 | `enabled` | boolean | **required** | Whether a person may sign themselves up on this auth database |
 | `roles` | array of strings | `[]` | The roles a signed-up principal holds: declared, built-in or runtime roles of this auth database |
 | `statements` | array | `[]` | Statements every signed-up principal holds |
+| `oidc` | array of entries | `[]` | Organisation sign-in: issuers whose subjects sign up on first use (**BL-1623, next train**) |
 
-`oidc` is refused (`DECLARATION_UNKNOWN_MEMBER`): external identity providers for end users are reserved and not built yet. The
-old signup flag and signup-role members are refused naming `signup`.
+The old signup flag and signup-role members are refused naming `signup`.
+
+#### `signup.oidc[]` (**BL-1623, next train**)
+
+An entry lets **any** subject of an external issuer become a principal of this auth database the first time it exchanges a token whose
+audience and claims match. It is independent of `enabled` (password self-signup). `server` takes no `signup` of any kind: operators are
+named OIDC trusts on `server.principals`.
+
+| Member | JSON type | Default | Meaning |
+|---|---|---|---|
+| `name` | string | **required** | The entry's identity: a slug (`^[a-z][a-z0-9-]{0,62}$`), unique within the setting. A session names the entries it matched |
+| `issuer` | string | **required** | The token's `iss`, exactly: an `https` URL the server may fetch (not `localhost`, not a private address) |
+| `audience` | string | **required** | The audience the token must name |
+| `claims` | object of strings | none | Top-level string claims the token must carry with exactly these values |
+| `roles` | array of strings | `[]` | Roles of this auth database its principals hold |
+| `statements` | array | `[]` | Statements its principals hold |
+| `attributesFromClaims` | object of strings | none | `{ "<attribute>": "<claim>" }`: a string, or an array of strings, in the claim becomes the principal's attribute |
+| `jwks` | object | the issuer's discovery | `{ "file": path }` (relative to the declaration's directory) or `{ "url": "https://…" }`; one key source per issuer on the server |
+| `unpinned` | boolean | `false` | The opt-in an entry with no `claims` needs |
+
+```json
+"signup": {
+  "enabled": false,
+  "oidc": [
+    { "name": "hub-members",
+      "issuer": "https://hub.aouda.com",
+      "audience": "hub:6f0c2a7e-1b3d-4c5e-9f70-2a4b6c8d0e12",
+      "claims": { "org": "8a1d5e20-4f6b-4c3a-9e7d-1b2c3d4e5f60" },
+      "roles": ["analyst"],
+      "attributesFromClaims": { "hub_org": "org", "hub_role": "org_role" } }
+  ]
+}
+```
+
+- **Pin a claim.** An entry with no `claims` admits every subject of its issuer that names its audience — for a multi-tenant issuer,
+  every user. It is `SIGNUP_OIDC_UNPINNED` unless it says `"unpinned": true`.
+- **Publicly reachable.** An entry's statements, and the roles it names, are publicly reachable as `signup`'s are: one that reaches
+  `manage` (the built-in `admin` included) is `AUTH_PUBLIC_UNRESTRICTED` with no opt-in, and an unconditional read of a table another
+  statement restricts needs `"unrestricted": true`.
+- **One auth database per token.** Entries of two auth databases that one token could match (same issuer and audience, claims a token
+  can carry together) are `OIDC_TRUST_OVERLAP`; give each its own audience. Entries of one auth database may overlap: a principal holds
+  the roles and statements of every entry its token matched.
+- **One key source per issuer.** An entry's `jwks` is the issuer's key source with every trust of that issuer on the server; a second one
+  is `OIDC_TRUST_INVALID` at its `jwks`.
+- The roles it names must exist (`PRINCIPAL_ROLE_UNKNOWN`), and a role an entry names cannot be deleted.
 
 ### `roles.<role>`
 

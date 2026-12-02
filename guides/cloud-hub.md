@@ -282,7 +282,7 @@ Full documentation: `docs/dev/Kubernetes-Helm-Deployment-Guide.md`.
 
 ### What Hub Provides
 
-Aouda Hub (`hub.aouda.dev`) is a central management platform for teams:
+Aouda Hub (`hub.aouda.com`) is a central management platform for teams:
 
 - **User accounts**: email/password registration, JWT authentication
 - **Organizations**: team management with roles (owner, admin, member, viewer)
@@ -309,7 +309,7 @@ Hub uses Aouda as its own database (self-hosting). It is an ASP.NET Core web API
 | Mode | Configuration | Behavior |
 |------|--------------|----------|
 | Direct | `NEXT_PUBLIC_AOUDA_URL=http://localhost:5000` | Connects to single server, no Hub needed |
-| Hub | `NEXT_PUBLIC_HUB_URL=https://hub.aouda.dev` | Login to Hub, browse registered servers, switch between them |
+| Hub | `NEXT_PUBLIC_HUB_URL=https://hub.aouda.com` | Login to Hub, browse registered servers, switch between them |
 
 ### Credential Vault
 
@@ -534,24 +534,24 @@ await client.Backup.SetScheduleAsync(schedule with { CronExpression = "0 2 * * *
 
 ### CORS
 
-**Default allowed origins (nothing configured):** `https://hub.aouda.dev` and `https://studio.aouda.com`.
+**Default allowed origins (nothing configured):** `https://hub.aouda.com` and `https://studio.aouda.com`.
 
 `http://localhost:3000` is **no longer** in the defaults as of P34. Localhost must be added explicitly.
 
 | Configuration | Behavior |
 |---|---|
-| Nothing set | Allows `https://hub.aouda.dev` + `https://studio.aouda.com` |
+| Nothing set | Allows `https://hub.aouda.com` + `https://studio.aouda.com` |
 | `AOUDA_CORS_ORIGINS=...` | **Replaces** all defaults — must include every origin needed |
 | `AOUDA_STUDIO_ORIGIN=http://localhost:3000` | **Appends** one origin to defaults without replacing them |
 
 **Adding localhost to defaults (local Studio dev):**
 
 ```bash
-# Option A: append via AOUDA_STUDIO_ORIGIN (keeps studio.aouda.com + hub.aouda.dev in defaults)
+# Option A: append via AOUDA_STUDIO_ORIGIN (keeps studio.aouda.com + hub.aouda.com in defaults)
 AOUDA_STUDIO_ORIGIN=http://localhost:3000
 
 # Option B: full override via AOUDA_CORS_ORIGINS (must list every origin)
-AOUDA_CORS_ORIGINS=https://studio.aouda.com,https://hub.aouda.dev,http://localhost:3000
+AOUDA_CORS_ORIGINS=https://studio.aouda.com,https://hub.aouda.com,http://localhost:3000
 ```
 
 **Optional appsettings.json example (local dev — prefer env vars in production):**
@@ -561,7 +561,7 @@ See [Server configuration](server-configuration.md) for precedence vs `AOUDA_COR
 ```json
 {
   "Aouda": {
-    "CorsOrigins": "https://studio.aouda.com,https://hub.aouda.dev,http://localhost:3000,http://127.0.0.1:3000"
+    "CorsOrigins": "https://studio.aouda.com,https://hub.aouda.com,http://localhost:3000,http://127.0.0.1:3000"
   }
 }
 ```
