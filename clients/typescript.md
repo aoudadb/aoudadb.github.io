@@ -1610,7 +1610,7 @@ per-subscription `consumerQueueCapacity` on `subscribe` (table and named query) 
 driven by callbacks that is never iterated is not "behind": past that many unread events it stops
 queuing, and iterating it afterwards throws.)
 
-**The protocol version** (**BL-1830, next train**). The client speaks protocol version `3` (`PROTOCOL_VERSION`, exported with
+**The protocol version** (**BL-1830, next train**). The client speaks protocol version `4` (**BL-1724, next train**; `3` in 0.18.0) (`PROTOCOL_VERSION`, exported with
 `PROTOCOL_VERSION_HEADER` and `PROTOCOL_VERSION_UNSUPPORTED`) and names it on every request — data, auth and long poll, set last so a
 `defaultHeaders` entry cannot override it — and in the realtime `auth` (`protocol_version`). `localNetworkFetch`, which an application
 may use for any URL, stamps nothing. A server of another version is refused by name: **`AoudaProtocolVersionError`** (an
