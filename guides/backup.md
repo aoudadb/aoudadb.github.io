@@ -445,7 +445,7 @@ refused key (401 / 403) has the authentication envelope instead, and a `507 DISK
 | A branch could not be captured | `BACKUP_BRANCH_UNAVAILABLE` 409 | Repair or delete the branch the message names, retry |
 | A registered database is not open (listed in `Aouda:SkipDatabases`, or quarantined) | `BACKUP_DATABASE_NOT_OPEN` 409, naming it and why; no set is taken (**BL-1953, next train**; it was `400 BACKUP_DESTINATION_UNAVAILABLE`) | Open it — take it out of `Aouda:SkipDatabases` and restart, or resolve its quarantine — or drop it, then retry |
 | Restore of a set taken before this release | `BACKUP_SET_INCOMPLETE` 409: the set has no completion record | Restore it with the build that took it, or take a new backup after the upgrade |
-| A set whose manifest is of another version | `BACKUP_MANIFEST_REFUSED` 400, `found=<n> expected=6 backup=<id> path=<manifest>` — every backup taken before the next train is `found=5` (**BL-846, next train**; a 0.17 backup is `found=4`) | Restore it with the build that took it |
+| A set whose manifest is of another version | `BACKUP_MANIFEST_REFUSED` 400, `found=<n> expected=6 backup=<id> path=<manifest>` — every backup taken before the next train is `found=5` (**Replication-Build-1, next train**; a 0.17 backup is `found=4`) | Restore it with the build that took it |
 | Restore of a set one database failed | `BACKUP_SET_INCOMPLETE` 409 | Restore another set; a prune removes it |
 | A set record of another version | `BACKUP_SET_REFUSED` 400 | Restore with the build that took it |
 | A target at or before the backup, or in the future; or a PITR of an exact-restore-only set | `BACKUP_TARGET_TIME_INVALID` 400 | Pick a target after the set's last cut, or restore the set exactly |
@@ -471,7 +471,7 @@ refused key (401 / 403) has the authentication envelope instead, and a `507 DISK
 
 ## 11. Formats and upgrading
 
-A backup carries its own format (`manifest.json`, version **6**, **BL-846, next train**: the database's `term` in place of
+A backup carries its own format (`manifest.json`, version **6**, **Replication-Build-1, next train**: the database's `term` in place of
 `fencingToken`, the WAL root's history with each epoch's writer (`walHistory`), and the database's logical `options` — durability,
 replication mode, write concern and its timeout and timeout behaviour, the internal and auth flags, the linked auth database — in
 place of `durabilityLevel`; a restore registers a database it did not know with them. The same manifest is a replica's bootstrap image.

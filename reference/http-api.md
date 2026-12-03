@@ -5670,7 +5670,7 @@ data: {"timestampUtc":"...","level":"Information","category":"...","message":"..
 
 #### `POST /admin/replication/bootstrap/{db}`
 
-(**BL-846, next train**) Re-bootstraps the database `{db}` on this **replica**: the replica's stream to the primary is closed, and the next
+(**Replication-Build-1, next train**) Re-bootstraps the database `{db}` on this **replica**: the replica's stream to the primary is closed, and the next
 one asks the database's image — the primary's backup cut, sent on the replication stream with each file's SHA-256 — whatever the primary
 would have answered for it. The image replaces the replica's copy whole, under the primary's WAL root and history (the copy's history is
 logged `EPOCH_HISTORY_DISCARDED … reason=re-image` first), is registered with the image's options, and is then followed from the primary's
