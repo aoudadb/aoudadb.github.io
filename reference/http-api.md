@@ -2097,6 +2097,7 @@ rows whose time lies below the table's horizon or is an explicit `null` — omit
 except an upsert row that replaces a key a read returns: it is logged and buffered, hidden by every read and dropped by the next
 flush (the key disappears from reads), and counted in `rowsUpdated` **and** in `expiredRows`. The two counts overlap only for such a
 row, so `rowsInserted + rowsUpdated + expiredRows` can exceed the rows sent.
+
 (**Replication-Build-1, next train**) A named mutation waits for its **write concern** as every write does: its table's, else its
 database's (the execute body has no `writeConcern` of its own). On a replica-set member, `majority` or `all` is answered only once that
 many members hold the write durably, and the result carries `writeConcernStatus` (an `upsert`'s too) as an
