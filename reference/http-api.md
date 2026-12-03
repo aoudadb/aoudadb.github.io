@@ -694,7 +694,7 @@ GET /api/query?readPreference=Secondary
 | `Hidden` | Explicitly target hidden replica |
 | `SecondaryWithMaxLag` | Secondary that also satisfies the lag budget (`maxLagBytes` / `maxLagSeconds` / `maxStalenessMs`). Enforced at **request time** on the receiving node. |
 
-Lag query parameters (AND-ed when both byte and time bounds are set): `maxLagBytes`, `maxLagSeconds` (measured staleness of the last applied commit-class WAL frame — **not** lag-bytes ÷ 1 MB/s), `maxStalenessMs` (bound as `maxLagSeconds = maxStalenessMs / 1000.0`). `MaxLagBytes` is unchanged. See [Freshness](../guides/freshness.md).
+Lag query parameters (AND-ed when both byte and time bounds are set): `maxLagBytes`, `maxLagSeconds` (measured staleness of the last applied commit-class WAL frame — **not** lag-bytes ÷ 1 MB/s), `maxStalenessMs` (bound as `maxLagSeconds = maxStalenessMs / 1000.0`). `MaxLagBytes` is unchanged. (**BL-945, next train**) On a replica the staleness is measured from the later of the last commit it applied and the last heartbeat of its primary whose position it had applied: a caught-up replica of an idle primary is not stale (before, a time budget was never met on a replica). See [Freshness](../guides/freshness.md).
 
 ### Behavior
 
@@ -958,6 +958,7 @@ Auth errors use the shape of [the auth error envelope](#auth-error-envelope), wh
 | `MISDIRECTED_REQUEST` | 421 | Request sent to wrong server based on **role** (read preference). Distinct from `TOKEN_FETCH_PRIMARY`. |
 | `WRITE_NOT_ALLOWED` | 403 | Write operations not allowed on this server |
 | `NOT_PRIMARY` | 421 | Server is not the primary |
+| `REPLICA_APPLY_STOPPED` | 503 | (**BL-945, next train**) This node's copy of the database is a replica whose apply is stopped: a frame of its log could not be applied, or its stream failed its integrity check twice at one position. Every read of the database is refused here — no answer is served from a state the node knows is behind a frame it cannot apply. The message names the database, the position and the cause; no `Retry-After`, and the SDKs do not retry it: read from the primary or another member. An operator removes the cause and restarts the node (the apply retries from its replay position), or bootstraps the database again. [`GET /admin/replication/status`](#get-adminreplicationstatus) shows the stop, and `/health` reports the node unhealthy. |
 | `REPLICATION_POSITIONAL_DELETES_UNSUPPORTED` | 400 | (**Replication-Build-1, next train**) On a member of a replica set, a table of a replicated database whose deletes would name rows by their position in the node's segments — no primary key, a `Recent` or `BestEffort` key, or an edge table — created, or given such a key. The message names the database and the table. Nothing was changed. Give the table a primary key, or put it in a `DoNotReplicate` database. A node with a replicated database that holds such a table does not start as a member, and a restore into a member of a set that holds one is refused before anything changes (the same code names them). |
 | `REPLICATION_MODE_CHANGE_REFUSED` | 409 | (**Replication-Build-1, next train**) On a member of a replica set, a declaration would change an existing database's `replicationMode`. The message names the database and both modes. Drop it and create it again in the mode you want. |
 | `WRITE_CONCERN_TIMEOUT` | 504 | A write's concern was not achieved in its timeout. (**Replication-Build-1, next train**) Also a database's drop or create, or a restore, on a replica set's primary that a majority did not acknowledge in time: it is done on that member, and a failover before a majority holds it can undo it. |
@@ -5212,13 +5213,10 @@ Get replication status: this node's own, and the replica set's members as this n
       "walPosition": 1000,
       "primaryPosition": 1000,
       "lagBytes": 0,
-      "tokenCoveredPosition": 649,
-      "bulkLoadHold": {
-        "jobId": "a9e0605372aa4c3a9e772e5534cc1cfb",
-        "position": 650,
-        "sinceUtc": "2026-11-25T16:58:43.2467576Z",
-        "loadsHeld": 1
-      }
+      "tokenCoveredPosition": 1000,
+      "bulkLoadHold": null,
+      "appliedPosition": null,
+      "applyStopped": null
     }
   },
   "members": [
@@ -5262,11 +5260,33 @@ The top-level `lagBytes` is this node's, the largest of its databases; `0` on a 
 
 `perDatabaseLag` has one entry per database this node has a position for, and is this node's own view. `primaryPosition` is the
 primary's position as this node knows it — on a primary and on a standalone server its own (**BL-1477, next train**; it was `0` there, or
-a dead predecessor's after a failover) — and `0` when it is not known, with a `lagBytes` of `0`. (**Lead S18a, 0.6.0**) `tokenCoveredPosition` is
-the position a consistency token for that database is covered at here: `walPosition`, or one below `bulkLoadHold.position` while a
-replica has seen a bulk load committed and not fetched all of its segments (`jobId` empty when its closing frame could not be
-decoded; `loadsHeld` counts every such load). `bulkLoadHold` is `null` when there is none. A read presenting a token at or past
-the hold waits, then answers `TOKEN_UNSATISFIED` or `TOKEN_FETCH_PRIMARY` as for any lagging replica.
+a dead predecessor's after a failover) — and `0` when it is not known, with a `lagBytes` of `0`. (**Lead S18a, 0.6.0**; **BL-945, next
+train**) `tokenCoveredPosition` is the position a consistency token for that database is covered at here: on a replica its applied
+position, and never past an accepted bulk load that is not visible here yet — `bulkLoadHold` names the earliest such load (`position`
+is the head it was accepted at, which tokens stop at; `loadsHeld` counts every such load), `null` when there is none. A replica holds an
+accepted load from the accept in its log until it has catalogued the load or seen it aborted; the former hold on a load's closing frame
+("not fetched all of its segments") is gone, since a load's files now reach a replica before its closing frame. A read presenting a
+token past the hold waits, then answers `TOKEN_UNSATISFIED` or `TOKEN_FETCH_PRIMARY` as for any lagging replica.
+
+(**BL-945, next train**) `appliedPosition` is, on a replica, the end of its last pass — every frame below it is applied and reads are
+answered at it — and `null` on a database that is not a replica. `applyStopped` is `null` unless the database's apply is stopped on
+this node; then it says where and why, and the node refuses the database's reads with `503 REPLICA_APPLY_STOPPED` until an operator acts:
+
+```json
+"applyStopped": {
+  "position": 81920,
+  "tag": 200,
+  "cause": "unknown-tag",
+  "detail": "frame 200 at position 81920 is not applied by a replica's pass on this build",
+  "sinceUtc": "2026-12-03T03:40:12.5512331Z",
+  "retainedWalBytes": 4096
+}
+```
+
+`cause` is the code of the server's log line `REPLICA_APPLY_STOPPED database=<db> position=<p> tag=<t> cause=<code>`; `tag` is `0` when the
+stop is not a frame's (`stream-frame-corrupt`: the stream failed its integrity check twice at that position, which stops the database's
+log as well); `retainedWalBytes` is the log the database keeps from its replay position — where a restart of the node replays from — to its end. The replica keeps appending and acknowledging
+its log while its apply is stopped. The counter `aouda.replication.apply_stops_total` counts stops since the start.
 
 (**Replication-Build-1, next train**) A member has no `subscriptions` any more: replication is chosen per database (its `replicationMode`), never per table or per replica, and `GET /admin/replication/coverage` is gone (`404`).
 
@@ -7085,7 +7105,7 @@ the server stops before the job's commit point, or its commit fails, nothing of 
 | `segmentsCreated` | number | Total segments created. |
 | `committedAtUtc` | string? | ISO 8601 UTC commit timestamp; `null` in an `accepted` answer (**Lead S30, 0.6.0**). (**Lead S20a, 0.6.0**) The time of the job's commit record — its closing `BulkLoadCommitted` frame's when it wrote one, else the catalog record that published its segments — not the time the response was written. |
 | `deferredWorkCompleted` | boolean | Whether deferred work completed before this response was sent. |
-| `token` | string | Commit consistency token of the closing `BulkLoadCommitted` frame (42-hex). Replaces the former `walPosition` number. Replicas that have applied this token have the complete load (**Lead S18a, 0.6.0**: a replica now covers it only once every segment is fetched; see `bulkLoadHold` on [`GET /admin/replication/status`](#get-adminreplicationstatus)). (**WorkloadCore S09, 0.3.0**) On a single node, where a load writes no closing frame, it is the WAL head at the load's commit (it used to carry position 0): a read with it requires the load, and so waits for the load's materialized queries. (**Lead S20a, 0.6.0**) What the token names, exactly: a position at which this node already shows the load — the closing frame's when the load wrote one, else the WAL head read at the commit point, else position 0 on a database without a WAL (covered at once). It is kept in the job's commit record, so a replayed `:begin` returns the same token. |
+| `token` | string | Commit consistency token of the closing `BulkLoadCommitted` frame (42-hex). Replaces the former `walPosition` number. Replicas that have applied this token have the complete load (**Lead S18a, 0.6.0**: a replica now covers it only once every segment is fetched; see `bulkLoadHold` on [`GET /admin/replication/status`](#get-adminreplicationstatus). **BL-945, next train**: a replica covers it once its apply has catalogued the load, whose files reach it before the closing frame; `bulkLoadHold` names an accepted load not yet visible, not a closing frame). (**WorkloadCore S09, 0.3.0**) On a single node, where a load writes no closing frame, it is the WAL head at the load's commit (it used to carry position 0): a read with it requires the load, and so waits for the load's materialized queries. (**Lead S20a, 0.6.0**) What the token names, exactly: a position at which this node already shows the load — the closing frame's when the load wrote one, else the WAL head read at the commit point, else position 0 on a database without a WAL (covered at once). It is kept in the job's commit record, so a replayed `:begin` returns the same token. |
 | `durability` | string | (**Lead S26c, 0.6.0**) The job's level, `"strict"` or `"os"`. Always present, an `accepted` answer included. |
 | `validation` | string? | (**Lead S27a, 0.6.0**) The validation the job was checked at, `"coerce"` or `"strict"`. |
 | `writeConcernRequested` | string | Echo of `writeConcern` from request. |
