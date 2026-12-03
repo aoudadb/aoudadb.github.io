@@ -112,7 +112,7 @@
                           "minItems": 1,
                           "items": {
                             "type": "object",
-                            "description": "A condition: column and op, and a value or a principal (not both); ignoreCase only for eq, ne, in, nin and like.",
+                            "description": "A condition: column and op, and a value or a principal (not both), except isNull and isNotNull, which take no value and no principal; ignoreCase only for eq, ne, in, nin and like.",
                             "properties": {
                               "column": {
                                 "type": "string",
@@ -120,6 +120,7 @@
                               },
                               "op": {
                                 "type": "string",
+                                "description": "eq, ne, gt, gte, lt, lte, in, nin, like, or isNull / isNotNull. isNull and isNotNull take no value and no principal.",
                                 "enum": [
                                   "eq",
                                   "ne",
@@ -129,7 +130,9 @@
                                   "lte",
                                   "in",
                                   "nin",
-                                  "like"
+                                  "like",
+                                  "isNull",
+                                  "isNotNull"
                                 ]
                               },
                               "value": {
@@ -154,7 +157,7 @@
                           "minItems": 1,
                           "items": {
                             "type": "object",
-                            "description": "A condition: column and op, and a value or a principal (not both); ignoreCase only for eq, ne, in, nin and like.",
+                            "description": "A condition: column and op, and a value or a principal (not both), except isNull and isNotNull, which take no value and no principal; ignoreCase only for eq, ne, in, nin and like.",
                             "properties": {
                               "column": {
                                 "type": "string",
@@ -162,6 +165,7 @@
                               },
                               "op": {
                                 "type": "string",
+                                "description": "eq, ne, gt, gte, lt, lte, in, nin, like, or isNull / isNotNull. isNull and isNotNull take no value and no principal.",
                                 "enum": [
                                   "eq",
                                   "ne",
@@ -171,7 +175,9 @@
                                   "lte",
                                   "in",
                                   "nin",
-                                  "like"
+                                  "like",
+                                  "isNull",
+                                  "isNotNull"
                                 ]
                               },
                               "value": {
@@ -225,13 +231,230 @@
                   ],
                   "additionalProperties": false
                 }
+              },
+              "oidc": {
+                "type": "array",
+                "description": "Organisation sign-in (ADR 0078 D-9): any subject of an issuer whose token names the audience and carries the claims signs up on first use.",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{0,62}$",
+                      "description": "The entry's stable identity, unique within the setting."
+                    },
+                    "issuer": {
+                      "type": "string",
+                      "description": "The issuer, exactly as the token's iss: an https URL."
+                    },
+                    "audience": {
+                      "type": "string",
+                      "description": "The audience the token must name."
+                    },
+                    "claims": {
+                      "type": "object",
+                      "description": "Top-level string claims the token must carry with exactly these values. Pin at least one (an organisation), or say unpinned.",
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "roles": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "statements": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "actions": {
+                            "type": "array",
+                            "description": "read, write, delete, execute, manage, set-identity, or *.",
+                            "items": {
+                              "type": "string"
+                            },
+                            "minItems": 1
+                          },
+                          "resources": {
+                            "type": "array",
+                            "description": "Resource paths: <db>, <db>/table/<t>, <db>/query/<q>, <db>/mutation/<m>, <auth>/principal/<p>, <auth>/role/<r>, server (* allowed).",
+                            "items": {
+                              "type": "string"
+                            },
+                            "minItems": 1
+                          },
+                          "where": {
+                            "type": "object",
+                            "description": "A row condition (ADR 0071 D-9): a group { and, or, groups } of conditions { column, op, value, principal, ignoreCase }. A bare condition is not a where: put it in 'and' or 'or'.",
+                            "minProperties": 1,
+                            "properties": {
+                              "and": {
+                                "type": "array",
+                                "minItems": 1,
+                                "items": {
+                                  "type": "object",
+                                  "description": "A condition: column and op, and a value or a principal (not both), except isNull and isNotNull, which take no value and no principal; ignoreCase only for eq, ne, in, nin and like.",
+                                  "properties": {
+                                    "column": {
+                                      "type": "string",
+                                      "minLength": 1
+                                    },
+                                    "op": {
+                                      "type": "string",
+                                      "description": "eq, ne, gt, gte, lt, lte, in, nin, like, or isNull / isNotNull. isNull and isNotNull take no value and no principal.",
+                                      "enum": [
+                                        "eq",
+                                        "ne",
+                                        "gt",
+                                        "gte",
+                                        "lt",
+                                        "lte",
+                                        "in",
+                                        "nin",
+                                        "like",
+                                        "isNull",
+                                        "isNotNull"
+                                      ]
+                                    },
+                                    "value": {
+                                      "description": "A scalar, or a list for in and nin; for like, a string pattern."
+                                    },
+                                    "principal": {
+                                      "description": "A member of the calling principal (principal.id or an attribute) in place of value."
+                                    },
+                                    "ignoreCase": {
+                                      "type": "boolean"
+                                    }
+                                  },
+                                  "required": [
+                                    "column",
+                                    "op"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "or": {
+                                "type": "array",
+                                "minItems": 1,
+                                "items": {
+                                  "type": "object",
+                                  "description": "A condition: column and op, and a value or a principal (not both), except isNull and isNotNull, which take no value and no principal; ignoreCase only for eq, ne, in, nin and like.",
+                                  "properties": {
+                                    "column": {
+                                      "type": "string",
+                                      "minLength": 1
+                                    },
+                                    "op": {
+                                      "type": "string",
+                                      "description": "eq, ne, gt, gte, lt, lte, in, nin, like, or isNull / isNotNull. isNull and isNotNull take no value and no principal.",
+                                      "enum": [
+                                        "eq",
+                                        "ne",
+                                        "gt",
+                                        "gte",
+                                        "lt",
+                                        "lte",
+                                        "in",
+                                        "nin",
+                                        "like",
+                                        "isNull",
+                                        "isNotNull"
+                                      ]
+                                    },
+                                    "value": {
+                                      "description": "A scalar, or a list for in and nin; for like, a string pattern."
+                                    },
+                                    "principal": {
+                                      "description": "A member of the calling principal (principal.id or an attribute) in place of value."
+                                    },
+                                    "ignoreCase": {
+                                      "type": "boolean"
+                                    }
+                                  },
+                                  "required": [
+                                    "column",
+                                    "op"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "groups": {
+                                "type": "array",
+                                "minItems": 1,
+                                "items": {
+                                  "type": "object",
+                                  "description": "A group: the same members as a where, nested at most 5 deep; the server checks its members.",
+                                  "minProperties": 1,
+                                  "propertyNames": {
+                                    "enum": [
+                                      "and",
+                                      "or",
+                                      "groups"
+                                    ]
+                                  }
+                                }
+                              }
+                            },
+                            "additionalProperties": false
+                          },
+                          "embargoSeconds": {
+                            "type": "integer",
+                            "description": "Rows newer than this many seconds are not read (ADR 0071 D-8)."
+                          },
+                          "unrestricted": {
+                            "type": "boolean",
+                            "description": "An unconditional read anonymous or signup may hold on a row-scoped table (ADR 0071 D-9)."
+                          }
+                        },
+                        "required": [
+                          "actions",
+                          "resources"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "attributesFromClaims": {
+                      "type": "object",
+                      "description": "Attribute name -> claim name: a string or an array of strings in the claim becomes the principal's attribute.",
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "jwks": {
+                      "type": "object",
+                      "properties": {
+                        "file": {
+                          "type": "string"
+                        },
+                        "url": {
+                          "type": "string"
+                        }
+                      },
+                      "minProperties": 1,
+                      "maxProperties": 1,
+                      "additionalProperties": false
+                    },
+                    "unpinned": {
+                      "type": "boolean",
+                      "description": "The explicit opt-in an entry with no claims needs."
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "issuer",
+                    "audience"
+                  ],
+                  "additionalProperties": false
+                }
               }
             },
             "required": [
               "enabled"
             ],
             "additionalProperties": false,
-            "description": "Self-signup (ADR 0071 D-5): { \"enabled\", \"roles\"?, \"statements\"? }, what a principal that signs itself up holds."
+            "description": "Self-signup (ADR 0071 D-5): { \"enabled\", \"roles\"?, \"statements\"?, \"oidc\"? }, what a principal that signs itself up holds; 'oidc' lets any subject of a trusted issuer whose token carries the pinned claims sign up on first use (ADR 0078 D-9)."
           },
           "roles": {
             "type": "object",
@@ -275,7 +498,7 @@
                             "minItems": 1,
                             "items": {
                               "type": "object",
-                              "description": "A condition: column and op, and a value or a principal (not both); ignoreCase only for eq, ne, in, nin and like.",
+                              "description": "A condition: column and op, and a value or a principal (not both), except isNull and isNotNull, which take no value and no principal; ignoreCase only for eq, ne, in, nin and like.",
                               "properties": {
                                 "column": {
                                   "type": "string",
@@ -283,6 +506,7 @@
                                 },
                                 "op": {
                                   "type": "string",
+                                  "description": "eq, ne, gt, gte, lt, lte, in, nin, like, or isNull / isNotNull. isNull and isNotNull take no value and no principal.",
                                   "enum": [
                                     "eq",
                                     "ne",
@@ -292,7 +516,9 @@
                                     "lte",
                                     "in",
                                     "nin",
-                                    "like"
+                                    "like",
+                                    "isNull",
+                                    "isNotNull"
                                   ]
                                 },
                                 "value": {
@@ -317,7 +543,7 @@
                             "minItems": 1,
                             "items": {
                               "type": "object",
-                              "description": "A condition: column and op, and a value or a principal (not both); ignoreCase only for eq, ne, in, nin and like.",
+                              "description": "A condition: column and op, and a value or a principal (not both), except isNull and isNotNull, which take no value and no principal; ignoreCase only for eq, ne, in, nin and like.",
                               "properties": {
                                 "column": {
                                   "type": "string",
@@ -325,6 +551,7 @@
                                 },
                                 "op": {
                                   "type": "string",
+                                  "description": "eq, ne, gt, gte, lt, lte, in, nin, like, or isNull / isNotNull. isNull and isNotNull take no value and no principal.",
                                   "enum": [
                                     "eq",
                                     "ne",
@@ -334,7 +561,9 @@
                                     "lte",
                                     "in",
                                     "nin",
-                                    "like"
+                                    "like",
+                                    "isNull",
+                                    "isNotNull"
                                   ]
                                 },
                                 "value": {
@@ -444,7 +673,7 @@
                             "minItems": 1,
                             "items": {
                               "type": "object",
-                              "description": "A condition: column and op, and a value or a principal (not both); ignoreCase only for eq, ne, in, nin and like.",
+                              "description": "A condition: column and op, and a value or a principal (not both), except isNull and isNotNull, which take no value and no principal; ignoreCase only for eq, ne, in, nin and like.",
                               "properties": {
                                 "column": {
                                   "type": "string",
@@ -452,6 +681,7 @@
                                 },
                                 "op": {
                                   "type": "string",
+                                  "description": "eq, ne, gt, gte, lt, lte, in, nin, like, or isNull / isNotNull. isNull and isNotNull take no value and no principal.",
                                   "enum": [
                                     "eq",
                                     "ne",
@@ -461,7 +691,9 @@
                                     "lte",
                                     "in",
                                     "nin",
-                                    "like"
+                                    "like",
+                                    "isNull",
+                                    "isNotNull"
                                   ]
                                 },
                                 "value": {
@@ -486,7 +718,7 @@
                             "minItems": 1,
                             "items": {
                               "type": "object",
-                              "description": "A condition: column and op, and a value or a principal (not both); ignoreCase only for eq, ne, in, nin and like.",
+                              "description": "A condition: column and op, and a value or a principal (not both), except isNull and isNotNull, which take no value and no principal; ignoreCase only for eq, ne, in, nin and like.",
                               "properties": {
                                 "column": {
                                   "type": "string",
@@ -494,6 +726,7 @@
                                 },
                                 "op": {
                                   "type": "string",
+                                  "description": "eq, ne, gt, gte, lt, lte, in, nin, like, or isNull / isNotNull. isNull and isNotNull take no value and no principal.",
                                   "enum": [
                                     "eq",
                                     "ne",
@@ -503,7 +736,9 @@
                                     "lte",
                                     "in",
                                     "nin",
-                                    "like"
+                                    "like",
+                                    "isNull",
+                                    "isNotNull"
                                   ]
                                 },
                                 "value": {
@@ -750,7 +985,7 @@
                           "minItems": 1,
                           "items": {
                             "type": "object",
-                            "description": "A condition: column and op, and a value or a principal (not both); ignoreCase only for eq, ne, in, nin and like.",
+                            "description": "A condition: column and op, and a value or a principal (not both), except isNull and isNotNull, which take no value and no principal; ignoreCase only for eq, ne, in, nin and like.",
                             "properties": {
                               "column": {
                                 "type": "string",
@@ -758,6 +993,7 @@
                               },
                               "op": {
                                 "type": "string",
+                                "description": "eq, ne, gt, gte, lt, lte, in, nin, like, or isNull / isNotNull. isNull and isNotNull take no value and no principal.",
                                 "enum": [
                                   "eq",
                                   "ne",
@@ -767,7 +1003,9 @@
                                   "lte",
                                   "in",
                                   "nin",
-                                  "like"
+                                  "like",
+                                  "isNull",
+                                  "isNotNull"
                                 ]
                               },
                               "value": {
@@ -792,7 +1030,7 @@
                           "minItems": 1,
                           "items": {
                             "type": "object",
-                            "description": "A condition: column and op, and a value or a principal (not both); ignoreCase only for eq, ne, in, nin and like.",
+                            "description": "A condition: column and op, and a value or a principal (not both), except isNull and isNotNull, which take no value and no principal; ignoreCase only for eq, ne, in, nin and like.",
                             "properties": {
                               "column": {
                                 "type": "string",
@@ -800,6 +1038,7 @@
                               },
                               "op": {
                                 "type": "string",
+                                "description": "eq, ne, gt, gte, lt, lte, in, nin, like, or isNull / isNotNull. isNull and isNotNull take no value and no principal.",
                                 "enum": [
                                   "eq",
                                   "ne",
@@ -809,7 +1048,9 @@
                                   "lte",
                                   "in",
                                   "nin",
-                                  "like"
+                                  "like",
+                                  "isNull",
+                                  "isNotNull"
                                 ]
                               },
                               "value": {
@@ -919,7 +1160,7 @@
                           "minItems": 1,
                           "items": {
                             "type": "object",
-                            "description": "A condition: column and op, and a value or a principal (not both); ignoreCase only for eq, ne, in, nin and like.",
+                            "description": "A condition: column and op, and a value or a principal (not both), except isNull and isNotNull, which take no value and no principal; ignoreCase only for eq, ne, in, nin and like.",
                             "properties": {
                               "column": {
                                 "type": "string",
@@ -927,6 +1168,7 @@
                               },
                               "op": {
                                 "type": "string",
+                                "description": "eq, ne, gt, gte, lt, lte, in, nin, like, or isNull / isNotNull. isNull and isNotNull take no value and no principal.",
                                 "enum": [
                                   "eq",
                                   "ne",
@@ -936,7 +1178,9 @@
                                   "lte",
                                   "in",
                                   "nin",
-                                  "like"
+                                  "like",
+                                  "isNull",
+                                  "isNotNull"
                                 ]
                               },
                               "value": {
@@ -961,7 +1205,7 @@
                           "minItems": 1,
                           "items": {
                             "type": "object",
-                            "description": "A condition: column and op, and a value or a principal (not both); ignoreCase only for eq, ne, in, nin and like.",
+                            "description": "A condition: column and op, and a value or a principal (not both), except isNull and isNotNull, which take no value and no principal; ignoreCase only for eq, ne, in, nin and like.",
                             "properties": {
                               "column": {
                                 "type": "string",
@@ -969,6 +1213,7 @@
                               },
                               "op": {
                                 "type": "string",
+                                "description": "eq, ne, gt, gte, lt, lte, in, nin, like, or isNull / isNotNull. isNull and isNotNull take no value and no principal.",
                                 "enum": [
                                   "eq",
                                   "ne",
@@ -978,7 +1223,9 @@
                                   "lte",
                                   "in",
                                   "nin",
-                                  "like"
+                                  "like",
+                                  "isNull",
+                                  "isNotNull"
                                 ]
                               },
                               "value": {
