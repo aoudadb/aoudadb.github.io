@@ -19,7 +19,7 @@ This document specifies the JSON-based wire protocol for Aouda client-server com
 
 ## Protocol Version
 
-The protocol version is **one number, `4`** (**BL-1724, next train**; `3` in 0.18.0 — the wire moved after it: a bulk load's removed replication options and per-replica progress), for every transport: the `X-Aouda-Protocol-Version` header on
+The protocol version is **one number, `4`** (**BL-1724, next train**; `3` in 0.18.0 — the wire moved after it: a bulk load's removed replication options and per-replica progress, and StudioControl's database options, table stats, maintenance and backup-operability routes; **StudioControl, next train**), for every transport: the `X-Aouda-Protocol-Version` header on
 HTTP and long poll, the realtime `auth` message's `protocol_version` member, and `auth_ok.protocol.version`. It moves by one for every
 release whose wire contract changed since the last, additive or not. **There is no window and no negotiation**: a server speaks one
 version, and a request naming another is refused. The client SDKs send it on every request; use the SDK release published with the
@@ -42,7 +42,7 @@ X-Aouda-Protocol-Version: 4
 |---|---|
 | Nothing (no header) | Served. `curl`, probes, a browser's OIDC redirect and a replica join name none. The `aouda` CLI and the installer name `3` (**BL-1962, next train**): against a server of another version a command prints the server's refusal and exits `1`. |
 | `3` exactly | Served. |
-| Anything else — another number (`1`, `2`, `4`), an empty value, `+3`, `03`, `3.0`, text, two values (`3, 3`) or two header lines | `400 Bad Request`, code `PROTOCOL_VERSION_UNSUPPORTED`, no `Retry-After`: no retry can succeed. |
+| Anything else — another number (`1`, `2`, `3`), an empty value, `+4`, `04`, `4.0`, text, two values (`4, 4`) or two header lines | `400 Bad Request`, code `PROTOCOL_VERSION_UNSUPPORTED`, no `Retry-After`: no retry can succeed. |
 
 The refusal is checked on every route (data, auth, admin, long poll, `/health`, `/ready`, an unknown path) on both listeners, before
 setup mode, the WebSocket upgrade, authentication and the controllers: a refused request reads and writes nothing. On the data-plane
@@ -71,8 +71,8 @@ value that is not a version"): it is a caller-chosen string.
 ### On the realtime connection
 
 A browser cannot set a header on a WebSocket upgrade, so the version also travels in the [`auth` message](#websocket-auth):
-`"protocol_version": 3`. Absent, the handshake goes on (as a request with no header is served); `3` (the JSON integer) is served;
-anything else — `2`, `4`, `"3"`, `null`, `3.0`, a MessagePack float — is answered `auth_error` with code `PROTOCOL_VERSION_UNSUPPORTED`
+`"protocol_version": 4`. Absent, the handshake goes on (as a request with no header is served); `4` (the JSON integer) is served;
+anything else — `2`, `3`, `"4"`, `null`, `4.0`, a MessagePack float — is answered `auth_error` with code `PROTOCOL_VERSION_UNSUPPORTED`
 and the server's `protocol_version`, then the close (`1008`), before the database, the wire mode or the credential are looked at (no
 failed key is counted for it). The check reads the raw message, so an `auth` that also has a member the server does not take is told
 its version first. `auth_ok.protocol.version` is the same number; an SDK refuses a server whose `auth_ok` names another, or none. Long
@@ -636,7 +636,7 @@ The route table is the action and resource each route asks. A principal is allow
 
 | Route family | Action | Resource |
 |---|---|---|
-| `GET` rows, query, count, aggregate, export, subscribe, graph read, vector read | `read` | `<db>/table/<table>` |
+| A row read: `POST …/query` (rows, count, aggregate), a subscription, a graph read, a vector read, `GET …/vectors/{column}:export` | `read` | `<db>/table/<table>` |
 | `POST` rows, update, upsert, `rows/batch` | `write` | `<db>/table/<table>` |
 | Bulk load, seed, a branch insert, `POST …/edge-tables` | `write` | `<db>/table/*`: a statement naming one table does not cover it |
 | List tables, `GET /api/databases/{db}`, schema diff, export and history, list branches, materialized queries and jobs | `read` | `<db>/table/*`: a statement naming one table does not cover it |
@@ -679,7 +679,7 @@ X-Read-Preference: Primary
 
 ### Query Parameter (takes precedence over header)
 ```
-GET /api/query?readPreference=Secondary
+POST /api/databases/mydb/query?readPreference=Secondary
 ```
 
 ### Valid Values
@@ -1003,6 +1003,9 @@ Auth errors use the shape of [the auth error envelope](#auth-error-envelope), wh
 | `DISK_FULL` | 507 | The disk the request had to write to is full — the WAL, a bulk load's files, the backup target. The request was **not applied** (a WAL write is cut back to where it started; a bulk load stops before its commit point; a backup publishes nothing). `Retry-After: 30`; there is no estimate of when an operator frees space. Answered by every write endpoint, a bulk load's `:commit` and `:append` (an `:append` once the job has failed with it), `POST /admin/backup/trigger`, and `POST /admin/backup/restore` before it changes anything, naming the bytes it needs and the bytes free, with no database name in the message. Retry after freeing space; no restart is needed — except when the full disk failed a WAL `fsync` (or the cut-back itself): the log then stops and answers `WAL_FAILED` until a restart. A **schema change** (a create, an added or altered column, a policy) refused by a full disk at its WAL append is the other exception (**BL-1632, next train**): the catalog already holds it, so the log stops (`WAL_FAILED` for every later write) and the restart logs the change before the database serves — the change is there after the restart; read the schema before applying it again. The SDKs do not re-send a write refused with a `507` (a write is re-sent only after a refusal that proves it was not applied — the memory, WAL-capacity, server-at-capacity and start-up refusals — or a connection that never opened): it surfaces as the error; retry after `Retry-After`. |
 | `WAL_FAILED` | 503 | A write or an `fsync` of the database's WAL failed earlier, and the log refuses every write until the database is reopened — a later sync cannot prove the failed range reached the disk. The request was **not applied**. `Retry-After: 60`. Clears only at a restart of the server (or of the database); read the log for the first failure. The SDKs do not re-send a write refused with it (it is not among the refusals that prove "not applied" to them, above); retry after `Retry-After`. |
 | `PROMOTION_INCOMPLETE` | 409 | `POST /api/databases/{db}/tables/{name}/promote-all-cold-for-update`: some of the table's cold segments were not promoted for update (a segment whose rows could not be loaded, or that a coalesce replaced meanwhile). The message gives the counts and `details` each segment's status; the segments that were promoted **stay promoted**, and a second call is idempotent. Before, such a call answered `200 { "promoted": n }` counting every attempt. A capacity refusal part-way keeps its own status and code and says how many were promoted before it |
+| `DEMOTION_INCOMPLETE` | 409 | (**StudioControl S04, next train**) `POST /api/databases/{db}/tables/{name}:demote`: at least one of the table's eligible hot segments could not be demoted (its cold copy or its catalog change failed). The message gives the counts and `details` each segment's status and a failed one's reason; the segments that were demoted **stay demoted**, and a second call asks what is still hot |
+| `MAINTENANCE_NOT_APPLICABLE` | 409 | (**StudioControl S04, next train**) A maintenance operation does not apply to its target and nothing was done: a flush or a demotion of a table of durability `memory` (its rows are never written to segments), a demotion of a `HotOnly` table (the demotion sweep would promote its segments back), a checkpoint of a database with no WAL. The message says which |
+| `MAINTENANCE_TIMED_OUT` | 503 | (**StudioControl S04, next train**) A flush, demotion or checkpoint did not finish within the request's `timeoutSeconds` (default 30, at most 120) and was stopped there, with `Retry-After`. What it did stays done — rows flushed stay flushed, segments demoted stay demoted; a checkpoint stopped before its write moved no redo start. The message says what was done. Retry, with a longer `timeoutSeconds` if the work is large |
 | `BATCH_PARTIALLY_APPLIED` | 503 | (**Lead group 3 review, 0.6.0**) `POST …/tables/{name}/rows/batch` only: operation `k` (`k` ≥ 1) was refused for capacity. Operations `0` to `k − 1` **were applied**; operation `k` and the ones after it were not. `details` names `appliedOperations=k`, `totalOperations=n` and the refusal's own code. **No `Retry-After`**, deliberately: re-sending the whole batch would apply its first `k` operations twice. Re-send only the remaining operations (`operations[k..]`) as a new batch. A refusal of operation `0` is still the plain `MEMORY_BUDGET_EXCEEDED` / `WAL_CAPACITY_EXCEEDED` with `Retry-After`: nothing was applied. It used to be that plain refusal whatever `k` was, which both SDKs re-send |
 | `BATCH_ROW_DENIED_PREFIX_APPLIED` | 403 | (**BL-1303, 0.9.0; BL-1464, 0.16.0**, the renamed code) `POST …/tables/{name}/rows/batch` only: the row condition of the caller's statements refused operation `k` (`k` ≥ 1) after operations `0` to `k − 1` were applied. The refused row was not written; later operations did not run. `details` names `appliedOperations=k`, `totalOperations=n` and `refusalCode=AUTH_ROW_DENIED`. **No `Retry-After`**. Do not re-send the batch as-is. A refusal of operation 0 is `403 AUTH_ROW_DENIED` and applies nothing |
 | `REQUEST_TIMEOUT` | 504 | The request ran past the server's request timeout (`Aouda:RequestTimeoutMs`, 30 s by default; the bulk-load `:append` / `:commit` and `:refresh` endpoints have their own). A data write answered `504` — an insert, update, delete or upsert on a table's `rows`, a `rows/batch`, a named mutation, a branch insert, an edge or vector insert — **applied nothing**: the timeout is honoured only before the write's commit point, so it is safe to retry. A write the server had already applied when the timeout fired is answered `500 WRITE_APPLIED_RESPONSE_FAILED` instead (do not re-send it). Before, a timeout inside a table, branch, database, graph, vector or query endpoint was answered `500 INTERNAL_ERROR` "Failed to …", which a client could not tell from a bug, and an applied write that then timed out was answered `504`. (This row used to name the code `TIMEOUT`; the server has always sent `REQUEST_TIMEOUT`.) |
@@ -1104,6 +1107,7 @@ Lists databases visible to the caller.
       "createdAt": "2026-06-26T10:00:00.0000000Z",
       "options": {
         "maxMemoryShareBytes": null,
+        "memoryWeight": 1,
         "defaultTemperature": "Auto",
         "durability": "strict",
         "replicationMode": "Replicate"
@@ -1131,6 +1135,7 @@ Lists databases visible to the caller.
 | `auth.enabled` | `boolean` | `true` when this database is linked to an auth database. Always present on list/get/create. |
 | `auth.database` | `string` \| `null` | Linked auth database name, or `null` when unlinked. |
 | `auth.keys` | omitted | Create, get and list omit `keys`. Linking a database mints no key (**BL-1464, 0.16.0**). A key is minted on a principal. |
+| `options.memoryWeight` | `number` | (**StudioControl S03, next train**) The database's relative weight in the split of the server's memory budget between databases: `1` unless a declaration or [`PATCH /api/databases/{db}`](#patch-apidatabasesdb) set it. |
 | `options.durability` | `string` | The level the database **runs at** while it is open, else the one it will open at (the registry's) (**BL-1745, next train**). A declared level is in force from the restart that reads it; before, the engine kept the last start's level for one more restart while this member already said the new one. |
 
 **Internal database definition:**
@@ -1172,6 +1177,7 @@ Direct lookup of a specific database by name. Returns the database if it exists 
   "createdAt": "2026-06-26T10:00:00.0000000Z",
   "options": {
     "maxMemoryShareBytes": null,
+    "memoryWeight": 1,
     "defaultTemperature": "Auto",
     "durability": "strict",
     "replicationMode": "Replicate"
@@ -1286,6 +1292,56 @@ Poll `GET /api/databases/{name}` until `state=Active` before schema apply.
 
 ---
 
+#### `PATCH /api/databases/{db}`
+
+(**StudioControl S03, next train**) Changes a database's memory share cap or memory weight after create.
+
+**Credentials:** `manage` on `server`, as [`POST /api/databases`](#post-apidatabases): the split of the server's memory between databases
+is a server resource, and raising one database's weight or cap takes memory from every other. `manage` on the database alone is refused.
+Refused on a read-only node (`503 READ_ONLY`), as drop and quarantine are.
+
+**Request body** — every member optional, at least one present; a member left out (or `null`) is unchanged:
+
+```json
+{ "maxMemoryShareBytes": 1073741824, "memoryWeight": 2 }
+```
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `maxMemoryShareBytes` | number | Cap on the database's share of the server's memory budget, in bytes. `0` removes the cap; negative is `400`. |
+| `memoryWeight` | number | The database's relative weight in the split of the server's memory budget between databases: greater than `0`, at most `1000000`. |
+
+Any other member — `durability`, `replicationMode`, the write concern — is `400 REQUEST_MEMBER_UNKNOWN`: those are set at create or by
+the declaration. So is `defaultTemperature`: a database's default temperature does not decide the temperature of a new table yet (a
+table created without one is `Auto`), so a change here would do nothing. An empty body or a value out of range is `400 INVALID_REQUEST`; an unknown (or dropping) database `404
+DATABASE_NOT_FOUND`; an internal database (`_serverauth`, `_settings`) `400`; a database that is not `Active` (quarantined) `400`.
+
+**Success (200):**
+
+```json
+{
+  "database": { "name": "myapp", "state": "Active", "options": { "maxMemoryShareBytes": 1073741824, "memoryWeight": 2, "defaultTemperature": "Auto", "durability": "strict", "replicationMode": "Replicate" }, "…": "…" },
+  "effects": { "maxMemoryShareBytes": "live", "memoryWeight": "live" },
+  "restartRequired": []
+}
+```
+
+`database` is the database as [`GET /api/databases/{name}`](#get-apidatabasesname) answers it, after the change. `effects` says, for
+each member the request named, what it did:
+
+| Effect | Meaning |
+|--------|---------|
+| `live` | In force now. The database is open: every database's share of the server's memory was recomputed and pushed (each one's budget, read cache cap, hot-byte budget and ceiling). Usage above a smaller share is brought down by the server's memory pass over the next seconds, not by this request. |
+| `restartRequired` | Saved; in force when the database next opens (a server start). Listed in `restartRequired` too. |
+| `unchanged` | The request restated the current value; nothing was written. |
+
+**409 `DECLARED_IN_CONFIGURATION`:** the database is declared in the declaration file, and the start writes every operational member
+of a declared database from the file, so a runtime change would not survive a restart. A member whose value would change is refused,
+the message's pointer naming it (`/databases/myapp/memoryWeight`); a member that restates the current value passes. Change the file
+instead (a reload lists the change under `restartRequired`; a restart applies it).
+
+---
+
 #### `DELETE /api/databases/{db}`
 
 Drops a database. Returns `204 No Content` immediately after the foreground switch. Needs `manage` on that database. No credential on the admin listener is `401 AUTH_CREDENTIAL_MISSING`. A credential without that `manage` is `403 AUTH_POLICY_DENIED`.
@@ -1353,6 +1409,148 @@ Clears the quarantine and reopens the database: `204 No Content` when it opens. 
 | `503` | `LEGACY_WAL_PRESENT` | A leftover `insert.wal` from an older layout is in the database; it is refused again and the database stays quarantined |
 | `503` | `RESTORE_INCOMPLETE` | A restore of this database did not complete; it stays quarantined until a restore of it completes |
 | `503` | `DATABASE_QUARANTINED` | The reopen was refused again and the database stays quarantined; the message says why. For a damaged WAL segment it is the coded refusal `FILE_FORMAT_REFUSED: kind=wal-segment`, naming the segment and the position and the way on: `salvagePastCorruptWal=true`, or a restore |
+
+---
+
+#### `POST /api/databases/{db}/checkpoint`
+
+(**StudioControl S04, next train**) Flushes every table of the database into segments and writes a checkpoint **now** — what the
+server's own checkpoint does when its log grows or its interval passes — so the next open replays the write-ahead log from a later
+position. Needs `manage` on that database; refused on a node that cannot accept writes (`503 READ_ONLY`). No body.
+
+| Query parameter | Default | Meaning |
+|---|---|---|
+| `timeoutSeconds` | `30` | The longest the server works on the request, `1`–`120`. Past it the checkpoint is stopped: `503 MAINTENANCE_TIMED_OUT`; the tables it flushed stay flushed and no checkpoint is written |
+
+**Response:**
+
+```json
+{
+  "database": "mydb",
+  "redoStartBefore": 1024,
+  "redoStartAfter": 90210,
+  "walHeadPosition": 90400,
+  "durationMs": 33,
+  "asOf": "2026-12-02T10:00:02Z"
+}
+```
+
+`redoStart*` is the write-ahead-log position the next open replays from; `walHeadPosition` is the log's head when the checkpoint
+returned. **The checkpoint frees no log space by itself:** retention deletes the log below the redo start once the next flush has
+moved its delete boundary, one flush behind the checkpoint (BL-1707) — the log of a database shrinks after its next flush, not after
+this call.
+
+| Status | Code | Condition |
+|--------|------|-----------|
+| `400` | `INVALID_REQUEST` | `timeoutSeconds` outside `1`–`120` |
+| `404` | `DATABASE_NOT_FOUND` | Database does not exist |
+| `409` | `MAINTENANCE_NOT_APPLICABLE` | The database has no write-ahead log; nothing was done |
+| `503` | `MAINTENANCE_TIMED_OUT` | Stopped at `timeoutSeconds` (with `Retry-After`) |
+| `503` | `READ_ONLY` | This node does not accept writes; checkpoint on the primary |
+
+#### `GET /api/databases/{db}/inspect`
+
+(**StudioControl S15**; the route is older) A **catalog-only** report on one database: it reads the catalog and the write-ahead-log
+manifest, never opens an engine and never replays the log, so it answers for a database that is **quarantined** or will not open. Needs
+`manage` on that database. No body, no query parameters.
+
+**Response** `200 OK` (a member that does not apply is absent, not `null`):
+
+```json
+{
+  "name": "mydb",
+  "root": "primary",
+  "state": "Quarantined",
+  "quarantineReason": "OpenFailed",
+  "quarantinedAtUtc": "2026-12-02T09:15:00Z",
+  "quarantineMessage": "FILE_FORMAT_REFUSED: kind=wal-segment …",
+  "tableCount": 2,
+  "tableNames": ["orders", "customers"],
+  "legacyWalBytes": 0,
+  "walBytesOnDisk": 67108864,
+  "walBytesReclaimable": 33554432,
+  "earliestRecoverablePitrPosition": 1048576,
+  "segmentCount": 12,
+  "walHeadPosition": 90400,
+  "redoStartPosition": 90210,
+  "resumePosition": 90210,
+  "corruptPosition": 90300,
+  "projectedRecoveryBytes": 190,
+  "slots": [{ "name": "backup", "type": "Backup", "lastConsumedPosition": 1048576 }],
+  "openAttempts": { "attemptCount": 3, "inProgress": false, "lastError": "…", "lastAttemptUtc": "2026-12-02T09:15:00Z", "resumePosition": 90210, "reason": "…" },
+  "branches": []
+}
+```
+
+| Field | Type | Description |
+|---|---|---|
+| `name`, `root` | string | The database, and which log the report describes: `primary` for the database's own, a branch's name for a report in `branches`. |
+| `state` | string | The registry's state (for example `Active`, `Quarantined`). Absent in a branch's report. |
+| `quarantineReason`, `quarantinedAtUtc`, `quarantineMessage` | string, string, string | Why and when the database was quarantined, and the message the refusal gave. Absent when it is not quarantined (a branch's report carries none). |
+| `tableCount`, `tableNames` | number, string[] | The tables in the catalog. |
+| `legacyWalBytes` | number | Bytes of a leftover `insert.wal` from an older layout (such a file makes an unquarantine refuse with `LEGACY_WAL_PRESENT`). |
+| `walBytesOnDisk` | number | Bytes of write-ahead-log segments on disk. |
+| `walBytesReclaimable` | number | Bytes of whole segments below the lowest slot position, which retention may delete; `0` when there are no slots (an empty slot list does not mean everything is reclaimable). |
+| `earliestRecoverablePitrPosition` | number, optional | The backup slot's position: the earliest log position a point-in-time restore can reach. Absent when no backup slot exists. |
+| `segmentCount` | number | WAL segments in the manifest. |
+| `walHeadPosition`, `redoStartPosition`, `resumePosition`, `corruptPosition` | number, optional | The log's head, where the next open replays from, where an interrupted open resumes, and the first damaged position. Each is absent when the catalog does not hold it. |
+| `projectedRecoveryBytes` | number | The log bytes the next open would replay (head less redo start). |
+| `slots` | array | The WAL slots (`name`, `type`, `lastConsumedPosition`) that hold the log. |
+| `openAttempts` | object, optional | When the server tried to open the database: `attemptCount`, `inProgress`, `lastError`, `lastAttemptUtc`, `resumePosition`, `reason`. |
+| `branches` | array | The same report for each branch's own log. |
+
+| Status | Code | Condition |
+|---|---|---|
+| `404` | `DATABASE_NOT_FOUND` | The database does not exist |
+
+SDK: `client.databases.inspect(db)` ([TypeScript client](../clients/typescript.md)).
+
+#### `GET /api/databases/{db}/jobs` and `GET /api/databases/{db}/jobs/{jobId}`
+
+(**StudioControl S15**; the routes are older) The server's persisted background jobs that belong to a database, as `PendingJobStore`
+holds them: a column rewrite after a type change, a database drop that survives a crash, and the like. They are read-only; there is no
+route that starts, cancels or retries a job. (**Bulk-load** sessions are not here: see [Bulk Load](#bulk-load-api); backup jobs are
+`GET /admin/backup/jobs/{id}`.) Needs `read` on every table of the database (`<db>/table/*`; a statement naming one table does not
+cover it).
+
+`GET …/jobs` answers `200 OK`:
+
+```json
+{
+  "database": "mydb",
+  "jobs": [
+    {
+      "id": "0b6f3c5e-6a4e-4f52-9a49-0a8f5f4f6a10",
+      "type": "ColumnRewrite",
+      "state": "Running",
+      "createdAt": "2026-12-02T09:00:00Z",
+      "startedAt": "2026-12-02T09:00:01Z",
+      "params": { "databaseName": "mydb", "tableName": "orders" }
+    }
+  ]
+}
+```
+
+`GET …/jobs/{jobId}` answers one such job object (`jobId` is a GUID).
+
+| Field | Type | Description |
+|---|---|---|
+| `id` | string | The job's GUID. |
+| `type` | string | The job type, for example `ColumnRewrite`, `PkIndexRebuild` or `DropDatabase`. |
+| `state` | string | `Pending`, `Running`, `Done`, `Failed` or `Interrupted` (cut off by a shutdown; it is run again at the next start). |
+| `createdAt` | string | When it was queued (UTC). |
+| `startedAt`, `completedAt` | string, optional | When it started and ended; absent until then. |
+| `error` | string, optional | Why a `Failed` job failed. |
+| `params` | object or string | The job's parameters as the server stored them: the parsed JSON object, or the raw text when it is not JSON. Its members depend on `type`. |
+
+Which jobs a database lists: a `ColumnRewrite` or `DropDatabase` job only when its parameters name this database (a job whose
+parameters are missing or malformed is left out, not shown under every database); a job of another type whose parameters name no database
+is listed under every database.
+
+| Status | Code | Condition |
+|---|---|---|
+| `404` | `DATABASE_NOT_FOUND` | The database does not exist |
+| `404` | `NOT_FOUND` | (`…/jobs/{jobId}`) No such job, or the job belongs to another database |
 
 ---
 
@@ -2661,6 +2859,8 @@ not stamp identity, so a stamp column is not filled before that check. A refusal
 
 ### Tables Endpoints
 
+(**StudioControl S15**) The server serves every table route under `/api/databases/{db}`. This page used to head four of them `GET /api/tables`, `GET /api/tables/{name}`, `GET /api/tables/{name}/schema` and `GET /api/schema/relationships`; those paths were never served (they answer `404`), and the SDKs and Studio have always called the `/api/databases/{db}/…` form.
+
 🔒 **A table that schema apply created refuses HTTP DDL in every `InferenceMode`** (**BL-1177, 0.7.1**; before, only in
 `Extend`). `DELETE` and `PATCH` of the table, `PUT …/options`, add, alter, reorder or drop of a column, and a `PUT …/policy` that
 changes `storageTemperature` or `retention` answer `400 DECLARATIVE_SCHEMA_DDL_FORBIDDEN`. A `PUT …/policy` that restates the current
@@ -2668,7 +2868,7 @@ temperature and changes only `memoryRowCap`, `targetMemoryBytes`, `memoryFilter`
 declares no residency. A table created by `POST …/tables` is not affected. `InferenceMode` decides only what an insert into a
 missing table does: `Off` and `On` answer `404`, and `Extend` creates the table. Creating the table needs an unconditional `write` on it: a `write` with a `where` is `403 AUTH_POLICY_DENIED` and nothing is created.
 
-#### `GET /api/tables`
+#### `GET /api/databases/{db}/tables`
 
 List all tables with statistics.
 
@@ -2706,11 +2906,12 @@ List all tables with statistics.
 | `rowCount` | number | Total row count across all segments — always the exact total. (**BL-980, 0.4.0**) `rowCountIsExact` is gone: a catalog segment entry without a row count (only an older build wrote one) is refused rather than counted as a lower bound, so the flag had nothing left to say. Both SDKs drop it (`TableSummary.rowCountIsExact` in `@aouda/client`). (**Horizon, 0.5.0**) It is the stored count: on a table with [retention](../guides/retention.md) it includes rows hidden below the horizon until they leave the table. |
 | `createdAt` | string | ISO 8601 timestamp when table was created. (**BL-980, 0.4.0**) Always set — including for a table a replica or a point-in-time replay registered from the log, which carried none before |
 | `lastModifiedAt` | string | ISO 8601 timestamp when table/data was last modified. (**BL-980, 0.4.0**) Always set, as `createdAt` |
-| `sizeBytes` | number | Approximate size in bytes across all segments |
+| `sizeBytes` | number | The on-disk size of the table's **resident** segments only (**BL-375**): it under-reports, or is `0`, for a table whose segment metadata the server evicted, so show it only when it is above `0`. For what a table holds in memory and on disk use [`GET …/tables/{name}/stats`](#get-apidatabasesdbtablesnamestats) |
 | `policy` | object | Storage policy |
+| `kind` | string | `tabular`, or `edge` for an edge table (created by `POST …/edge-tables`) |
 | `keyMapResident` | boolean, optional | (**ColumnarMerge S05, 0.2.0**) `true` when the table's key map covers every tier, so an insert or upsert checks whether a key exists without reading a segment; `false` while it is still loading, when the server's memory governor refused it, or when it evicted part of the map to make room (**WorkloadCore, 0.3.0**) — existence is then checked by reading segments, correctly and more slowly. Absent for a table without a key map (no primary key, or a `pkUniqueness` other than `Strict`). |
 
-#### `GET /api/tables/{name}`
+#### `GET /api/databases/{db}/tables/{name}`
 
 Get table detail with columns.
 
@@ -2788,7 +2989,7 @@ from a database since reopened at `memory` reads `unlogged`. `policy.residency.d
 | `targetColumn` | string | Name of the column in the target table |
 | `source` | string | `"declared"` (explicit) or `"inferred"` (from naming conventions) |
 
-#### `GET /api/tables/{name}/schema`
+#### `GET /api/databases/{db}/tables/{name}/schema`
 
 Get enhanced schema introspection with aggregated key arrays and relationships.
 This endpoint is optimized for schema exploration tools like Aouda Studio.
@@ -2874,7 +3075,7 @@ carries names and keys but not the declarative `derived` expression or check con
 full declarative document use `GET /api/databases/{db}/schema/export` (see
 [Schema management](../guides/schema.md)).
 
-#### `GET /api/schema/relationships`
+#### `GET /api/databases/{db}/schema/relationships`
 
 Get all tables and relationships for ERD visualization.
 
@@ -2979,6 +3180,173 @@ export interface Schema {
 /** Table names as a union type */
 export type TableName = 'orders' | 'customers';
 ```
+
+#### `GET /api/databases/{db}/tables/{name}/stats`
+
+(**StudioControl S02, next train**) One table's rows, memory, segments by tier and residency policy — what it costs now and where
+its data lives.
+
+**Who may call it:** `read` on the table **on every row** — a statement with no `where` and no embargo. The numbers are whole-table
+totals, so a caller whose read is row-conditional (or embargoed) is refused `403 AUTH_POLICY_DENIED` here, although it may read the
+table's rows and schema. No credential: `401`. A table that does not exist (names are exact, case included): `404 TABLE_NOT_FOUND`.
+
+**Response:**
+
+```json
+{
+  "name": "orders",
+  "kind": "tabular",
+  "rowCount": 2000,
+  "memory": { "hotBytes": 0, "writeBufferBytes": 0, "cacheBytes": 65536, "totalBytes": 65536 },
+  "storage": {
+    "hotSegments": 0,
+    "coldSegments": 2,
+    "coldBytesOnDisk": 18432,
+    "coldSegmentsSized": 2,
+    "lastDemotedUtc": "2026-12-01T10:00:00Z"
+  },
+  "policy": { "storageTemperature": "Auto", "residency": { "hotOnlyBackstop": "RefuseWrites" } },
+  "asOf": "2026-12-01T10:00:01Z"
+}
+```
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `name`, `kind` | string | The table, and `tabular` or `edge`. |
+| `rowCount` | number | The total live row count — the same number as `GET …/tables`. |
+| `memory.hotBytes` | number | Bytes of the table's hot (in-memory) segments. |
+| `memory.writeBufferBytes` | number | Bytes of rows written and not yet flushed to a segment. |
+| `memory.cacheBytes` | number | Bytes of the table's pages in the database's read cache. |
+| `memory.totalBytes` | number | The sum of the three. `0` means nothing of the table is resident. The database-wide consumers the server charges per kind (primary-key index, key map, bloom filters, dictionaries, vector indexes) are **not** in it; `GET /api/server/memory` has them per database. |
+| `storage.hotSegments` | number | Hot segments (in memory, also flushed to disk). |
+| `storage.coldSegments` | number | Cold segments (compressed, on disk). |
+| `storage.coldBytesOnDisk` | number | The compressed column bytes of the `coldSegmentsSized` cold segments whose size the server holds. |
+| `storage.coldSegmentsSized` | number | How many cold segments `coldBytesOnDisk` covers. When it is below `coldSegments`, `coldBytesOnDisk` is a **lower bound**: the catalog records no byte size per segment, and a segment whose metadata the server evicted contributes nothing. |
+| `storage.lastDemotedUtc` | string, optional | The newest demotion to cold; absent when no cold segment records one. |
+| `policy` | object | The table's residency policy, the shape of `GET …/tables/{name}`'s `policy` (and of `PUT …/policy`'s answer). |
+| `asOf` | string | When the numbers were read (UTC). They are a moment's reading: memory moves with every write, flush and demotion. |
+
+Reading the stats changes nothing: it reads no segment, rebuilds no metadata and does not mark any metadata as used (so a dashboard
+polling it does not keep a table resident).
+
+#### `GET /api/databases/{db}/tables:stats`
+
+(**StudioControl S02, next train**) The same answer for every table of the database the caller may read on every row, in one call.
+
+**Query Parameters:**
+
+| Param | Default | Description |
+|-------|---------|-------------|
+| `includeSystemTables` | `false` | Also list materialized query result tables (as `GET …/tables`). |
+
+**Who may call it:** any credential the database's auth database accepts (no credential: `401`; a disabled principal's:
+`401 AUTH_CREDENTIAL_REVOKED`; another auth database's: `403 AUTH_WRONG_AUTH_DATABASE`). The list holds only the tables the caller may read on every row (as the one-table route decides
+it); a table it may not read is not named and not counted, and a caller who may read none gets an empty list.
+
+**Response:**
+
+```json
+{
+  "database": "mydb",
+  "tables": [
+    {
+      "name": "orders",
+      "kind": "tabular",
+      "rowCount": 2000,
+      "memory": { "hotBytes": 0, "writeBufferBytes": 0, "cacheBytes": 65536, "totalBytes": 65536 },
+      "storage": { "hotSegments": 0, "coldSegments": 2, "coldBytesOnDisk": 18432, "coldSegmentsSized": 2, "lastDemotedUtc": "2026-12-01T10:00:00Z" },
+      "policy": { "storageTemperature": "Auto", "residency": { "hotOnlyBackstop": "RefuseWrites" } },
+      "asOf": "2026-12-01T10:00:01Z"
+    }
+  ],
+  "count": 1,
+  "asOf": "2026-12-01T10:00:01Z"
+}
+```
+
+Each entry is the one-table route's answer. An operator who wants these numbers for every database calls this route per database
+(`GET /api/databases` lists them); `GET /api/server/memory` has the per-database budget, usage and pressure.
+
+#### `POST /api/databases/{db}/tables/{name}:flush`
+
+(**StudioControl S04, next train**) Flushes the table's write buffer into segments **now**, whatever its flush thresholds — the whole
+buffer in one flush, as the server's own checkpoint does. Needs `manage` on the table's database (a table takes no `manage`; every
+table administration route is gated so); refused on a node that cannot accept writes (`503 READ_ONLY`). No body. The table name is
+exact (case-sensitive).
+
+| Query parameter | Default | Meaning |
+|---|---|---|
+| `timeoutSeconds` | `30` | The longest the server works on the request, `1`–`120`. Past it the flush is stopped: `503 MAINTENANCE_TIMED_OUT`; the rows it flushed stay flushed |
+
+**Response:**
+
+```json
+{
+  "database": "mydb",
+  "table": "orders",
+  "rowsBufferedBefore": 50000,
+  "rowsBufferedAfter": 0,
+  "complete": true,
+  "durationMs": 412,
+  "asOf": "2026-12-02T10:00:00Z"
+}
+```
+
+`complete` is `true` when every buffer of the table (rows, and its edge or vector buffers) is empty and no flush of it is writing.
+Rows written while the flush ran stay buffered (`rowsBufferedAfter`), as do rows of a flush the memory budget refused; the background
+flush takes them later. The flush first waits for the database's flushes running now (never for queued ones).
+
+| Status | Code | Condition |
+|--------|------|-----------|
+| `400` | `INVALID_REQUEST` | `timeoutSeconds` outside `1`–`120` |
+| `404` | `TABLE_NOT_FOUND` | No table of that exact name |
+| `409` | `MAINTENANCE_NOT_APPLICABLE` | The table's durability is `memory`: its rows are never written to segments; nothing was done |
+| `503` | `MAINTENANCE_TIMED_OUT` | Stopped at `timeoutSeconds` (with `Retry-After`) |
+| `503` | `READ_ONLY` | This node does not accept writes |
+
+#### `POST /api/databases/{db}/tables/{name}:demote`
+
+(**StudioControl S04, next train**) Demotes the table's eligible hot segments to cold **now**: every segment the catalog records as
+sealed and hot, oldest first, through the server's own demotion (the one its sweep and its memory broker use). Each segment is
+answered. Same gate, refusal and `timeoutSeconds` as `:flush`; past the bound no further segment is demoted, and those demoted stay
+demoted.
+
+**Response:**
+
+```json
+{
+  "database": "mydb",
+  "table": "orders",
+  "eligible": 2,
+  "demoted": 1,
+  "notDemoted": 1,
+  "bytesReleased": 65536,
+  "segments": [
+    { "segmentId": 3, "status": "Pinned", "bytesReleased": 0, "message": "Segment is pinned and cannot be demoted." },
+    { "segmentId": 4, "status": "Success", "bytesReleased": 65536 }
+  ],
+  "durationMs": 40,
+  "asOf": "2026-12-02T10:00:01Z"
+}
+```
+
+`status` is the server's: `Success` and `AlreadyCold` (another demotion moved it meanwhile) count as `demoted`; `Pinned`,
+`SupersededByMerge` (merged into another segment meanwhile; its rows are there), `NotFound` and `Unsealed` are left as they are and
+count as `notDemoted` — not failures. Rows still in the write buffer are in no segment yet: flush first. `ColdManifestUnavailable`,
+`CatalogUpdateFailed` and `Failed` (the demotion threw) are failures and make the call `409 DEMOTION_INCOMPLETE`. A demoted segment's
+rows are read from disk afterwards, and the table's policy may promote a segment back as it is read.
+
+| Status | Code | Condition |
+|--------|------|-----------|
+| `400` | `INVALID_REQUEST` | `timeoutSeconds` outside `1`–`120` |
+| `404` | `TABLE_NOT_FOUND` | No table of that exact name |
+| `409` | `DEMOTION_INCOMPLETE` | A segment could not be demoted; `details` names each segment; the demoted ones stay demoted |
+| `409` | `MAINTENANCE_NOT_APPLICABLE` | The table is `HotOnly` (the sweep would promote it back: set `storageTemperature` first) or of durability `memory` (no segments); nothing was done |
+| `503` | `MAINTENANCE_TIMED_OUT` | Stopped at `timeoutSeconds` (with `Retry-After`) |
+| `503` | `READ_ONLY` | This node does not accept writes |
+
+There is no "compact now": the server merges small hot segments and cold partitions in the background by its own thresholds; an
+operator merge with rules of its own is not available (BL-2044).
 
 #### `POST /api/databases/{db}/tables`
 
@@ -3156,14 +3524,25 @@ schema file owns both. Restate them and change only the residency fields, or cha
 | Field | Type | Description |
 |---|---|---|
 | `database` | string | Required. |
-| `storageTemperature` | string | `Auto`, `HotOnly` or `ColdPreferred`. |
+| `storageTemperature` | string? | `Auto`, `HotOnly` or `ColdPreferred`. Omitted = unchanged when the body sets any other policy member (see below). |
 | `retention` | object? | (**Horizon, 0.5.0**) `{ "keep": "30d" }`: declares or changes the table's [retention](../guides/retention.md). Omitted = unchanged. A body that sets only `retention` may leave `storageTemperature` out (the temperature is kept). Once declared, retention **cannot be removed**: an omitted or `null` `retention` leaves it as it is (only the embedded `SetTablePolicyAsync` refuses a policy without it); a longer `keep` leaves the horizon where it is. Refused (`400`) on a table whose first cluster column is not a `Timestamp` or `Date`, on a table a windowed query completes from, and on a table a query reads that does not group by the retention column (BL-1060). |
 | `memoryRowCap` | integer? | Cap on resident (hot) rows for this table. |
 | `targetMemoryBytes` | integer? | Per-table hot-byte budget. On a `HotOnly` table this is the **pin's reservation size**; on an `Auto` table it is a demotion target. |
 | `memoryFilter` | string? | JSON predicate naming which rows are preferred-hot. Operators: `eq`, `ne`, `lt`, `lte`, `gt`, `gte`. Affects demotion *ordering* only: a segment whose statistics rule out every row for the filter is demoted first. (**ColumnarRead S14, 0.3.0**: the server now applies it; before, the preference only ever took effect in the engine's tests.) |
 | `hotOnlyBackstop` | string? | What happens when honouring a `HotOnly` pin would breach the ceiling: `RefuseWrites` (default) or `DemoteAnyway`. |
+| `memoryIntent` | string? | (**StudioControl S03, next train**) The in-memory representation intent: `Auto` (default — the engine keeps a mutation-heavy table's write buffer mutable and seals an append-mostly one), `Mutable` (never sealed to immutable hot segments) or `Immutable` (sealed eagerly), any case. |
+| `sealRows` | integer? | (**StudioControl S03, next train**) The write-buffer row count at which an append-mostly table is sealed to an immutable hot segment (default `2000`). `0` returns it to the default. |
+| `sealBytes` | integer? | (**StudioControl S03, next train**) The write-buffer size in bytes at which it is sealed, checked before `sealRows` (default `1048576`). `0` returns it to the default. |
 
 A member the body does not have is `400 REQUEST_MEMBER_UNKNOWN`, naming it; to keep a table resident, set `storageTemperature: "HotOnly"` (**BL-1832, next train**).
+
+**A request that changes only a residency member may leave `storageTemperature` out** (**StudioControl IR, next train**; it was `400 INVALID_REQUEST`, S08's finding). A body that sets `memoryRowCap`, `targetMemoryBytes`, `memoryFilter` or `hotOnlyBackstop` without `storageTemperature` keeps the table's temperature, as a body that sets `retention`, `sealRows`, `sealBytes` or `memoryIntent` does; on a table schema apply created it is served, since the temperature the file owns is not changed. A body that sets no member at all still needs `storageTemperature` (`400 INVALID_REQUEST`, `Invalid storageTemperature ''. Valid values: Auto, HotOnly, ColdPreferred.`).
+
+(**StudioControl S03, next train**) A body that sets `sealRows`, `sealBytes` or `memoryIntent` may leave `storageTemperature` out, as
+one that sets only `retention` may. The three take effect at once — the running server seals by the new thresholds from the next
+check, not from the next start — and are not owned by a schema file (BL-1177's limit does not cover them). A table an upsert write
+stream feeds stays mutable while it does, whatever the thresholds; an explicit `memoryIntent` replaces that. A negative threshold or an
+intent that is not one of the three names is `400 INVALID_REQUEST`.
 
 ⚠️ **Sentinel convention — omitted is not the same as cleared.** `null` / omitted means *leave
 unchanged*. `0` **clears** a `memoryRowCap` or `targetMemoryBytes`; `""` clears a `memoryFilter`. A
@@ -3180,7 +3559,8 @@ than here: see [Hot/Cold Storage](../guides/hot-cold.md#mq-result-tables).
 — a burst can exceed the target between sweeps. The process ceiling is the hard one.
 
 (**Horizon, 0.5.0**) The policy detail carries `retention` and `horizon` (the instant, UTC, below which the table's rows are
-gone) when the table has retention; both are omitted otherwise.
+gone) when the table has retention; both are omitted otherwise. (**StudioControl S03, next train**) It always carries `memoryIntent`,
+`sealRows` and `sealBytes` — here, on `GET …/tables/{name}` and on the stats routes.
 
 **Response:** `200 OK` with policy detail
 
@@ -3291,6 +3671,36 @@ a named query or mutation naming it failed `COLUMN_NOT_FOUND`, and a statement o
 ```
 
 **Response:** `200 OK` with column detail
+
+#### `PUT /api/databases/{db}/tables/{name}/columns:order`
+
+(**StudioControl S15**; the route is older) Reorder a table's columns: the order `GET …/tables/{name}` lists and `SELECT *` returns.
+Needs `manage` on the database. Like every table and column DDL it is refused `400 DECLARATIVE_SCHEMA_DDL_FORBIDDEN` on a table schema
+apply created, and refused on a node that does not accept writes.
+
+**Request:**
+
+```json
+{
+  "database": "mydb",
+  "columns": ["id", "customer_id", "total", "created_at"]
+}
+```
+
+| Field | Type | Description |
+|---|---|---|
+| `database` | string | Required; must be the database in the path. |
+| `columns` | string[] | Required, non-empty: **every** column of the table, once each, in the new order. |
+
+**Response:** `204 No Content`.
+
+| Status | Code | Condition |
+|---|---|---|
+| `400` | `MISSING_DATABASE` | `database` is missing from the body |
+| `400` | `INVALID_REQUEST` | `database` differs from the path; `columns` missing or empty; a name that is not a column of the table, a name twice, or a list that omits a column (the message says which) |
+| `400` | `DECLARATIVE_SCHEMA_DDL_FORBIDDEN` | The table was created by schema apply |
+| `404` | `TABLE_NOT_FOUND` | The table does not exist |
+| `503` | `MEMORY_BUDGET_EXCEEDED`, `WAL_CAPACITY_EXCEEDED` | A capacity refusal; retry as the answer says |
 
 #### `DELETE /api/databases/{db}/tables/{name}/columns/{columnName}`
 
@@ -4625,6 +5035,32 @@ million rows, bytes allocated per row, share of wall time paused for GC.
 `resourceMode`, `headroomRatio`, `headroomGovernedBytes`, `workingSetHighWaterBytes` and `workingSetSource` are removed from
 those details with the resource mode.
 
+#### `POST /api/server/shutdown`
+
+(**StudioControl S15**; the route is older) Asks the server to stop gracefully (the host's stop: databases close, an async backup job is
+waited for within the stop timeout). It is what `aouda stop` calls. No body.
+
+**Two gates, both must pass:** the caller needs `manage` on `server` (like the rest of `/api/server/*`), **and** the request must come
+from **this machine** — its remote address a loopback address (or, when the server cannot tell, its accepted socket bound to a loopback
+address). A request through a reverse proxy on another host, or from another machine, is `403 AUTH_POLICY_DENIED` with the message *The
+shutdown route takes requests from this machine only.* and the server keeps running. There is no way to enable it for a remote caller.
+
+**Response:** `202 Accepted`
+
+```json
+{ "status": "shutting down" }
+```
+
+`202` means the stop was requested, not that the process has ended: the connection may drop while the server finishes. Poll
+`GET /health` until it stops answering.
+
+| Status | Code | Condition |
+|---|---|---|
+| `401` | `AUTH_CREDENTIAL_MISSING` | No credential (when a server auth database exists) |
+| `403` | `AUTH_POLICY_DENIED` | The credential does not hold `manage` on `server`, or the caller is not on this machine |
+
+SDK: `client.admin.server.shutdown()` ([TypeScript client](../clients/typescript.md)).
+
 ---
 
 ### Admin metrics (**BL-851, next train**)
@@ -4653,7 +5089,7 @@ last database's number).
   "server": {
     "version": "0.18.0",
     "commit": null,
-    "protocolVersion": 3,
+    "protocolVersion": 4,
     "dataDirectoryFormat": 23,
     "runtime": ".NET 10.0.1",
     "os": "Linux 7.0.0",
@@ -4878,7 +5314,10 @@ A backup is one **set**: every database of the server, the auth database first, 
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `POST` | `/admin/backup/trigger` | Back up every database as one set |
+| `POST` | `/admin/backup/trigger` | Back up every database as one set; with `async: true`, answer at once with the job |
+| `GET` | `/admin/backup/jobs/{id}` | A backup job: phase, progress, outcome (**StudioControl S05, next train**) |
+| `GET` | `/admin/backup/runs` | The run history (**StudioControl S05, next train**) |
+| `POST` | `/admin/backup/destination:test` | Write, read back and delete a probe at the destination (**StudioControl S05, next train**) |
 | `GET` | `/admin/backup/list` | List the sets |
 | `GET` | `/admin/backup/{id}` | One set, with each member's cut and branches |
 | `POST` | `/admin/backup/restore/{id}` | Restore a set: exactly, or with a `targetTime` in the body |
@@ -4886,7 +5325,7 @@ A backup is one **set**: every database of the server, the auth database first, 
 | `POST` | `/admin/backup/prune` | Apply the retention policy; a dry run unless `execute` is `true` |
 | `GET` | `/admin/backup/retention` | The saved retention policy |
 | `PUT` | `/admin/backup/retention` | Save the retention policy |
-| `GET` | `/admin/backup/schedule` | The backup schedule |
+| `GET` | `/admin/backup/schedule` | The backup schedule, its next run and the last run |
 | `PUT` | `/admin/backup/schedule` | Update the schedule |
 
 #### The error envelope
@@ -4924,17 +5363,20 @@ Every error the backup controller raises is a JSON body with `error` (the messag
 | `BACKUP_DATABASE_NOT_OPEN` | 409 | backup: a registered database is not open — listed in `Aouda:SkipDatabases`, or quarantined; the message names it and why, and no set was taken (**BL-1953, next train**; it was `400 BACKUP_DESTINATION_UNAVAILABLE`) |
 | `WRITE_CONCERN_TIMEOUT` | 504 | restore, on a replica set's primary (**Replication-Build-1, next train**): the restore replaced the set's replicated databases on this member and a majority did not acknowledge the roots the message names in time |
 | `REPLICATION_POSITIONAL_DELETES_UNSUPPORTED` | 400 | restore into a member of a replica set (**Replication-Build-1, next train**): a replicated database of the set holds a table whose deletes name rows by position (no primary key, a `Recent` or `BestEffort` key, an edge table); the message names the database and the table, and nothing was changed |
+| `BACKUP_JOB_NOT_FOUND` | 404 | `jobs/{id}`: the server process does not know the job — a process keeps its running job and its newest 20 finished ones in memory, and a restart forgets them; the run history (`GET /admin/backup/runs`) has every finished run by the same id (**StudioControl S05, next train**) |
 
 #### `POST /admin/backup/trigger`
 
-Back up every database of the server as one set. Returns when the set is committed.
+Back up every database of the server as one set. Returns when the set is committed — or, with `async: true`, as soon as the backup is
+admitted (**StudioControl S05, next train**).
 
 **Request body** (optional):
 ```json
 {
   "destination": "./backups",
   "incremental": true,
-  "baseBackupId": null
+  "baseBackupId": null,
+  "async": false
 }
 ```
 
@@ -4943,6 +5385,7 @@ Back up every database of the server as one set. Returns when the set is committ
 | `destination` | string? | null | Override the destination. Null: the schedule's destination, else `Aouda:Archive:Destination`, else `<data path>/backups` |
 | `incremental` | bool | true | false = full backup |
 | `baseBackupId` | string? | null | Specific base backup ID; null = most recent |
+| `async` | bool | false | true = answer `202` with the running job (below) once the backup is admitted; follow it with `GET /admin/backup/jobs/{id}`. An older server refuses the member (`400 REQUEST_MEMBER_UNKNOWN`) |
 
 **Response** (`202 Accepted`):
 ```json
@@ -4961,6 +5404,24 @@ Back up every database of the server as one set. Returns when the set is committ
 ```
 
 The counts are totals over the members. An incremental backup records its base in `basedOn`.
+
+**Response with `async: true`** (`202 Accepted`) — the job, running (the shape of [`GET /admin/backup/jobs/{id}`](#get-adminbackupjobsid)):
+```json
+{
+  "jobId": "job-20261201-100000-0123456789abcdef",
+  "state": "running",
+  "trigger": "manual",
+  "startedUtc": "2026-12-01T10:00:00+00:00",
+  "endedUtc": null,
+  "progress": { "phase": "starting", "databasesTotal": 0, "databasesDone": 0, "filesTotal": 0, "filesProcessed": 0, "bytesTotal": 0, "bytesProcessed": 0 },
+  "result": null,
+  "error": null
+}
+```
+
+The refusals below are answered the same way with or without `async`, at once: a backup that was not admitted is never a job. A failure
+after admission is the job's `error`. There is no cancel (**BL-1773**); a server that stops cancels a running job and waits for it,
+within its stop timeout, before it closes the databases — the job ends `failed` and its run is saved in the history.
 
 **Errors:**
 
@@ -5181,11 +5642,15 @@ Get the current backup schedule.
 {
   "cronExpression": "0 2 * * *",
   "destination": "/var/aouda/archive",
-  "incremental": true
+  "incremental": true,
+  "nextRunUtc": "2026-12-02T02:00:00+00:00",
+  "lastRun": null
 }
 ```
 
-`cronExpression` is null when no schedule is set.
+`cronExpression` is null when no schedule is set. `nextRunUtc` (**StudioControl S05, next train**) is the next occurrence of the cron
+expression after now, in UTC (the schedule's zone); null with no schedule. The scheduler checks once a minute, so a run starts within a
+minute of it. `lastRun` is the newest run of the [run history](#get-adminbackupruns) that is not running, or null.
 
 #### `PUT /admin/backup/schedule`
 
@@ -5200,7 +5665,8 @@ Update (or disable) the backup schedule. Saved to the server's `_settings` datab
 }
 ```
 
-Set `cronExpression` to null to disable scheduled backups.
+Set `cronExpression` to null to disable scheduled backups. The body takes these three members only: `nextRunUtc` and `lastRun`, sent
+back from a `GET`, are refused `400 REQUEST_MEMBER_UNKNOWN`.
 
 **Response** (`200 OK`): Returns the updated schedule (same shape as GET).
 
@@ -5210,6 +5676,95 @@ Set `cronExpression` to null to disable scheduled backups.
 |--------|------|
 | 400 Bad Request | `BACKUP_SCHEDULE_INVALID`: `cronExpression` is not a valid 5-field cron expression |
 | 503 Service Unavailable | (**BL-1016, 0.4.0**) The save was refused (`WAL_CAPACITY_EXCEEDED`, `MEMORY_BUDGET_EXCEEDED`); `Retry-After` is set and the schedule is unchanged — retry. (0.3.0 answered `200` and the schedule reverted at the next start.) |
+
+#### `GET /admin/backup/jobs/{id}`
+
+A backup run as this server process knows it (**StudioControl S05, next train**). Every run that takes the backup lock is a job — an
+async trigger's, a synchronous one's and the schedule's — so a run in the [history](#get-adminbackupruns) that is `running` can be
+followed here by its `runId`.
+
+**Response** (`200 OK`):
+```json
+{
+  "jobId": "job-20261201-100000-0123456789abcdef",
+  "state": "succeeded",
+  "trigger": "manual",
+  "startedUtc": "2026-12-01T10:00:00+00:00",
+  "endedUtc": "2026-12-01T10:00:01.2+00:00",
+  "progress": { "phase": "complete", "databasesTotal": 3, "databasesDone": 3, "filesTotal": 53, "filesProcessed": 53, "bytesTotal": 87871, "bytesProcessed": 87871 },
+  "result": { "backupId": "backup-2026-12-01-100000-e1638d21", "createdUtc": "2026-12-01T10:00:00.1+00:00", "basedOn": null, "totalBytes": 87871, "newBytes": 87871, "fileCount": 53, "newFileCount": 53, "blobsUploaded": 53, "blobsSkipped": 0, "durationSeconds": 0.9 },
+  "error": null
+}
+```
+
+| Field | Description |
+|-------|-------------|
+| `state` | `running`, then `succeeded` (with `result`, the synchronous trigger's answer) or `failed` (with `error`: `{ code, message }` — the code the synchronous trigger would have answered, or a server-wide refusal's such as `DISK_FULL`). `succeeded` only for a committed set |
+| `trigger` | `manual` or `schedule` |
+| `progress.phase` | `starting`; the engine's phase of the database reported last (`creatingCheckpoint`, `buildingManifest`, `uploadingBlobs`, `writingManifest`); `writingSetRecord` once every database is done; `complete`. A failed job keeps the phase it failed in |
+| `progress.databasesDone` / `databasesTotal` | The set's progress |
+| `progress.files*` / `bytes*` | The **new** files and bytes of the databases that have reached their upload, summed; they grow as databases start |
+
+A process keeps its running job and its newest 20 finished jobs in memory; an id it does not know is `404 BACKUP_JOB_NOT_FOUND`.
+
+#### `GET /admin/backup/runs`
+
+The run history (**StudioControl S05, next train**): the newest runs first, at most 50, manual and scheduled. A run is in it once it has
+taken the backup lock — a trigger refused before (`BACKUP_IN_PROGRESS`, `BACKUP_ENGINE_NOT_READY`, a provider not registered) is not a
+run. Finished runs are kept in the server's `_settings` database and survive a restart; a `running` line is never saved (`_settings` is
+in the set being taken), so a run cut off by a restart is not in the history after it. Like the last-backup time of
+`GET /health/detailed`, the history is the settings database's: a restore brings back the history as it was when the set was taken.
+
+**Response** (`200 OK`):
+```json
+{
+  "runs": [
+    {
+      "runId": "job-20261201-020000-89abcdef01234567",
+      "trigger": "schedule",
+      "async": false,
+      "state": "failed",
+      "startedUtc": "2026-12-01T02:00:00+00:00",
+      "endedUtc": "2026-12-01T02:00:00.4+00:00",
+      "durationSeconds": 0.4,
+      "result": null,
+      "error": { "code": "BACKUP_DESTINATION_UNAVAILABLE", "message": "Backup destination for 'sales' is not accessible: …" }
+    }
+  ]
+}
+```
+
+`state` is `running` (this process's run), `succeeded` (with `result`) or `failed` (with `error`).
+
+#### `POST /admin/backup/destination:test`
+
+Test a destination (**StudioControl S05, next train**): the server opens it, writes a small probe file at its base
+(`.aouda-destination-probe-<id>`, which no backup listing reads), reads it back (the bytes must be the ones written) and deletes it.
+Each step is bounded at 15 seconds; the first that fails ends the test. A probe a failed `write` or `read` may have left is deleted,
+best effort, before the answer.
+
+**Request body** (optional): `{ "destination": "s3://bucket/backups" }` — absent or null: the destination a trigger would use. An
+`s3://` destination uses the server's S3 settings (`Aouda:Archive:S3`, else the AWS SDK's default credentials).
+
+**Response** (`200 OK`), also when the test fails:
+```json
+{
+  "destination": "s3://bucket/backups",
+  "provider": "s3",
+  "ok": false,
+  "steps": [
+    { "step": "open", "ok": true, "elapsedMs": 3.1 },
+    { "step": "write", "ok": false, "elapsedMs": 118.4 }
+  ],
+  "failedStep": "write",
+  "code": "BACKUP_DESTINATION_UNAVAILABLE",
+  "message": "The probe could not be written: Access Denied"
+}
+```
+
+`ok: true` has the four steps `open`, `write`, `read`, `delete` and null `failedStep`, `code` and `message`. A destination whose provider
+this server does not have (`azure://`, `gcs://`, or `s3://` without the provider) fails at `open`. No configured access key id or secret
+access key is in the answer or in the server's log line for the test: they are replaced by `[redacted]` wherever they occur.
 
 #### Branch routes during a backup
 
@@ -5522,10 +6077,26 @@ Returns current runtime configuration snapshot.
     "incremental": true
   },
   "logging": {
-    "level": "Information"
+    "level": "Warning",
+    "levelSource": "startup",
+    "categories": {},
+    "effectiveLevels": [
+      { "category": "Default", "level": "Warning", "provider": null },
+      { "category": "Aouda.Server.Observability.BulkLoadCommitLog", "level": "Information", "provider": null },
+      { "category": "Aouda.Server.Startup", "level": "Information", "provider": null }
+    ]
   }
 }
 ```
+
+`logging` (**next train**) is the levels in force, read from the filters the server's loggers use:
+
+| Field | Meaning |
+|-------|---------|
+| `level` | The level written for a category no rule names (the default). Before this change it was the last saved string, `Information` on a server never patched, which logged at `Warning` |
+| `levelSource` | `runtime` when `logging.level` was set by `PATCH`; `startup` when the levels the server started with apply (configuration's `Logging:LogLevel`, else the [shipped levels](../guides/defaults-reference.md#logging-defaults)) |
+| `categories` | The per-category levels set by `PATCH`, by category |
+| `effectiveLevels` | Every level rule in force, the default first: `category` (a logger-name prefix, `Default` for the fallback), `level`, and `provider` (`null`: every log provider; a name when configuration scoped the rule to one, as `Logging:Console:LogLevel`) |
 
 #### `PATCH /admin/config`
 
@@ -5539,6 +6110,7 @@ Patch mutable runtime config values.
 - `backup.destination`
 - `backup.incremental`
 - `logging.level`
+- `logging.categories` (**next train**)
 
 **`memory.maxHotBytes` and `memory.maxPageCacheBytes` govern**. They are the same server-wide caps as
 `Aouda:Memory:MaxHotBytes` (`T10`) and `Aouda:Memory:MaxPageCacheBytes` (`T12`): a PATCH takes effect at once on every database,
@@ -5549,6 +6121,21 @@ They are saved and apply again after a restart; a saved `0` is "not set", so the
 `memory.maxTotalRamBytes` alone saves no cap. If the PATCH also resizes `memory.maxTotalRamBytes` and the resize is rejected, the
 caps are put back too. Before, both were validated, saved and echoed by `GET /admin/config`, and changed nothing.
 
+**`logging.level` and `logging.categories` change what the server logs** (**next train**), at once — every logger, those already
+made included — and again after a restart (they are saved in `_settings` before they are applied). Before, `logging.level` was
+validated, saved and echoed, and reached no logger; a level saved by such a server is not applied at start (`GET` answered
+`Information` whatever the server logged at, so a saved level may not be one anybody chose): set it again.
+
+- `logging.level` is one of `Trace`, `Debug`, `Information`, `Warning`, `Error`, `Critical`, `None` (any case; a number is refused).
+  It **replaces every startup level rule** — configuration's `Logging:LogLevel` (a provider's too) and the shipped levels — as any
+  `Logging:LogLevel` replaces the shipped ones. `null` removes it: the startup levels apply again.
+- `logging.categories` is a merge patch of per-category levels over what is in force: a category with a level sets it, a category
+  with `null` removes it, `"categories": null` removes them all. A category is a logger-name prefix matched without case, as in
+  `Logging:LogLevel` (`Aouda.Engine` covers `Aouda.Engine.Storage.…`); one `*` is allowed. Refused: a blank or padded name, `Default`
+  (set `logging.level`), a control character, more than one `*`, more than 256 characters, more than 100 categories.
+- With no runtime `level`, the categories overlay the startup levels, which otherwise stand. With one, they tune it:
+  `{"level":"Information","categories":{"Microsoft.AspNetCore":"Warning"}}` keeps the framework's per-request lines out.
+
 **Request body** (all fields optional):
 
 ```json
@@ -5557,7 +6144,8 @@ caps are put back too. Before, both were validated, saved and echoed by `GET /ad
     "maxTotalRamBytes": 1073741824
   },
   "logging": {
-    "level": "Warning"
+    "level": "Warning",
+    "categories": { "Aouda.Engine.Storage": "Debug", "Microsoft.AspNetCore": null }
   }
 }
 ```
@@ -5568,7 +6156,7 @@ caps are put back too. Before, both were validated, saved and echoed by `GET /ad
 
 | Status | When |
 |--------|------|
-| `400 Bad Request` | Unsupported/immutable fields, invalid values (e.g., non-positive memory cap), invalid log level |
+| `400 Bad Request` | Unsupported/immutable fields, invalid values (e.g., non-positive memory cap), an invalid log level or category (the message names `logging.level` or `logging.categories`); nothing changes |
 | `503 Service Unavailable` | (**BL-1016, 0.4.0**) A save was refused (`WAL_CAPACITY_EXCEEDED`, `MEMORY_BUDGET_EXCEEDED`); `Retry-After` is set. Every section the request sets is saved before any is applied, and one saved before a later refusal is put back, so nothing changes — retry. (0.3.0 applied the change, answered `200` and lost it at the next start; a refused save of `memory.maxTotalRamBytes` was a `409`.) |
 
 #### `GET /admin/config/schema`
@@ -5586,7 +6174,8 @@ Returns mutable and immutable config field paths.
     "backup.cronExpression",
     "backup.destination",
     "backup.incremental",
-    "logging.level"
+    "logging.level",
+    "logging.categories"
   ],
   "immutableFields": [
     "dataPath",
@@ -5614,7 +6203,7 @@ Returns feature and provider capability metadata for Studio and MCP clients.
 {
   "version": "0.1.0",
   "mode": "standalone",
-  "backupProviders": ["local"],
+  "backupProviders": ["local", "s3"],
   "features": {
     "clusterLifecycle": true,
     "backupManagement": true,
@@ -5628,6 +6217,10 @@ Returns feature and provider capability metadata for Studio and MCP clients.
   }
 }
 ```
+
+`backupProviders` names the destination providers this server can use: `local` always, `s3` when the S3 provider is registered (a
+server does that at start). It was `["local"]` whatever the server could do (**StudioControl S05, next train**). `azure` and `gcs` are not
+implemented.
 
 `features.insertColumnBatch` (**ColumnarCore S06, 0.2.0**): `POST …/tables/{name}/rows` reads the column-batch
 frame as well as JSON (see [`POST …/rows`](#post-apidatabasesdbtablesnamerows)). Absent on a server that predates it.
@@ -5664,9 +6257,31 @@ All endpoints are under `/admin/node`.
   "osDescription": "Microsoft Windows 10.0.26200",
   "processorCount": 16,
   "workingSetBytes": 180000000,
-  "gcHeapBytes": 42000000
+  "gcHeapBytes": 42000000,
+  "disk": {
+    "totalBytes": 790487887872,
+    "freeBytes": 499797565440,
+    "dataBytes": 134305057,
+    "dataMeasuredAtUtc": "2026-12-01T23:13:35.86+00:00"
+  },
+  "cpu": {
+    "processPercent": 3.04,
+    "coresUsed": 0.853,
+    "windowSeconds": 9.98
+  }
 }
 ```
+
+`disk` and `cpu` (**next train**). A figure the server cannot read is `null`, never `0`.
+
+| Field | Meaning |
+|-------|---------|
+| `disk.totalBytes`, `disk.freeBytes` | The volume the data path is on: its size, and the bytes available to the server (the probe the WAL size governor reads; on Linux the mount the data directory is on) |
+| `disk.dataBytes` | The sum of the data directory's file sizes (links not followed). Measured at most once every 30 s, off the request; `null` when the walk does not finish within 5 s, and then not tried again for 5 minutes |
+| `disk.dataMeasuredAtUtc` | When `dataBytes` was measured |
+| `cpu.processPercent` | The server process's CPU time over the window, as a percentage of every core (`processorCount`), 0–100 |
+| `cpu.coresUsed` | The same in cores (2.5 = two and a half cores busy on average) |
+| `cpu.windowSeconds` | The window: the time since the previous sample, normally at most 10 s |
 
 #### `GET /admin/node/logs`
 
@@ -5906,7 +6521,7 @@ Authenticate the connection and optionally negotiate wire mode.
 | `token` | string | Yes | The caller's own credential: one key or one session token. A second credential field is `auth_error` `REQUEST_MEMBER_UNKNOWN` (**BL-1664, next train**; `INVALID_REQUEST` up to 0.17) and the value is not read. |
 | `database` | string | Yes | Database name this connection is scoped to. |
 | `wire_mode` | string? | No | Requested encoding: `"json"` (default) or `"msgpack"`. |
-| `protocol_version` | number? | No | The protocol version the client speaks: the integer `3`. Any other value (`2`, `"3"`, `null`, `3.0`) is `auth_error` `PROTOCOL_VERSION_UNSUPPORTED` before anything else of the message is looked at; omitted, the handshake goes on. Both SDKs send it. (**BL-1830, next train**) |
+| `protocol_version` | number? | No | The protocol version the client speaks: the integer `4`. Any other value (`2`, `3`, `"4"`, `null`, `4.0`) is `auth_error` `PROTOCOL_VERSION_UNSUPPORTED` before anything else of the message is looked at; omitted, the handshake goes on. Both SDKs send it. (**BL-1830, next train**) |
 
 **Example:**
 ```json
@@ -5915,7 +6530,7 @@ Authenticate the connection and optionally negotiate wire mode.
   "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
   "database": "my_db",
   "wire_mode": "json",
-  "protocol_version": 3
+  "protocol_version": 4
 }
 ```
 
@@ -6180,7 +6795,7 @@ Successful authentication acknowledgement.
 | `expires_at` | string? | ISO 8601 UTC token expiry. Null if the token does not expire. |
 | `wire_mode` | string? | Negotiated wire mode: `"json"` or `"msgpack"`. Null means `"json"`. |
 | `limits` | object | The limits that apply to this connection's identity: `max_subscriptions_per_connection`, `max_subscriptions_per_identity`, `max_connections_per_identity`, `subscribe_burst`, `subscribe_refill_per_second`. `0` means that limit does not apply to this connection (a database with no auth has no per-identity limit). |
-| `protocol` | object | `version` — the server's protocol version, `3`, the same number as the HTTP header's (**BL-1830, next train**; it was a separate streaming number, `1`, that nothing refused on) — and `capabilities`, the optional message types the server takes (none yet). **An SDK refuses an `auth_ok` whose `protocol.version` is another, or that has no `protocol`**, and ends the connect with its protocol-version error. |
+| `protocol` | object | `version` — the server's protocol version, `4`, the same number as the HTTP header's (**BL-1830, next train**; it was a separate streaming number, `1`, that nothing refused on) — and `capabilities`, the optional message types the server takes (none yet). **An SDK refuses an `auth_ok` whose `protocol.version` is another, or that has no `protocol`**, and ends the connect with its protocol-version error. |
 
 **Example:**
 ```json
@@ -6196,7 +6811,7 @@ Successful authentication acknowledgement.
     "subscribe_burst": 512,
     "subscribe_refill_per_second": 32
   },
-  "protocol": { "version": 3, "capabilities": [] }
+  "protocol": { "version": 4, "capabilities": [] }
 }
 ```
 
@@ -7210,7 +7825,7 @@ same. **Send the load again from `:begin`** after `Retry-After`: its idempotency
 | Member | Present | What it is |
 |---|---|---|
 | `table` | always | The locked table; of a job over several, the one that is held. |
-| `activeJobId` | always | The job that holds it. Its beginner may [`:abort`](#post-jobidabort) it, and its beginner or a principal holding `manage` on the database may [`:force-abort`](#post-jobidforce-abort) it. Its id lets nobody else append to, commit or abort it. |
+| `activeJobId` | always | The job that holds it. Its beginner may [`:abort`](#post-jobidabort) it, and its beginner or a principal holding `manage` on the database may [`:force-abort`](#post-bulk-loadforce-abort) it. Its id lets nobody else append to, commit or abort it. |
 | `waitedMs` | always | How long this job waited; `0` under `"failFast"`. |
 | `holderState` | the holder was begun on this server | Its state, as `GET {jobId}` names it. Absent for an embedded load. |
 | `holderIdleSeconds` | as above | How long ago it last made progress. |
@@ -7276,7 +7891,7 @@ List the sessions this credential began. Another credential's job is omitted, no
 
 Abort an in-flight session. The beginning principal only: another is `403 AUTH_POLICY_DENIED` with remedy `none` and the job is not aborted (**BL-1278, BL-1170, 0.9.0**). A missing job is `404 BULK_LOAD_JOB_NOT_FOUND` — and so is a job of the database as it was before a drop and create, a restore in place or a reopen (**BL-1649, next train**).
 
-### `POST {jobId}:force-abort`
+### `POST bulk-load:force-abort`
 
 Operator abort of an in-flight session. The beginning principal, or one that holds `manage` on the database. Anyone else is `403 AUTH_POLICY_DENIED` and the job is not aborted (**BL-1278, BL-1170, 0.9.0**). Releases table locks and records the abort reason in the WAL.
 
@@ -7333,4 +7948,5 @@ the header "stays `2`" was a wire change the old header did not move for — whi
 | 2.18 | 0.9.0 (Hardening, BL-1018) | **Token allowance (breaking on the wire):** an application access token's `iss` is its auth database's URL on every linked database, and `aud` is an array — the [allowance](#the-token-allowance), the databases the token may open (it was the auth database's name). Sign-in and password reset give the databases on which the user holds a role (none: `403`); their new optional `databases` field, and native `authorize`'s, narrows it (`400 INVALID_REQUEST` for anything but a non-empty subset). A token, refresh or native code used outside its allowance is `401 AUTH_DATABASE_NOT_IN_ALLOWANCE` (new code). The OIDC discovery document at a linked database names the auth database's issuer. Server-auth tokens are unchanged. `X-Aouda-Protocol-Version` stays `2`. |
 | 2.19 | 0.14.0 (ADR 0072) | **Formulas (additive on the wire):** the column type `Expression` with `drives` (create table, add column, the column listing, `…/schema`, schema documents); a formula is the column's value, a JSON object in JSON rows (the canonical text in column-batch frames); the `cellRef` expression node (valid only in a formula, with its shorthands) and thirteen new functions; [`POST …/tables/{table}/explain`](#explain-a-formula-cell); a token read of a table with an `Expression` column judged by the formula maintainer's progress; new codes `FORMULA_COLUMN_INVALID`, `FORMULA_INVALID`, `FORMULA_REFERENCE_INVALID`, `FORMULA_REFERENCE_NOT_PRIMARY_KEY`, `FORMULA_CYCLE`, `FORMULA_DEPTH_EXCEEDED`, `FORMULA_LIMIT_EXCEEDED` (400), `FORMULA_REFERENCE_NOT_READABLE` (403), `FORMULA_VALUE_WRITE_REFUSED`, `FORMULA_TABLE_REFERENCED` (409), `FORMULA_TOKEN_REQUIRES_PRIMARY` (421), `FORMULA_NOT_MAINTAINED` (503), `EXPR_CELLREF_NOT_ALLOWED`, `EXPR_CELLREF_INVALID`. `X-Aouda-Protocol-Version` stays `2`. A server of an earlier train refuses the `Expression` type and has no `explain` route (`404`). |
 | 2.20 | next train (Operability S19, **BL-1830**) | **The protocol version means something (breaking on the wire):** one number, `3`, for every transport — the `X-Aouda-Protocol-Version` header and the realtime `auth` message's new `protocol_version`, echoed in `auth_ok.protocol.version` (which was a separate streaming `1`). There is no window: a request naming another version, or naming one badly (empty, repeated, `+3`, `03`, `3.0`, text), is `400 PROTOCOL_VERSION_UNSUPPORTED` with a `remedy` and no `Retry-After` on every route, readable by a cross-origin caller; on the socket `auth_error` with that code and the server's `protocol_version`, before the credential is looked at. A request that names no version is served. `UNSUPPORTED_VERSION` and the range check (1–2) are gone. Both SDKs send it on every request, treat the refusal as terminal, and refuse an `auth_ok` of another version. **An old client** (`Aouda.Client` ≤ 0.17.1 sends `2`, `@aouda/client` ≤ 0.17.0 and Studio ≤ 0.16.0 send `1`) **is refused on every data call**. |
+| 2.21 | next train, after 0.18.0 (StudioControl) | **StudioControl's routes and answers (breaking on the wire; protocol `3` → `4`):** the wire gains `PATCH /api/databases/{db}`, the table `stats`, `flush`, `demote` and database `checkpoint` routes, the backup `jobs`, `runs` and `destination:test` routes, the seal-threshold and memory-intent members of the table policy, and the backup schedule answers `BackupScheduleStatusDto`. `X-Aouda-Protocol-Version`, the realtime `auth` message's `protocol_version` and `auth_ok.protocol.version` are `4`. A client that names protocol `3` (`Aouda.Client` and `@aouda/client` of 0.18.0) is refused `400 PROTOCOL_VERSION_UNSUPPORTED` naming both versions on every request, and on the socket with `auth_error` of that code. |
 
