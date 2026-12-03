@@ -1763,11 +1763,13 @@ writes two catalog records — the horizon's and the batch — however many rows
 - When a result's write buffer holds **a quarter** of its rows below `H`, its flush is asked for, and writes none of them.
 - A segment with no time facts on the window column is kept and reported (unknown keeps).
 - A crash between the catalog batch and the files loses nothing and brings nothing back; the restart removes the leftover files.
-- **Replicas:** a windowed result's horizon on a replica is the primary's (**Horizon, 0.5.0**). A replica's result rows are
-  the primary's, so the primary logs each advance (`AdvanceTableHorizon`, one catalog record) and a replica advances none on its
-  own clock. (A table's [retention](retention.md#replicas) horizon still advances on each engine's own clock; an early expiry
-  reaches replicas as a logged record.) An engine that is not a replica also logs every horizon once when it opens, so a horizon
-  saved just before a crash still reaches replicas and point-in-time restores.
+- **Replicas:** a replica maintains its materialized results itself, from the rows it replicates, and advances a windowed
+  result's horizon on its own clock as a primary does; it logs nothing doing so, and takes no result horizon from its primary
+  (**Replication-Build-1, next train**; before, a replica took its primary's result rows and horizon).
+  (A table's [retention](retention.md#replicas) horizon advances on each engine's own clock; an early expiry reaches replicas as a
+  logged record.) An engine that is not a replica also logs every horizon once when it opens, so a table's horizon saved just
+  before a crash still reaches replicas and point-in-time restores; a result's horizon is each node's own, and a restored result is
+  rebuilt.
 - **What is stored:** the window, plus at most about one slice (a quarter of `keep`), plus whatever segments a pinned snapshot
   still holds. Measured at steady state: **1.140 ×** the groups in `keep` for `7d` minute candles, **1.028 ×** for a `1d`
   window — and 3.1 × and growing with expiry taken out. Retiring 120 segments took one catalog batch and about 30 ms; an hour
@@ -1998,7 +2000,9 @@ Monitor first:
 
 - Definitions are persisted and restored through catalog/store.
 - Result tables are normal catalog tables and survive restart. Their changes are logged as one batch per
-  apply, and **those log records are for replicas**: a replica applies them and does not recompute.
+  apply, and **those log records are for replicas**: a replica applies them and does not recompute. (**Replication-Build-1, next train**) No longer
+  true: a replica skips them and maintains its results itself, from the rows it replicates (see **Replicas** under the windowed
+  results).
 - On the primary, a result is restored from its **checkpoint** — its content at a known position in the log,
   taken every 15 seconds while the query is current and at every clean shutdown — and the source's appends
   since then are folded in from the log. Recovery work is therefore proportional to what was written since the
