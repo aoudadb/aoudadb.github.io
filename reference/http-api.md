@@ -3640,7 +3640,8 @@ Delete rows matching a WHERE filter.
 |-------|------|-------------|
 | `rowsDeleted` | number | Number of rows deleted |
 | `executionMs` | number | Server-side execution time in milliseconds |
-| `writeConcernStatus` | object? | Write-concern acknowledgement details. Null when `writeConcern` is `"one"`. Same structure as in insert response. |
+| `writeConcernStatus` | object? | Write-concern acknowledgement details. Null when `writeConcern` is `"one"`. Same structure as in insert response. (**Replication-Build-1, next train**) On a replica-set member a delete now waits for its write concern at its own commit, as an insert and an update do, and reports it here; a `majority` or `all` that does not hold in time is `504 WRITE_CONCERN_TIMEOUT` by `onWriteConcernTimeout`. It never waited: the answer had no status and was sent before any replica held the delete, so an acknowledged `majority` delete could be lost in a failover. |
+| `token` | string | The delete's consistency token. (**Replication-Build-1, next train**) It names the delete's commit position, in the epoch that wrote it; it was at position 0. A delete that matched nothing answers the position the database had reached, as an update does. |
 
 **Note:** Returns `rowsDeleted: 0` with 200 status when WHERE predicates match no rows. This is not an error.
 
@@ -3828,9 +3829,14 @@ before, its vectors stayed found and exported, and each sealed one was counted a
 ```json
 {
   "rowsDeleted": 15000,
-  "executionMs": 3
+  "executionMs": 3,
+  "token": "01a1b2c3d4e5f60708090a0b0c0d0e0f10111213"
 }
 ```
+
+(**Replication-Build-1, next train**) A truncate answers its consistency token (`token`, at its commit), as a delete does — it answered
+none — and on a replica-set member it waits for its write concern at that commit and reports `writeConcernStatus` (same structure as the
+insert's); it never waited.
 
 (**Horizon, 0.5.0**) A truncate retires the table's segments instead of writing a deletion mask over every row, so the disk
 is freed at once; it is still one log record and atomic for readers. Subscribers are sent nothing — no `change` and no notice.
