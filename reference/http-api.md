@@ -961,7 +961,7 @@ Auth errors use the shape of [the auth error envelope](#auth-error-envelope), wh
 | `REPLICA_APPLY_STOPPED` | 503 | (**BL-945, next train**) This node's copy of the database is a replica whose apply is stopped: a frame of its log could not be applied, or its stream failed its integrity check twice at one position. Every read of the database is refused here — no answer is served from a state the node knows is behind a frame it cannot apply. The message names the database, the position and the cause; no `Retry-After`, and the SDKs do not retry it: read from the primary or another member. An operator removes the cause and restarts the node (the apply retries from its replay position), or bootstraps the database again. [`GET /admin/replication/status`](#get-adminreplicationstatus) shows the stop, and `/health` reports the node unhealthy. |
 | `REPLICATION_POSITIONAL_DELETES_UNSUPPORTED` | 400 | (**Replication-Build-1, next train**) On a member of a replica set, a table of a replicated database whose deletes would name rows by their position in the node's segments — no primary key, a `Recent` or `BestEffort` key, or an edge table — created, or given such a key. The message names the database and the table. Nothing was changed. Give the table a primary key, or put it in a `DoNotReplicate` database. A node with a replicated database that holds such a table does not start as a member, and a restore into a member of a set that holds one is refused before anything changes (the same code names them). |
 | `REPLICATION_MODE_CHANGE_REFUSED` | 409 | (**Replication-Build-1, next train**) On a member of a replica set, a declaration would change an existing database's `replicationMode`. The message names the database and both modes. Drop it and create it again in the mode you want. |
-| `WRITE_CONCERN_TIMEOUT` | 504 | A write's concern was not achieved in its timeout. (**Replication-Build-1, next train**) Also a database's drop or create, or a restore, on a replica set's primary that a majority did not acknowledge in time: it is done on that member, and a failover before a majority holds it can undo it. |
+| `WRITE_CONCERN_TIMEOUT` | 504 | A write's concern was not achieved in its timeout. (**Replication-Build-1, next train**) Also a database's drop or create, or a restore, on a replica set's primary that a majority did not acknowledge in time: it is done on that member, and a failover before a majority holds it can undo it. Every route that writes rows waits for its concern — rows, a named mutation, edges, vectors, a seed — and on the WebSocket write stream it is the `error` that ends the stream: the frame it names was written, and is not acknowledged. |
 | `WRITE_CONCERN_UNSUPPORTED_FOR_DURABILITY` | 400 | (**BL-1167, next train**) A write asked `writeConcern` `majority` or `all` on a database at durability `os` (or a table's or the database's default is so); nothing was written. A table created or altered with such a default in an `os` database is refused the same way, and a declared `os` database with one refuses the start. |
 | `TOKEN_MALFORMED` | 400 | Consistency token undecodable, empty, or wrong version (a 42-character version-1 token: `version 1 found, 2 expected`, **consistency token 2, next train**). Error body/header carry the node's observed token. Both SDKs forget the stored token (**consistency token 2, next train**). |
 | `TOKEN_FOREIGN_DATABASE` | 400 | Token issued for a different database. Do not retry the same string. |
@@ -2644,6 +2644,11 @@ A table may carry `absent` as any write body does; a cell left absent is not par
 
 **Response:** `200 OK` — `SeedApplyResult` with per-table `insertedCount` and `skippedCount` (existing primary keys skipped).
 
+(**Replication-Build-1, next train**) A seed waits for the **write concern** of every table it names (each table's, else the database's)
+after its rows are written: on a replica-set member a `majority` / `all` not achieved in time under `onWriteConcernTimeout: Fail` is
+`504 WRITE_CONCERN_TIMEOUT` — the seed is applied; send it again and its rows are skipped by key. A seed that inserted nothing waits for
+nothing. Its result carries no `writeConcernStatus`. Before, it was answered before any replica held its rows.
+
 **Authorization.** A `write` statement on **`<db>/table/*`** — one that names single tables does not open this route — and, for every table the document
 names, a `write` with no `where` (**BL-1227, 0.9.0; BL-1464, 0.16.0**): a seed of those tables is not a per-row write, so their rows pass no row check. An
 unconditional `write` on `<db>/table/*` is both. Otherwise the answer is `403 AUTH_POLICY_DENIED` with the statement to grant as its `remedy`, and nothing from the document is written. A table that does not exist is left to the apply's own `400 TABLE_NOT_FOUND`. A
@@ -4116,6 +4121,11 @@ never refused.
 { "edgesInserted": 3, "token": "…" }
 ```
 
+(**Replication-Build-1, next train**) An edge insert waits for its **write concern** as a row insert does: the edge table's, else its
+database's. On a replica-set member a `majority` / `all` concern is acknowledged only once that many members hold the edges durably, and
+the answer carries `writeConcernStatus` (as an insert's); one not achieved in time is `504 WRITE_CONCERN_TIMEOUT` by
+`onWriteConcernTimeout` — the edges are written, do not re-send them as unwritten. Before, the answer was sent before any replica held them.
+
 Every edge must satisfy the `where` of the caller's `write` statements, checked on the source and destination columns as stored: else `403 AUTH_ROW_DENIED`, and none of the batch is written (**BL-1204, 0.9.0; BL-1464, 0.16.0**).
 
 #### `POST /api/databases/{db}/tables/{name}/edges:traverse`
@@ -4197,6 +4207,9 @@ refuses one the same way, at `:append` (as it does a vector of another length or
 ```json
 { "rowsInserted": 2, "token": "…" }
 ```
+
+(**Replication-Build-1, next train**) A vector insert waits for its table's (else its database's) **write concern** as an edge insert does,
+and answers `writeConcernStatus` or `504 WRITE_CONCERN_TIMEOUT` the same way.
 
 #### `POST /api/databases/{db}/tables/{name}/vectors/{column}:nearest`
 
@@ -6514,6 +6527,7 @@ Acknowledges durable receipt of rows through the given sequence number. May incl
 | `id` | string | Stream ID. |
 | `through` | number | All rows in batches with `seq ≤ through` have been durably written, except the rows of batch `through` that `errors` names. |
 | `errors` | array? | Per-row rejection details. Null or absent when all rows were accepted. |
+| `write_concern_status` | object? | (**Replication-Build-1, next train**) Frame `through`'s write concern — its table's, else its database's (a stream names none of its own) — on a replica-set member for `majority` / `all`: `requested`, `achieved` (`one` when degraded), `acks_received`, `acks_required`, `was_degraded`, as an HTTP write's `writeConcernStatus`. Absent on a standalone and for `one`. |
 
 **Per-row error:**
 
@@ -6539,6 +6553,13 @@ Acknowledges durable receipt of rows through the given sequence number. May incl
   ]
 }
 ```
+
+(**Replication-Build-1, next train**) **A frame waits for its write concern.** On a replica-set member a frame to a table whose concern
+is `majority` or `all` is acknowledged only once that many members hold it durably, and the `stream_ack` carries `write_concern_status`. A
+frame whose concern is not achieved in time under `onWriteConcernTimeout: Fail` is **never acknowledged**: the server sends `error` with
+`WRITE_CONCERN_TIMEOUT` for the stream and closes it (`stream_closed`). That frame **was written** — its rows are applied; do not send it
+again as unwritten — and the frames sent behind it were not (the stream is gone: they get `STREAM_NOT_FOUND`). Before, every frame was
+acknowledged before any replica held it, whatever its table's concern. A standalone waits for nothing.
 
 `AUTH_ROW_DENIED` at an index is a row outside the `where` of every write statement of the caller; the frame's other rows are written. (**BL-1227, 0.9.0**) With
 `mode: "upsert"` that includes a row whose key names a stored row the caller may not write (another partition, another row conditions

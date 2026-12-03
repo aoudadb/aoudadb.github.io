@@ -1737,6 +1737,10 @@ try {
 - **`write()`** sends one frame and resolves when the frame was **sent**, so writes can be pipelined. Frames are sent one at a time, in call
   order, on the WebSocket and on the long-poll fallback alike (before, the fallback could deliver pipelined frames out of order, and rows were lost).
 - **`close()`** resolves only when the server acknowledged **every** frame. Calling it twice gives both callers the same outcome.
+- (**Replication-Build-1, next train**) **On a replica-set member a frame waits for its table's write concern** before it is acknowledged.
+  `stream.lastWriteConcernStatus` is the last acknowledged frame's (`WriteConcernStatus`: `requested`, `achieved`, `acksReceived`,
+  `acksRequired`, `wasDegraded`) for a `majority` / `all` table, and `null` on a standalone, for `one` and before the first acknowledgement.
+  A frame whose concern is not achieved in time under `onWriteConcernTimeout: Fail` ends the stream with `WRITE_CONCERN_TIMEOUT`.
 - **A stream that lost a row, or cannot know, says so.** It ends with an `AoudaWriteStreamError`; the first error is kept, the
   waiting and the next `write()` and **every** `close()` reject with it, and no frame behind it is sent. Before, a refusal that arrived between two
   calls was dropped and `close()` resolved.
@@ -1748,6 +1752,7 @@ try {
 |---|---|
 | The server refused a frame, the open or the close (`error`) | The server's code, with its `rowErrors` and `remedy`. The refused frame was not acknowledged; none behind it was written. Some rows of the refused frame may have been written when it also held rows a write statement refuses |
 | The server refused **some rows** of a frame (a `stream_ack` with `errors`) | `STREAM_ROW_REJECTED`; `rowErrors` names the rows of frame `refusedSeq`, whose other rows were written |
+| A frame's write concern was not achieved on a replica-set member (`onWriteConcernTimeout: Fail`) (**Replication-Build-1, next train**) | `WRITE_CONCERN_TIMEOUT`: the first unacknowledged frame **was written** and is not acknowledged by its write concern; the frames behind it were not written |
 | The connection was lost and came back with a frame unacknowledged; the server closed the stream, or `stream_closed` came with one unacknowledged; a send failed that may have reached the server; `client.disconnect()` | `STREAM_INTERRUPTED`: the rows of the unacknowledged frames may or may not have been written |
 | The credential was refused or ended, or a message could not be read | That code, e.g. `AUTH_CREDENTIAL_REVOKED`, `SERVER_MESSAGE_UNREADABLE`; `cause` is the connection's error |
 | The stream could not be opened again after a reconnect | The server's code, or `STREAM_RECONNECT_FAILED` when the request could not be sent |
