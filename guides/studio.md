@@ -20,6 +20,8 @@ Aouda Studio is the web management console for Aouda. It provides:
 - **Data Explorer** — browse, query, filter, edit, and navigate data (admin listener)
 - **Schema Management** — view/edit tables, columns, ERD diagrams, insert-time compute
 - **Named Artifacts** — catalog from `schema.export()`, test/subscribe by name, structured authoring via schema apply
+- **Memory and Storage** — what each table and database holds in memory and on disk, every residency setting of a table, database memory options, and flush, demote and checkpoint, for one table or many at once (**StudioControl, next train**)
+- **Import and Export** — load a CSV, JSON or JSONL file into a table; export a whole table or filter as CSV or JSONL (**StudioControl, next train**)
 - **Cluster Management** — node operations, topology, backup, configuration
 - **Admin Console** — monitoring, access (principals, roles, sign-up, credentials, sessions, audit log), the declaration the server runs on, streaming (table + named query), bulk-load job monitor
 - **Hub Integration** — team server management, authentication, multi-server switching
@@ -39,14 +41,22 @@ Aouda Studio is the web management console for Aouda. It provides:
 | Run join or aggregate queries | §4 Query Worksheet |
 | Manage cluster nodes | §6 Cluster Management |
 | View backups and restore | §7 Backup Management |
+| Watch a backup run, or test where backups go | §7 Backup Management |
+| See which tables use the memory, and change many at once | §8 Memory and Storage Console |
+| See and set one table's memory and residency | §5.5 Storage and Memory Tab |
+| See a database's memory against its limit; change its share or weight | §8 Database Memory and Options |
+| Flush, demote or checkpoint now | §5.5 Storage and Memory Tab, §8 Server Settings |
+| Load a CSV / JSON / JSONL file into a table | §3 Import a File |
+| Export a whole table or filter | §3 Export All Rows |
+| Change the log level without a restart | §8 Server Settings |
 | Manage table schemas and columns | §5.5 Schema Management |
 | Toggle auto-increment on a column | §5.5 Toggle AutoId |
 | Author unique / derived / checks / `call` / route / tee | §5.5 Insert-time compute |
 | Catalog and test named queries / mutations | §5.6 Named Artifacts |
 | See who may do what, and mint a key | §13 Access |
-| See what the server's declaration file says, plan a reload, export it | §13 Declaration |
+| See what the server's declaration file says, plan a reload, apply it, export it | §13 Declaration |
 | Read a formula column, or ask why its cell has no value | §3 Formula columns |
-| See a table's retention | §5.5 Storage Policy |
+| See a table's retention | §5.5 Storage and Memory Tab |
 | Subscribe by named-query name | §13 Streaming Explorer |
 | Seed an explicit auto-increment ID on Add Row | §5.5 Identity-insert |
 | Manage branches | §5 Branches |
@@ -111,6 +121,32 @@ refreshes the grid and keeps the dialog on the rows not yet deleted, and a batch
 "delete the newest 10" deletes the newest (**BL-1111, BL-1838, next train**).
 
 See [Bulk Mutations guide](bulk-mutations.md) for the full API reference.
+
+### Import a File
+
+An **Import** button on the table toolbar (beside **Add row**), and **Bulk Load** under ADMIN (a table of the selected database, then **Import**), open one dialog that loads a CSV, JSON or JSONL file into a table through [bulk-load](bulk-load.md) (**StudioControl S12**). The button is absent when the grid is read-only, in distinct mode and in demo mode. A read-only replica or a missing right is answered by the server and shown as it came.
+
+| Step | What you do |
+|---|---|
+| File and format | Choose a `.csv`, `.tsv`, `.txt`, `.json`, `.jsonl` or `.ndjson` file; Studio picks the format and, for CSV, the delimiter (comma, semicolon, tab, pipe; you can override both) and whether the first row is a header. A preview shows the first rows |
+| Mapping | Each column of the table is filled from a file column, matched by name (exact, then ignoring case, then ignoring case and punctuation); change any of them. A derived column is the server's to compute and is not offered; an auto-increment column is generated unless you tick **Identity insert** (then every row must carry the value); a column of a type no file cell can express (a vector) is left out and named |
+| Options | **Validation** (`coerce`, or `strict`, which refuses duplicate keys and NOT NULL nulls), **If another load holds the table** (wait up to 30 s, or fail at once), **Table with derived columns, checks or transforms** (`applyTransforms` or `preTransformed`: the server asks for exactly one, see [Insert-time transforms](insert-transforms.md)), and whether an empty text cell is null or an empty string |
+| Check | **Check the whole file** reads all of it, lists up to 100 problems by row and column, and gives the exact counts. The load does not start while a problem is found unless **Skip rows that cannot be read** is ticked (those rows are left out, counted and listed). Changing the mapping or a setting drops the check |
+| Load | The file is read a second time and sent in batches; progress is the rows read and sent and the number of bodies the server acknowledged. The server's committed count is shown only when the load ends, with the job id; a difference from the rows sent is flagged. **Abort the load** aborts the job on the server |
+
+Limits and rules: CSV and JSONL are read as a stream with no size limit of Studio's own; a JSON array is read whole and may be at most 100 MiB. A timestamp without a zone is read as UTC; a decimal is never rounded and an `Int64` past 2^53 must be text in JSON. There is no resume and no upsert: bulk-load inserts, and a failed load is started again from the file (if an abort came during the commit, check the table's row count first). Row numbers count records in the file (a CSV header is row 1).
+
+### Export All Rows
+
+The table toolbar's **Export** menu has **Export all rows…** next to the CSV and JSON items, which write only the rows loaded in the grid (**StudioControl S13**). It exports the whole table, or every row the active filters name, as CSV or JSONL:
+
+- Rows are read 5 000 at a time through the SDK in **primary-key order**; the grid's sort, column choice, computed columns and distinct are not applied. A table with no primary key is refused, and so is a partitioned table unless the filters name every partition column.
+- Where the browser can save a file as it is written (File System Access API), you choose the file first and rows are written as they arrive; otherwise they are held in memory (at most 256 MB, and the error says so) and downloaded at the end.
+- CSV writes null as an empty field and an empty string as `""`, with CRLF line ends and no BOM; arrays are JSON text. Vector columns are left out and named (use `aouda dump`). A value Studio cannot write exactly (a rounded `Int64`) stops the export instead of writing a wrong digit.
+- Progress shows rows and bytes against the count taken when the export started; **Cancel export** stops between pages and keeps no file.
+- A table read by offset (a string or composite key) can skip or repeat a row if it is written to during the export.
+
+To copy whole databases rather than one table's rows, **ADMIN → Databases** carries a **Dump and load a database** panel with the `aouda dump` and `aouda load` commands. Studio runs neither: see [Dump and load](dump-load.md).
 
 ### Relationship Navigation
 
@@ -215,7 +251,7 @@ Studio's schema management surface lets you inspect and evolve table schemas ent
 Navigate to a table, then open the **Schema** tab. The schema view has these panels:
 
 1. **Columns table** — all columns with type, nullability, key role, reference, auto-increment, unique, and derived.
-2. **Storage Policy** — per-table temperature policy (`Auto`, `HotOnly`, `ColdPreferred`) and, read-only, the table's retention.
+2. **Storage Policy** — a read-only summary of the table's temperature and retention, with a link to the **Storage & memory** tab where they are edited ([Storage & Memory tab](#storage-and-memory-tab)).
 3. **Who can reach this table** — the statements that name the table (see [§13 Access](#access)).
 4. **Checks / route / tee** — write-time predicates and insert routing (see below).
 5. **Durability Overrides**, then **Keys**, **Relationships (outgoing)** and **Indexes**.
@@ -318,19 +354,32 @@ Above the columns table, three table-level action buttons are available:
 | **Generate Types** | Generate TypeScript type definitions from the current schema |
 | **Ask AI** | Open the AI schema assistant (requires an LLM provider's key in Studio preferences) |
 
-### Storage Policy
+### Storage and Memory Tab
 
-The Storage Policy card shows the current `storageTemperature` for the table:
+A table's page has three tabs: **Data**, **Bulk Mutations** and **Storage & memory** (`?tab=storage`; **StudioControl S08**). The tab shows what this table holds now and edits every residency setting the server lets you change. It reads the server when it opens and on **Refresh**; nothing is polled, and a value the server did not send reads "not available from this server", never `0`.
 
-| Value | Meaning |
-|-------|---------|
-| `Auto` | Engine decides hot vs. cold based on access recency and memory budget |
-| `HotOnly` | Segments always stay in memory |
-| `ColdPreferred` | Segments move to disk as soon as possible |
+**Memory and storage now** (`GET …/tables/{name}/stats`; [HTTP API](../reference/http-api.md#get-apidatabasesdbtablesnamestats)): rows; memory now (hot segments, write buffer and read cache, with the total; it leaves out the database-wide key index, bloom filters and dictionaries); hot and cold segments; cold bytes on disk (shown as "at least" when the server knows the size of only some cold segments); and the last demotion. The tables list shows **Memory** and **On disk** columns from one `tables:stats` call. The table header's **Size** is the resident size only and is not this number.
 
-Change the value in the dropdown and click **Save** to apply the policy change. This calls `POST /api/databases/{db}/tables/{table}/policy` directly (imperative DDL, not via the declarative schema apply path).
+**Residency, sealing and retention** (`PUT …/policy`). Studio sends only the fields you change:
 
-**Retention** (**next train**) is shown under the temperature, read-only: "Keeps 90d — rows before 2026-08-27 09:00 UTC are gone" (the horizon is always UTC), or "None — every row is kept". A retention is declared in the schema file and changed there; it can be changed, never removed ([Retention](retention.md)). The table list's per-table summary carries no retention, so the page header of a table does not show it (**BL-1885, next train**).
+| Field | What it does | Notes |
+|---|---|---|
+| Temperature | `Auto` (the engine decides hot vs. cold by access and memory budget), `HotOnly` (segments stay in memory), `ColdPreferred` (segments go to disk as soon as possible) | A table a schema apply created is owned by the schema file: the server refuses a temperature or retention change and says so |
+| Memory intent | `Auto`, `Mutable` (never seal the write buffer), `Immutable` (seal eagerly) | |
+| Row cap | The most rows kept hot | Auto tables only; empty removes it |
+| Target memory | The table's hot-byte budget: a demotion target on an Auto table, a pin's reservation on a HotOnly table | `512 MB`, `1.5 GB`; empty removes it |
+| Hot-only backstop | What a HotOnly pin does when memory runs out: `RefuseWrites` or `DemoteAnyway` | |
+| Memory filter | A JSON predicate naming the rows preferred hot; it orders demotion and does not hide rows | Auto tables only; empty removes it |
+| Seal rows / Seal bytes | The buffered rows or bytes at which an append-mostly table is sealed into a hot segment | Empty resets to the server's default |
+| Retention | Rows older than this are dropped: whole minutes, hours, days or weeks (`30m`, `12h`, `90d`, `4w`), on a table whose first cluster column is a `Timestamp` or `Date` | Can be changed, never removed; Studio does not let you empty it |
+
+A field the server did not send (an older server) is disabled and says it is not available. Studio does no cross-field checking of its own (a row cap on a HotOnly table, for example): the server's sentence is shown. Studio sends only the fields you changed; the server keeps every other one, the temperature included ([HTTP API](../reference/http-api.md#put-apidatabasesdbtablesnamepolicy)). The **culture** (collation) of the table is edited on the same tab. On a database whose schema the declaration owns, these controls are disabled and badged ([Declaration](#declaration)).
+
+**Maintenance** (each asks for a confirmation and a time limit of 1 to 120 seconds, default 30, and shows the server's answer): **Flush now** writes the buffered rows into segments instead of waiting for the thresholds (`POST …/tables/{name}:flush`); **Demote hot segments** moves the table's sealed hot segments to cold now and says how many moved and why any did not (`:demote`; refused for a HotOnly table and for a table with memory durability); **Promote all cold** loads every cold segment back into memory so the table can be updated (`…/promote-all-cold-for-update`; it takes memory from the database's budget). A read-only replica refuses all three. A table that timed out can be asked again. See [Hot/cold storage](hot-cold.md).
+
+### Retention in the schema view
+
+**Retention** is also shown read-only in the schema view's Storage Policy summary: "Keeps 90d — rows before 2026-08-27 09:00 UTC are gone" (the horizon is always UTC), or "None — every row is kept" (**next train**). It is declared in the schema file and can be changed, never removed ([Retention](retention.md)). The table list's per-table summary carries no retention, so the page header of a table does not show it (**BL-1885, next train**).
 
 ### Expression columns
 
@@ -420,7 +469,7 @@ Below the diagram the **Cluster nodes** table lists each member's address, role,
 
 **Nodes → Open** on a member opens **Node details** for that address. It refreshes every 5 seconds:
 - **Cluster member snapshot**: role, whether it is this node, read candidate, hidden (from the topology)
-- **Runtime node info**: version, node id, uptime, process id, machine, OS, CPU count, working set and GC heap, and "Disk usage: N/A". These come from `/admin/node`, so they are **the connected node's**, whichever member's page it is
+- **Runtime node info**: version, node id, uptime, process id, machine, OS, CPU count, working set and GC heap, and "Disk usage: N/A" (the connected node's disk and CPU are on **Settings → Server**, [Server Settings](#server-settings)). These come from `/admin/node`, so they are **the connected node's**, whichever member's page it is
 - **WAL and lag snapshot**: this node's own per-database view, from `perDatabaseLag`, again the connected node's
 - **Member lag** (**BL-1477, next train**): the member's own per-database WAL position and lag from the status `members`, with "unknown" where the server has no primary position. "Unknown" also covers a member the server has not heard from; "Not available" means the status lists no such member or this account may not read it
 
@@ -436,12 +485,16 @@ restore, retention or prune. The server's own point-in-time restore is available
 
 | Feature | UI |
 |---------|-----|
-| Trigger backup | Button; the answer names the backup and how long it took. A call that times out is shown as "may still be running", never as failed |
+| Trigger backup | Button; it starts the backup as a **job** (`POST /admin/backup/trigger` with `async: true`, answered `202` with a job id), so the call no longer waits for the run (**StudioControl S11**) |
+| Backup progress | A panel follows the job (`GET /admin/backup/jobs/{id}`, every second, backing off to 10 s after failed polls and stopping after five in a row with **Check again**): the phase, databases done of total, files and bytes, when it started; then the outcome. A backup found running in the history (the page opened mid-run, or a scheduled run) is followed the same way. A job the server does not know (it forgets them on a restart, and a synchronous run has none) says so and points at the history. A job that fails shows the server's code and message |
+| Run history | The last 50 finished runs, manual and scheduled, newest first (`GET /admin/backup/runs`): when it started, how it was started (manual or scheduled), state, how long it took, and the outcome (the set and its size, or the server's code and message). The history is kept over a restart; a run cut off by a crash or a kill leaves no line |
 | Available backups | Table of backup **sets** (one set covers every database, the auth database first): id, state badge — `complete`, `incomplete` (a member failed; **not restorable**: "take a new backup") or `refused` (the reason, with any database name masked if it is key-shaped) — a `PITR base` / `no PITR` badge, the databases it holds, a **Restore** button (exact restore; disabled for an incomplete or refused set) and a **Detail** row |
 | Set detail | Per database: the cut time (UTC), the redo-start position `R` and the WAL position `P`, the manifest and whether the database is a point-in-time base; members with no manifest and manifests the set record does not name are listed |
 | Restore | Select backup → confirmation → progress indicator. The confirmation says: every database is replaced and restarted; anything committed after the backup is discarded; **users, roles and keys return to that time too — a key created after it stops working**; the page reloads its data. Nothing is sent until the box is ticked and **Restore** pressed |
 | Point-in-time restore | A **base backup** (the default: the newest backup at or before the target, chosen by the server, or a specific one) and a **target time**, with its UTC equivalent shown; the page states the window — from the oldest backup that can be a base to now — and the server refuses a time its WAL archive cannot reach. A target before the chosen backup is refused before anything is sent. The same confirmation, saying "after the target". A restore lands on a commit boundary ([what a point-in-time restore returns](backup.md#4-what-a-point-in-time-restore-returns)) |
-| Schedule | Cron expression, destination and incremental flag, saved with `PUT /admin/backup/schedule` — it keeps the retention policy |
+| Schedule | Cron expression (UTC), destination and incremental flag, saved with `PUT /admin/backup/schedule` — it keeps the retention policy. It shows the **next scheduled run** and the **last run** of the *saved* schedule (a cron typed but not saved changes neither), and the providers this server has, from `GET /admin/capabilities`, with a warning when the destination names `s3://`, `azure://` or `gcs://` and that provider is absent |
+| Test destination | **Test destination** tests the destination as typed (saved or not; empty tests the one a backup would use) with `POST /admin/backup/destination:test`: it writes, reads and deletes a probe object and lists each step with its time. A failure names the step and the server's code and message and says the later steps were not run. No credential is shown or sent back |
+| WAL archive status | Per database: the oldest unarchived segment, the unarchived log, the last archive success and error, and the state, from the `archive` part of `/health/detailed` and the `aouda.wal.archive_lag_bytes` metric. It says so when the server archives to no destination, or the value is not available (a database whose name looks like a key is masked and shows no metric) |
 | Retention | Keep last N backups, keep N days, PITR window (whole days). **Save replaces the whole policy**; with none, "every backup is kept" — nothing is pruned by default. The newest restorable backup is always kept, and so is any backup the point-in-time window still needs |
 | Prune | **Preview** first (nothing deleted): each backup's outcome and the rule that decided it, and per database the backups and blobs deleted and bytes reclaimed; then a confirmed **Prune**, which shows what the server *actually* deleted (it computes the plan again when it executes) |
 | Restore onto a new server | Static help, no control: the server does not restore into another directory over HTTP. Start a fresh server with the same archive destination and restore the set from this page, or restore offline with `aouda backup restore <set id> --from <destination> --to <empty data dir>`. S3 credentials are the server's configuration and are never shown; see [Restore to a new host](restore-to-a-new-host.md) |
@@ -453,34 +506,49 @@ the restore is ahead of the rewound node, and every read carrying it would answe
 
 ---
 
-## 8) Configuration Editors
+## 8) Memory, Storage and Configuration
 
-### Memory Budget Editor
+### Memory and Storage Console
 
-Visual gauge showing current usage vs. budget. Slider or numeric input for immediate adjustment. Changes take effect without server restart.
+**ADMIN → Memory & storage** (`/admin/storage`; **StudioControl S09**) is one table of every table you may read, for the selected database or, with `manage` on `server`, for **All databases**. It is shown to a credential that can read tables, not only to an operator. Each row carries what the server reports now (`GET /api/databases/{db}/tables:stats`, and `GET /api/server/memory` for the database limits):
+
+| Group | Columns (the **Columns** menu chooses them; the choice is not kept) |
+|---|---|
+| Identity | Database (all-databases mode), table |
+| Memory | Rows, memory, **% of DB limit**, hot, write buffer, cache |
+| Storage | On disk (cold), hot and cold segments, last demoted |
+| Policy | Temperature, intent, row cap, target, filter, retention, seal rows, seal bytes |
+
+Click a column header to sort (a numeric column sorts largest first; a missing value sorts last either way); filter by name, database, temperature and a minimum memory (`64 MB`); a totals row sums what is shown and reads "≥ …" when some rows lack the value. A header per database shows its memory against its limit, the pressure level and the weight, and **Memory and options** opens the database's editor ([Database Memory and Options](#database-memory-and-options)). **Server memory budget** links to the server budget card on **Settings → Server**.
+
+**What is listed and what is not.** A table you may not read on every row is not listed (the server leaves it out of `tables:stats`), and a database whose `tables:stats` is refused shows only the tables the server memory answer names, with memory only and every other column "n/a" and the reason on hover. "n/a" means the server's answers did not carry that value for you; "—" means the table has no such setting. Studio never shows a missing number as `0`: a percentage needs both the table's memory and the database's limit, and without the memory answer the limits and pressure read "not available". Memory leaves out the database-wide consumers (key index, bloom filters, dictionaries). The page is read when it opens and on **Refresh**, with the server's reading time shown, and is not polled.
+
+**Change many tables.** Tick rows, then **Change policy**, **Flush** or **Demote**. Studio applies the change table by table, three at a time, over the same per-table routes as the [Storage and Memory tab](#storage-and-memory-tab) (there is no bulk route), and shows each table's own result: succeeded, failed with the server's code and message, or not sent. The headline says "Done" only when every table succeeded; nothing is rolled back; **Cancel the rest** stops sending but does not undo a table already asked; failed or unsent tables can be asked again. In **Change policy** every field starts at "leave unchanged", and a field is cleared with its own **Remove** button. **Promote all cold** is not offered for a selection (it would load every cold segment of every selected table into memory). A selected row hidden by the filter is named in the bar and not included.
+
+### Database Memory and Options
+
+**ADMIN → Databases** and **Settings → Database** (**StudioControl S10**) show a database's memory as **used against its limit** (its own cap when set, otherwise the server's governed ceiling, labelled so; "no limit reported" when neither), with the server's pressure level, what is charged by consumer (hot segments, page cache, bloom filters and the rest, as the server itemises them), what admission has reserved, the memory weight and the largest tables. It is read on open and on **Refresh**. The database list's **Memory and options** menu item opens the same panel and editor.
+
+The options editor changes the database's **memory share cap** (`maxMemoryShareBytes`; MB or GB, empty removes it) and **memory weight** (`memoryWeight`, above 0 and at most 1 000 000) with `PATCH /api/databases/{db}`, which needs `manage` on `server` ([HTTP API](../reference/http-api.md#patch-apidatabasesdb)). The answer says per member whether the change is **in force now**, **waits until the database opens again** or **was unchanged**, and Studio shows that. A database the declaration file owns refuses a member the file sets, naming the field (`409 DECLARED_IN_CONFIGURATION`). The default temperature is shown read-only: the server does not yet take it on a patch. **Quarantine** and **Unquarantine** (the row menu, with a confirmation) take a database out of service or back; salvage past a damaged log frame is offered only after an unquarantine was refused, behind a warning that the skipped frame's writes are lost. **Inspect** shows what the server reports about the database, including its quarantine. A refused call shows the server's message, code and remedy.
+
+### Server Settings
+
+**Settings → Server** (`/settings/server`) reads the connected server's configuration; the cards below act on it. Each action shows success only after the server answered.
+
+- **Memory Budget Editor**: the total memory budget, the hot-segment cap and the page-cache cap, in bytes, sent with `PATCH /admin/config` and applied without a restart. The server's own sentence is shown when it refuses. The page shows the server's reading of its governed ceiling and a pending resize; there is no slider.
+- **Log levels** (**StudioControl S14**): the level the server logs at now and **where it comes from** (the startup configuration or a runtime setting), the rules in force, and per-category levels (a logger-name prefix, one `*` allowed, compared without case). A change applies at once and survives a restart. Only what you changed is sent; a level equal to the one in force is never sent (it would turn a startup level into a runtime one that replaces the startup rules). **Use the startup levels** removes the runtime level and **Remove all category levels** removes the categories; they are separate because the server treats them separately. Setting a level replaces every level the server started with, including its per-category ones. A server that does not say where its level comes from gets a note and no category editor. See [Defaults reference](defaults-reference.md).
+- **Node resources**: the data volume's disk (total, free, used by data), the data directory with when it was measured, the process's CPU over its sampling window and its working set, from `GET /admin/node` (read every 10 s). A value the server did not send reads "not available from this server".
+- **Configuration fields**: every field the server's config schema lists as **runtime** (it applies at once) or **restart-only** (it is read when the server starts), with its value now and where to change it (the server's `Aouda:*` configuration, `appsettings.json` or an environment variable, or the declaration file where it declares the setting). The full runtime configuration is also shown read-only. Studio edits only the memory budget and the log levels.
+- **Checkpoint a database**: flushes every table of the chosen database and writes a checkpoint so the next open replays the write-ahead log from a later point (`POST /api/databases/{db}/checkpoint`, at most 30 s, needs `manage` on the database; a read-only replica refuses it). The server's redo-start answer is shown. The log below the checkpoint is removed by retention after the next flush, not by this call.
+- **Graceful shutdown**: a confirmed request to stop the server (`POST /api/server/shutdown`, which the server accepts from its own machine only).
 
 ### Cluster Configuration
 
 **Replication → Cluster configuration** (a cluster node): the replica set name and this node are shown read-only; the heartbeat interval and the election timeout are editable ([Cluster Operations](#cluster-operations)).
 
-### Hot/Cold Policy Editor
-
-Per-table storage temperature policy editor. Controls when data migrates between hot (in-memory) and cold (on-disk) storage.
-
-### Database Options
-
-- Max memory per database
-- Replication mode
-- Default policies
-
-### Server Configuration View
-
-Read-only display of all server configuration. Mutable settings are editable inline.
-
 ### Replication Settings
 
-- Replication modes
-- Read preference defaults
+The only replication setting Studio edits is the cluster timing above. It has no read-preference or replication-mode defaults to set.
 
 ---
 
@@ -851,7 +919,7 @@ In manual mode no server is running yet, so it creates no admin and prints the c
 
 ### Log Viewer
 
-**ADMIN → Logs** (`/admin/logs`) reads the recent in-memory log of the node Studio is connected to (`GET /admin/node/logs`):
+**ADMIN → Logs** (`/admin/logs`) reads the recent in-memory log of the node Studio is connected to (`GET /admin/node/logs`). What the server logs is set on **Settings → Server** ([Server Settings](#server-settings)):
 
 - **Level** is a minimum: All levels, Trace, Debug, Information, Warning, Error or Critical.
 - **Contains** is a text filter. The table shows up to 300 entries: UTC timestamp, level, category and message.
@@ -859,11 +927,11 @@ In manual mode no server is running yet, so it creates no admin and prints the c
 
 ### Slow Query Log
 
-**ADMIN → Slow queries** is the same node log filtered by a message text (default `slow`) and a minimum level. It is marked a preview surface: it lists the log lines the server wrote and adds no timing or query detail of its own. Widen the filters if it is empty.
+**ADMIN → Slow queries** is headed "Slow query log lines": **the server keeps no slow-query log**. The page is the same node log filtered by a message text (default `slow`) and a minimum level, so it lists only log lines that contain that word and cannot show a slow query that logged none. The server logs no query durations of its own, so an empty list is not evidence that no query was slow. Widen the filters if it is empty.
 
 ### Alert Configuration
 
-**ADMIN → Alerts** evaluates three rules **in the browser**, from the server's metrics and a `/health` ping every 30 seconds: *Memory pressure* (a threshold in % of the server's maximum), *Replication lag* (a maximum in bytes; not on a standalone server) and *Server unreachable* (the browser's `/health` request failed). The rules and the history (kind, severity, message, time) are kept in the browser's `localStorage`, so they run only while Studio is open and are not shared between browsers. **Clear history** empties the list.
+**ADMIN → Alerts** evaluates three rules **in the browser**; the server evaluates no alert and sends none, and nothing fires while Studio is closed. The rules read the server's memory and replication answers and a `/health` ping every 30 seconds: *Memory pressure* (a threshold in % of the server's maximum), *Replication lag* (a maximum in bytes; not on a standalone server) and *Server unreachable* (the browser's `/health` request failed). The rules and the history (kind, severity, message, time) are kept in the browser's `localStorage`, so they run only while Studio is open and are not shared between browsers. **Clear history** empties the list.
 
 ### Connection Monitor
 
@@ -880,7 +948,7 @@ Studio reads `GET /api/auth/whoami` for the connected credential and uses its st
 | The credential holds | Studio shows |
 |---|---|
 | anything | The data, schema and query pages, **Dashboard** and **Monitoring** (the **Full** profile) |
-| `manage` on `server` or on a database | In addition: the operational pages (**Backups**, **Databases**, **Logs**, **Alerts**, **Slow queries**, **Connections**, **Streaming**, **Bulk Load**), the **SETTINGS** section, the write controls on **Materialized**, **Named Artifacts** and **Migrations**, and **CLUSTER** on a node that is not standalone |
+| `manage` on `server` or on a database | In addition: the operational pages (**Backups**, **Databases**, **Logs**, **Alerts**, **Slow queries**, **Connections**, **Streaming**, **Bulk Load**), the **SETTINGS** section (**Server** with the log levels and checkpoint, **Database**), the write controls on **Materialized**, **Named Artifacts** and **Migrations**, and **CLUSTER** on a node that is not standalone |
 | `manage` on `server` | In addition: **Settings → Access** and **Settings → Declaration** |
 
 The profile switcher (**Full** or **Data Owner**) is a preference of the browser, not a permission: **Data Owner** shows only Tables, pinned tables and saved views.
@@ -946,14 +1014,15 @@ What a declared principal that is not connected would be allowed is [`aouda poli
 
 ### Declaration
 
-**Settings → Declaration** (`/settings/declaration`; **BL-1463, 0.16.0**) shows what the server runs on and lets an operator ask what a reload would do. Its menu entry, like Access, shows for a credential that holds `manage` on `server`. Every call below asks `manage` on `server`, on the admin listener. See [Declare a server in one file](declaration.md).
+**Settings → Declaration** (`/settings/declaration`; **BL-1463, 0.16.0**) shows what the server runs on, lets an operator ask what a reload would do, and apply it. Its menu entry, like Access, shows for a credential that holds `manage` on `server`. Every call below asks `manage` on `server`, on the admin listener. See [Declare a server in one file](declaration.md).
 
 | Part | What it shows or does | Server route |
 |---|---|---|
 | Header | Where the declaration comes from ("Declared by a file", "Declared in code by the host (no file)", or "Nothing is declared"), the file, the overlay, the environment, the plan hash (**Copy hash**), and the last start or reload: its origin, time, outcome and counts of errors, warnings, info and changes | `GET /api/admin/declaration` |
 | Tree | The declaration document the server runs on, as a tree with **Copy pointer** on each node. A credential is its public id only; a key-shaped string anywhere is shown as `aouda_<id>`. Shown when the source is a file | the same |
 | Findings | The findings of the last start or reload: severity, code, stage, where, message and fix | the same |
-| **Plan** | Runs a **dry-run** reload and shows the outcome ("Clean", "N changes would be applied by `aouda reload`" or "Errors"), the stages, the findings, the schema changes per database and file, the counts of the other changes and what was not checked. It cannot apply anything: "Studio cannot apply a declaration. Change the file, then run `aouda reload`." | `POST /api/admin/reload?dryRun=true` |
+| **Plan** | Runs a **dry-run** reload and shows the outcome ("Clean", "N changes would be applied by `aouda reload`" or "Errors"), the stages, the findings, the schema changes per database and file, the counts of the other changes and what was not checked. Studio does not apply it from the plan alone: see **Apply** below | `POST /api/admin/reload?dryRun=true` |
+| **Apply** (**StudioControl S14**) | Offered beneath a plan just shown, only when the server marked it valid with changes and no error, and only after a confirmation that says what will happen. It runs the reload (`POST /api/admin/reload`) and shows the server's own answer: whether it applied, the step that failed and the steps completed, and the counts; it says when the declaration changed between the plan and the apply, and the page reads the declaration again. It does not plan again, and it is disabled until you run a new plan. Names of settings that need a restart are not shown, only their count. Apply is on this page only: **Migrations** plans and does not apply. The plan hash is Studio's check, not the server's: the server applies what it reads when the call arrives | `POST /api/admin/reload` |
 | **Export** | On an explicit press, the server's current state as `aouda.json` and its schema files (**Copy** or **Download** each), an **Origins** tab (which pointers are declared and which were created at runtime, not in the file) and the server's notes. The file holds the SHA-256 of each stored key: it cannot sign in, but it is secret-class, so save it to the repository that owns your `aouda.json`, not to a chat. Studio keeps none of it after the dialog closes | `GET /api/admin/declaration/export` (no-store) |
 
 The export writes an audit row, so a node that does not accept writes (a secondary) answers `503 READ_ONLY`: export from the primary. A refusal (`401`, `403`) is shown with its code and `remedy`; with no credential the page says the server refused it, and **Export** stays off until the view has loaded.
@@ -973,7 +1042,7 @@ Name mode calls `namedQueries.subscribe(name, args, { conflate })`. It never sen
 
 ### Bulk Load (monitor)
 
-Sidebar: **ADMIN → Bulk Load**. This page **lists and can force-abort jobs**. It does **not** upload files or call `:begin`.
+Sidebar: **ADMIN → Bulk Load**. This page **lists and can force-abort jobs**, and carries **Import**: choose a table of the selected database and the same file dialog as the table page opens ([Import a File](#import-a-file)). The monitor itself does not call `:begin`; the import dialog does, through the SDK.
 
 Tables with derived columns, checks, or transforms reject `:begin` unless the client that starts the job sets **exactly one** of `applyTransforms` (server applies compute) or `preTransformed` (rows already match the target shape). Both flags → `BULK_LOAD_TRANSFORM_INTENT_CONFLICT`; neither → `BULK_LOAD_TRANSFORM_INTENT_REQUIRED`. Failed jobs show the code plus that explanation. Set the flag in the SDK or CLI that calls `:begin`. See [Insert-time transforms — Bulk load](insert-transforms.md).
 
@@ -1014,4 +1083,5 @@ Tables with derived columns, checks, or transforms reject `:begin` unless the cl
 | P37 | Data-plane 404 connect copy | `aouda-studio` P37 slices |
 | P39 | Operator parity: named artifacts, insert-time compute, route/tee, named-query subscribe, schema-file MQ maps, identity-insert, bulk-load intent copy | `aouda-studio/docs/tasks/P39/` |
 | Principals (0.16.0) | Access page (principals, roles, statements, sign-up, credentials, OIDC trusts, limited keys, who you are), Declaration page (view, plan, export), declared databases and schemas read-only, one credential from `whoami`, the old auth and keys pages removed | `aouda/docs/tasks/Principals/` |
+| StudioControl (**next train**) | Memory & storage console, a table's Storage & memory tab, database memory options, backups with progress, history and a destination test, CSV / JSON / JSONL import, whole-table export, log levels, node disk and CPU, config field mutability, checkpoint, declaration Apply; slow queries and alerts say what they are | `aouda/docs/tasks/StudioControl/` |
 | Operability (**next train**) | Reads the cut contracts (member lag from the replication status, a numeric materialized-query lag), a grid that sorts, edits and deletes what it shows, filter groups the worksheet runs, Expression columns and `explain`, retention, point-in-time restore and prune, a real-server smoke test | `aouda/docs/tasks/Operability/` |
