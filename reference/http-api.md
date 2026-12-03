@@ -958,6 +958,9 @@ Auth errors use the shape of [the auth error envelope](#auth-error-envelope), wh
 | `MISDIRECTED_REQUEST` | 421 | Request sent to wrong server based on **role** (read preference). Distinct from `TOKEN_FETCH_PRIMARY`. |
 | `WRITE_NOT_ALLOWED` | 403 | Write operations not allowed on this server |
 | `NOT_PRIMARY` | 421 | Server is not the primary |
+| `REPLICATION_POSITIONAL_DELETES_UNSUPPORTED` | 400 | (**Replication-Build-1, next train**) On a member of a replica set, a table of a replicated database whose deletes would name rows by their position in the node's segments — no primary key, a `Recent` or `BestEffort` key, or an edge table — created, or given such a key. The message names the database and the table. Nothing was changed. Give the table a primary key, or put it in a `DoNotReplicate` database. A node with a replicated database that holds such a table does not start as a member, and a restore into a member of a set that holds one is refused before anything changes (the same code names them). |
+| `REPLICATION_MODE_CHANGE_REFUSED` | 409 | (**Replication-Build-1, next train**) On a member of a replica set, a declaration would change an existing database's `replicationMode`. The message names the database and both modes. Drop it and create it again in the mode you want. |
+| `WRITE_CONCERN_TIMEOUT` | 504 | A write's concern was not achieved in its timeout. (**Replication-Build-1, next train**) Also a database's drop or create, or a restore, on a replica set's primary that a majority did not acknowledge in time: it is done on that member, and a failover before a majority holds it can undo it. |
 | `WRITE_CONCERN_UNSUPPORTED_FOR_DURABILITY` | 400 | (**BL-1167, next train**) A write asked `writeConcern` `majority` or `all` on a database at durability `os` (or a table's or the database's default is so); nothing was written. A table created or altered with such a default in an `os` database is refused the same way, and a declared `os` database with one refuses the start. |
 | `TOKEN_MALFORMED` | 400 | Consistency token undecodable, empty, or wrong version (a 42-character version-1 token: `version 1 found, 2 expected`, **consistency token 2, next train**). Error body/header carry the node's observed token. Both SDKs forget the stored token (**consistency token 2, next train**). |
 | `TOKEN_FOREIGN_DATABASE` | 400 | Token issued for a different database. Do not retry the same string. |
@@ -1278,6 +1281,8 @@ nothing is created or deleted (**BL-1829, next train**).
 
 Poll `GET /api/databases/{name}` until `state=Active` before schema apply.
 
+(**Replication-Build-1, next train**) On the primary of a replica set, a replicated database's create answers `201` once a majority of the data-bearing members holds it; else `504 WRITE_CONCERN_TIMEOUT` — the database is created on that member, and a failover before a majority holds it can lose it. A standalone, a one-member set and a `DoNotReplicate` database answer at once.
+
 ---
 
 #### `DELETE /api/databases/{db}`
@@ -1308,6 +1313,8 @@ The endpoint performs a fast foreground switch, then returns `204`. All cleanup 
 
 **Idempotency:** Re-issuing `DELETE` while a drop is already in progress returns `204` without enqueuing a second job.
 
+(**Replication-Build-1, next train**) **On the primary of a replica set**, a replicated database is dropped by a frame: its log's last frame (`DatabaseDropped`), written through, after which the database's files go and its name is free on that member; every member drops it when its apply reaches that frame. The call answers `204` once a majority of the data-bearing members holds the drop — whatever the database's write concern — else `504 WRITE_CONCERN_TIMEOUT`: the database is dropped on that member, and a failover before a majority holds the drop can bring it back (then drop it again). A quarantined replicated database is refused there (`400`: unquarantine it first). A standalone, a one-member set and a `DoNotReplicate` database drop as described above.
+
 **Error responses:**
 
 | Status | Code | Condition |
@@ -1315,6 +1322,7 @@ The endpoint performs a fast foreground switch, then returns `204`. All cleanup 
 | `404` | `DATABASE_NOT_FOUND` | Database does not exist or is already dropped |
 | `401` | `AUTH_CREDENTIAL_MISSING` | No credential on the admin listener. A bad credential is `AUTH_KEY_MALFORMED` or `AUTH_CREDENTIAL_INVALID`. `UNAUTHORIZED` is not produced |
 | `403` | `AUTH_POLICY_DENIED` | The credential's statements do not `manage` this database. `FORBIDDEN` is not produced |
+| `504` | `WRITE_CONCERN_TIMEOUT` | (**Replication-Build-1, next train**) On a replica set's primary: dropped on that member, the drop not acknowledged by a majority in time |
 
 ---
 
@@ -4886,6 +4894,8 @@ Every error the backup controller raises is a JSON body with `error` (the messag
 | `BACKUP_BUFFERS_UNSEALED` | 503 | a write buffer could not be sealed for the backup |
 | `BACKUP_BRANCH_UNAVAILABLE` | 409 | a branch could not be captured |
 | `BACKUP_DATABASE_NOT_OPEN` | 409 | backup: a registered database is not open — listed in `Aouda:SkipDatabases`, or quarantined; the message names it and why, and no set was taken (**BL-1953, next train**; it was `400 BACKUP_DESTINATION_UNAVAILABLE`) |
+| `RESTORE_IN_REPLICA_SET_REFUSED` | 409 | restore: a point-in-time recovery on a member of a replica set (**Replication-Build-1, next train**); in a set it replaces each replicated database by a new log, which this build does not do yet. Nothing was changed |
+| `WRITE_CONCERN_TIMEOUT` | 504 | restore, on a replica set's primary (**Replication-Build-1, next train**): the restore replaced the set's replicated databases on this member and a majority did not acknowledge the roots the message names in time |
 
 #### `POST /admin/backup/trigger`
 
@@ -5021,6 +5031,8 @@ An optional JSON body may carry `targetTime` for point-in-time recovery (PITR). 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `targetTime` | string? (ISO-8601) | null | Restore to the last transaction whose commit time is `<=` this instant. Null = exact restore. Compared in UTC. |
+
+(**Replication-Build-1, next train**) **In a replica set**, both restore routes run on the primary only: on another member they answer `503 READ_ONLY`. A set whose replicated databases hold a table whose deletes name rows by position is refused first, `400 REPLICATION_POSITIONAL_DELETES_UNSUPPORTED`, nothing changed. On the primary an exact restore **replaces** each replicated database of the set: the database's current log ends with a drop frame, the restored database is a new log, and the call answers once a majority of the data-bearing members holds both — else `504 WRITE_CONCERN_TIMEOUT`, naming them (the restore is done on that member; a failover before a majority holds it can undo it). A point-in-time recovery on a member is refused, `409 RESTORE_IN_REPLICA_SET_REFUSED`, nothing changed: run it on a standalone and bring the database to the set by an exact restore.
 
 #### `POST /admin/backup/restore`
 
@@ -5218,8 +5230,7 @@ Get replication status: this node's own, and the replica set's members as this n
       "temperatureProfile": "Balanced",
       "isHidden": false,
       "isReadCandidate": true,
-      "perDatabaseStatus": { "app": { "walPosition": 1000, "lagBytes": 0 } },
-      "subscriptions": null
+      "perDatabaseStatus": { "app": { "walPosition": 1000, "lagBytes": 0 } }
     },
     {
       "address": "node-b:5433",
@@ -5228,8 +5239,7 @@ Get replication status: this node's own, and the replica set's members as this n
       "temperatureProfile": "Balanced",
       "isHidden": false,
       "isReadCandidate": true,
-      "perDatabaseStatus": { "app": { "walPosition": 700, "lagBytes": 300 } },
-      "subscriptions": null
+      "perDatabaseStatus": { "app": { "walPosition": 700, "lagBytes": 300 } }
     },
     {
       "address": "node-c:5433",
@@ -5241,8 +5251,7 @@ Get replication status: this node's own, and the replica set's members as this n
       "perDatabaseStatus": {
         "app": { "walPosition": 1000, "lagBytes": 0 },
         "archive": { "walPosition": 10, "lagBytes": null }
-      },
-      "subscriptions": null
+      }
     }
   ]
 }
@@ -5260,6 +5269,8 @@ replica has seen a bulk load committed and not fetched all of its segments (`job
 decoded; `loadsHeld` counts every such load). `bulkLoadHold` is `null` when there is none. A read presenting a token at or past
 the hold waits, then answers `TOKEN_UNSATISFIED` or `TOKEN_FETCH_PRIMARY` as for any lagging replica.
 
+(**Replication-Build-1, next train**) A member has no `subscriptions` any more: replication is chosen per database (its `replicationMode`), never per table or per replica, and `GET /admin/replication/coverage` is gone (`404`).
+
 (**BL-1466, 0.13.1**) `members` is the topology's member list with what the anonymous topology does not carry. **Which secondary is
 behind is read here, and from the primary**: a secondary knows the other members from their heartbeats only. On a standalone node it
 holds the node itself.
@@ -5268,7 +5279,6 @@ holds the node itself.
 |---|---|
 | `address`, `role`, `isSelf`, `temperatureProfile`, `isHidden`, `isReadCandidate` | as in the [topology](#get-adminreplicationtopology) |
 | `perDatabaseStatus` | database name → `{ "walPosition", "lagBytes" }`. `walPosition` is where the member is in that database's log; `lagBytes` is how many WAL bytes that is behind the primary, `0` for the primary itself. (**BL-1477, next train**) `lagBytes` is **`null` when this node does not know the primary's position** for the database, and a member this node has not heard from has an **empty** `perDatabaseStatus`: both are *unknown*, not *no lag*. Until this release an unknown lag was `0`, and so was every secondary's when the primary was asked and the asked node's own |
-| `subscriptions` | what a connected secondary receives, `[{ "database", "filterMode", "tableNames" }]`; `null` when not known |
 
 ---
 

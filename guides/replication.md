@@ -142,7 +142,7 @@ If you do nothing:
 | `NodeConfig.Hidden` | `false` | Node is visible/read-candidate unless role says otherwise |
 | `NodeConfig.Backup` | `false` | No backup-node behavior unless explicitly set |
 | `NodeConfig.TemperatureProfile` | `Balanced` | Neutral hot/cold hinting |
-| `NodeConfig.Subscriptions` | empty list | Subscribe to all databases and all tables |
+| `NodeConfig.Subscriptions` | empty list | Subscribe to all databases and all tables (**Replication-Build-1, next train**) No longer true: removed — `Aouda:ReplicaSet:ThisNode:Subscriptions` refuses the start (`SETTING_REMOVED`); a member replicates every `Replicate` database whole. |
 | `ArchiveConfig.Enabled` | `false` | No standalone archive mode unless enabled |
 | `Databases:{db}:ReplicationMode` | `Replicate` | DB participates in replication by default |
 | `Databases:{db}:WriteConcern` | `One` | No ACK wait on writes by default |
@@ -193,18 +193,18 @@ If you do nothing:
   - Hidden replica behavior enforced (`421 Misdirected Request` when preference cannot be served).
   - Topology endpoint exposes `ReadCandidates` and hidden flags.
 - Per-database and per-table replication:
-  - Per-database broadcasters, subscriptions, and per-database ACKs.
-  - Per-table subscription filtering (`All`, `Include`, `Exclude`) with coverage endpoint.
+  - Per-database broadcasters, subscriptions, and per-database ACKs. (**Replication-Build-1, next train**) No longer true: the stream is protocol 8 — the primary reads each database's log from disk for each member (no broadcaster), there are no subscriptions, and a replica that is too far behind is sent to bootstrap (not `TooFarBehind`).
+  - Per-table subscription filtering (`All`, `Include`, `Exclude`) with coverage endpoint. (**Replication-Build-1, next train**) No longer true: replication is per database only (its `replicationMode`); per-table filtering, the table option `EnableReplication` and `GET /admin/replication/coverage` (now `404`) are removed. A table that must stay on one node goes in a `DoNotReplicate` database. In a replicated database of a set, a table whose deletes name rows by position (no primary key, a `Recent`/`BestEffort` key, an edge table) is refused (`REPLICATION_POSITIONAL_DELETES_UNSUPPORTED`).
   - Per-database lag tracking in status/topology and health checks.
   - (**Lead S26, 0.6.0**) Only tables at durability `strict` or `os` replicate: a table at `unlogged` or `memory` writes no
-    WAL frames, so a replica receives none of its inserts, and asking for per-table replication on one is refused. The level is
+    WAL frames, so a replica receives none of its inserts, and asking for per-table replication on one is refused. The level is (**Replication-Build-1, next train**) (The per-table option itself is removed.)
     the primary's promise to the writer; see [durability levels](write-durability.md#durability-levels-lead-s26-060).
 - Write concern:
   - Database-level defaults + table-level durability overrides + per-request override.
   - `w:1`, `w:majority`, `w:all` with timeout behavior (`Fail`, `Degrade`, `DegradeAndLog`).
   - `writeConcernStatus` surfaced in write responses when concern > `w:1`.
 - WAL retention integration:
-  - Replication slot creation/update on stream connections and ACKs.
+  - Replication slot creation/update on stream connections and ACKs. (**Replication-Build-1, next train**) One slot per member in each database, named `replica-<node id>` (the member's node id, 32 hex), created at the member's durable end and advanced by its acknowledgements only.
   - Slot reconnect behavior preserves slots across disconnect/reconnect.
 
 ### Planned / proposed
@@ -252,7 +252,7 @@ If you do nothing:
 | Replica WAL replay into storage/catalog | Yes | No | No | P4 E3 report + replica state machine code/tests | Includes DDL and Tx frame handling |
 | Hidden replica read preference behavior | Yes | No | No | P4 E6 report + `HiddenReplicaQueryTests` | Non-hidden cannot serve `Hidden` preference |
 | Per-database replication subscriptions | Yes | No | No | P6 E1 report + multi-db tests | Protocol version 7 only (**BL-2017, next train**); a handshake of another version is closed unanswered |
-| Per-table subscription routing | Yes | No | No | P6 E4 report + table filter tests | O(1) table-id filtering at server |
+| Per-table subscription routing | Yes | No | No | P6 E4 report + table filter tests | O(1) table-id filtering at server (**Replication-Build-1, next train**) Removed: replication is per database. |
 | Per-database lag/topology visibility | Yes | No | No | P6 E2 report + admin endpoints | Status + topology + health check |
 | Write concern wait/degrade/fail behavior | Yes | No | No | P6 E3 report + tracker/service tests | Hierarchy: request -> table -> DB |
 | SDK read preference parity (.NET + TS) | No | Yes | No | `.NET` `RemoteTableQuery.WithReadPreference`, TS no equivalent | TS gap |
@@ -275,7 +275,7 @@ If you do nothing:
 - Write concern:
   - Write durability target based on secondary ACK counts (`One`, `Majority`, `All`). (**w:majority by membership, next train**) Counted by membership — ⌊N/2⌋ + 1 voting members among the data-bearing ones, never the connected replicas; refused on an `os` database (**BL-1167, next train**).
 - Database subscriptions:
-  - Secondary can choose which databases and tables it receives.
+  - Secondary can choose which databases and tables it receives. (**Replication-Build-1, next train**) No longer true: a member receives every `Replicate` database whole; `_settings` and every `DoNotReplicate` database are node-local. A database's drop is the last frame of its log, followed by every member; a database's `replicationMode` cannot change on a member (`REPLICATION_MODE_CHANGE_REFUSED`).
 - Replication slots:
   - Retention cursors that keep WAL segments until consumers have acknowledged positions.
 
@@ -284,7 +284,7 @@ Invariants:
 - Non-primary roles do not accept writes (`RequireWritePermission`).
 - Hidden members do not serve default reads; they require explicit `Hidden` preference.
 - `w:1` does not register pending tracker waits.
-- ACK position updates advance slot positions; disconnect does not auto-delete replication slots.
+- ACK position updates advance slot positions; disconnect does not auto-delete replication slots. (**Replication-Build-1, next train**) The slot is the member's (`replica-<node id>`), one per member and database.
 - **A primary and its replicas run the same build** (**architecture review, 0.3.0**). A replica checkpoint now
   carries each segment's footer and its deletion masks — a new checkpoint file type, `DeletionMask`, which an older
   build does not know — and the two builds cannot read each other's segments. Upgrade every
@@ -297,7 +297,7 @@ High-level architecture path:
 
 1. Server startup (`ReplicationHostedService`) decides initial role from `ReplicaSetConfig`.
 2. Election subsystem (`ClusterHeartbeat`, `ElectionManager`, `FailureDetector`, `FencingGuard`) starts for clustered nodes.
-3. Primary nodes create per-database WAL broadcasters and run `WalStreamServer`.
+3. Primary nodes create per-database WAL broadcasters and run `WalStreamServer`. (**Replication-Build-1, next train**) No longer true: no broadcasters; `WalStreamServer` reads each database's log from disk (protocol 8).
 4. Secondary/hidden/backup nodes start `WalStreamClient` and apply received frames through `ReplicaStateMachine`.
 5. Query and write endpoints consult `ReplicationState` for role/read/write rules.
 6. Slot integration updates retention positions from ACK flow, linking replication to WAL lifecycle.
@@ -328,7 +328,7 @@ Key implementation anchors:
    - Secondary `WalStreamClient` handshake to primary `WalStreamServer`.
 2. Key decisions:
    - Server compares requested position with minimum streamable WAL position.
-   - If too far behind, server responds with `TooFarBehind`.
+   - If too far behind, server responds with `TooFarBehind`. (**Replication-Build-1, next train**) No longer true: a database whose position is not retained is answered bootstrap.
 3. State mutations and persistence:
    - Secondary requests checkpoint transfer. The primary writes an **image** of every open database — its catalog (tables with
      their keys, partitioning and policy, and every catalogued segment) and exactly the files of those segments, after flushing
@@ -382,7 +382,7 @@ Key implementation anchors:
    - `QueryReadPreferenceTests`
    - `HiddenReplicaQueryTests`
 
-### Walk-through D: Admin topology and coverage inspection
+### Walk-through D: Admin topology and coverage inspection (**Replication-Build-1, next train**) `GET /admin/replication/coverage` is removed (`404`); topology and status no longer carry subscriptions.
 
 1. Entry point:
    - `GET /admin/replication/topology` and `GET /admin/replication/coverage`.
@@ -424,10 +424,10 @@ Key implementation anchors:
 | `Aouda:ReplicaSet:ThisNode:Backup` | bool | `false` | true/false | appsettings/env | Backup role startup behavior |
 | `Aouda:ReplicaSet:ThisNode:TemperatureProfile` | enum/string | `Balanced` | `Balanced`, `OLTP`, `OLAP`, `Custom` | appsettings/env | Unknown values parse to `Balanced` |
 | `Aouda:ReplicaSet:ThisNode:HotTableHints` | string[] | `[]` | table names | appsettings/env | Hinting signal only |
-| `Aouda:ReplicaSet:ThisNode:Subscriptions` | list | empty | per-db filter list | appsettings/env | Empty means all DBs/tables |
-| `...Subscriptions[*].DatabaseName` | string | n/a | existing DB names | appsettings/env | Secondary subscription scope |
-| `...Subscriptions[*].Tables.Mode` | enum | `All` | `All`, `Include`, `Exclude` | appsettings/env | Include/Exclude require names |
-| `...Subscriptions[*].Tables.TableNames` | string[] | `[]` | non-empty for Include/Exclude | appsettings/env | Resolved to `TableId` at connect |
+| `Aouda:ReplicaSet:ThisNode:Subscriptions` | list | empty | per-db filter list | appsettings/env | Empty means all DBs/tables (**Replication-Build-1, next train**) Removed: refused at start, `SETTING_REMOVED`. |
+| `...Subscriptions[*].DatabaseName` | string | n/a | existing DB names | appsettings/env | Secondary subscription scope (**Replication-Build-1, next train**) Removed with `Subscriptions`. |
+| `...Subscriptions[*].Tables.Mode` | enum | `All` | `All`, `Include`, `Exclude` | appsettings/env | Include/Exclude require names (**Replication-Build-1, next train**) Removed with `Subscriptions`. |
+| `...Subscriptions[*].Tables.TableNames` | string[] | `[]` | non-empty for Include/Exclude | appsettings/env | Resolved to `TableId` at connect (**Replication-Build-1, next train**) Removed with `Subscriptions`. |
 | `Aouda:ReplicaSet:ThisNode:Archive:*` | object | n/a | see archive fields | appsettings/env | Effective archive config on a backup node; starts `WalArchiveWorker` when enabled + destinationed |
 | `Aouda:ReplicaSet:Tls:CertFile` | path | none | PEM: this node's certificate (and intermediates) | appsettings/env | **Required** when a replica set is configured (or the node will join one). TLS 1.3, both the TLS server and client authentication key usages, a SAN naming this node's host (`ThisNode:Address`) and no other member's, no wildcard, issued by `Tls:CAFile`. Re-read every 60 s when it changes (**BL-1546, next train**) |
 | `Aouda:ReplicaSet:Tls:PrivateKeyFile` | path | none | PEM, unencrypted | appsettings/env | **Required**. The key of `CertFile`: ECDSA P-256 / P-384 or RSA ≥ 2048. A file readable by group or others is a warning (**BL-1546, next train**) |
@@ -696,12 +696,12 @@ const client = createAoudaClient({
 
 const status = await client.admin.replication.status();
 const topology = await client.admin.replication.topology();
-const coverage = await client.admin.replication.coverage();
+const coverage = await client.admin.replication.coverage(); 
 
-console.log(status.role, topology.primary, Object.keys(coverage.databases));
+console.log(status.role, topology.primary);
 ```
 
-Expected result: TS client fetches status/topology/coverage through `admin.replication`.
+Expected result: TS client fetches status/topology through `admin.replication`. (**Replication-Build-1, next train**) The coverage call is removed with its route.
 
 Common mistake: expecting TS query builder to expose read preference or write concern options; those are currently missing in TS client APIs.
 

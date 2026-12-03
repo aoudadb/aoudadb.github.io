@@ -1802,7 +1802,8 @@ is empty when `ready`. The single `reason` string is gone, so a caller that prin
 ```typescript
 const status = await client.admin.replication.status();
 const topology = await client.admin.replication.topology();
-const coverage = await client.admin.replication.coverage();
+// (Replication-Build-1, next train) Replication is per database: `coverage()` and the members' `subscriptions` are removed with the
+// server's `GET /admin/replication/coverage` — a replica receives every `Replicate` database whole, and no other.
 
 // (BL-1477, next train) Which secondary is behind, per database: ask the primary. The topology's members carry no lag.
 for (const member of status.members) {
