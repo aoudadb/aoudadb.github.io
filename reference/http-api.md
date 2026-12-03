@@ -4895,7 +4895,6 @@ Every error the backup controller raises is a JSON body with `error` (the messag
 | `BACKUP_BUFFERS_UNSEALED` | 503 | a write buffer could not be sealed for the backup |
 | `BACKUP_BRANCH_UNAVAILABLE` | 409 | a branch could not be captured |
 | `BACKUP_DATABASE_NOT_OPEN` | 409 | backup: a registered database is not open — listed in `Aouda:SkipDatabases`, or quarantined; the message names it and why, and no set was taken (**BL-1953, next train**; it was `400 BACKUP_DESTINATION_UNAVAILABLE`) |
-| `RESTORE_IN_REPLICA_SET_REFUSED` | 409 | restore: a point-in-time recovery on a member of a replica set (**Replication-Build-1, next train**); in a set it replaces each replicated database by a new log, which this build does not do yet. Nothing was changed |
 | `WRITE_CONCERN_TIMEOUT` | 504 | restore, on a replica set's primary (**Replication-Build-1, next train**): the restore replaced the set's replicated databases on this member and a majority did not acknowledge the roots the message names in time |
 
 #### `POST /admin/backup/trigger`
@@ -5033,7 +5032,7 @@ An optional JSON body may carry `targetTime` for point-in-time recovery (PITR). 
 |-------|------|---------|-------------|
 | `targetTime` | string? (ISO-8601) | null | Restore to the last transaction whose commit time is `<=` this instant. Null = exact restore. Compared in UTC. |
 
-(**Replication-Build-1, next train**) **In a replica set**, both restore routes run on the primary only: on another member they answer `503 READ_ONLY`. A set whose replicated databases hold a table whose deletes name rows by position is refused first, `400 REPLICATION_POSITIONAL_DELETES_UNSUPPORTED`, nothing changed. On the primary an exact restore **replaces** each replicated database of the set: the database's current log ends with a drop frame, the restored database is a new log, and the call answers once a majority of the data-bearing members holds both — else `504 WRITE_CONCERN_TIMEOUT`, naming them (the restore is done on that member; a failover before a majority holds it can undo it). A point-in-time recovery on a member is refused, `409 RESTORE_IN_REPLICA_SET_REFUSED`, nothing changed: run it on a standalone and bring the database to the set by an exact restore.
+(**Replication-Build-1, next train**) **In a replica set**, both restore routes run on the primary only: on another member they answer `503 READ_ONLY`. A set whose replicated databases hold a table whose deletes name rows by position is refused first, `400 REPLICATION_POSITIONAL_DELETES_UNSUPPORTED`, nothing changed. On the primary an exact restore **replaces** each replicated database of the set: the database's current log ends with a drop frame, the restored database is a new log, and the call answers once a majority of the data-bearing members holds both — else `504 WRITE_CONCERN_TIMEOUT`, naming them (the restore is done on that member; a failover before a majority holds it can undo it). A point-in-time recovery on the primary is a replacement too: each replicated database's log is replayed to the target beside it and the recovered database becomes a new log whose first frame opens it in the primary's term; the call answers at a majority as an exact restore does. Every replicated database of the set is restored beside itself before any log is ended with its drop frame: a restore that fails before that answers with nothing dropped or changed.
 
 #### `POST /admin/backup/restore`
 
@@ -5685,6 +5684,23 @@ Up to 0.13.0 a revoked key's stream stayed open.
 event: log
 data: {"timestampUtc":"...","level":"Information","category":"...","message":"..."}
 ```
+
+---
+
+#### `POST /admin/replication/bootstrap/{db}`
+
+(**Replication-Build-1, next train**) Re-bootstraps the database `{db}` on this **replica**: the replica's stream to the primary is closed, and the next
+one asks the database's image — the primary's backup cut, sent on the replication stream with each file's SHA-256 — whatever the primary
+would have answered for it. The image replaces the replica's copy whole, under the primary's WAL root and history (the copy's history is
+logged `EPOCH_HISTORY_DISCARDED … reason=re-image` first), is registered with the image's options, and is then followed from the primary's
+log. It is the recovery for a stopped apply (`REPLICA_APPLY_STOPPED`), or for any copy an operator no longer trusts. Requires `Manage` on the
+server. Replication itself stays documented as not supported until the replica-set phase's gate.
+
+| Status | Body | When |
+|---|---|---|
+| `202` | `{ "database": "<db>", "status": "requested" }` | The image is asked on the next stream. The replica logs `ImageRequest` and, once installed, `REPLICA_IMAGE_INSTALLED`; the primary logs `IMAGE_SENDING` / `IMAGE_SENT`. `GET /admin/replication/status` then shows the database's positions under the primary's root |
+| `404` | `{ "error": "…" }` | This replica holds no replicated database of that name (a `DoNotReplicate` database is node-local, never imaged) |
+| `409` | `{ "error": "…" }` | This node is a primary or a standalone: there is no primary to ask |
 
 ---
 
