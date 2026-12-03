@@ -5698,7 +5698,7 @@ server. Replication itself stays documented as not supported until the replica-s
 
 | Status | Body | When |
 |---|---|---|
-| `202` | `{ "database": "<db>", "status": "requested" }` | The image is asked on the next stream; follow it in `GET /admin/replication/status` |
+| `202` | `{ "database": "<db>", "status": "requested" }` | The image is asked on the next stream. The replica logs `ImageRequest` and, once installed, `REPLICA_IMAGE_INSTALLED`; the primary logs `IMAGE_SENDING` / `IMAGE_SENT`. `GET /admin/replication/status` then shows the database's positions under the primary's root |
 | `404` | `{ "error": "…" }` | This replica holds no replicated database of that name (a `DoNotReplicate` database is node-local, never imaged) |
 | `409` | `{ "error": "…" }` | This node is a primary or a standalone: there is no primary to ask |
 
