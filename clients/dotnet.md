@@ -1022,7 +1022,7 @@ Console.WriteLine($"{client.ActiveConsumers} consumers on {client.ActiveServerSu
   there. Before, that resubscribe waited for a reconnect only the waiting transport could make, and every subscription and write stream on
   it waited until the client was disposed.
 - **`client.ServerLimits`** holds what the server sent in `auth_ok`: `MaxSubscriptionsPerConnection`, `MaxSubscriptionsPerIdentity`,
-  `MaxConnectionsPerIdentity`, `SubscribeBurst`, `SubscribeRefillPerSecond`, `ProtocolVersion` (`3`, the same number as the HTTP header's;
+  `MaxConnectionsPerIdentity`, `SubscribeBurst`, `SubscribeRefillPerSecond`, `ProtocolVersion` (`4`, the same number as the HTTP header's;
   an `auth_ok` of another version, or none, ends the connect with `AoudaProtocolVersionException` — **BL-1830, next train**) and `Capabilities`. It is `null` before the
   first WebSocket connection, over long-poll, and against a server that does not send them. `SUBSCRIPTION_LIMIT_EXCEEDED` reaches you
   as an `AoudaSubscriptionLimitException` (an `AoudaRequestException`, not a connection error) with the server's message, which names the cap

@@ -809,7 +809,7 @@ Sec-WebSocket-Key: <key>
 **Step 1 — authenticate (client → server):**
 
 ```json
-{"type":"auth","token":"<key-or-session-token>","database":"appdb","wire_mode":"json","protocol_version":3}
+{"type":"auth","token":"<key-or-session-token>","database":"appdb","wire_mode":"json","protocol_version":4}
 ```
 
 **Step 1 response — `auth_ok` (server → client on success):**
@@ -817,7 +817,7 @@ Sec-WebSocket-Key: <key>
 ```json
 {"type":"auth_ok","user_id":"user-123","expires_at":"2026-06-01T00:00:00Z","wire_mode":"json",
  "limits":{"max_subscriptions_per_connection":1024,"max_subscriptions_per_identity":2048,"max_connections_per_identity":16,"subscribe_burst":512,"subscribe_refill_per_second":32},
- "protocol":{"version":3,"capabilities":[]}}
+ "protocol":{"version":4,"capabilities":[]}}
 ```
 
 Fields: `user_id` (null for a key), `expires_at` (null when no expiry), `wire_mode` (the negotiated wire mode), `limits`, and
