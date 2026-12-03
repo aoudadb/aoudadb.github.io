@@ -1765,7 +1765,7 @@ writes two catalog records — the horizon's and the batch — however many rows
 - A crash between the catalog batch and the files loses nothing and brings nothing back; the restart removes the leftover files.
 - **Replicas:** a replica maintains its materialized results itself, from the rows it replicates, and advances a windowed
   result's horizon on its own clock as a primary does; it logs nothing doing so, and takes no result horizon from its primary
-  (**Replication-Build-1, next train**; in 0.5.0 – 0.18 a replica's result rows were the primary's and its horizon the primary's logged one).
+  (**Replication-Build-1, next train**; before, a replica took its primary's result rows and horizon).
   (A table's [retention](retention.md#replicas) horizon advances on each engine's own clock; an early expiry reaches replicas as a
   logged record.) An engine that is not a replica also logs every horizon once when it opens, so a table's horizon saved just
   before a crash still reaches replicas and point-in-time restores; a result's horizon is each node's own, and a restored result is
