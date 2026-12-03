@@ -4876,7 +4876,7 @@ Every error the backup controller raises is a JSON body with `error` (the messag
 | `BACKUP_NOT_FOUND` | 404 | `{id}`, restore: no such set, or no complete set at or before `targetTime` |
 | `BACKUP_SET_INCOMPLETE` | 409 | restore: the set has no completion record, or a member has no manifest |
 | `BACKUP_SET_REFUSED` | 400 | restore: the set record is of another version or damaged |
-| `BACKUP_MANIFEST_REFUSED` | 400 | restore: a member's manifest is of another backup format (`found=<n> expected=5 backup=<id> path=<manifest>`; a 0.17 backup is `found=4`, **BL-1950, next train**). A set taken before this release has no set record and gets `BACKUP_SET_INCOMPLETE` first |
+| `BACKUP_MANIFEST_REFUSED` | 400 | restore: a member's manifest is of another backup format (`found=<n> expected=6 backup=<id> path=<manifest>`; every backup taken before the next train is `found=5`, **Replication-Build-1, next train**; a 0.17 backup is `found=4`). A set taken before this release has no set record and gets `BACKUP_SET_INCOMPLETE` first |
 | `BACKUP_DESTINATION_UNAVAILABLE` | 400 / 503 | 503: an `azure://` or `gcs://` destination, a provider that is not registered, a destination that cannot be reached; 400: restore, a member's backup cannot be read |
 | `BACKUP_ENGINE_NOT_READY` | 503 | the engine is not initialised yet |
 | `BACKUP_REQUEST_INVALID` | 400 | restore with neither `backupId` nor `targetTime` |
@@ -4896,6 +4896,7 @@ Every error the backup controller raises is a JSON body with `error` (the messag
 | `BACKUP_BRANCH_UNAVAILABLE` | 409 | a branch could not be captured |
 | `BACKUP_DATABASE_NOT_OPEN` | 409 | backup: a registered database is not open — listed in `Aouda:SkipDatabases`, or quarantined; the message names it and why, and no set was taken (**BL-1953, next train**; it was `400 BACKUP_DESTINATION_UNAVAILABLE`) |
 | `WRITE_CONCERN_TIMEOUT` | 504 | restore, on a replica set's primary (**Replication-Build-1, next train**): the restore replaced the set's replicated databases on this member and a majority did not acknowledge the roots the message names in time |
+| `REPLICATION_POSITIONAL_DELETES_UNSUPPORTED` | 400 | restore into a member of a replica set (**Replication-Build-1, next train**): a replicated database of the set holds a table whose deletes name rows by position (no primary key, a `Recent` or `BestEffort` key, an edge table); the message names the database and the table, and nothing was changed |
 
 #### `POST /admin/backup/trigger`
 
