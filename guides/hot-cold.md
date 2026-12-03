@@ -197,7 +197,9 @@ From ADR intent and follow-up planning, not shipped as end-to-end behavior:
 
 - Rich memory intent declarations from ADR 0011 (for example `HotRetention`, `HotRowLimit`, query memory protection). **Note: `LatestPerKey` is now served by the mutable keyed tier (P30).**
 - Advanced hot footprint optimizations from ADR 0012 (for example hot encoding strategy tiers as productized table options). **Note: Frame-of-Reference Timestamp and normalized-scale Decimal hot representations are now shipped (P29).**
-- Broader HTTP/SDK management APIs for explicit promote/demote operations.
+- Per-segment HTTP/SDK promote/demote operations. **Note: a table's whole set is exposed** — its eligible hot segments are demoted now
+  by `POST /api/databases/{db}/tables/{name}:demote` / `tables.demote(name)` (**StudioControl S04, next train**) and its cold segments
+  promoted for update by `POST …/tables/{name}/promote-all-cold-for-update` / `tables.promoteAllColdForUpdate(name)`.
 - Dictionary-encoding strings in the mutable tier (ADR 0034 Open Question 2).
 - Cross-tier distributed cache / replication-of-cache semantics.
 - Filter-based partial residency — deferred v1 limitations (BL-091):
@@ -239,7 +241,7 @@ From ADR intent and follow-up planning, not shipped as end-to-end behavior:
 | Hot/cold management inspection surface | No | No | Yes | P3 Task 8 report | `HotColdInspector` removed (**ColumnarRead, 0.3.0**); it had no caller in the server or either SDK |
 | Per-database memory budget coordination | Yes | No | No | P6 F1 report, `ServerMemoryBudgetManager.cs`, integration tests | Server-level cap + per-db snapshots |
 | Filter-based partial residency (`MemoryFilter`, row cap, target bytes) | Yes | No | No | BL-091-S1–S5 Reports; `MemoryFilterGrammar.cs`, `HotColdMaintenanceWorker.cs`, `TableMessages.cs`, `TablesController.cs`, `FilterDrivenDemotion.cs` (**ColumnarRead, 0.3.0**) | Segment-granularity enforcement ("ordering not eligibility"); v1 operators: `eq`/`ne`/`lt`/`lte`/`gt`/`gte`. `HotOnly`/`ColdPreferred` tables ignore these fields in v1 (BL-126). Reactive pressure path not yet wired (BL-124). |
-| Public API for explicit promote/demote operations | No | Yes | No | .NET engine APIs only | HTTP/TS SDK surface for explicit promote/demote not yet exposed |
+| Public API for explicit promote/demote operations | No | Yes | No | .NET engine APIs; `POST …/tables/{name}:demote`, `POST …/tables/{name}/promote-all-cold-for-update` | Per table over HTTP and the TS SDK: demote every eligible hot segment now (`tables.demote`, **StudioControl S04, next train**), promote every cold segment for update (`tables.promoteAllColdForUpdate`). Per-segment promote/demote is not exposed |
 
 ## 2.7 Core concepts and mental model
 
