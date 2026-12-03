@@ -2000,7 +2000,9 @@ Monitor first:
 
 - Definitions are persisted and restored through catalog/store.
 - Result tables are normal catalog tables and survive restart. Their changes are logged as one batch per
-  apply, and **those log records are for replicas**: a replica applies them and does not recompute.
+  apply, and **those log records are for replicas**: a replica applies them and does not recompute. (**Replication-Build-1, next train**) No longer
+  true: a replica skips them and maintains its results itself, from the rows it replicates (see **Replicas** under the windowed
+  results).
 - On the primary, a result is restored from its **checkpoint** — its content at a known position in the log,
   taken every 15 seconds while the query is current and at every clean shutdown — and the source's appends
   since then are folded in from the log. Recovery work is therefore proportional to what was written since the

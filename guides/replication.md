@@ -168,6 +168,8 @@ If you do nothing:
     window or drop, a named query's or named mutation's put, drop, freshness budget or deprecation — by name, and applies nothing
     of it. Its materialized queries, named queries and named mutations are the ones its checkpoint brought: one created, changed or
     dropped on the primary after the replica bootstrapped is not on the replica (BL-2022). The result tables' rows still replicate.
+    (**Replication-Build-1, next train**) No longer true: a materialized query's create and drop reach a replica at their place in the log, and the replica maintains the query's result itself, from the rows it replicates — the primary's result rows are not
+    applied on a replica, and a replica writes nothing to its log doing so.
   - (**BL-980, 0.4.0**) A replica **refuses** what it cannot apply instead of skipping it: a catalog-DDL frame with an
     unknown opcode or payload version, a DDL record that does not decode, or a frame of the retired page-append family (no
     current build writes one) fails the apply with an error naming it. A skipped DDL is a catalog that silently differs from the
