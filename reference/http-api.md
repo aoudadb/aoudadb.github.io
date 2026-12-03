@@ -5668,6 +5668,23 @@ data: {"timestampUtc":"...","level":"Information","category":"...","message":"..
 
 ---
 
+#### `POST /admin/replication/bootstrap/{db}`
+
+(**BL-846, next train**) Re-bootstraps the database `{db}` on this **replica**: the replica's stream to the primary is closed, and the next
+one asks the database's image — the primary's backup cut, sent on the replication stream with each file's SHA-256 — whatever the primary
+would have answered for it. The image replaces the replica's copy whole, under the primary's WAL root and history (the copy's history is
+logged `EPOCH_HISTORY_DISCARDED … reason=re-image` first), is registered with the image's options, and is then followed from the primary's
+log. It is the recovery for a stopped apply (`REPLICA_APPLY_STOPPED`), or for any copy an operator no longer trusts. Requires `Manage` on the
+server. Replication itself stays documented as not supported until the replica-set phase's gate.
+
+| Status | Body | When |
+|---|---|---|
+| `202` | `{ "database": "<db>", "status": "requested" }` | The image is asked on the next stream; follow it in `GET /admin/replication/status` |
+| `404` | `{ "error": "…" }` | This replica holds no replicated database of that name (a `DoNotReplicate` database is node-local, never imaged) |
+| `409` | `{ "error": "…" }` | This node is a primary or a standalone: there is no primary to ask |
+
+---
+
 #### `GET /admin/replication/topology`
 
 Get cluster topology: the replica set's name, its members (address, role, temperature profile, hidden, read candidate), the
