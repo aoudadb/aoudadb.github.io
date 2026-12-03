@@ -197,7 +197,7 @@ read null) and is added before the write's rows are validated, in the same reque
 added and dropped columns before a typed insert and retried a `COLUMN_NOT_FOUND` — is deleted (**BL-1179, next train**). A typed insert tells the server what
 its row type has: the first typed insert of a (table, row type) reads the table's columns once and sends the row type's types for the ones the table lacks as the insert's `shape`; every later
 insert sends none. A table the client creates (`AutoCreateSchema`) is `inferred`. A row type with an extra property writes to an `inferred` or `open` table and is
-`409 SCHEMA_EVOLUTION_FORBIDDEN` on a `declarative` one; a typed update sends no shape and reads no table, and **nothing the client does ever drops a column**. A property of a
+`409 SCHEMA_EVOLUTION_FORBIDDEN` on a `declarative` one; a typed update does the same with its set object (`UpdateAsync(new { At = DateTime.UtcNow })`: its first update of a (table, set type) reads the table's columns once and sends the property types of the ones the table lacks, so `At` is added a `Timestamp`, not the `String` its JSON would make it), and **nothing the client does ever drops a column**. A property of a
 row type that is an array adds no column (a write adds none); a column the row type does not have is left alone, a derived column included. The client no longer compares the row type's types with the table's: a value that does not fit is the server's refusal.
 
 > **Migrating** (**BL-1179, next train**). Delete `AutoReconcileSchema` and `ReconcilePolicy` from options and configuration: the C# client reads neither (a configuration that still names them is ignored by
