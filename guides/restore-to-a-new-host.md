@@ -98,7 +98,7 @@ and logs a warning saying so (**BL-1711, next train**) — declare an operator a
 
 | You see | Meaning | Do |
 |---|---|---|
-| `BACKUP_MANIFEST_REFUSED: found=<n> expected=5 …` | A member's manifest is of another format — a 0.17 backup is `found=4`: it holds no materialized query, named query or named mutation (**BL-1950, next train**) | Restore it with the build that took it, or restore a newer backup |
+| `BACKUP_MANIFEST_REFUSED: found=<n> expected=6 …` | A member's manifest is of another format — every backup taken before the next train is `found=5` (**Replication-Build-1, next train**); a 0.17 backup is `found=4`: it holds no materialized query, named query or named mutation (**BL-1950, next train**) | Restore it with the build that took it, or restore a newer backup |
 | `BACKUP_SET_INCOMPLETE` | A database of the set has no manifest, or the set has no completion record (every set taken before this release) | Restore another set |
 | `PITR_WINDOW_UNAVAILABLE` | The archive does not cover the time between the backup and the target. Checked for every database before anything is written: nothing was written under `--to` | A later target is not better: pick one inside the window, restore exactly, or point `--archive` at the archive's destination |
 | `PITR_BULK_LOAD_UNAVAILABLE` | A bulk load committed before the target has no files in the store or the archive | Restore to before the load's commit (the message names the job), or from a later backup |
