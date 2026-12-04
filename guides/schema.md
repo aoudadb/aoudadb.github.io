@@ -212,7 +212,7 @@ row type that is an array adds no column (a write adds none); a column the row t
 
 ### Available now
 
-- Imperative DDL API for table and column lifecycle (`/api/tables` surfaces).
+- Imperative DDL API for table and column lifecycle (the `/api/databases/{db}/tables` routes).
 - Declarative schema API:
   - `POST /schema/diff`
   - `POST /schema/apply`

@@ -78,6 +78,7 @@ A statement on a resource the principal's auth database does not govern is refus
 
 - `{ "and": [ ... ] }`, `{ "or": [ ... ] }`, or `{ "groups": [ ... ] }` of nested ones: a query's own `where`. **One condition is an `and` of one**; a condition that is not in a list is refused (`AUTH_POLICY_INVALID`, `DECLARATION_SHAPE_INVALID` in a plan)
 - a comparison in a list: `{ "column", "op", "value" }` with `op` one of `eq`, `ne`, `lt`, `lte`, `gt`, `gte`, `in`, `nin`, `like`
+- a null test in a list: `{ "column", "op": "isNull" }` or `"op": "isNotNull"`, with no `value`, no `principal` and no `ignoreCase` (**BL-2061, next train**). `eq` and `ne` do not take JSON `null`; that spelling stays refused, and the message names `isNull` / `isNotNull`
 - a hole in a list: `{ "column", "op": "eq", "principal": "id" }` or `"principal": "name"`, or `{ "column", "op": "in", "principal": "attributes.<name>" }`
 - `ignoreCase` on a string comparison
 
@@ -102,6 +103,8 @@ On the data plane, a named artifact the caller may not execute is the unknown-na
 When any statement restricts a table with a `where`, `anonymous` and `signup` (and the roles they hold) may not read that table with no `where`. The refusal is `400 AUTH_PUBLIC_UNRESTRICTED`, remedy `add-where`, naming the table and the statement that restricts it. Mark the public statement `"unrestricted": true` when every row is meant to be public.
 
 No publicly reachable statement may `manage`. `unrestricted` does not make `manage` public.
+
+A statement of a `signup.oidc` entry, or of a role an entry names, is publicly reachable exactly as `signup`'s: an entry admits any subject of its issuer (**BL-1623, next train**).
 
 Write the restricting statement and the public statement in an order the check can see: a plan reports `AUTH_PUBLIC_UNRESTRICTED` against the declaration as a whole, so both statements are visible together.
 

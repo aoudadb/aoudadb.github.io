@@ -80,6 +80,10 @@ An OIDC trust says which issuer, audience and subject map to a principal:
 
 `POST /api/auth/oidc/token` exchanges an identity token for a session. A duplicate or an overlap with any trust on the server is `409 AUTH_OIDC_TRUST_OVERLAP`. Two trusts of one issuer must use the same key source (`409 AUTH_OIDC_JWKS_CONFLICT`).
 
+Removing a trust ends the sessions exchanged through it at once, over HTTP as well as realtime: their next request is `401 AUTH_CREDENTIAL_REVOKED` (**BL-2033, next train**). Disabling the principal ends them too.
+
+A trust names one subject. To let any member of an organisation sign in to an application auth database, declare a [`signup.oidc`](principals.md#organisation-sign-in-signupoidc-bl-1623-next-train) entry instead (**BL-1623, next train**); a named trust that matches the same token wins.
+
 `aouda login --oidc --server <url> --id-token-env <NAME>` is the command a GitHub Actions job or a Kubernetes workload runs. The token comes from the environment, a file, or stdin. It is never an argument. Recipes are on the [CLI reference](../reference/cli.md).
 
 ## Limited keys
@@ -94,7 +98,7 @@ A limited key is how a backend acts for one call without holding the user's pass
 
 The sign-in body may include `databases`: the session is then limited to those databases, the same narrowing as a limited key. An omitted `databases` means **no limit**. It does not mean a default list derived from a role. No limit is written on the access token as `aud: ["*"]` (see [What a session token carries](reference.md#what-a-session-token-carries)).
 
-A session's `whoami` credential is `type: session`, with `signedInWith` (`password` or `oidc`), `aal`, and for OIDC the `issuer` and `subject`.
+A session's `whoami` credential is `type: session`, with `signedInWith` (`password` or `oidc`), `aal`, and for OIDC the `issuer` and `subject`. A session that signed up through `signup.oidc` also has `signupEntries`, the names of the entries its token matched (**BL-1623, next train**).
 
 ## Revocation
 

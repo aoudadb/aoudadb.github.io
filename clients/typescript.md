@@ -125,7 +125,20 @@ await client.connect();
 await client.table('orders').insert({ id: 1, status: 'open' });
 const rows = await client.table('orders').atLeast(store.get('mydb')!).execute();
 const current = await client.getConsistencyToken();
+
+// What the client holds for its own database, and a way to drop it
+client.observeConsistencyToken(current);             // record a token you got elsewhere
+const held: string | undefined = client.getObservedConsistencyToken();
+client.forgetConsistencyTokens();                    // every database (BL-1731, next train)
 ```
+
+`getConsistencyToken()` is `GET /api/databases/{db}/token`; `observeConsistencyToken(token)` and `getObservedConsistencyToken()` touch only the
+local store and make no request.
+
+### A failing server: the circuit breaker
+
+After enough consecutive failures the client stops sending (`AoudaCircuitBreakerOpenError`) until its reset window passes. Call
+`client.resetCircuitBreaker()` once you know the server is healthy again; it makes no request.
 
 ### The server's clock (**NativeClients, 0.4.0**)
 
@@ -172,6 +185,9 @@ const admin = new AoudaClient({
 });
 await admin.connect();
 ```
+
+`client.auth.changePassword(currentPassword, newPassword)` changes the signed-in user's own password (`PUT …/auth/password`); it resolves
+with nothing.
 
 **Keeping tokens across restarts** (**NativeClients, 0.4.0**): `client.auth.onTokensChanged(({ accessToken, refreshToken,
 reason }) => …)` is called on sign-in, on every refresh (automatic ones too) and on sign-out (`reason`: `"signedIn"` /
@@ -1037,6 +1053,23 @@ array column. A shape that is not an object of non-empty type names is a `TypeEr
 `AoudaConflictError` coded `SCHEMA_EVOLUTION_FORBIDDEN`. Adding a column by writing needs `write` on the table without a row condition (`403 AUTH_POLICY_DENIED` otherwise). A bulk load whose pinned column changed type
 before `:commit` rejects with an `AoudaConflictError` coded `BULK_LOAD_SCHEMA_CHANGED`: nothing was loaded, begin it again.
 
+### Several tables in one load, and operating a load
+
+`client.bulkLoadMultiTable(tables, rows, options?)` loads several tables in **one job**: every row carries a `_table` field (a column batch
+a `_table` string column) naming one of `tables`, and the job commits all of them or none. It returns the same handle as `bulkLoad`.
+
+An operator can see and end the jobs of a database (a force-abort needs the right to bulk-load and to write):
+
+```typescript
+// The jobs the server's registry holds: active ones and the recently finished (state, rows, progress, error / errorCode)
+const { jobs, snapshotUtc } = await client.bulkLoadList('mydb');          // GET …/bulk-load:list
+const stuck = jobs.filter((j) => j.state === 'committing');
+
+// Force-abort a job stuck past its resume window: it writes a BulkLoadAborted log frame. A reason is required.
+const ended = await client.bulkLoadForceAbort('mydb', stuck[0].jobId, 'operator: client is gone'); // POST …/bulk-load:force-abort
+ended.aborted;
+```
+
 ### Update
 
 ```typescript
@@ -1110,6 +1143,75 @@ without one takes; omitted, `'declarative'`. `DatabaseOptionsInfo.schemaEvolutio
 await client.databases.create('scratch', { schemaEvolution: 'inferred' }); // its tables may be altered over HTTP, and writes add columns
 ```
 
+```typescript
+// The operator-facing databases; { includeInternal: true } adds _serverauth, _settings and the other infrastructure databases
+const visible = await client.databases.list();
+const all = await client.databases.list({ includeInternal: true });
+
+// Drop (DELETE /api/databases/{db}, 204): a durable job, so it can finish after the call returns
+await client.databases.drop('events');
+```
+
+#### Memory options after create (**StudioControl S03, next train**)
+
+`client.databases.update(name, { maxMemoryShareBytes?, memoryWeight? })` sends `PATCH /api/databases/{db}` with the members set and
+answers `{ database, effects, restartRequired }`. Per member, `effects` is `'live'` (the share split is in force now),
+`'restartRequired'` (in force when the database next opens) or `'unchanged'`. `maxMemoryShareBytes: 0` removes the cap. It needs
+`manage` on the **server**; on a database the declaration file declares, a member that would change is refused
+`409 DECLARED_IN_CONFIGURATION`. `DatabaseOptionsInfo.memoryWeight` reads the weight. A database's `defaultTemperature` is not
+changed this way: no new table takes it yet.
+
+```typescript
+const { effects, database } = await client.databases.update('events', { memoryWeight: 2, maxMemoryShareBytes: 1 << 30 });
+effects.memoryWeight;              // 'live'
+database.options.memoryWeight;     // 2
+```
+
+#### Inspect, quarantine, unquarantine (StudioControl S01)
+
+A database the server could not open, or an operator took out of service, is **quarantined**: it is not served, and the state is
+persisted across a restart. Each call needs `manage` on that database.
+
+```typescript
+import { AoudaApiError } from '@aouda/client';
+
+// A catalog-only report. It never opens the engine or replays the log, so it answers for a quarantined database.
+const report = await client.databases.inspect('events');
+report.state;                  // 'Quarantined'
+report.quarantineReason;       // why, when it is (absent members are absent, not null)
+report.quarantineMessage;
+report.walBytesOnDisk; report.walBytesReclaimable; report.projectedRecoveryBytes;
+report.slots;                  // [{ name, type, lastConsumedPosition }]
+report.openAttempts;           // { attemptCount, inProgress, lastError?, lastAttemptUtc? } when the server tried to open it
+report.branches;               // the same report for each branch's own log
+
+await client.databases.quarantine('events');      // POST …/quarantine: 204; a restart keeps it
+
+try {
+  await client.databases.unquarantine('events');  // POST …/unquarantine: reopens with the checks of any open
+} catch (error) {
+  // Still damaged: 503 DATABASE_QUARANTINED (the message says why), LEGACY_WAL_PRESENT or RESTORE_INCOMPLETE; it stays quarantined
+  if (error instanceof AoudaApiError) console.error(error.code, error.message);
+}
+
+// Only when the refusal's message told you to, and you accept the loss: the damaged log frame is skipped and ITS WRITES ARE LOST.
+// The option is sent only when it is true; the alternative is a restore from a backup.
+await client.databases.unquarantine('events', { salvagePastCorruptWal: true });
+```
+
+An unknown database is `404` `DATABASE_NOT_FOUND` on all three. The server's own pages for these routes are
+[the HTTP API](../reference/http-api.md#post-apidatabasesdbquarantine); `inspect` is
+[`GET /api/databases/{db}/inspect`](../reference/http-api.md#get-apidatabasesdbinspect), whose answer is the `DatabaseInspectReport` type.
+
+**Checkpoint now** (**StudioControl S04, next train**): `databases.checkpoint(db, { timeoutSeconds? })` flushes every table and writes a
+checkpoint (`DatabaseCheckpointResult`: `redoStartBefore`, `redoStartAfter`, `walHeadPosition`). It needs `manage` on the database. The
+log below the new redo start is deleted by the server's retention after the next flush, not by this call. See
+[the HTTP API](../reference/http-api.md#post-apidatabasesdbcheckpoint).
+
+```typescript
+const { redoStartBefore, redoStartAfter } = await client.databases.checkpoint('events');
+```
+
 ### Table Operations
 
 ```typescript
@@ -1159,12 +1261,53 @@ await client.tables.addColumn('users', { database: 'mydb', name: 'phone', type: 
 A schema document's table takes `schemaEvolution` too (`SchemaTableDefinition`); `schema.apply` adopts it. A write on an `inferred` or `open` table adds the columns it names — see
 [`shape`](#a-writes-shape-bl-1179-next-train) — and on a `declarative` one rejects with the same `AoudaConflictError`.
 
+More of `client.tables`, every call under `/api/databases/{db}/tables`:
+
+```typescript
+const detail = await client.tables.schema('users');                 // GET …/tables/users/schema: columns, primary / partition / cluster keys, relationships
+const graph = await client.tables.relationships();                  // GET …/schema/relationships: the database's references
+const source = await client.tables.generateTypes({ comments: true, namespace: 'Shop' }); // GET …/schema/typescript: the generated TypeScript text
+
+// Column order (PUT …/columns:order): the new order, every column named once
+await client.tables.reorderColumns('users', ['id', 'email', 'name']);
+
+// Table options (PUT …/options): the culture a string comparison uses; null clears it
+await client.tables.updateTableOptions('users', { culture: 'sv-SE' });
+```
+
+**Promote every cold segment for update** (StudioControl S01): `promoteAllColdForUpdate(name)` moves a table's cold segments back into
+the write buffer so their rows can be changed in place. It needs `manage` on the database, is refused on a read-only node, and is
+idempotent — a second call promotes what the first did not.
+
+```typescript
+const done = await client.tables.promoteAllColdForUpdate('orders');
+done.promoted;   // cold segments handled
+done.skipped;    // segments that were not cold
+done.segments;   // [{ segmentId, status: 'Success' | 'AlreadyHot' | 'AlreadyMutable' }]
+
+// Some could not be promoted: 409 PROMOTION_INCOMPLETE. The promoted ones stay promoted, `details` names each segment's status,
+// and a capacity refusal part-way keeps its own code (and says how many were promoted before it).
+```
+
 **A refused rename** (**BL-1902, BL-1903, next train**): `renameTable`, `renameColumn` and `alterColumn` with a `newName` reject with an
 `AoudaConflictError` coded `TABLE_RENAME_REFERENCED` or `COLUMN_RENAME_REFERENCED` (409) while a materialized query, a named query or
 mutation, or an access-policy statement names the table or reads the column (a statement also refuses renaming a column to a name its
 `where` reads). The message names each definition and nothing was
 changed; it is not retried. Drop or redefine them, rename, then re-create them by the new name. See
 [the HTTP API](../reference/http-api.md) (`COLUMN_RENAME_REFERENCED`). Before, the same `409` was a plain `AoudaApiError`.
+
+**Residency and sealing** (**StudioControl S03, next train**): `updatePolicy` sends every member that is set — `hotOnlyBackstop`,
+`memoryFilter`, `memoryRowCap`, `targetMemoryBytes` (before, the call dropped these four although the server took them) and the new
+`sealRows`, `sealBytes` and `memoryIntent` (`'Auto'`, `'Mutable'` or `'Immutable'`). A body that sets one of the last three may omit
+`storageTemperature`; **a body that changes only `memoryRowCap`, `targetMemoryBytes`, `memoryFilter` or `hotOnlyBackstop` must still name
+`storageTemperature`**, or the server answers `400 INVALID_REQUEST` (`updatePolicy` does not add it for you: read the table's current
+temperature, as `client.tables.get(name)` returns it, and send it back; a temperature changed by someone else in between is undone). See
+[the HTTP API](../reference/http-api.md#put-apidatabasesdbtablesnamepolicy). Omitted is unchanged; `0` clears a cap or budget and returns a seal threshold to its default; `''` clears the
+filter. The returned `TablePolicy` carries `memoryIntent`, `sealRows` and `sealBytes`.
+
+```typescript
+await client.tables.updatePolicy('events', { memoryRowCap: 100_000, sealRows: 10_000, memoryIntent: 'Immutable' });
+```
 
 **Retention** (**Horizon, 0.5.0**): `policy.retention` on `createTable` and `retention` on `updatePolicy` declare that a table
 keeps only its recent rows — `{ keep: '90d' }`, a whole number of `m` / `h` / `d` / `w` (`TableRetention`). The first cluster column
@@ -1189,16 +1332,52 @@ policy.retention; // { keep: '30d' }
 policy.horizon;   // e.g. '2026-09-16T08:41:00Z'
 ```
 
+**Storage and memory** (**StudioControl S02, next train**): `tables.stats(name)` reads one table's `rowCount`, its `memory`
+(`hotBytes`, `writeBufferBytes`, `cacheBytes`, `totalBytes`), its `storage` by tier (`hotSegments`, `coldSegments`, `coldBytesOnDisk`,
+`coldSegmentsSized`, `lastDemotedUtc`) and its residency `policy` (`TableStats`); `tables.statsAll()` reads the same for every table the
+caller may read, in one call (`TableStatsListResponse`; `{ includeSystemTables: true }` adds materialized-query result tables). Both need
+read on **every row** of a table: a read with a `where` or an embargo is `403 AUTH_POLICY_DENIED` for `stats` and leaves the table out of
+`statsAll`. `coldBytesOnDisk` is a lower bound when `coldSegmentsSized < coldSegments`. See
+[the HTTP API](../reference/http-api.md#get-apidatabasesdbtablesnamestats).
+
+```typescript
+const orders = await client.tables.stats('orders');
+orders.memory.totalBytes;       // what the table holds in memory now
+orders.storage.coldSegments;    // segments on disk, compressed
+
+const { tables } = await client.tables.statsAll();
+const biggest = [...tables].sort((a, b) => b.memory.totalBytes - a.memory.totalBytes).slice(0, 10);
+```
+
+**Maintenance now** (**StudioControl S04, next train**): `tables.flush(name)` flushes a table's write buffer into segments whatever its
+thresholds (`TableFlushResult`: `rowsBufferedBefore`, `rowsBufferedAfter`, `complete`); `tables.demote(name)` demotes its eligible hot
+segments to cold, oldest first, and answers each (`TableDemoteResult`: `eligible`, `demoted`, `notDemoted`, `bytesReleased`,
+`segments[].status`); `databases.checkpoint(db)` is under [Databases](#databases). All need `manage` on the database and are refused on a
+read-only node (`503 READ_ONLY`). `{ timeoutSeconds }` (1–120, default 30) bounds the server's work: past it the server stops and answers
+`503 MAINTENANCE_TIMED_OUT`, and what it did stays done. The client waits for that answer whatever its own `timeout`, and never sends a
+maintenance call again by itself. A pinned segment is reported `Pinned` and left hot; a segment that fails makes `demote` a
+`409 DEMOTION_INCOMPLETE` (the demoted ones stay demoted); a `HotOnly` table, or a flush or demotion of a `memory`-durability table, is
+`409 MAINTENANCE_NOT_APPLICABLE`. See [the HTTP API](../reference/http-api.md#post-apidatabasesdbtablesnameflush).
+
+```typescript
+const flushed = await client.tables.flush('orders');
+flushed.complete;               // every buffered row is in a segment now
+
+const result = await client.tables.demote('orders', { timeoutSeconds: 90 });
+for (const s of result.segments) console.log(s.segmentId, s.status);   // Success | Pinned | …
+```
+
 ### Declarative Schema Operations
 
 `client.schema` provides the full diff / apply / export / history surface for declarative schema management:
 
 ```typescript
 // Export the current live schema as a plain JSON document
-const exported: Record<string, unknown> = await client.schema.export();
+const exported: SchemaDocument = await client.schema.export();
 
 // Compute a diff between the live catalog and a desired schema document
-const diff = await client.schema.diff(desiredSchemaDoc);
+const diff = await client.schema.diff(desiredSchemaDoc);          // a SchemaDiffResult
+const text = await client.schema.diff(desiredSchemaDoc, 'markdown'); // the plan as text: a string
 // diff.changes: SchemaChange[]
 // diff.summary: DiffSummary
 // diff.warnings: SchemaChangeWarning[]  ← unsupported modifications (type changes, PK changes, etc.)
@@ -1215,8 +1394,17 @@ const result = await client.schema.apply(desiredSchemaDoc, {
 });
 
 // Schema history (newest first)
-const history = await client.schema.history({ limit: 20, offset: 0 });
+// The arguments are positional: history(limit = 50, offset = 0)
+const history = await client.schema.history(20, 0);
+
+// Idempotent seed rows (column arrays, as the seed file): { tables: { orders: { columns, data } } }
+const seeded = await client.schema.seed({ tables: { orders: { columns: ['id', 'status'], data: [[1, 2], ['open', 'paid']] } } });
+seeded.tables.orders; // { insertedCount, skippedCount }
 ```
+
+`schema.diff(doc)` and `schema.diff(doc, 'json')` are typed `SchemaDiffResult`, `schema.diff(doc, 'markdown')` is typed `string`
+(StudioControl S01; before, both were the union). `client.branches.diff(name)` answers the same `SchemaDiffResult` for a branch against
+its parent.
 
 #### `DiffSummary` — shape and field reference
 
@@ -1263,7 +1451,7 @@ interface SchemaChange {
 }
 ```
 
-Known `type` values: `AddColumn`, `DropColumn`, `CreateTable`, `DropTable`, `UpdatePolicy`, `UpdateDurability`, `UpdatePartitionLevelSecurity`, `UpdateAuthorizationOptions`, `UpdateSettings`, `UpdateColumnAutoIncrement`. The field is `string` (not a union) — forward-compatibility is guaranteed.
+Known `type` values (`SchemaChangeType`): `CreateTable`, `DropTable`, `AddColumn`, `DropColumn`, `UpdatePolicy`, `UpdateDurability`, `UpdateTableCulture`, `UpdateSettings`, `UpdateColumnAutoIncrement`, `UpdateColumnType`, `UpdateColumnNullable`, `RenameColumn`, `ReorderColumns`, `UpdateColumnReferences`, `UpdateColumnDefault`, `UpdateColumnDescription`, `UpdateTablePrimaryKey`, `UpdateColumnDerived`, `UpdateColumnUnique`, `UpdateTableChecks`, `UpdateTableTransforms`, `UpdatePartitionPromotionThresholds`, `UpdatePkUniqueness`, the named-query, named-mutation and materialized-query changes (`CreateNamedQuery`, `UpdateNamedQuery`, `UpdateNamedQueryFreshness`, `DeprecateNamedQuery`, `RemoveNamedQuery`, the same four for a named mutation, `CreateMaterializedQuery`, `ReplaceMaterializedQuery`, `DropMaterializedQuery`). `UpdatePartitionLevelSecurity` and `UpdateAuthorizationOptions` are gone with the access model of 0.16.0. The field is typed `SchemaChangeType | (string & {})`: a newer server may name a change this list does not.
 
 #### `SchemaChangeWarning` — unsupported modifications
 
@@ -1652,7 +1840,7 @@ per-subscription `consumerQueueCapacity` on `subscribe` (table and named query) 
 driven by callbacks that is never iterated is not "behind": past that many unread events it stops
 queuing, and iterating it afterwards throws.)
 
-**The protocol version** (**BL-1830, next train**). The client speaks protocol version `3` (`PROTOCOL_VERSION`, exported with
+**The protocol version** (**BL-1830, next train**). The client speaks protocol version `4` (`PROTOCOL_VERSION`, exported with
 `PROTOCOL_VERSION_HEADER` and `PROTOCOL_VERSION_UNSUPPORTED`) and names it on every request — data, auth and long poll, set last so a
 `defaultHeaders` entry cannot override it — and in the realtime `auth` (`protocol_version`). `localNetworkFetch`, which an application
 may use for any URL, stamps nothing. A server of another version is refused by name: **`AoudaProtocolVersionError`** (an
@@ -1824,7 +2012,13 @@ const health = await client.admin.health.check();
 const readiness = await client.admin.health.ready(); // { ready, reasons } (BL-1393, 0.11.0)
 const metrics = await client.admin.metrics.snapshot();   // ADR 0073 (BL-851, next train)
 const info = await client.admin.server.info();
+const detailed = await client.admin.health.detailed();  // GET /health/detailed: each component's status; answers 503 with the body when unhealthy
+const memory = await client.admin.server.memory();      // GET /api/server/memory: budget, ledger, per-database usage
 ```
+
+`admin.server.shutdown()` (**StudioControl S01**) asks the server to stop gracefully: `POST /api/server/shutdown`, `202 { status: 'shutting down' }`.
+The server takes it from **its own machine only** (a caller anywhere else is `403` `AUTH_POLICY_DENIED`), and the client never sends it a
+second time after a transient failure. See [the HTTP API](../reference/http-api.md#post-apiservershutdown).
 
 `admin.metrics.snapshot()` is the [admin metrics contract](../reference/http-api.md#admin-metrics-bl-851-next-train) (**BL-851, next train**): an object
 keyed by metric name, each `{ type, unit, points }`. `METRICS` is the catalogue (type, unit, labels and one sentence per metric) and
@@ -1931,9 +2125,28 @@ const plan = await client.admin.backup.prune();
 for (const set of plan.sets) console.log(set.backupId, set.keep ? 'kept' : 'deleted', set.rules);
 await client.admin.backup.prune({ execute: true });
 
-// Schedule
+// Schedule: getSchedule also answers the next run and the last run; setSchedule sends only the three schedule fields,
+// so a value read back can be passed as it is
 const schedule = await client.admin.backup.getSchedule();
-await client.admin.backup.setSchedule({ cronExpression: '0 2 * * *', incremental: schedule.incremental });
+console.log(schedule.nextRunUtc, schedule.lastRun?.state);
+await client.admin.backup.setSchedule({ ...schedule, cronExpression: '0 2 * * *' });
+
+// Start a backup without waiting for it, then follow the job (StudioControl S05)
+const job = await client.admin.backup.trigger({ async: true, incremental: true });
+let now = job;
+while (now.state === 'running') {
+  await new Promise((r) => setTimeout(r, 1000));
+  now = await client.admin.backup.job(job.jobId);
+  console.log(now.progress.phase, `${now.progress.databasesDone}/${now.progress.databasesTotal}`);
+}
+console.log(now.state === 'succeeded' ? now.result?.backupId : now.error?.code);
+
+// The run history: newest first, the finished runs kept over a restart
+const { runs } = await client.admin.backup.runs();
+
+// Test a destination: a failure is the answer (ok: false), not a rejection
+const test = await client.admin.backup.testDestination({ destination: 's3://bucket/backups' });
+if (!test.ok) console.error(test.failedStep, test.code, test.message);
 
 // A backup error carries the server's code and a `remedyText`: what to do, as an instruction
 try {
@@ -1945,6 +2158,11 @@ try {
 }
 ```
 
+- **`trigger({ async: true })`, `job`, `runs` and `testDestination`** (**StudioControl S05, next train**): an async trigger answers once the
+  backup is admitted, with the running `BackupJob` (the refusals are the same, at once; it is sent once, never re-sent); `job(id)` is
+  `404 BACKUP_JOB_NOT_FOUND` for an id the server process does not know (a restart forgets jobs; `runs()` keeps every finished run by the
+  same id). `getSchedule` and `setSchedule` answer `BackupScheduleStatus` (`nextRunUtc`, `lastRun`). `testDestination` waits up to
+  `BACKUP_DESTINATION_TEST_TIMEOUT_MS` (90 s: the server bounds each of its four steps at 15 s).
 - **`show`, `prune`, `getRetention` and `setRetention`**, the `{ backupId, targetTime }` form of `restore` and **`remedyText`** are new.
   `setSchedule` takes `cronExpression` — a `cron` property was never part of the contract and is refused by the compiler (this page used to show it).
 - **A backup call that runs long is not cut off at the client's 30 s default.** `trigger`, `restore` (both forms) and an *executed*
@@ -1970,9 +2188,17 @@ try {
 
 ```typescript
 const config = await client.admin.config.get();
-await client.admin.config.patch({ memoryBudgetMb: 4096, loggingLevel: 'Warning' });
-const schema = await client.admin.config.schema();
+// The patch is nested; a member the server does not have is refused (400 REQUEST_MEMBER_UNKNOWN)
+await client.admin.config.patch({
+  memory: { maxTotalRamBytes: 4 * 1024 ** 3 },   // also maxHotBytes, maxPageCacheBytes
+  logging: { level: 'Warning' },
+});
+const schema = await client.admin.config.schema();   // { mutableFields, immutableFields }
 ```
+
+`AdminConfigPatchRequest` is `{ memory?, backup?, logging? }`: `memory` takes `maxTotalRamBytes`, `maxHotBytes` and `maxPageCacheBytes`
+(bytes); `backup` takes `cronExpression`, `destination` and `incremental`; `logging` takes `level`. A flat `memoryBudgetMb` or
+`loggingLevel` is not a member of the contract (this page used to show them) and the server refuses it.
 
 ### Node Info (P16)
 
@@ -1990,11 +2216,90 @@ for await (const entry of stream) {
 ### Capabilities (P16)
 
 ```typescript
-const caps = await client.admin.capabilities();
-// caps.mode: 'standalone' | 'clustered'
-// caps.backupProviders: ['local']
-// caps.version: '0.1.0'
+const caps = await client.admin.capabilities();   // GET /admin/capabilities (StudioControl S01): needs manage on the server
+caps.version;            // the server's version
+caps.mode;               // 'standalone' | 'clustered'
+caps.backupProviders;    // the destination providers the server can use: ['local'], plus 's3' when its provider is registered
+caps.features.runtimeConfig === true;   // a feature a server does not know is ABSENT, not false: compare with === true
 ```
+
+`AdminCapabilities.features` carries `clusterLifecycle`, `backupManagement`, `runtimeConfig`, `capabilityDiscovery`, `nodeInfo`, `nodeLogs`,
+`nodeLogStream`, `insertColumnBatch` and `queryColumnBatch`, each optional, and any feature a newer server adds. `client.admin.capabilities()`
+did not exist before this change (this page showed it; the call was not in the SDK).
+
+### Notifications (providers for sign-up and password-reset messages)
+
+`client.admin.notifications` (`NotificationsAdminApi`, exported from the package root with its types) reads and sets the email and SMS
+providers behind invitations and one-time codes. Every call needs `manage` on the server.
+
+```typescript
+import type { NotificationSettingsResponse, PutEmailProviderRequest } from '@aouda/client';
+
+const settings: NotificationSettingsResponse = await client.admin.notifications.get();   // GET /admin/notifications
+settings.email.provider;          // 'sendgrid' | 'capture' | … | null
+settings.email.source;            // 'db' (saved here) | 'env' (server configuration) | 'none'
+settings.email.apiKeyMasked;      // '****abcd': a key is never returned whole
+settings.availableEmailProviders;
+
+const put: PutEmailProviderRequest = { provider: 'sendgrid', fromAddress: 'ops@example.com' };   // omit apiKey to keep the stored key
+await client.admin.notifications.putEmail(put);        // PUT /admin/notifications/email
+await client.admin.notifications.deleteEmail();        // DELETE …/email: back to the server configuration
+await client.admin.notifications.putSms({ provider: 'gatewayapi', sender: 'Aouda' });
+await client.admin.notifications.deleteSms();
+await client.admin.notifications.testEmail({ to: 'me@example.com' });   // POST …/email/test: sends one message, answers { success, error? }
+await client.admin.notifications.testSms({ to: '+46700000000' });
+const outbox = await client.admin.notifications.getOutbox({ channel: 'email', limit: 20 });   // the `capture` provider's messages
+await client.admin.notifications.clearOutbox();
+```
+
+### Declaration: plan, reload, last reload (StudioControl S01)
+
+`client.declaration` reads what the server runs on (`view()`, `export()`; [the declaration](../reference/declaration.md)) and, with
+`manage` on the server, reloads it **without a restart**. All of it is on the admin listener.
+
+```typescript
+import { RELOAD_OPERATION_TIMEOUT_MS, type CandidateDeclaration } from '@aouda/client';
+
+// What a reload would do: POST /api/admin/reload?dryRun=true. Nothing is written, not an audit row.
+const plan = await client.declaration.plan();
+plan.outcome;                      // 'clean' | 'changes' | 'errors'
+plan.changes?.schema;              // per database: the schema changes the declared file would make
+plan.changes?.restartRequired;     // [{ setting, from, to }]: settings a reload cannot apply
+plan.findings;                     // the plan's findings (severity, code, stage, location, message, remedy)
+
+// The plan of a declaration you post (a candidate), against this server. It is only ever planned, never applied.
+const candidate: CandidateDeclaration = {
+  format: 'aouda-candidate/1',
+  declaration: { databases: { auth: { kind: 'auth' }, shop: { kind: 'data', authDatabase: 'auth' } } },
+  schemaFiles: {},
+};
+const planned = await client.declaration.plan(candidate);
+
+// Apply the server's own declaration files: POST /api/admin/reload
+const done = await client.declaration.reload();
+if (!done.valid) {
+  // 422 RELOAD_REFUSED: the declaration has an error finding; NOTHING was changed (done.applied is false)
+  console.error(done.findings.filter((f) => f.severity === 'error'));
+} else if (done.failedStep !== null) {
+  // 207 RELOAD_PARTIAL: a step failed. done.completedSteps are applied (done.applied is true), done.failedStep is not.
+  // Every step is idempotent: fix the cause and call reload() again.
+  console.error(done.failedStep.step, done.failedStep.entry, done.message);
+}
+
+const last = await client.declaration.lastReload();   // GET /api/admin/reload: the last reload since the process started, or null
+```
+
+`plan()` and `reload()` **return the plan** for `200`, `207` and `422` — the findings are the answer — so read `valid`, `applied` and
+`failedStep`, not an exception. Anything else rejects: `409 RELOAD_IN_PROGRESS` (another reload held the call past 120 s; `Retry-After`),
+`400`, `403`. The server holds a call up to 120 s while another reload or a restore runs and stops an applying reload at 120 s, so both calls
+wait up to `RELOAD_OPERATION_TIMEOUT_MS` (270 s) by default; pass `{ timeout, signal }` as the last argument to change it. A real reload is
+never sent a second time after a transient failure (it may have applied; call it again yourself), a dry run is. See
+[Reload](../reference/http-api.md#post-apiadminreload) for the answer's every member.
+
+### Background jobs
+
+`client.jobs.list()` (`GET /api/databases/{db}/jobs`) lists the server's background jobs that target the client's database — a column rewrite, a
+database drop — and `client.jobs.get(jobId)` reads one that belongs to it.
 
 ---
 
@@ -2132,6 +2437,26 @@ const candles = await client.materializedQueries.status('candles_1m');
 candles.window;  // { keep: '7d' }
 candles.horizon; // groups before it are computed from the source on read
 ```
+
+**Refresh several at once** (`POST …/materialized-queries:refresh`, **StudioControl S01**): queries over one source table are rebuilt from a
+**single traversal** of it, so use `refreshMany` rather than `refresh` once per query. Select **exactly one of** a source table and a
+list of names; both, neither and `staleOnly` without `sourceTable` throw before a request (the server refuses them with `400`).
+
+```typescript
+// Every query over EquityTrade that a `postLoadMqBehavior: "skip"` load left stale, waiting up to the server's window (120 s)
+const done = await client.materializedQueries.refreshMany({ sourceTable: 'EquityTrade', staleOnly: true }, { await: true });
+done.status;         // 'complete' (200: the wait finished) | 'scheduled' (202: still running; a 202 never cancels the rebuild)
+done.sourceGroups;   // source tables traversed: results.length / sourceGroups is what the pooled call saved
+for (const r of done.results) {
+  // r.state is the raw MaterializedQueryState (0 Building, 1 Ready, 2 Rebuilding, 3 Error); r.error says why a query is not Ready
+  if (r.error !== undefined) console.error(r.name, r.error);
+}
+
+await client.materializedQueries.refreshMany({ names: ['EquityTradeOhlc1H', 'EquityTradeOhlc1M'] });   // an unknown name is a 404
+```
+
+A per-query failure is in `results`, not an exception: the call succeeds. With `await: true` the call waits past the client's 30 s default
+(150 s); pass `{ timeout, signal }` to change it.
 
 **Do not** call `refresh()` for a table you just bulk-loaded with the default
 `postLoadMqBehavior: "auto"` — the engine brings those queries current after the commit, in the background, with the
