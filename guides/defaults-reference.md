@@ -429,6 +429,23 @@ Full rules and the exact refusals: [Development admin](development-admin.md).
 | A chain of formulas, each reading the next | 16 (`FORMULA_DEPTH_EXCEEDED`) |
 | `waitMs` on a token read of a table with an Expression column | default 250 ms, cap 30 000 ms; the SDKs use the default and do not retry `409 TOKEN_UNSATISFIED` |
 
+## Schema evolution (**BL-1179, next train**) {#schema-evolution}
+
+Who may change a table's shape is **the table's setting**, not a server mode: `declarative` (the default), `inferred` or `open`. The full rules are in
+[Schema](schema.md#schema-evolution).
+
+| Setting | Default | Allowed | What it decides |
+|---|---|---|---|
+| Table `schemaEvolution` | the database's | `declarative`, `inferred`, `open` | `declarative`: only `schema apply` changes the table; explicit DDL and a write naming an unknown column answer `409 SCHEMA_EVOLUTION_FORBIDDEN`. `inferred`: DDL allowed, and a write adds the columns it names (nullable). `open`: as `inferred`, and a write widens a column along the lossless promotions. Set at create (`POST …/tables`), changed by `PUT …/tables/{name}/options` with the setting alone (`manage`), adopted by `schema apply` from the file's table |
+| Database `schemaEvolution` | `declarative` | `declarative`, `inferred`, `open` | The setting a table created without one takes, written into the table at create (never looked up later). `POST /api/databases`, `databases.<name>.schemaEvolution` in the declaration, or an embedded host's database options |
+| `Aouda:Schema:InferenceMode` (`AOUDA_SCHEMA_INFERENCE_MODE`) | `Off` | `Off`, `Inferred`, `Open` | What an insert into a missing table does: `Off` answers `404 TABLE_NOT_FOUND`; `Inferred` and `Open` create the table from the insert with that setting. `On` and `Extend` are refused at start, naming these values |
+| A write's `shape` | none | `{ "<column>": "<type>" }` | The types of the columns a write adds (`"Timestamp"`, `"Decimal(18,4)"`); a column it names without an entry is typed by its values. An entry for a column the table has is a `400` type mismatch |
+| C# `AutoReconcileSchema`, `ReconcilePolicy` | deleted | — | The C# client changes no table. `AutoCreateSchema` creates an `inferred` table; a typed insert sends its row type's `shape` for the columns the table lacks |
+
+A write that adds or widens a column needs `write` on the table **without a row condition** (a row-scoped writer is `403 AUTH_POLICY_DENIED`, nothing changed), and is
+`409 DECLARED_IN_CONFIGURATION` on a database whose declaration names a `schema`. A bulk load's `:begin` takes a `shape` for its one table; its commit is refused
+`409 BULK_LOAD_SCHEMA_CHANGED` when a column it pinned changed type or went away.
+
 ## Declared databases (**BL-1379, 0.11.0**) {#declared-databases}
 
 The full reference, a worked example and the wipe-and-start walkthrough are on [Declared databases](declared-databases.md).
@@ -463,7 +480,7 @@ The file is wherever `Aouda:Declaration` points. There is no well-known path and
 ```
 
 **The rule:** the declaration owns the operational fields of a database it declares (`maxMemoryShareBytes`, `memoryWeight`,
-`defaultTemperature`, `durability`, `replicationMode`, `writeConcern`, `writeConcernTimeoutMs`, `onWriteConcernTimeout`), and
+`defaultTemperature`, `schemaEvolution`, `durability`, `replicationMode`, `writeConcern`, `writeConcernTimeoutMs`, `onWriteConcernTimeout`), and
 re-applies them at every start; the catalog owns everything else, including the signup settings (`signup-settings` is not
 declarable, and a change made through it survives every restart). A declaration creates what is missing, converges what it owns, and
 refuses what it cannot reconcile; it never overwrites a field it does not name. The passes run in the same order whatever the order
