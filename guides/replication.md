@@ -866,6 +866,13 @@ Monitor first:
 Recovery/restart expectations:
 
 - Replica set config changes require restart.
+- (**IR-M3, next train**) A member's start marks its data directory a member's (`replication/election.state`, version 2). A stopped
+  member's directory is then refused by every open that would write on it as a standalone — `aouda table backfill`, the embedded engine,
+  a server started without its replica-set configuration — with `MEMBER_DATA_DIRECTORY_REFUSED`, because such an open takes a term no
+  election granted. To make the directory a standalone's for good, stop the server and run
+  `aouda replication clear-member --data-dir <dir>`; it must not rejoin its set as it is — start the member on an empty data directory
+  and let it bootstrap. An `election.state` written by a development build before this (version 1) is refused
+  (`FILE_FORMAT_REFUSED: kind=election-state found=1 expected=2`): delete it, and the node starts as a new, unseeded one.
 - Secondary reconnect should resume from retained slot position when possible.
 - If WAL history is unavailable, checkpoint bootstrap path is used.
 
@@ -896,6 +903,7 @@ Suggested tuning sequence:
 | A rolling upgrade from 0.2.x: members on different builds | Not supported (**architecture review, 0.3.0**: the checkpoint carries deletion masks as a new file type, and 0.2.x segments are not readable by this build) | Run the same build on every member; move a 0.2.x replica set by export and reload |
 | Coverage warns "replicated but no subscriber" | Table is replicated but all secondaries filtered it out | Adjust `Subscriptions` include/exclude rules |
 | Health endpoint marks replication degraded | Lag exceeds configured threshold | Check per-db lag, network path, and replica load |
+| `aouda table backfill`, the embedded engine or a standalone start fails with `MEMBER_DATA_DIRECTORY_REFUSED` (**IR-M3, next train**) | The data directory is a replica-set member's: its terms are its election's | Run the work against the set's primary, or start the node with its replica-set configuration; to leave the set for good, `aouda replication clear-member --data-dir <dir>` on the stopped node |
 
 ## 2.15 Verification ledger
 
