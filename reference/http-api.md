@@ -92,7 +92,7 @@ The protocol requires a **`database`** field in all request bodies that target a
 | `X-Aouda-Protocol-Version` | No | The protocol version the client speaks: `4` (**BL-1724, next train**; `3` in 0.18.0). None named is served; any other value is `400 PROTOCOL_VERSION_UNSUPPORTED` ([Protocol Version](#protocol-version)). (**BL-1830, next train**) |
 | `X-Request-Id` | No | Correlation ID (echoed in response) |
 | `X-Read-Preference` | No | Read preference for query routing |
-| `X-Aouda-Token` | No | Consistency token (`AtLeast`). 66-character lowercase hex (**consistency token 2, next train**; 42 before). Query `at_least` **wins** when both are sent. Empty value is `TOKEN_MALFORMED`. **Not** the fencing header `X-Aouda-Current-Token`. |
+| `X-Aouda-Token` | No | Consistency token (`AtLeast`). 66-character lowercase hex (**consistency token 2, next train**; 42 before). Query `at_least` **wins** when both are sent. Empty value is `TOKEN_MALFORMED`. **Not** the fencing header `X-Aouda-Current-Token`. (**BL-1442, next train**) No longer true: the fencing header is removed — a write in a replica set carries no fencing token. |
 | `X-Aouda-Wait-Ms` | No | Freshness wait budget in milliseconds (query `waitMs` wins). Default 250 when a token or lag budget is in play. Cap 30 000. |
 | `X-Aouda-On-Exceeded` | No | `wait` \| `fetchPrimary` \| `fail` (query `onExceeded` wins). Default is **role-aware** (BL-525): `wait` on `Primary`/`Standalone`, `fetchPrimary` on a secondary. An explicit value is never rewritten. |
 | `Authorization` | On the admin listener, yes. On the data-plane listener, no: no credential acts as `anonymous`. (**BL-1464, 0.16.0**) | `Bearer` one key (`aouda_<id>_<secret>`) or one session token. Sign-up, sign-in, refresh and password reset take no credential; a bearer on those routes is ignored. |
@@ -108,7 +108,7 @@ All API responses include:
 | `X-Server-Role` | Current role (Primary, Secondary, Hidden, Standalone) |
 | `X-Request-Id` | Echoed from request if provided |
 | `X-Auth-Database` | **On 401 auth errors only (optional).** Legacy/discovery hint. Clients should use the same auth context as the request: server auth → `POST /api/auth/signin`; app auth → `POST /api/databases/{db}/auth/signin`. Omitted when not applicable. |
-| `X-Aouda-Token` | Observed consistency token (66-hex, **consistency token 2, next train**; 42 before). Set on mutation and read success **and** on `TOKEN_*` errors. Same value as JSON `token`. Distinct from `X-Aouda-Current-Token` (integer fencing token on writes in a replica set). |
+| `X-Aouda-Token` | Observed consistency token (66-hex, **consistency token 2, next train**; 42 before). Set on mutation and read success **and** on `TOKEN_*` errors. Same value as JSON `token`. Distinct from `X-Aouda-Current-Token` (integer fencing token on writes in a replica set). (**BL-1442, next train**) No longer true: the fencing header is removed — a write in a replica set carries no fencing token. |
 
 <a id="access-principals-credentials-and-policy"></a>
 
