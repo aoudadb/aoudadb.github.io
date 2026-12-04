@@ -4155,7 +4155,7 @@ one. `then` is taken where it is TRUE; `else` where it is FALSE **or UNKNOWN** �
 `not` are three-valued (SQL `CASE`). A `when` that is no predicate (a number, a string, arithmetic, `upper(…)`) is `400
 QUERY_EXPR_TYPE`; an unknown function in it is `400 SCHEMA_EXPR_UNKNOWN_FUNCTION`. Up to this train `when` was a where clause
 (`{"and":[{"column":"score","op":"gt","value":100}]}`); that form is now refused (`400 INVALID_REQUEST`: a node without a `type`), on
-every route and in a schema document; a data directory written before this train is refused at start whatever it holds (format 25,
+every route and in a schema document; a data directory written before this train is refused at start whatever it holds (format 24,
 `aouda dump` / `aouda load` to cross it). `{"column":"x","op":"gt","value":1}` is `{"type":"call","fn":"gt","args":[{"type":"colRef","col":"x"},{"type":"literal","value":1}]}`;
 `in`, `nin`, `like`, `isNull` and `isNotNull` are not evaluated in an expression yet (`400 SCHEMA_EXPR_UNKNOWN_FUNCTION`), nor is
 `"ignoreCase": true` (refused with `QUERY_EXPR_TYPE`); write `in` as an `or` of `eq`s until they are. A derived column whose `when` is a
@@ -6821,7 +6821,7 @@ The protocol-version refusal (**BL-1830, next train**), then the close (`1008`).
 {
   "type": "auth_error",
   "code": "PROTOCOL_VERSION_UNSUPPORTED",
-  "message": "This server speaks protocol version 4; the auth message names 3. Use a client of protocol version 4 — the SDK release published with this server — or send \"protocol_version\": 3 in auth.",
+  "message": "This server speaks protocol version 4; the auth message names 3. Use a client of protocol version 4 — the SDK release published with this server — or send \"protocol_version\": 4 in auth.",
   "protocol_version": 4
 }
 ```
