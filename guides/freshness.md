@@ -64,7 +64,7 @@ Content-Type: application/json
 { "database": "appdb", "table": "orders" }
 ```
 
-Empty `at_least` or `X-Aouda-Token` is `TOKEN_MALFORMED`. This is **not** the fencing header `X-Aouda-Current-Token` (an integer on writes in a replica set).
+Empty `at_least` or `X-Aouda-Token` is `TOKEN_MALFORMED`. This is **not** the fencing header `X-Aouda-Current-Token` (an integer on writes in a replica set). (**BL-1442, next train**) No longer true: the fencing header is removed — a write in a replica set carries no fencing token.
 
 ### What a token survives (**consistency token 2, next train**) {#what-a-token-survives}
 

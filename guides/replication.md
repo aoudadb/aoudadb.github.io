@@ -744,7 +744,7 @@ Common mistake: passing invalid writeConcern strings (for example `w:majority`) 
 |---|---|---|---|---|---|
 | Replication status, with per-member and per-database lag (`members`, `perDatabaseLag`) | `AoudaClient.GetReplicationStatusAsync()` | `client.admin.replication.status()` | `GET /admin/replication/status` | Implemented | Surface parity (**BL-1477, next train**: `Aouda.Client` read neither before, `@aouda/client` no `members`) |
 | Topology discovery | `AoudaClient.GetTopologyAsync()` | `client.admin.replication.topology()` | `GET /admin/replication/topology` | Implemented | Surface parity |
-| Coverage discovery | No first-class method | `client.admin.replication.coverage()` | `GET /admin/replication/coverage` | Partial | .NET gap |
+| Coverage discovery | No first-class method | `client.admin.replication.coverage()` | `GET /admin/replication/coverage` | Partial | .NET gap (**Replication-Build-1, next train**) No longer true: the route is removed (`404`) and `@aouda/client`'s `coverage()` with it: replication is per database (`replicationMode`), with no subscriptions or table filters to cover. |
 | Query read preference | `RemoteTableQuery.WithReadPreference(...)` | No first-class support | `readPreference` param / `X-Read-Preference` header | Partial | TS gap; server supports HTTP path |
 | Hidden replica targeting | `ReadPreference.Hidden` | No first-class support | `readPreference=Hidden` | Partial | TS gap |
 | Per-request write concern | No first-class support | No first-class support | `Insert/Update/Delete` `writeConcern` field | Partial | Protocol supports, SDKs lag |
@@ -757,7 +757,7 @@ Common mistake: passing invalid writeConcern strings (for example `w:majority`) 
 |---|---|---|---|---|
 | TS query read preferences | TS table/query API option for read preference | Use direct HTTP/transport with query/header | Follow-up after P4 E6 | High |
 | SDK write concern options | `.NET`/TS mutation API option for write concern | Use raw HTTP payload with `writeConcern` | Follow-up after P6 E3 | High |
-| `.NET` coverage endpoint wrapper | `AoudaClient.GetReplicationCoverageAsync()` | Call raw transport to `/admin/replication/coverage` | Client enhancement task (not yet created) | Medium |
+| `.NET` coverage endpoint wrapper | `AoudaClient.GetReplicationCoverageAsync()` | Call raw transport to `/admin/replication/coverage` | Client enhancement task (not yet created) | Medium (**Replication-Build-1, next train**) No longer true: nothing to wrap: the route is removed (`404`). |
 | Lag-threshold + token on replica reads | *(shipped P38)* `maxLagBytes` / `maxLagSeconds` / `maxStalenessMs` / `at_least` | Use [Freshness](freshness.md). `MaxLagSeconds` is measured staleness | P38 | — |
 | Slot diagnostics endpoint | `/admin/replication/slots` and per-slot lag metrics | Infer indirectly from logs/counters | P4 I4 follow-up notes | Medium |
 | Specific named-replica targeting | `Specific` read preference + target member input | Route request directly to chosen node URL | ADR 0010 future scope | Medium |
@@ -820,6 +820,8 @@ Expected result checks:
 - Timeout behavior matches config (`Fail` or degrade mode).
 
 ### Scenario 4: Subscription-based replica traffic reduction
+
+(**Replication-Build-1, next train**) No longer true: `ThisNode.Subscriptions` refuses the start (`SETTING_REMOVED`) and `GET /admin/replication/coverage` is removed (`404`): a member replicates every `Replicate` database whole. Keep a database on one node with `replicationMode: DoNotReplicate`.
 
 When to use:
 - Replicas should consume only selected DB/table subsets.
@@ -913,9 +915,9 @@ Last verification date (UTC): `2026-03-31`.
 | WAL streaming protocol and transport behavior | `WalStreamProtocolTests.cs`, `WalStreamIntegrationTests.cs`, `WalStreamProtocolV2Tests.cs`, `WalStreamProtocolV4Tests.cs` | Pass | Strong | Covers the v4 handshake (older versions closed unanswered, **BL-980, 0.4.0**), auth, CRC, integration |
 | Checkpoint bootstrap flow | `CheckpointProtocolTests.cs`, `CheckpointCoordinatorTests.cs`, `CheckpointTransferTests.cs` | Pass | Strong | Includes atomic apply and corruption checks |
 | Election and failover mechanics | `ElectionManagerTests.cs`, `ClusterIntegrationTests.cs`, `FailureDetectorTests.cs`, `FencingGuardTests.cs` | Pass | Strong | Priority, quorum, fencing, transitions |
-| Replica replay and ordering correctness | `ReplicaStateMachine*` tests | Pass | Medium/Strong | Includes out-of-order and transaction frame handling |
+| Replica replay and ordering correctness | `ReplicaStateMachine*` tests | Pass | Medium/Strong | Includes out-of-order and transaction frame handling (**Replication-Build-1, next train**) No longer true: the replica-only applier is deleted; a replica applies its durable log with crash recovery's own replay, in passes. |
 | Read preference and hidden behavior | `QueryReadPreferenceTests.cs`, `HiddenReplicaQueryTests.cs` | Pass | Strong | Includes 421 paths and hidden explicit reads |
-| Admin status/topology/coverage endpoints | `ReplicationIntegrationTests.cs`, `ReplicationControllerTests.cs` | Pass | Medium/Strong | Contract and wiring behavior covered |
+| Admin status/topology/coverage endpoints | `ReplicationIntegrationTests.cs`, `ReplicationControllerTests.cs` | Pass | Medium/Strong | Contract and wiring behavior covered (**Replication-Build-1, next train**) No longer true: the coverage endpoint is removed (`404`). |
 | Write concern waiting and timeout behavior | `PendingWriteTrackerTests.cs`, `WriteConcernServiceTests.cs`, `WriteConcernConfigTests.cs` | Pass | Strong | Quorum math, timeout behavior, config validation |
 | TS admin replication client surface | `../aouda-client-ts/tests/admin.test.ts` | Pass | Medium | Contract-level tests, not server E2E |
 
