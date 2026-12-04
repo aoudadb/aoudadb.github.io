@@ -96,11 +96,11 @@ operators in `server.roles` and `server.principals`. What they mean — statemen
 | `enabled` | boolean | **required** | Whether a person may sign themselves up on this auth database |
 | `roles` | array of strings | `[]` | The roles a signed-up principal holds: declared, built-in or runtime roles of this auth database |
 | `statements` | array | `[]` | Statements every signed-up principal holds |
-| `oidc` | array of entries | `[]` | Organisation sign-in: issuers whose subjects sign up on first use (**BL-1623, next train**) |
+| `oidc` | array of entries | `[]` | Organisation sign-in: issuers whose subjects sign up on first use |
 
 The old signup flag and signup-role members are refused naming `signup`.
 
-#### `signup.oidc[]` (**BL-1623, next train**)
+#### `signup.oidc[]`
 
 An entry lets **any** subject of an external issuer become a principal of this auth database the first time it exchanges a token whose
 audience and claims match. It is independent of `enabled` (password self-signup). `server` takes no `signup` of any kind: operators are

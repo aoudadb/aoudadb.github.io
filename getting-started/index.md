@@ -313,7 +313,7 @@ var rows = await db.GetTable("orders")
 // When db is disposed, the temp directory is deleted
 ```
 
-**A `Where` means the same rows embedded and remote** (**BL-1781, BL-1785, next train**). The embedded database reads a condition with
+**A `Where` means the same rows embedded and remote**. The embedded database reads a condition with
 the server's own rules: an operand is read by its column's type, as the remote client's JSON would be (`100` on a `Double` column is
 `100.0`, a `DateTime` on a `Timestamp` column is that instant, a `Guid` or its text on a `Guid` column is that Guid), and what the column
 cannot hold is refused with the server's text (`ArgumentException`) — a fractional value on an integer column, a number on a `String`
@@ -1930,8 +1930,7 @@ new TableOptions
 ## 12. Branches
 
 Create lightweight branches for testing or migrations. A new branch holds every row the database had acknowledged when it was
-created, rows still in the write buffer included — an edge table's buffered edges and buffered vectors too (**BL-1760, next
-train**) — except a `memory` table's (empty in a branch):
+created, rows still in the write buffer included — an edge table's buffered edges and buffered vectors too — except a `memory` table's (empty in a branch):
 
 ```typescript
 // Create a branch (`from` is its parent; `main` when left out)

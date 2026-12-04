@@ -605,14 +605,14 @@ DROP COLUMN, RENAME COLUMN and a changed column default mark the results stale *
 after it, so a crash in between cannot bring the old column back (**BL-810, 0.3.0**). A new expression for a derived
 column, and a column's new type, do the same: both rewrite stored values no change event carries. (**0.3.0**)
 
-(**BL-1925, next train**) A source column a materialized query reads is **not renamed** while the query exists: the rename is
+A source column a materialized query reads is **not renamed** while the query exists: the rename is
 `409 COLUMN_RENAME_REFERENCED`, naming the query, and nothing changes. A query reads a column it names in its definition (a filter,
 `selectColumns`, a group-by, an aggregate's input or order, an order or tie-break) — and a `filter`, `latestPerKey`, `firstPerKey` or
 `topNPerGroup` without `selectColumns` reads every column, since its result holds the whole row. Drop the query, rename the column, and
 create the query again by the new name. Before, the rename went through and rebuilt the result from the stored definition, which still
 named the old column: a filter on it answered an **empty** result reported current, and a query selecting it went to `Error`.
 
-(**BL-1929, next train**) Likewise, a query's **source table** is not renamed while the query exists, and neither is its **result
+Likewise, a query's **source table** is not renamed while the query exists, and neither is its **result
 table** (the query's name): the rename is `409 TABLE_RENAME_REFERENCED`, naming the query, and nothing changes. Drop the query, rename
 the table, and create the query again over the new name.
 
@@ -623,7 +623,7 @@ The answer says where it came from: `QueryStats.RoutedToMaterializedQuery` / `Ma
 `result.stats.routedTo` in the TypeScript SDK.
 `ExplainRoutingAsync` gives the decision with its reason, every candidate's included.
 - A `Rebuilding` MQ state means a rebuild is in progress; reads from the result table return stale but consistent data.
-- A read that starts while the query is dropped and re-created with other columns (or rebuilt more than four times during that one read) is refused `409 MQ_RESULT_REPLACED`: nothing was read, and reading again answers from the current result; both SDKs retry it. A read that starts while the query is dropped is `404 TABLE_NOT_FOUND` (**BL-1932, BL-1936, next train**).
+- A read that starts while the query is dropped and re-created with other columns (or rebuilt more than four times during that one read) is refused `409 MQ_RESULT_REPLACED`: nothing was read, and reading again answers from the current result; both SDKs retry it. A read that starts while the query is dropped is `404 TABLE_NOT_FOUND`.
 - Source tables at durability `memory` (`MemoryOnly` before **Lead S26, 0.6.0**) are never subject to MQ auto-rebuild after bulk-load: a bulk load into one is refused.
 
 ## 2.8 How Aouda implements it
@@ -1221,7 +1221,7 @@ ran at 253 k rows/s (67 k on 0.3.0) and all 13 queries were current 440.5 s afte
   checkpoint at startup with the load still owed, and the table's pass brings the load in once the database is open. (**WorkloadCore S10, 0.3.0**) It is **owed work, not holed**: the query is not marked stale
   the way a `Skip` load leaves it, so `staleOnly` does not select it, and the reason reads "N bulk load(s) into its source
   are pending the table's pass…" (before: "A bulk load committed with PostLoadMqBehavior.Deferred; its rows are pending the
-  deferred pass…"). `currentLagMs` (**BL-1477, next train**) counts from the commit of the oldest load it owes.
+  deferred pass…"). `currentLagMs` counts from the commit of the oldest load it owes.
 - The job is recorded as **pending**: which load, which table, which segments. Those segments are not
   merged by compaction while the job is pending, so the rows a query still owes stay where the load put
   them.
@@ -1453,9 +1453,9 @@ running now or already dead.
 
 `MqBuildRunBytesWritten` only goes up. **How much scratch is on disk right now** is
 `aouda.materialized.spill_bytes` on `GET /api/admin/metrics`, per database, with `aouda.materialized.spill_ceiling_bytes` and
-`aouda.materialized.pending_jobs_count` (the bulk loads a pass owes) beside it (**BL-851, next train**; they were `mqSpillOutstandingBytes`,
+`aouda.materialized.pending_jobs_count` (the bulk loads a pass owes) beside it (they were `mqSpillOutstandingBytes`,
 `mqSpillCeilingBytes` and `mqPublishBacklog` on `GET /api/server/metrics`, gone; **BL-624, 0.1.38**). The ceiling is
-`Aouda:MaterializedQueries:Rebuild:MaxOutstandingSpillBytes` (`-1`, the default, derives 10 % of the free space of the volume the database's directory is on — a mount below `/` included, **BL-1844, next train** — with a
+`Aouda:MaterializedQueries:Rebuild:MaxOutstandingSpillBytes` (`-1`, the default, derives 10 % of the free space of the volume the database's directory is on — a mount below `/` included — with a
 1 GiB floor; `0` is unbounded). Crossing it is logged once and counted; it is a report, not a limit — no rebuild is refused and
 none in flight is interrupted. `mqSpillOutstandingBytes` includes the run file a refused or closed chunked rebuild keeps for its
 cursor, and a file left by a restart until its rebuild resumes or discards it (**BL-624, 0.15.0**). `mqPublishBacklog` counts the
@@ -2057,8 +2057,8 @@ Suggested tuning sequence:
 | Symptom | Likely cause | What to do |
 |---|---|---|
 | Query against MQ name returns table not found | MQ not created, not ready, or dropped; same error shape as missing table | Verify MQ status in .NET host and table presence in catalog |
-| A filter MQ over a `Timestamp` or `Date` column is empty (up to 0.17.1) | Its value was written as ISO-8601 text (`"2026-01-01T00:02:00Z"`, `"2026-01-01"`), which a filter compared with the stored ticks or days as values of another type and never matched — built, maintained and rebuilt alike, with no error | (**BL-1990, next train**) A filter compares its value as a time of the column: ISO-8601 (an instant with any offset for a `Timestamp`, `yyyy-MM-dd` for a `Date`) or a number (100-ns ticks; days since 1970-01-01). A definition stored before keeps its text and is read the new way; its result, kept from its checkpoint, still lacks the rows it missed: refresh it once (`POST …/materialized-queries/{name}:refresh`) |
-| A filter MQ does not answer a read whose constant looks the same (**BL-1768, next train**) | A filter result answers a read only when the read's constant **is** the filter's, as a value of the column's type: a `Double` as doubles (`0.3` is not `0.30000000000000004`, `0` is not `1e-40`), an integer, `Timestamp` or `Date` as exact 64-bit integers (a filter written `1e18` is not an integer and does not route), a `Bool`, a `String` (by `eq`) or a `Guid` by value; any other column type does not route | Write the filter's constant as the reads write it. Up to 0.17.1 the two were compared as decimals: a result `d eq 0` answered `d eq 1e-40` with no row, `d lt 0.3` answered `d lt 0.30000000000000004` without a row, and `d gt 1e29` answered `500` |
+| A filter MQ over a `Timestamp` or `Date` column is empty (up to 0.17.1) | Its value was written as ISO-8601 text (`"2026-01-01T00:02:00Z"`, `"2026-01-01"`), which a filter compared with the stored ticks or days as values of another type and never matched — built, maintained and rebuilt alike, with no error | A filter compares its value as a time of the column: ISO-8601 (an instant with any offset for a `Timestamp`, `yyyy-MM-dd` for a `Date`) or a number (100-ns ticks; days since 1970-01-01). A definition stored before keeps its text and is read the new way; its result, kept from its checkpoint, still lacks the rows it missed: refresh it once (`POST …/materialized-queries/{name}:refresh`) |
+| A filter MQ does not answer a read whose constant looks the same | A filter result answers a read only when the read's constant **is** the filter's, as a value of the column's type: a `Double` as doubles (`0.3` is not `0.30000000000000004`, `0` is not `1e-40`), an integer, `Timestamp` or `Date` as exact 64-bit integers (a filter written `1e18` is not an integer and does not route), a `Bool`, a `String` (by `eq`) or a `Guid` by value; any other column type does not route | Write the filter's constant as the reads write it. Up to 0.17.1 the two were compared as decimals: a result `d eq 0` answered `d eq 1e-40` with no row, `d lt 0.3` answered `d lt 0.30000000000000004` without a row, and `d gt 1e29` answered `500` |
 | Base query does not auto-route | No compatible MQ, MQ not ready, or predicate/shape mismatch — or (**ColumnarRead S18, 0.3.0**) the MQ is stale, has updates queued, or has not yet incorporated the newest writes (under a continuous write load it often has not), or the database has no WAL | Use `ExplainRoutingAsync` and inspect matcher conditions; `stats.routedTo` says when a read was routed. A read that goes to the table returns the same answer |
 | MQ result update lag spikes | Async queue pressure or maintainer exceptions | Check queue/lag/error counters and consider `Sync` for critical flows |
 | Duplicate rows after compaction/flush on MQ result table | Known unresolved engine bug from P11 R8 | Track/fix through P11 handoff; do not relax correctness assertions |

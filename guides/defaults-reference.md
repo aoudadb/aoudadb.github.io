@@ -91,14 +91,14 @@ your own configuration, because every non-boolean here self-clamps.
 
 | Setting | Default | Config key | Notes |
 |---|---|---|---|
-| ~~Hot admission seam~~ | — | ~~`Aouda:Memory:HotAdmissionEnabled`~~ | **Removed** (**BL-1831, next train**): a flush always asks the hot ceiling before it creates a hot segment. The key only restored the flush before P53; a configuration that still sets it gets a start-up warning that nothing reads it. |
+| ~~Hot admission seam~~ | — | ~~`Aouda:Memory:HotAdmissionEnabled`~~ | **Removed**: a flush always asks the hot ceiling before it creates a hot segment. The key only restored the flush before P53; a configuration that still sets it gets a start-up warning that nothing reads it. |
 | ~~Rung 0 — drain acceleration~~ | — | ~~`Aouda:Memory:HotDrainAccelerationEnabled`~~ | **Removed (WorkloadCore S17, 0.3.0)** with rung 0: the hot tier is drained by the memory broker's hot-segment demotion under pressure and the demotion sweep at its plain interval. It ran the sweep up to 4× as often, to a lower target, above `T42`. |
 | ~~`T42` — rung 0 water mark~~ | — | ~~`Aouda:Memory:HotDrainAccelerationWaterMark`~~ | **Removed (WorkloadCore S17, 0.3.0)** with rung 0. It was `0.60`. |
 | `T43` — hot debt's soft line | `0.80` | `Aouda:Memory:HotPacingWaterMark` | (**WorkloadCore S16, 0.3.0**) The fraction of the hot ceiling above which hot bytes count as debt for the ingest stall curve (its hard line is the ceiling). `0` means the default. **Clamped to `[0.10, 1.0]` by the engine** (**WorkloadCore S17, 0.3.0**; it was `[T42, 1.0]`). |
 | `T44` — stall horizon | `60 s` | `Aouda:Memory:IngestStallHorizon` | (**WorkloadCore S16, 0.3.0**) The ingest stall curve's horizon: a paced writer is never held below *(hard line − soft line) / T44*. Was `Aouda:Memory:HotControlHorizon`. Unset means the default. |
 | `T45` — rate EWMA half-life | `30 s` | `Aouda:Memory:HotRateEwmaHalfLife` | Half-life of the arrival- and drain-rate averages. A time constant, not a share — every database samples on the same tick and must decay on the same half-life, or two databases' rates are not comparable. |
 | `T41` — process hot ceiling | `true` | `Aouda:Memory:ProcessHotCeilingEnabled` | Bounds the **sum** of every database's hot tier, not only each one. Inert wherever the per-database ceilings already sum correctly; binds only where the 32 MB per-database floor has broken the sum. `false` bounds each database by its own ceiling alone. |
-| ~~Hot-first flush~~ | — | ~~`Aouda:Memory:FlushAlwaysHotFirst`~~ | **Removed** (**BL-1831, next train**): a flush always builds the one representation the ceiling admits (ADR 0050 `D-9`). The key only switched in the old hot-first flush, which the engine keeps for its own measurement and no operator setting reaches; a configuration that still sets it gets a start-up warning that nothing reads it. |
+| ~~Hot-first flush~~ | — | ~~`Aouda:Memory:FlushAlwaysHotFirst`~~ | **Removed**: a flush always builds the one representation the ceiling admits (ADR 0050 `D-9`). The key only switched in the old hot-first flush, which the engine keeps for its own measurement and no operator setting reaches; a configuration that still sets it gets a start-up warning that nothing reads it. |
 | Graph / vector bulk-load temperature | `ColdDirect` | `Aouda:BulkLoad:Temperature` | An edge or vector bulk load writes cold only. `HotAndCold` also keeps a hot copy of each segment it writes, as far as the hot ceiling admits it, for a graph or vector table that is read right after its load. Ordinary **tabular** bulk loads were always cold-only and are unaffected. |
 
 ⚠️ **`T41` itself, and each database's share of it, are not configurable — only the switch is.** Both
@@ -147,7 +147,7 @@ and [Storage](storage.md) (walk-through D).
 
 | Value | Formula | Notes |
 |---|---|---|
-| `MaxWalBytes` (`T23`) at open | `clamp(free / 10, min(256 MB, free / 4), 4 GiB)`, `free` the free bytes of the volume the database's directory is on, a mount below `/` included (**BL-1844, next train**: on Linux it read `/`'s) (256 MB when it cannot be read) | The opening cap. |
+| `MaxWalBytes` (`T23`) at open | `clamp(free / 10, min(256 MB, free / 4), 4 GiB)`, `free` the free bytes of the volume the database's directory is on, a mount below `/` included (on Linux it read `/`'s) (256 MB when it cannot be read) | The opening cap. |
 | `MaxWalBytes` (`T23`) after a reclaim | `max(clamp(A / 10, min(256 MB, A / 4), 4 GiB), min(2 × W, A / 2))`, `A` = free bytes + the WAL's own, `W` = the largest log size seen when retention reclaimed | (**BL-787, 0.3.0**) Recomputed at most once a minute, applied when it moves more than 5 %, and logged (`[WAL] MaxWalBytes … -> …`). Before, the open's value held for the life of the process. |
 | `T24` — segment size | `clamp(T23 / 16, 8 MB, 64 MB)` | Fixed at open. |
 | `T25` — force checkpoint | `0.70 × T23` | Also the WAL debt's soft line for the ingest stall curve. Moves with `T23`. |
@@ -186,7 +186,7 @@ length and how many writes it refused) is one line in the server log, prefixed `
 | Resident result rows | 262,144 keys per query | — | An aggregate's or latest / first-per-key query's rows kept in RAM between commits, charged to the memory governor, least recently touched evicted (**ColumnarMerge S10, 0.2.0**). |
 | Result checkpoint | every 15 s, and at clean shutdown | — | What a restart restores a current result from (**ColumnarMerge S08, 0.2.0**). |
 | Rebuild grant | 1 MB to start, doubling to at most ¼ of the database's governed budget | `Aouda:MaterializedQueries:Rebuild:ReservationFloorBytes` (the start) | (**WorkloadCore S12, 0.3.0**) A rebuild's memory; past it the build splits into `Aouda:MaterializedQueries:Rebuild:MaxPartitions` (64) partitions and spills. `ReservationCeilingBytes`, `SpillEnabled` and `PartitioningEnabled` are removed. See [Materialized queries](materialized.md#211b-what-a-rebuild-costs-and-what-bounds-it). |
-| Rebuild spill ceiling | `-1` (derive: 10 % of the free space of the volume the database's directory is on, ≥ 1 GiB; **BL-1844, next train**: on Linux it read `/`'s) | `Aouda:MaterializedQueries:Rebuild:MaxOutstandingSpillBytes` | (**BL-624, 0.1.38**; kept files counted **BL-624, 0.15.0**) The disk a rebuild's scratch may occupy before `mqSpillCeilingExceeded` turns true; `0` is unbounded. A report, never a limit. |
+| Rebuild spill ceiling | `-1` (derive: 10 % of the free space of the volume the database's directory is on, ≥ 1 GiB (on Linux it read `/`'s) | `Aouda:MaterializedQueries:Rebuild:MaxOutstandingSpillBytes` | (**BL-624, 0.1.38**; kept files counted **BL-624, 0.15.0**) The disk a rebuild's scratch may occupy before `mqSpillCeilingExceeded` turns true; `0` is unbounded. A report, never a limit. |
 | Deferred-pass quiet window | 2 s with no load in flight or committed; 60 s bound | — (constants: `DeferredPassCoordinator.QuietPeriod` / `MaxLag`, `src/Aouda.Engine.Api/Internal/DeferredPassCoordinator.cs`) | (**ColumnarMerge S01, 0.2.0** — a load still streaming no longer counts as quiet.) (**LoadSpeed M.3, 0.4.0**) Also when an `Auto` load into a busy table is caught up: a table is busy while a load is in flight on it, an earlier load's job on it is pending, or a load into it committed within the 2 s; its queries are caught up in one pass once it has been quiet for 2 s, or when the oldest waiting job has waited 60 s (logged as caught up at the bound). Not configurable. |
 | Deferred-pass workers | the CPU budget | `Aouda:Cpu:ConfiguredCores` (or the probed quota) | Read when the work starts (**ColumnarCore S15, 0.2.0**); was the machine's core count capped at 16 / 8. An insert no longer writes queries side by side: in-commit maintenance is deleted (**WorkloadCore S09, 0.3.0**). See [Sizing CPU](sizing.md#sizing-cpu). |
 
@@ -266,13 +266,13 @@ That is worth stating plainly, because **a line the documentation says exists an
 
 ### The log format
 
-The console writes text. **`Logging__Console__FormatterName=aouda-json`** (or `aouda start --output json`) writes one JSON object per line instead, with a `timestamp`, a `level`, a `category`, the `message` and its named values under `properties` (**BL-1978, next train**). The name is `aouda-json`; `json` is the .NET framework's formatter, whose lines carry no timestamp. The fields, an example line, and the one line a refused request writes at `Warning` are on [Linux](../deployment/linux.md#logs) and [Docker](../deployment/docker.md#logs).
+The console writes text. **`Logging__Console__FormatterName=aouda-json`** (or `aouda start --output json`) writes one JSON object per line instead, with a `timestamp`, a `level`, a `category`, the `message` and its named values under `properties`. The name is `aouda-json`; `json` is the .NET framework's formatter, whose lines carry no timestamp. The fields, an example line, and the one line a refused request writes at `Warning` are on [Linux](../deployment/linux.md#logs) and [Docker](../deployment/docker.md#logs).
 
 | Setting | Default | |
 |---|---|---|
 | `Logging:Console:FormatterName` | the console's text format | `aouda-json` selects Aouda's JSON lines |
 | `Logging:Console:FormatterOptions:*` | UTC timestamp, camelCase names, scopes, event ids and exceptions on, one line per entry | The JSON formatter's options |
-| A refused request | one `Warning` line per refusal, at most ten a second for each code (**BL-1978, next train**) | The rest of a storm is written at `Information` |
+| A refused request | one `Warning` line per refusal, at most ten a second for each code | The rest of a storm is written at `Information` |
 
 ### Turning it up
 
@@ -406,7 +406,7 @@ A first admin by password seed, and a key-only operator whose key root comes fro
 ```
 
 Not settings, and unchanged: (**BL-1427, 0.14.0**) a reload is limited to one per 5 s and a dry run to one per 1 s, with a 120 s
-deadline; `aouda.auth.rejected_keys_total` on `GET /api/admin/metrics` counts refused keys by transport and reason (**BL-851, next train**; it was
+deadline; `aouda.auth.rejected_keys_total` on `GET /api/admin/metrics` counts refused keys by transport and reason (it was
 `rejectedApiKeysByTransport` and `rejectedApiKeysByReason` on `GET /api/server/metrics`, gone; **BL-1428, BL-1430, 0.12.0**;
 [counting refused keys](keys-that-survive-a-wipe.md#counting-refused-keys)).
 

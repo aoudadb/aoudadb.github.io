@@ -226,7 +226,7 @@ When both `set` and `setExpr` target the same column, the literal `set` value wi
 - `$col` can only reference columns in the same row — no subqueries or cross-table references.
 - `LIMIT` on `UPDATE` is not supported (only `DELETE` supports `LIMIT` and `ORDER BY`). It is **refused**, not ignored: a .NET or
   embedded `.Limit(n).UpdateAsync(…)` throws `InvalidOperationException`, and a batch update operation with `limit` or `orderBy` is
-  `400 INVALID_REQUEST` (**BL-1785, next train**; before, an embedded update and a batch update with a limit updated every match).
+  `400 INVALID_REQUEST` (before, an embedded update and a batch update with a limit updated every match).
 
 ---
 
@@ -243,9 +243,8 @@ does not log individual row deletions.
 await client.table('auditLog').truncate();
 ```
 
-`truncate()` is the whole table: on a query with a condition, a `limit` or any other narrowing the TypeScript client refuses it, sending nothing
-(**BL-1788, next train**). The .NET client and the embedded package refuse it the same way (`InvalidOperationException`; embedded
-**BL-1785, next train** — before, an embedded `.Where(…).TruncateAsync()` emptied the table). Use `delete()` for some of the rows.
+`truncate()` is the whole table: on a query with a condition, a `limit` or any other narrowing the TypeScript client refuses it, sending nothing. The .NET client and the embedded package refuse it the same way (`InvalidOperationException`; embedded
+before, an embedded `.Where(…).TruncateAsync()` emptied the table). Use `delete()` for some of the rows.
 
 ```csharp
 // .NET
@@ -306,7 +305,7 @@ await client.branches.create({ name: 'pre-truncate-backup', from: 'main' });
 await client.table('auditLog').truncate();
 ```
 
-The branch holds every row the table had when it was created, including rows still in the write buffer (**BL-1760, next train**;
+The branch holds every row the table had when it was created, including rows still in the write buffer (
 before, a branch lacked the buffered rows, so a safety net taken right after a write missed it). The rows stay readable **through
 the branch** (`POST …/branches/{name}/query`) after the truncate. A branch merge applies schema changes only: it does not bring
 the rows back into `main` — copy them back yourself if you need them there. A table at durability `memory` is empty in a branch.
@@ -570,7 +569,7 @@ await client.table('products')
 ### TypeScript client
 
 Each operation's `where` is a callback that adds conditions and nothing else; a delete's `limit` and `orderBy` are members of the operation, and
-anything `batch()` would not carry is refused before it is sent (**BL-1788, next train**; [what each call carries](../clients/typescript.md#update)).
+anything `batch()` would not carry is refused before it is sent ([what each call carries](../clients/typescript.md#update)).
 
 ```ts
 const result = await client.table('orders')
@@ -646,7 +645,7 @@ Content-Type: application/json
 }
 ```
 
-**What an operation carries** (**BL-1785, BL-1665, next train**). A delete operation takes `where`, `limit` and `orderBy`; an update
+**What an operation carries**. A delete operation takes `where`, `limit` and `orderBy`; an update
 operation takes `where`, `set` and `setExpr`. An update operation with `limit` or a non-empty `orderBy` is refused with
 `400 INVALID_REQUEST` — *Operation[i] update operation cannot include limit/orderBy: they bound a delete.* — before any operation runs;
 before, the server ignored both and updated every row the `where` matched. A delete operation with `set` / `setExpr` is refused too. Both

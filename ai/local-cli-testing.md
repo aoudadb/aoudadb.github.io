@@ -62,8 +62,8 @@ A start whose state file names a running server ends `aouda start: START_ALREADY
 `--state-dir` rather than deleting another agent's file. A state file that names a process which has exited, a reused pid or a
 **zombie** (exited, not reaped by its parent — a test harness that never waits on its child) is not a running server: the start prints
 one line saying so and goes on, and `stop`, `status` and `doctor` read it the same way. A state directory that cannot be written is a
-warning, not a failed start; `aouda stop` then does not find that server by itself (**BL-1093, next train**). Every failed start ends
-with one coded line, the last on standard error ([codes](../reference/cli.md#start), **BL-1472, next train**): an agent can match
+warning, not a failed start; `aouda stop` then does not find that server by itself. Every failed start ends
+with one coded line, the last on standard error ([codes](../reference/cli.md#start)): an agent can match
 `^aouda start: [A-Z_]+:` rather than read a stack trace.
 
 ## Do not (engine / CLI traps)
