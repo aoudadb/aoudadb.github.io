@@ -197,7 +197,8 @@ as `"table": ""`); it is resolved again when the row's key changes.
 - **What a formula may read:** an ordinary table with a strict primary key, a formula table, or the result of a [materialized query](materialized.md)
   that is **not** built over a formula table (one whose source chain holds a formula table is refused: the dependency between them cannot be
   followed through the query). Not an edge table, not an engine-owned table.
-- **A `conditional`'s `when`** reads columns of the formula's own row, as `colRef` does.
+- **A `conditional`'s `when`** is an expression of type `Bool` (**ADR 0076 D-4, next train**): it reads columns of the formula's own row
+  with `colRef`, and may read a cell with `cellRef`, as any operand does.
 
 ---
 
@@ -212,7 +213,7 @@ as `"table": ""`); it is resolved again when the row's key changes.
 | `colRef` | A column of the formula's own row: `{ "type": "colRef", "col": "Revenue" }`. |
 | `arithmetic` | `+ - * /` over two nodes: `{ "type": "arithmetic", "op": "-", "left": …, "right": … }`. |
 | `coalesce` | The first non-null argument. |
-| `conditional` | `{ "when": <predicate on the row's columns>, "then": …, "else": … }`. |
+| `conditional` | `{ "when": <predicate>, "then": …, "else": … }` — `when` is an expression of type `Bool`: `{ "type": "call", "fn": "gt", "args": [{ "type": "colRef", "col": "Revenue" }, { "type": "literal", "value": 0 }] }` (**ADR 0076 D-4, next train**; it was a where clause). `then` where it is TRUE, `else` where it is FALSE or unknown. |
 | `call` | A function, below. |
 
 Not `param`: a formula has no parameters (`400 FORMULA_INVALID`).
