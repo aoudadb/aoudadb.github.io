@@ -303,7 +303,8 @@ concluding nothing was written.
 | `doctor` | Findings for an install that will not start. |
 | `service install` / `uninstall` | Register with systemd or the Windows service manager. The data directory is not touched on uninstall. |
 | `databases` (`db`) | `list`, `get`, `create`, `drop`, `quarantine`, `unquarantine`, `inspect`. |
-| `table backfill` | Offline backfill. Takes the data-directory lock. |
+| `table backfill` | Offline backfill. Takes the data-directory lock. Refused on a replica-set member's data directory (`MEMBER_DATA_DIRECTORY_REFUSED`, exit 1) (**IR-M3, next train**). |
+| `replication clear-member --data-dir <dir>` | Clear the member mark of a stopped member's data directory, so an offline tool, the embedded engine or a server with no replica-set configuration may write on it. Refused while a server holds the directory. The directory must not rejoin its set as it is: start a member on an empty data directory. Exit 0, 1, 64 (**IR-M3, next train**). |
 | `table bulk-load` | Load one table from JSONL. |
 | `bulk-load` | Load several tables from JSONL, one commit. |
 | `mq refresh` | Refresh a materialized query. |
