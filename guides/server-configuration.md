@@ -180,8 +180,8 @@ To change data path or port after install, update the **service command line** (
 | --- | --- | --- | --- |
 | **Data path** | Service CLI / env / optional appsettings | Yes (service definition or env) | Yes (data dir unchanged) |
 | **Listen port** | Service CLI / env / optional appsettings | Yes | Yes |
-| **Memory budgets** | `PATCH /admin/config` | **No** — in-memory only; reverts to startup-bound values | Reverts unless set in env/CLI/appsettings |
-| **Log level** (`/admin/config`) | `PATCH /admin/config` | **No** — in-memory only | Reverts |
+| **Memory budgets** (`memory.*`) | `PATCH /admin/config` | **Yes** — saved in the server's `_settings` database (`server.memory`) before it is applied (**BL-1016, 0.4.0**) and applied again at start. A saved `0` cap is "not set": the startup configuration's value stands | Yes |
+| **Log levels** (`logging.level`, `logging.categories`) | `PATCH /admin/config`, Studio | **Yes** — saved in `_settings` (`server.logging`) before they are applied, and applied again at start (**next train**; before it a saved level was restored and echoed but reached no logger, and a level saved then is not applied: set it again). Remove them with `null` to return to the startup levels | Yes |
 | **Backup schedule, destination and retention policy** | `PUT /admin/backup/schedule`, `PUT /admin/backup/retention`, `aouda backup retention`, `PATCH /admin/config`, Studio | **Yes** — saved in the server's `_settings` database (`server.backup`) before it is applied (**BL-1016, 0.4.0**) and restored by a backup of that database. **No retention policy is set by default: nothing is pruned** | Yes |
 | **Cluster topology** | `POST /admin/cluster/join` etc. | **Yes** — `{DataPath}/cluster-state.json` | Yes |
 | **Drain flags** | `PATCH /admin/cluster/...` | **No** — in-memory only | Lost on restart |
@@ -192,7 +192,7 @@ To change data path or port after install, update the **service command line** (
 | **`aouda.json`** (`Aouda:Declaration`) | Operator-mounted file, named by the setting | Yes (re-read each start) **and by every `aouda reload`** | Yes |
 
 {: .note }
-Runtime config from `PATCH /admin/config` is **not** written back to `appsettings.json` or environment variables. Only backup schedule changes that go through `RuntimeBackupConfig` are persisted to disk automatically.
+Runtime config from `PATCH /admin/config` is **not** written back to `appsettings.json` or environment variables. What it sets — memory budgets, log levels, the backup schedule — is saved in the server's `_settings` database and applied again at every start, over the startup configuration.
 
 ---
 
@@ -221,12 +221,13 @@ What `aouda reload` applies, and what takes a restart. A setting a reload cannot
 | Roles, `signup`, principals and their credentials | The file's access section | **Reload** | The file is the one writer of what it declares (`409 DECLARED_IN_CONFIGURATION` on the API) |
 | `authDatabase` of a database with **no link yet** | The file | **Reload** | Changing an existing link, or `kind`, is an **error**: the reload changes nothing |
 | A database's operational fields (`durability`, `maxMemoryShareBytes`, `memoryWeight`, `defaultTemperature`, `replicationMode`, `writeConcern`, `writeConcernTimeoutMs`, `onWriteConcernTimeout`) | The file | **Restart** | Re-applied at every start; a reload lists them under `restartRequired` |
+| `maxMemoryShareBytes`, `memoryWeight` of a database the file does **not** declare | [`PATCH /api/databases/{db}`](../reference/http-api.md#patch-apidatabasesdb) | **Immediately**, not a reload (**StudioControl S03, next train**) | Persisted; in force at once while the database is open. On a declared database the call refuses a changed member (`409 DECLARED_IN_CONFIGURATION`) |
 | `schemaAllowDestructive` | The file | **Restart** | A reload never applies a destructive change |
 | A database **removed** from the file | The file | Nothing | Reported as `orphaned` and left alone |
 | A `{ "file": path }` secret (`keyRoot`, a password seed) | The file the declaration names | **Reload** | The file is re-read. A `{ "env": NAME }` secret is the process environment: changing it takes a **restart** |
 | `Aouda:Declaration` or `Aouda:Environment` | Settings | **Restart** | The reload keeps reading the file the process started with |
 | Port, bind address, listeners, memory budget, `Aouda:SkipDatabases`, every other `Aouda:` setting | Any | **Restart** | Listed under `restartRequired` |
-| Memory budgets, log level, backup schedule | `PATCH /admin/config` | **Immediately**, not a reload | Memory budgets and log level are in-memory only and revert on restart ([§4](#4-what-survives-a-restart)) |
+| Memory budgets, log levels, backup schedule | `PATCH /admin/config` | **Immediately**, not a reload | Saved, and applied again after a restart ([§4](#4-what-survives-a-restart)) |
 
 A reload refuses as a whole, changing nothing, when any finding is an error (`422 RELOAD_REFUSED`). On a node that does not accept writes, phase 1 runs and `writes` is `skipped`.
 

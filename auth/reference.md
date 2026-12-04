@@ -47,6 +47,7 @@ One row per code of this model. The body is `{ "error", "message", "requestId", 
 | `AUTH_SIGNUP_DISABLED` | 403 |
 | `AUTH_OIDC_TRUST_OVERLAP` | 409 |
 | `AUTH_OIDC_JWKS_CONFLICT` | 409 |
+| `AUTH_SIGNUP_OIDC_UNPINNED` | 400 |
 | `AUTH_BUILTIN_READ_ONLY` | 409 |
 | `AUTH_NAME_TAKEN` | 409 |
 | `AUTH_PRINCIPAL_NOT_FOUND` | 404 |
