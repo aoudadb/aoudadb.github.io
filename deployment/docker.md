@@ -21,9 +21,9 @@ docker pull ghcr.io/aoudadb/aouda-server:<version>
 
 You need a token with `read:packages` on the `aoudadb` organisation.
 
-> **If you have seen `image: aouda/server` or `aouda/studio` in older documentation, those images do not exist.** They were never published under those names, and any compose file or chart still naming them will fail to pull. Studio's image is **`ghcr.io/aoudadb/aouda-studio`** (**BL-1982, next train**), private in the same way: the repository's `docker-compose.yml` starts it beside the server, so log in to `ghcr.io` before `docker compose up`, or start only the server with `docker compose up aouda`.
+> **If you have seen `image: aouda/server` or `aouda/studio` in older documentation, those images do not exist.** They were never published under those names, and any compose file or chart still naming them will fail to pull. Studio's image is **`ghcr.io/aoudadb/aouda-studio`**, private in the same way: the repository's `docker-compose.yml` starts it beside the server, so log in to `ghcr.io` before `docker compose up`, or start only the server with `docker compose up aouda`.
 
-**Platforms** (**BL-1982, next train**). The server image is one manifest for **`linux/amd64` and `linux/arm64`**, so the same `docker pull` works on an Arm host (a Graviton instance, an Ampere VM, an Apple-silicon Linux VM); earlier images are `linux/amd64` only. Linux is the supported platform ([Deployment](index.md#supported-platform-bl-1982-next-train)). The Studio image is `linux/amd64` only.
+**Platforms**. The server image is one manifest for **`linux/amd64` and `linux/arm64`**, so the same `docker pull` works on an Arm host (a Graviton instance, an Ampere VM, an Apple-silicon Linux VM); earlier images are `linux/amd64` only. Linux is the supported platform ([Deployment](index.md#supported-platform)). The Studio image is `linux/amd64` only.
 
 ---
 
@@ -337,7 +337,7 @@ docker compose logs --no-log-prefix aouda | grep -E '^error +[A-Z_]+' | tail -5 
 docker compose ps -a aouda                                                        # STATUS: Restarting (78) ...
 ```
 
-(**BL-1472, next train**) Every other start that fails — a port already bound, a bind address the container does not have, a data
+Every other start that fails — a port already bound, a bind address the container does not have, a data
 volume that is read-only or owned by another uid, a certificate that is not mounted — exits `1`, and its **last line** on standard error
 is the cause, with a code from [the CLI reference](../reference/cli.md#start):
 
@@ -363,12 +363,11 @@ when the start would refuse. See [Plan a declaration](../guides/plan.md).
 ## Logs
 
 The container logs to stdout, so `docker logs aouda` is all of it. (**BL-1461, 0.14.0**) The one exception is a refused or failed
-start's own lines, which go to standard error (a failed start's last line is its `aouda start: <CODE>: …` line, **BL-1472, next
-train**); `docker logs` shows both streams.
+start's own lines, which go to standard error (a failed start's last line is its `aouda start: <CODE>: …` line); `docker logs` shows both streams.
 
 ⚠️ **The default log level is `Warning`** for every category except startup narration. If a line the documentation mentions is not appearing, that is usually why — see [Defaults reference](../guides/defaults-reference.md#logging-defaults).
 
-**JSON lines, for a log collector** (**BL-1978, next train**). The console writes text by default. To write one JSON object per line, which Loki, Elastic, Datadog, Splunk and the cloud agents read, name Aouda's formatter:
+**JSON lines, for a log collector**. The console writes text by default. To write one JSON object per line, which Loki, Elastic, Datadog, Splunk and the cloud agents read, name Aouda's formatter:
 
 ```bash
 Logging__Console__FormatterName=aouda-json   # an environment variable: a container's `-e`, a Compose `environment:`
@@ -393,7 +392,7 @@ aouda start --output json                     # the same, for one run
 
 The formatter's options are under `Logging:Console:FormatterOptions:` (`UseCamelCase`, `IncludeScopes`, `IncludeEventId`, `IncludeException`, `IndentJson`); leave `IndentJson` off for a collector. The default format and the default levels are unchanged: text, and `Warning`.
 
-**A refused request is one line, and the default shows it** (**BL-1978, next train**). A request the server answers with an error that has a code (a `400`, `401`, `403`, `404`, `409`, `429`, `503`) writes `Request refused.` at `Warning`, with the `code`, the `statusCode`, the `requestId` (the caller's `X-Request-Id`, `-` when it sent none), the `correlationId` (the `X-Correlation-ID` the response carries) and the path. A `5xx` other than `503` is written at `Error`. A line is not written for a success, and an answer with no coded body (a route that does not exist) keeps its `Request completed` line at `Information`. A server in a refusal storm does not write a storm: **at most ten lines per code per second** are written at `Warning`, the rest at `Information`, and the next line of the code reports how many lines were left out in `suppressed`; `Logging__LogLevel__Default=Information` brings every line back.
+**A refused request is one line, and the default shows it**. A request the server answers with an error that has a code (a `400`, `401`, `403`, `404`, `409`, `429`, `503`) writes `Request refused.` at `Warning`, with the `code`, the `statusCode`, the `requestId` (the caller's `X-Request-Id`, `-` when it sent none), the `correlationId` (the `X-Correlation-ID` the response carries) and the path. A `5xx` other than `503` is written at `Error`. A line is not written for a success, and an answer with no coded body (a route that does not exist) keeps its `Request completed` line at `Information`. A server in a refusal storm does not write a storm: **at most ten lines per code per second** are written at `Warning`, the rest at `Information`, and the next line of the code reports how many lines were left out in `suppressed`; `Logging__LogLevel__Default=Information` brings every line back.
 
 ---
 

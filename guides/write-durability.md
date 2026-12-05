@@ -64,7 +64,7 @@ nothing is lost, a named test in the repository proves it.
   `POST /api/databases/{db}/unquarantine?salvagePastCorruptWal=true` (or `aouda databases unquarantine --salvage-corrupt-wal`), which
   skips the frame and applies the frames after it — the writes of the skipped frame are lost, and the open logs it. The salvaged open
   closes the damaged segment at its next write, and before it serves it writes the rows it replayed out of the write buffer and
-  checkpoints, so the replay's start is past the damaged frame and the next open needs no salvage (**BL-1985, next train**; before,
+  checkpoints, so the replay's start is past the damaged frame and the next open needs no salvage (before,
   a later open — after a crash, or after a clean close — was refused again, and the database had to be salvaged on every open). If
   that write-out fails, the open still serves and says so in its log; the next open may then need salvage again. **Two cases the check cannot tell from a torn tail**, so "a damaged frame refuses the open" is
   not absolute: (1) damage in the very last frame written, or a length prefix damaged in more than one bit so that the frame seems to run
@@ -80,7 +80,7 @@ nothing is lost, a named test in the repository proves it.
   back out of order; one such case (an `os` mark or a load file reaching the disk ahead of the log) is an open card (BL-1705): it can keep
   an UPDATE's delete of the old row and lose the new row — half a statement, which the model does not show. If you cannot lose
   an acknowledged write, use `strict`.
-- **A catalog change, a backup and a clean shutdown sync the log in an `os` database** (**BL-2023, next train**). Each writes a file
+- **A catalog change, a backup and a clean shutdown sync the log in an `os` database**. Each writes a file
   that is durable at once — the catalog, a backup's record of the log position it holds everything below, the clean-shutdown marker —
   so each first makes the log durable up to it: one `fsync` per catalog change, per backup and per shutdown. Before it, a power loss
   could keep a table the log never created (or lose one it never dropped), so a point-in-time restore and a replica went without the
@@ -154,7 +154,7 @@ empties it, the load's rows with it, although the load answered committed.
 ### Changing a level
 
 A database's level is read at **every open**. A declared database changes level at its restart: the declared level is written to the
-registry before the database opens, so the first restart after the change runs it (**BL-1745, next train**: before, that restart still
+registry before the database opens, so the first restart after the change runs it (before, that restart still
 opened at the old level and the declared one took a second restart, while `GET /api/databases/{db}` already reported it — a database
 declared `unlogged` then `strict` answered a write `200` and lost it to a crash). `options.durability` reports the level the database
 runs at while it is open.
@@ -205,7 +205,7 @@ There is no alias and no shim; each old name is refused where it would have been
 
 | Old | Where | Now |
 |---|---|---|
-| `enableWal`, `dataDurability` | `POST /api/databases` body | **400** `REQUEST_MEMBER_UNKNOWN` naming the member; the `remedy` lists the body's members, `durability` among them (**BL-1832, next train**; it was `400 INVALID_REQUEST`) |
+| `enableWal`, `dataDurability` | `POST /api/databases` body | **400** `REQUEST_MEMBER_UNKNOWN` naming the member; the `remedy` lists the body's members, `durability` among them (it was `400 INVALID_REQUEST`) |
 | An unknown level — including `"Strict"` (capitalised), `"MemoryOnly"`, `"everysec"` | `POST /api/databases` `durability` | **400** naming the four levels |
 | `EnableWal`, `DataDurability` | `Aouda:Databases:<db>` server config | Startup is refused (`SETTING_REMOVED`), naming `databases.<db>.durability` of `aouda.json` (**BL-1463, 0.16.0**; before, startup validation failed naming `Durability`) |
 | `EnableWal` (in code, or config `Aouda:EnableWal`) | Embedded | The open throws, naming `Durability` |
@@ -640,7 +640,7 @@ Expected result:
 
 Primary operational surfaces:
 - Health:
-  - `WalHealthCheck` reports each database whose log stopped after a failed write or sync (**BL-1843, next train**; it read queue counters nothing wrote).
+  - `WalHealthCheck` reports each database whose log stopped after a failed write or sync (it read queue counters nothing wrote).
   - `HealthController` exposes summary/details.
 - Metrics:
   - `MetricsController` exposes snapshots from `MetricsCollector`.
@@ -690,7 +690,7 @@ Operational guidance:
   - The open retires the WAL it finds, and refused: its flush could not finish in 5 minutes, an `os` load is not promoted yet, or the database
     requires its WAL archived before deletion. The WAL is kept; fix the cause and open again, or open it at `strict` or `os` ([Changing a level](#changing-a-level)).
 - "`400 REQUEST_MEMBER_UNKNOWN` naming `enableWal` or `dataDurability` on database create"
-  - The body sends a member it does not have; the level is `durability` (**BL-1832, next train**).
+  - The body sends a member it does not have; the level is `durability`.
 - "`400 INVALID_REQUEST` naming the four levels on database create"
   - The body's `durability` is spelled differently from `strict` / `os` / `unlogged` / `memory` (lower case).
 

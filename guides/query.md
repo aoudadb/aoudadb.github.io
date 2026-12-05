@@ -536,7 +536,7 @@ What to monitor first:
 - Partition pruning and hot-tier hits: `Perf.SegmentsPrunedByPartitionKey`, `Perf.HotSegmentHits` / `HotSegmentMisses`.
 - Parallel execution behavior: `Perf.ParallelSegmentScans`.
 - On the wire: `aouda.query.rows_scanned_total` (by `tier`), `row_groups_read_total`, `row_groups_pruned_total`,
-  `segments_pruned_total` (by `reason`) and `parallel_scans_total` on [`GET /api/admin/metrics`](../reference/http-api.md#admin-metrics-bl-851-next-train) (**BL-851, next train**;
+  `segments_pruned_total` (by `reason`) and `parallel_scans_total` on [`GET /api/admin/metrics`](../reference/http-api.md#admin-metrics) (
   the old `query` subsystem object is gone).
 
 Quick-answer matrix:

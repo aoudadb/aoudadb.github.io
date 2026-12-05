@@ -362,7 +362,7 @@ aouda doctor --output json
 
 These are the same on every platform and for every way of running the server (`aouda start`, the unit, the container).
 
-(**BL-1472, next train**) **`aouda start` ends with `0`, `1`, `64` or `78`, and nothing else of its own.** `0` is a stop that was asked for
+**`aouda start` ends with `0`, `1`, `64` or `78`, and nothing else of its own.** `0` is a stop that was asked for
 — a running server's SIGTERM, and a SIGTERM, SIGINT or `systemctl stop` that arrived before the server was ready, whatever the stop
 interrupted (the last line is then `START_STOPPED`). `1` is a start that failed for a reason a restart may clear, `78` a start refused for
 its configuration. Every failure ends with one line, the last on standard error, naming its code — `aouda start: START_ADDRESS_IN_USE:
@@ -414,11 +414,10 @@ mode instead, **BL-1462**); `DEV_ADMIN_REFUSED`; `CONFIGURATION_INVALID`; and
 The unit names `78` in `RestartPreventExitStatus=`, so a refused start goes to `failed` at once instead of being restarted five times;
 `journalctl -u aouda` shows the findings. Fix the setting, then `systemctl reset-failed aouda` and `systemctl start aouda`. Any other
 failed start (a port already bound, a file that cannot be read, a disk error) exits `1` with its coded line, and the unit restarts it, up
-to five times in 300 s: the holder of a port may exit, a volume may be mounted, a permission may be fixed (**BL-1472, next train**). A
+to five times in 300 s: the holder of a port may exit, a volume may be mounted, a permission may be fixed. A
 configuration the server cannot build with — a bind that is not an address, a port out of range, a `Logging:LogLevel` value that is not a
 level, a list where one value is expected, an OTLP endpoint that is not a URI — is a refusal (`78`) with the code `aouda plan` reports,
-and so is a `Server/databases.json` or `Server/pending_jobs.json` that is not what it is (`DATA_DIRECTORY_FILE_INVALID`, **BL-1548, next
-train**): a restart cannot clear either. A unit
+and so is a `Server/databases.json` or `Server/pending_jobs.json` that is not what it is (`DATA_DIRECTORY_FILE_INVALID`): a restart cannot clear either. A unit
 written by an earlier `aouda service install` lacks the line: re-run the install, or add `RestartPreventExitStatus=78` under
 `[Service]` and `systemctl daemon-reload`.
 
@@ -440,7 +439,7 @@ journalctl -u aouda -f
 
 ⚠️ **The default log level is `Warning`** for everything except startup narration. If you are looking for a line the documentation says exists and not seeing it, that is why — see [Defaults reference](../guides/defaults-reference.md#logging-defaults).
 
-**JSON lines, for a log collector** (**BL-1978, next train**). The console writes text by default. To write one JSON object per line, which Loki, Elastic, Datadog, Splunk and the cloud agents read, name Aouda's formatter:
+**JSON lines, for a log collector**. The console writes text by default. To write one JSON object per line, which Loki, Elastic, Datadog, Splunk and the cloud agents read, name Aouda's formatter:
 
 ```bash
 Logging__Console__FormatterName=aouda-json   # an environment variable: a unit's Environment=, a container's -e
@@ -465,7 +464,7 @@ aouda start --output json                     # the same for one run; --Logging:
 
 The formatter's options are under `Logging:Console:FormatterOptions:` (`UseCamelCase`, `IncludeScopes`, `IncludeEventId`, `IncludeException`, `IndentJson`); leave `IndentJson` off for a collector. The default format and the default levels are unchanged: text, and `Warning`.
 
-**A refused request is one line, and the default shows it** (**BL-1978, next train**). A request the server answers with an error that has a code (a `400`, `401`, `403`, `404`, `409`, `429`, `503`) writes `Request refused.` at `Warning`, with the `code`, the `statusCode`, the `requestId` (the caller's `X-Request-Id`, `-` when it sent none), the `correlationId` (the `X-Correlation-ID` the response carries) and the path. A `5xx` other than `503` is written at `Error`. A line is not written for a success, and an answer with no coded body (a route that does not exist) keeps its `Request completed` line at `Information`. A server in a refusal storm does not write a storm: **at most ten lines per code per second** are written at `Warning`, the rest at `Information`, and the next line of the code reports how many lines were left out in `suppressed`; `Logging__LogLevel__Default=Information` brings every line back.
+**A refused request is one line, and the default shows it**. A request the server answers with an error that has a code (a `400`, `401`, `403`, `404`, `409`, `429`, `503`) writes `Request refused.` at `Warning`, with the `code`, the `statusCode`, the `requestId` (the caller's `X-Request-Id`, `-` when it sent none), the `correlationId` (the `X-Correlation-ID` the response carries) and the path. A `5xx` other than `503` is written at `Error`. A line is not written for a success, and an answer with no coded body (a route that does not exist) keeps its `Request completed` line at `Information`. A server in a refusal storm does not write a storm: **at most ten lines per code per second** are written at `Warning`, the rest at `Information`, and the next line of the code reports how many lines were left out in `suppressed`; `Logging__LogLevel__Default=Information` brings every line back.
 
 ---
 

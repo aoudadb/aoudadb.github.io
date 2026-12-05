@@ -71,6 +71,6 @@ A credential is a bearer token: a key or a session. There is no second header.
 
 - **Capability tokens.** A credential names a principal. It does not carry a capability.
 - **A hosted OAuth authorization server.** Workload identity is an OIDC trust and `aouda login --oidc`. Browser sign-in is Aouda's own password (and MFA). There is no authorization-code server to point a third-party login at.
-- **A login page for an external provider.** A person signs up and signs in with a password on the auth database. People of an external issuer sign in by exchanging that issuer's token (`signup.oidc`, **BL-1623, next train**); the server hosts no redirect-based login to a third party.
+- **A login page for an external provider.** A person signs up and signs in with a password on the auth database. People of an external issuer sign in by exchanging that issuer's token (`signup.oidc`); the server hosts no redirect-based login to a third party.
 
 Each of those is absent on purpose. This page does not promise a date.

@@ -116,7 +116,7 @@ Starting `aouda start` (or `Aouda.Server.exe start`) with no arguments produces:
 | Max concurrent requests | `50` | Returns HTTP 503 when exceeded; queue up to 100 |
 | HTTP/2 | `true` | Kestrel serves HTTP/1.1 and HTTP/2 simultaneously |
 | Tracing | `false` | OpenTelemetry disabled until opt-in |
-| Structured (JSON) logging | `false` | Simple console formatter; enable via `Logging:Console:FormatterName: aouda-json` (**BL-1978, next train**; `json` is the .NET framework's formatter, not Aouda's) |
+| Structured (JSON) logging | `false` | Simple console formatter; enable via `Logging:Console:FormatterName: aouda-json` (`json` is the .NET framework's formatter, not Aouda's) |
 | Health startup delay | `10 s` | `/ready` suppresses failures during startup window |
 | Database durability | `strict` per-db (**Lead S26, 0.6.0**) | WAL written through to disk before a write is visible; `os`, `unlogged` and `memory` are opt-in ([levels](write-durability.md#durability-levels-lead-s26-060)) |
 | Replication mode | `Replicate` per-db | Tables replicated to secondaries by default |
@@ -135,12 +135,12 @@ Starting `aouda start` (or `Aouda.Server.exe start`) with no arguments produces:
 - **Multi-database mode (P6)** — One `AoudaEngine` per database, `DatabaseManager`, `databases.json` registry, `/api/databases/{db}/…` routing.
 - **Database CRUD** — `POST/GET/DELETE /api/databases` and `GET /api/databases/{db}`.
 - **Database-scoped data API** — Query, insert, schema, materialized queries, streaming, branches all under `/api/databases/{db}/…`.
-- **Server-level observability** — `/api/server/memory`, `/api/admin/metrics` and its `history` (the [admin metrics contract](../reference/http-api.md#admin-metrics-bl-851-next-train), **BL-851, next train**: `/api/server/metrics` and `/api/server/databases/{db}/metrics` are gone), `/health`, `/ready`, `/health/detailed`.
+- **Server-level observability** — `/api/server/memory`, `/api/admin/metrics` and its `history` (the [admin metrics contract](../reference/http-api.md#admin-metrics): `/api/server/metrics` and `/api/server/databases/{db}/metrics` are gone), `/health`, `/ready`, `/health/detailed`.
 - **Graceful shutdown** — `POST /api/server/shutdown` (loopback-only).
 - **Row count** — `POST /api/databases/{db}/query/count`.
 - **Connection lifecycle middleware** — request timeout (504), concurrency limit (503), correlation ID propagation, request logging.
 - **AOUDA_\* environment variable configuration** — Full config surface via env vars and CLI args.
-- **Structured JSON logging** — opt-in via `Logging:Console:FormatterName: aouda-json` (**BL-1978, next train**); the fields are on [Linux](../deployment/linux.md#logs).
+- **Structured JSON logging** — opt-in via `Logging:Console:FormatterName: aouda-json`; the fields are on [Linux](../deployment/linux.md#logs).
 - **OpenTelemetry tracing** — opt-in; OTLP export configured in `Aouda:Tracing`.
 - **Per-database memory governance** — `ServerMemoryBudgetManager` with per-engine budget tracking.
 - **Per-database health checks** — `DatabaseHealthCheck` included in `/health/detailed`.
@@ -153,7 +153,7 @@ Starting `aouda start` (or `Aouda.Server.exe start`) with no arguments produces:
 - **TypeScript client `client.Databases.get(name)` and `drop(name)`** — HTTP `GET /api/databases/{db}` and `DELETE /api/databases/{db}` exist on the server; the TypeScript client wraps are tracked as a follow-on item.
 - **`client.Databases.DropAsync()` in .NET client** — `AoudaDatabasesApi` currently exposes only `ListAsync` and `CreateAsync`; `GET /api/databases/{db}` and `DELETE /api/databases/{db}` are server-implemented but not wrapped. Backlog item.
 - **Per-database Prometheus scrape** — Current metrics API emits JSON; Prometheus format is explicitly deferred.
-- **Historical per-database metrics series** — `GET /api/admin/metrics/history` keeps 24 h of a closed set of process-wide series; no `database`-labelled series is kept (**BL-851, next train**).
+- **Historical per-database metrics series** — `GET /api/admin/metrics/history` keeps 24 h of a closed set of process-wide series; no `database`-labelled series is kept.
 
 ### Reserved / Not Yet Wired
 
@@ -188,9 +188,9 @@ Starting `aouda start` (or `Aouda.Server.exe start`) with no arguments produces:
 | Startup reconcile of the declared `databases` | ✅ | | | P6 §2 #7 | |
 | Database lifecycle state machine (Creating/Active/Dropping/Dropped) | ✅ | | | `src/Aouda.Engine.Storage/Registry/DatabaseState.cs` | |
 | Per-database memory governance | ✅ | | | `src/Aouda.Engine.Api/ServerMemoryBudgetManager.cs`, P6 §2 #14 | |
-| Per-database request counts (`aouda.database.requests_total`) | ✅ | | | `src/Aouda.Server/Middleware/HttpMetricsMiddleware.cs` (**BL-851, next train**) | |
+| Per-database request counts (`aouda.database.requests_total`) | ✅ | | | `src/Aouda.Server/Middleware/HttpMetricsMiddleware.cs` | |
 | `GET /api/server/memory` | ✅ | | | `src/Aouda.Server/Controllers/ServerController.cs` line 44 | |
-| `/api/admin/metrics` (ADR 0073) | ✅ | | | `src/Aouda.Server/Controllers/MetricsController.cs`, `src/Aouda.Server/Metrics/MetricsReader.cs` (**BL-851, next train**) | |
+| `/api/admin/metrics` (ADR 0073) | ✅ | | | `src/Aouda.Server/Controllers/MetricsController.cs`, `src/Aouda.Server/Metrics/MetricsReader.cs` | |
 | `/health`, `/ready`, `/health/detailed` | ✅ | | | `src/Aouda.Server/Controllers/HealthController.cs`, P4 §2 #18 | |
 | Per-database health check | ✅ | | | `src/Aouda.Server/Health/DatabaseHealthCheck.cs`, P6 §2 #15 | |
 | `POST /api/server/shutdown` (loopback only) | ✅ | | | `src/Aouda.Server/Controllers/ServerController.cs` line 162, P7 §2 #11 | |
@@ -206,7 +206,7 @@ Starting `aouda start` (or `Aouda.Server.exe start`) with no arguments produces:
 | Admin management API under `/admin/*` (P16) | ✅ | | | `src/Aouda.Server/Controllers/Cluster|Backup|Config|Node|CapabilitiesController.cs`, P16 §5.3 | |
 | Runtime config persistence (`cluster-state.json`; the backup schedule is in the `_settings` database) | ✅ | | | P16 §3.2, §5.6 | |
 | Prometheus scrape format | | | ❌ | P4 §10 (deferred); P6 §10 | See §2.18 |
-| Open connections and requests in flight (`aouda.realtime.connections_count`, `aouda.http.in_flight_count`) | ✅ | | | ADR 0073 (**BL-851, next train**); `MetricsSummary` and its constant `ActiveConnections` are gone | |
+| Open connections and requests in flight (`aouda.realtime.connections_count`, `aouda.http.in_flight_count`) | ✅ | | | ADR 0073; `MetricsSummary` and its constant `ActiveConnections` are gone | |
 | `aouda dev` as distinct ephemeral mode | | ❌ | | ADR 0026; P16 SA6 not evidenced; `aouda start` is the shipped entry point | See §2.18 |
 
 ---
@@ -248,7 +248,7 @@ An `Aouda.Server` process is a thin ASP.NET Core host. Its role is to:
 | `/api/databases` | Server-level database management (no db context required) | `GET /api/databases`, `POST /api/databases` |
 | `/api/databases/{db}/…` | Per-database data plane | `/api/databases/{db}/query`, `/api/databases/{db}/tables/*` |
 | `/api/server/…` | Server-level diagnostics | `/api/server/memory`, `/api/server/shutdown` |
-| `/api/admin/metrics` | The admin metrics contract (ADR 0073, **BL-851, next train**) | `/api/admin/metrics`, `/api/admin/metrics/history` |
+| `/api/admin/metrics` | The admin metrics contract (ADR 0073) | `/api/admin/metrics`, `/api/admin/metrics/history` |
 | `/admin/…` | Management-plane admin (P16, requires server-auth scope) | `/admin/cluster/*`, `/admin/backup/*`, `/admin/config`, `/admin/node`, `/admin/capabilities` |
 | `/health`, `/ready`, `/health/detailed` | Kubernetes / load-balancer probes | |
 | `/api/auth/…` | Authentication and setup | `/api/auth/setup/status` |
@@ -314,7 +314,7 @@ Process start
       CORS, data-plane route allow-list
       RateLimiter (concurrency 50 / queue 100)
       RequestTimeouts (30 s)
-      ProtocolVersionCheckMiddleware (400 PROTOCOL_VERSION_UNSUPPORTED for another version — BL-1830, next train)
+      ProtocolVersionCheckMiddleware (400 PROTOCOL_VERSION_UNSUPPORTED for another version)
       setup mode, WebSocket upgrade, authentication
       Controllers (database-aware routing)
   → StopAsync
@@ -337,11 +337,11 @@ Process start
 | `DatabaseRegistry` | `src/Aouda.Engine.Storage/Registry/DatabaseRegistry.cs` | In-memory registry state with read-lock |
 | `DatabaseRegistryStore` | `src/Aouda.Engine.Storage/Registry/DatabaseRegistryStore.cs` | Serializes registry to/from `databases.json` with atomic writes |
 | `ServerMemoryBudgetManager` | `src/Aouda.Engine.Api/ServerMemoryBudgetManager.cs` | Coordinates per-engine budgets; exposes `GetServerUsage()` |
-| `HttpMetrics` | `src/Aouda.Server/Metrics/HttpMetrics.cs` | Every answer, once, by route group and result, per database too (**BL-851, next train**) |
+| `HttpMetrics` | `src/Aouda.Server/Metrics/HttpMetrics.cs` | Every answer, once, by route group and result, per database too |
 | `DatabaseHealthCheck` | `src/Aouda.Server/Health/DatabaseHealthCheck.cs` | Non-critical health check; queries engine reachability |
 | `ServerController` | `src/Aouda.Server/Controllers/ServerController.cs` | `GET /api/server/memory`, `POST /api/server/shutdown` |
 | `DatabasesController` | `src/Aouda.Server/Controllers/DatabasesController.cs` | `GET/POST /api/databases`, `GET/DELETE /api/databases/{db}` |
-| `MetricsReader` | `src/Aouda.Server/Metrics/MetricsReader.cs` | Builds `/api/admin/metrics` from each number's one source, at most once a second; `MetricsHistoryRing` keeps 24 h of 10 s samples (**BL-851, next train**) |
+| `MetricsReader` | `src/Aouda.Server/Metrics/MetricsReader.cs` | Builds `/api/admin/metrics` from each number's one source, at most once a second; `MetricsHistoryRing` keeps 24 h of 10 s samples |
 | `HealthAggregator` | `src/Aouda.Server/Health/HealthAggregator.cs` | Aggregates six component checks; `/health/detailed` |
 
 ### Critical P6 invariants
@@ -534,7 +534,7 @@ aouda.json: { "version": 1, "databases": { "analytics": { "kind": "data", "durab
 |---|---|---|---|
 | `Aouda:Health:StartupDelaySeconds` | `int` | `10` | Suppress readiness failures during startup window |
 | `Aouda:Health:CheckTimeoutMs` | `int` | `5000` | Per-component check timeout |
-| `Aouda:Health:Thresholds:ReplicationLagDegradedBytes` | `long` | `10000000` | Bytes a database may be behind its primary before `replication` is degraded (**BL-1843, next train**; the seconds key and the three `WalQueue…` keys are gone: the log has no queue to judge, and a position has no clock before M3) |
+| `Aouda:Health:Thresholds:ReplicationLagDegradedBytes` | `long` | `10000000` | Bytes a database may be behind its primary before `replication` is degraded (the seconds key and the three `WalQueue…` keys are gone: the log has no queue to judge, and a position has no clock before M3) |
 
 ### Per-database settings (`databases` in `aouda.json`)
 
@@ -559,7 +559,7 @@ An invalid or unreadable `schema` file, or a declared role the roles API would r
 
 | Setting | Type | Default | Notes |
 |---|---|---|---|
-| `Logging:Console:FormatterName` | `string` | `"simple"` | Set to `"aouda-json"` for structured production logging (**BL-1978, next train**) |
+| `Logging:Console:FormatterName` | `string` | `"simple"` | Set to `"aouda-json"` for structured production logging |
 
 ### Configuration source priority (lowest → highest)
 
@@ -591,7 +591,7 @@ Nested sections use `__` separator in env vars: `AOUDA_MEMORY__MAXTOTALRAMBYTES`
 | Insert rows | `client.Table(t).InsertAsync(rows)` | `POST /api/databases/{db}/tables/{t}/rows` | ✅ | |
 | Schema DDL | `client.Schema.*` | `GET/POST/DELETE/PATCH /api/databases/{db}/tables/*` | ✅ | |
 | Server memory | — | `GET /api/server/memory` | ✅ | Operator/monitoring use |
-| Admin metrics | `client.admin.metrics.snapshot()` (TypeScript) | `GET /api/admin/metrics`, `…/history` | ✅ | ADR 0073; 24 h history (**BL-851, next train**) |
+| Admin metrics | `client.admin.metrics.snapshot()` (TypeScript) | `GET /api/admin/metrics`, `…/history` | ✅ | ADR 0073; 24 h history |
 | Health liveness | `client.GetHealthAsync()` | `GET /health` | ✅ | Always 200 if process alive |
 | Health readiness | — | `GET /ready` | ✅ | 503 if critical component unhealthy |
 | Health detailed | — | `GET /health/detailed` | ✅ | All 6 component checks |
@@ -834,8 +834,8 @@ curl -s http://localhost:5000/api/databases
 | Is the server ready for traffic? | `GET /ready` | 503 if catalog or WAL check fails. Does not fail for one DB `Dropping`. |
 | Is this database serving? | `GET /api/databases/{name}` | 200 + `state=Active` before schema apply. 404 if missing or `Dropping`. |
 | Which databases are under memory pressure? | `GET /api/server/memory` | Check `pressure` field per database |
-| What is query throughput and latency per database? | `GET /api/admin/metrics` | `aouda.database.requests_total` and `request_ms_total` by `database` and `group`; a rate is two answers apart (**BL-851, next train**) |
-| The process's numbers (requests, storage, WAL, memory, backups) | `GET /api/admin/metrics` | an object keyed by metric name; charts via `history` (**BL-851, next train**) |
+| What is query throughput and latency per database? | `GET /api/admin/metrics` | `aouda.database.requests_total` and `request_ms_total` by `database` and `group`; a rate is two answers apart |
+| The process's numbers (requests, storage, WAL, memory, backups) | `GET /api/admin/metrics` | an object keyed by metric name; charts via `history` |
 | Which database is consuming the most memory? | `GET /api/server/memory` | `perDatabaseUsage[{name}].totalBytes` |
 | Node role, version, uptime | `GET /admin/node` | P16 admin endpoint |
 | Recent server log events | `GET /admin/node/logs` | Buffered recent log entries |
@@ -960,7 +960,7 @@ curl -s http://localhost:5000/api/databases
 
 - **Dynamic table-subscription reconfig** — Changing per-table replication subscriptions (`TableFilter`) requires secondary reconnect. Dynamic hot-reconfiguration is deferred. See `docs/tasks/P6-COMPLETION.md` §10.
 
-- **Per-database historical metrics series** — the `database`-labelled metrics of `GET /api/admin/metrics` are point-in-time; its `history` keeps process-wide series only (**BL-851, next train**: `GET /api/server/databases/{db}/metrics` is gone). See P6 §10.
+- **Per-database historical metrics series** — the `database`-labelled metrics of `GET /api/admin/metrics` are point-in-time; its `history` keeps process-wide series only (`GET /api/server/databases/{db}/metrics` is gone). See P6 §10.
 
 - **`aouda dev` ephemeral mode** — See drift note above. Operators who need ephemeral dev databases use `aouda start` with a temp data path.
 

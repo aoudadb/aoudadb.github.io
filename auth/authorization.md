@@ -104,7 +104,7 @@ When any statement restricts a table with a `where`, `anonymous` and `signup` (a
 
 No publicly reachable statement may `manage`. `unrestricted` does not make `manage` public.
 
-A statement of a `signup.oidc` entry, or of a role an entry names, is publicly reachable exactly as `signup`'s: an entry admits any subject of its issuer (**BL-1623, next train**).
+A statement of a `signup.oidc` entry, or of a role an entry names, is publicly reachable exactly as `signup`'s: an entry admits any subject of its issuer.
 
 Write the restricting statement and the public statement in an order the check can see: a plan reports `AUTH_PUBLIC_UNRESTRICTED` against the declaration as a whole, so both statements are visible together.
 

@@ -146,8 +146,8 @@ If you do nothing:
 | Server `Aouda:WebSocket:HeartbeatInterval` | `20s` | Server heartbeat cadence; also the longest an open session outlives a credential that expired or whose user was disabled (a key revoked on the node ends its sessions there at once; **BL-1001, 0.14.0**, see [Realtime authorization](../reference/http-api.md#realtime-revoked-credential)) |
 | Server `Aouda:WebSocket:IdleTimeout` | `5m` | Idle WebSocket auto-close threshold |
 | Server `Aouda:WebSocket:LongPollWaitTimeout` | `25s` | Default long-poll wait horizon |
-| Server `Aouda:WebSocket:LongPollSessionIdleTimeout` | `2m` | Long-poll session expiry window: a session no request has touched for this long is removed, with its connection slot, its identity's slot and its subscriptions, within a quarter of the window more (at most 30 s); a poll in flight holds it. Its next request is `404` (**BL-1842, next train**) |
-| Server `Aouda:WebSocket:LongPollMaxQueuedMessages` | `1000` | Queue bound per long-poll session. A message that finds it full is not queued: the session ends with `SLOW_CONSUMER` after everything already queued, and the poll after it is `404`; the client reconnects and subscribes fresh (**BL-1633, next train**). Up to 0.17 the oldest queued message was dropped without a word. A snapshot's pages and its `snapshot_complete` are counted apart, against `MaxSubscriptionsPerConnection` × (`MaxSnapshotRows` / `SnapshotPageSize`, rounded up, + 1) messages, so resubscribing every subscription after a reconnect does not fill it (**BL-1981, next train**) |
+| Server `Aouda:WebSocket:LongPollSessionIdleTimeout` | `2m` | Long-poll session expiry window: a session no request has touched for this long is removed, with its connection slot, its identity's slot and its subscriptions, within a quarter of the window more (at most 30 s); a poll in flight holds it. Its next request is `404` |
+| Server `Aouda:WebSocket:LongPollMaxQueuedMessages` | `1000` | Queue bound per long-poll session. A message that finds it full is not queued: the session ends with `SLOW_CONSUMER` after everything already queued, and the poll after it is `404`; the client reconnects and subscribes fresh. Up to 0.17 the oldest queued message was dropped without a word. A snapshot's pages and its `snapshot_complete` are counted apart, against `MaxSubscriptionsPerConnection` × (`MaxSnapshotRows` / `SnapshotPageSize`, rounded up, + 1) messages, so resubscribing every subscription after a reconnect does not fill it |
 | Server `Aouda:WebSocket:LongPollMaxBatchSize` | `128` | Max messages returned per long-poll poll response |
 | Server `Aouda:WebSocket:StreamingWrites:AckInterval` | `500ms` | Periodic write-stream ack cadence |
 | Server `Aouda:WebSocket:StreamingWrites:SoftPendingRows` | `5000` | Above this threshold, rows can be rejected as `STREAM_PAUSED` |
@@ -239,7 +239,7 @@ Documented intent that is not currently fully productized:
   - Incremental event with operation (`insert`, `update`, `delete`, `upsert`) and monotonic version.
 - `resume_from`:
   - Client-provided last seen **change-event sequence** used to recover after reconnect. Unchanged by P38.
-- `stream` / `resume_stream` (**BL-1823, next train**):
+- `stream` / `resume_stream`:
   - A version is a number of **one** change stream, which the server starts again at every open of the database's engine (a restart, a
     restore, an unquarantine, a drop and create, a replica's checkpoint). `snapshot_complete.stream` names it (opaque); a resume sends it
     back as `resume_stream` beside `resume_from`. A resume of another stream — or a `resume_from` with no `resume_stream` — is answered
@@ -259,19 +259,19 @@ Documented intent that is not currently fully productized:
     close is delivered). A write already sent when the connection dropped fails with `AoudaConnectionException` — its rows may
     or may not have been written, so check before re-sending them — and the stream carries on on the new connection. Up to
     0.3.x such a write could race the re-open and fail the stream for good ("No open stream with id …"), or hang.
-  - (TypeScript, **BL-1776, BL-1834, next train**) `@aouda/client` pipelines: `write()` resolves when the frame was sent, and `close()` only when
+  - (TypeScript) `@aouda/client` pipelines: `write()` resolves when the frame was sent, and `close()` only when
     the server acknowledged every frame. A refusal, a refused row (`stream_ack` with `errors`) or a connection lost with a frame
     unacknowledged **ends the stream** with an `AoudaWriteStreamError`, which the next `write()` and every `close()` reject with; no
     frame is sent again. With every frame acknowledged the stream re-opens on the new connection and goes on. See
     [write streams](../clients/typescript.md#write-streams).
-  - (**BL-1850, next train**) A frame the server wrote part of and could not finish is answered with an `error` frame
+  - A frame the server wrote part of and could not finish is answered with an `error` frame
     `WRITE_APPLIED_RESPONSE_FAILED`, never a capacity code with "retry after": a row refused for capacity after earlier rows of the
     frame were written (a frame refused for row security is written one row at a time, so its other rows are stored), or an insert
     transform's copy that failed after the frame's rows were committed. **Do not re-send the frame**: read the table to see what was written.
 - Transport strategy:
   - primary WebSocket, optional long-poll fallback for restricted environments. Over the fallback `@aouda/client` sends one stream's
     frames, and one subscription id's `subscribe` and `unsubscribe`, one after another in the order they were made, so they reach the
-    server in order (**BL-1627, next train**); everything else is sent at once. A client that calls `/send` itself must do the same:
+    server in order; everything else is sent at once. A client that calls `/send` itself must do the same:
     the server handles one stream's frames in the order their requests arrive.
 - Bulk loads (**Lead S27b, 0.6.0**: documented; the behaviour is not new):
   - **A bulk load emits no change events on the table it loads.** Its rows become visible at the job's commit, but a
@@ -340,14 +340,14 @@ A subscription on a partitioned table needs the same partition filter as a read,
 ### When the user changes
 
 A realtime connection belongs to the principal that opened it: what is subscribed on it was read as that principal, and the server refuses
-another's `re_auth`. In the TypeScript client (**BL-1854, next train**) a sign-in as another user, or a sign-out, therefore ends every subscription
+another's `re_auth`. In the TypeScript client a sign-in as another user, or a sign-out, therefore ends every subscription
 and write stream with `AUTH_SESSION_REPLACED`, and what is made after it is on a new connection; a new token of the same user re-authenticates
-the connection, on both transports (**BL-1858, next train**). See
-[When the user changes](../clients/typescript.md#with-authentication). The .NET client does the same (**BL-1856, next train**): its
+the connection, on both transports. See
+[When the user changes](../clients/typescript.md#with-authentication). The .NET client does the same: its
 subscriptions and write streams end with `AoudaSessionReplacedException` (`AUTH_SESSION_REPLACED`) — see
-[When the user changes](../clients/dotnet.md#when-the-user-changes-bl-1856-next-train).
+[When the user changes](../clients/dotnet.md#when-the-user-changes).
 
-### When the database is replaced (**BL-1818, next train**)
+### When the database is replaced
 
 A subscription belongs to the database as it was when it subscribed. When the server replaces that database's engine while it runs, the
 subscription ends with an `error` frame naming it, on the open connection: the connection, its other subscriptions and its write streams
@@ -371,18 +371,18 @@ then. Handle all three codes at any point of a subscription's life.
   Nothing of the replaced engine follows it.
 - **On `SUBSCRIPTION_DATABASE_REPLACED`, subscribe again with no `resume_from`**: a fresh snapshot of the new engine. Its versions may be
   lower than the ones you held — a version belongs to one engine's stream — so do not drop a snapshot or a change for a lower version.
-  Both SDKs do this by themselves: [`@aouda/client`](../clients/typescript.md#when-the-database-is-replaced-bl-1818-next-train) and
+  Both SDKs do this by themselves: [`@aouda/client`](../clients/typescript.md#when-the-database-is-replaced) and
   [`Aouda.Client`](../clients/dotnet.md#limits-refusals-and-reconnects-bl-1383-0110).
 - **On `DATABASE_QUARANTINED` or `DATABASE_NOT_FOUND`** the database has no engine any more: whether and when it comes back is the
   operator's. Both SDKs end the subscription with the code.
 - **A subscription opened after the replacement hears every change.** Up to 0.17.1 every subscription of a database whose engine was
   replaced — and every one opened on it afterwards — got its snapshot and then no change until the server restarted, and one open across
   the replacement stayed open and silent.
-- **A resume names its stream** (**BL-1823, next train**). A `resume_from` with the `resume_stream` of an engine closed since — a
+- **A resume names its stream**. A `resume_from` with the `resume_stream` of an engine closed since — a
   replaced one, or one reopened by a server restart — is answered with a **fresh snapshot** of what the database holds now, under the new
   stream; it is never told "current" any more. Up to 0.17.1 a bare `resume_from` into such an engine was answered as current or as an
   empty replay, so what the client missed was lost and rows a restore removed were kept. Both SDKs keep and send the stream by themselves.
-- **A subscription ends with its table** (**BL-1824, next train**). A `DROP TABLE`, a rename (the old name) and a materialized query's
+- **A subscription ends with its table**. A `DROP TABLE`, a rename (the old name) and a materialized query's
   drop end every subscription of the name — the table's, a named query's on it, the result's — with `TABLE_NOT_FOUND`, once, after
   the last snapshot page; the connection stays open. A table made again under the name is another table: subscribe to it again. A
   materialized result's **publication** ends nothing. Up to 0.17.1 a subscription received the recreated table's rows (judged by the
@@ -487,7 +487,7 @@ await foreach (var evt in client.GetTable("trades").SubscribeAsync())
 event carries `horizon` and `horizonColumn` (and `horizonColumnType: "date"` on a `Date` column; the notices carry `columnType`).
 `applyNotice(rows, event)` returns the rows a notice keeps; `noticeRemoves(row, event)` answers for one row. Apply it to the
 snapshot too (`applyNotice(rows, snapshotEvent)` in the async iterator). In the callback style the fourth argument of `onSnapshot(rows, version, totalMatches, snapshot)` is that snapshot event, with `horizon`,
-`horizonColumn` and `horizonColumnType` (**BL-1068, next train**; before it the callback received no horizon, and a callback-only client
+`horizonColumn` and `horizonColumnType` (before it the callback received no horizon, and a callback-only client
 dropped those rows at the next `horizon` message instead).
 
 ```typescript
@@ -512,12 +512,12 @@ again.
 
 A `Timestamp` column arrives as a JSON **number**: .NET ticks since `0001-01-01T00:00:00Z`, UTC (`639298350326250000` is
 `2026-11-09T15:30:32.625Z`). The `snapshot` names the column in `column_types` (`{"DateTime":"Timestamp"}`), and so does every
-`change` that carries it (**BL-1866, next train**; up to 0.17.1 a change named its array columns only, and a client had to keep the
+`change` that carries it (up to 0.17.1 a change named its array columns only, and a client had to keep the
 snapshot's names — which a resume with no snapshot, or a column made again in another type, read wrongly). Read each message by its own
 `column_types`. `@aouda/client` hands a `Date`; elsewhere, Unix milliseconds are
 `(ticks − 621355968000000000) / 10000`. A column declared `String` is text. Details: [Timestamp semantics](../reference/http-api.md#timestamp-semantics).
 
-(**BL-1391, 0.11.0**) A `Date` column is a JSON number too, a count of days since the Unix epoch, and the `snapshot` now names it as `"Date"` in `column_types` (`{"day":"Date"}`), on every page, so a client can tell it from an `Int32`. The value on the wire is unchanged; a `change` names it too (**BL-1866, next train**). `Aouda.Client` reads it: a `Date` cell is a UTC `DateTime` at midnight (as a query result's is) in the snapshot, in a change's `Row` and `PreviousRow` and in a delete's `Key`, and a typed `DateOnly`, `DateOnly?` or `DateTime` property gets the day; a day count a `DateTime` cannot hold ends the subscription naming the column. `@aouda/client` hands a JavaScript `Date` at **00:00:00 UTC** of that day for it, in the snapshot and in every later change's `row` and `prev` (**breaking** for a caller that read the day number itself): read the calendar date with `getUTCFullYear()` / `getUTCMonth()` / `getUTCDate()` or `toISOString().slice(0, 10)`, never the local-time getters. A query result's `Date` column is unchanged, still the day number.
+(**BL-1391, 0.11.0**) A `Date` column is a JSON number too, a count of days since the Unix epoch, and the `snapshot` now names it as `"Date"` in `column_types` (`{"day":"Date"}`), on every page, so a client can tell it from an `Int32`. The value on the wire is unchanged; a `change` names it too. `Aouda.Client` reads it: a `Date` cell is a UTC `DateTime` at midnight (as a query result's is) in the snapshot, in a change's `Row` and `PreviousRow` and in a delete's `Key`, and a typed `DateOnly`, `DateOnly?` or `DateTime` property gets the day; a day count a `DateTime` cannot hold ends the subscription naming the column. `@aouda/client` hands a JavaScript `Date` at **00:00:00 UTC** of that day for it, in the snapshot and in every later change's `row` and `prev` (**breaking** for a caller that read the day number itself): read the calendar date with `getUTCFullYear()` / `getUTCMonth()` / `getUTCDate()` or `toISOString().slice(0, 10)`, never the local-time getters. A query result's `Date` column is unchanged, still the day number.
 
 (**BL-1381, 0.11.0**) The C# SDK (`Aouda.Client`) hands a `DateTime` of kind `Utc`, 100 ns tick kept, in the snapshot and in every
 change: `Row`, `PreviousRow` and a delete's `Key` (a `Timestamp` primary key) — also after a reconnect, a gap resume or a
@@ -598,7 +598,7 @@ Primary proving tests:
 
 1. Re-subscribe includes `resume_from` and `resume_stream` (the `stream` of the last `snapshot_complete`).
 2. Handler re-reads the caller's statements if the permission version changed.
-3. (**BL-1823, next train**) A `resume_stream` that is not the engine's stream now, or none, is a fresh subscribe: the snapshot below.
+3. A `resume_stream` that is not the engine's stream now, or none, is a fresh subscribe: the snapshot below.
    So is a `resume_from` below the table's history floor — the stream's opening sequence, or where a drop of the name forgot its ring.
 4. Handler compares resume version with current sequence:
    - at-current -> attach to live only,
@@ -683,8 +683,8 @@ Primary proving tests:
 | `Aouda:WebSocket:SubscribeRate:Burst` / `RefillPerSecond` (**BL-1383, 0.11.0**) | int / number | `512` / `32` | `>=1` / `>=0` | server config | Per-identity token bucket on subscribe attempts (one refused for another reason still costs a token); both listeners and long-poll `/send`; independent of `IdentityQuota:Enabled`. Over it: `SUBSCRIBE_RATE_EXCEEDED` with `retry_after_ms` |
 | `Aouda:WebSocket:IdleTimeout` | timespan | `00:05:00` | positive | server config | Idle close threshold |
 | `Aouda:WebSocket:LongPollWaitTimeout` | timespan | `00:00:25` | positive | server config | Max long-poll block |
-| `Aouda:WebSocket:LongPollSessionIdleTimeout` | timespan | `00:02:00` | positive | server config | Session expiry threshold; an abandoned session is swept (**BL-1842, next train**) |
-| `Aouda:WebSocket:LongPollMaxQueuedMessages` | int | `1000` | `>=1` | server config | Queue size per long-poll session; past it `SLOW_CONSUMER` and the session ends (**BL-1633, next train**). Snapshot pages are not counted in it (**BL-1981, next train**) |
+| `Aouda:WebSocket:LongPollSessionIdleTimeout` | timespan | `00:02:00` | positive | server config | Session expiry threshold; an abandoned session is swept |
+| `Aouda:WebSocket:LongPollMaxQueuedMessages` | int | `1000` | `>=1` | server config | Queue size per long-poll session; past it `SLOW_CONSUMER` and the session ends. Snapshot pages are not counted in it |
 | `Aouda:WebSocket:LongPollMaxBatchSize` | int | `128` | `>=1` | server config | Max messages per poll response |
 | `Aouda:WebSocket:StreamingWrites:SoftPendingRows` | int | `5000` | positive | server config | Soft row backpressure threshold |
 | `Aouda:WebSocket:StreamingWrites:ResumePendingRows` | int | `2500` | positive | server config | Unpause row threshold |
@@ -692,7 +692,7 @@ Primary proving tests:
 | `Aouda:WebSocket:StreamingWrites:SoftPendingBytes` | int | `4194304` | positive | server config | Soft byte backpressure threshold |
 | `Aouda:WebSocket:StreamingWrites:ResumePendingBytes` | int | `2097152` | positive | server config | Unpause byte threshold |
 | `Aouda:WebSocket:StreamingWrites:HardPendingBytes` | int | `8388608` | positive | server config | Hard byte close threshold |
-| `Aouda:WebSocket:MaxMessageBytes` | int | `4194304` | `>=65536` | server config | Max bytes of one client message after authentication (a WebSocket message, a long-poll `/send` body); past it `MESSAGE_TOO_LARGE`, never read. Before authentication the bound is 64 KiB, fixed. Raise it with `MaxBatchBytes` (**BL-1938, next train**) |
+| `Aouda:WebSocket:MaxMessageBytes` | int | `4194304` | `>=65536` | server config | Max bytes of one client message after authentication (a WebSocket message, a long-poll `/send` body); past it `MESSAGE_TOO_LARGE`, never read. Before authentication the bound is 64 KiB, fixed. Raise it with `MaxBatchBytes` |
 | `Aouda:WebSocket:StreamingWrites:MaxBatchRows` | int | `1000` | positive | server config | Max rows per `stream_rows` |
 | `Aouda:WebSocket:StreamingWrites:MaxBatchBytes` | int | `1048576` | positive | server config | Max payload bytes per `stream_rows` |
 | `Aouda:WebSocket:StreamingWrites:AckInterval` | timespan | `00:00:00.500` | positive | server config | Ack interval |
@@ -723,7 +723,7 @@ Configuration precedence and operational notes:
   - Per-subscription user filter and resume values are dynamic request-level values.
 - Safety-gated:
   - Unsupported wire modes are rejected at auth handshake.
-  - Another protocol version is rejected first, before the credential (`PROTOCOL_VERSION_UNSUPPORTED`, **BL-1830, next train**).
+  - Another protocol version is rejected first, before the credential (`PROTOCOL_VERSION_UNSUPPORTED`).
   - Batch size/bytes and sequence continuity are validated per frame.
 - Deprecated/reserved:
   - None flagged as deprecated in current code for streaming options.
@@ -823,7 +823,7 @@ Sec-WebSocket-Key: <key>
 Fields: `user_id` (null for a key), `expires_at` (null when no expiry), `wire_mode` (the negotiated wire mode), `limits`, and
 `protocol.version` — the server's protocol version, the same number as the HTTP header's.
 
-**The protocol version** (**BL-1830, next train**). `protocol_version` in `auth` names the version the client speaks, `3`. A server of
+**The protocol version**. `protocol_version` in `auth` names the version the client speaks, `3`. A server of
 another version answers `auth_error` `PROTOCOL_VERSION_UNSUPPORTED` with its own `protocol_version`, then closes the socket — before it
 looks at the database, the wire mode or the credential. Omitted, the handshake goes on. Both SDKs send it, end for good on that refusal
 (no reconnect, no fallback to long poll: long poll is the same server and carries the version in its header), and refuse an `auth_ok`
@@ -850,7 +850,7 @@ socket ([Revocation](../auth/credentials.md#revocation)). The handshake proves w
 ```
 
 `resume_from` is optional. Omit it on a fresh subscription; include the last seen version on reconnect, with `resume_stream`, the
-`stream` of the last `snapshot_complete` (**BL-1823, next train**). Without `resume_stream`, or with another stream's, the server answers
+`stream` of the last `snapshot_complete`. Without `resume_stream`, or with another stream's, the server answers
 a fresh snapshot.
 
 **`cross_partition_access`** (optional boolean, sent only when `true`) (**BL-1227, 0.9.0**) waives the partition-filter guard
@@ -1022,7 +1022,7 @@ Steps:
 Expected result checks:
 - Reconnect path uses `resume_from` with `resume_stream`.
 - Either missed buffered changes replay or fresh snapshot fallback occurs; after a server restart it is always the snapshot (a new
-  stream, **BL-1823, next train**).
+  stream).
 - Client reducer remains consistent via version-based dedup.
 
 ### Scenario 3: WebSocket-restricted environment fallback
@@ -1063,10 +1063,9 @@ Recovery/restart expectations:
 - Active WS/long-poll sessions are runtime state and are not persisted across restart.
 - Clients should reconnect and re-subscribe after restart.
 - A `resume_from` after a restart can be answered as current or as an empty replay — changes made while the client was away are not
-  delivered (**BL-1823**, open; [When the database is replaced](#when-the-database-is-replaced-bl-1818-next-train)). Subscribe fresh after
+  delivered (**BL-1823**, open; [When the database is replaced](#when-the-database-is-replaced)). Subscribe fresh after
   a restart.
-- A restore, a quarantine, a drop or a replica's checkpoint ends each subscription of the database by name, on the open connection
-  (**BL-1818, next train**): `SUBSCRIPTION_DATABASE_REPLACED` (subscribe again, fresh), `DATABASE_QUARANTINED` or `DATABASE_NOT_FOUND`.
+- A restore, a quarantine, a drop or a replica's checkpoint ends each subscription of the database by name, on the open connection: `SUBSCRIPTION_DATABASE_REPLACED` (subscribe again, fresh), `DATABASE_QUARANTINED` or `DATABASE_NOT_FOUND`.
 
 Suggested tuning sequence:
 
@@ -1088,7 +1087,7 @@ Suggested tuning sequence:
 | `AUTH_DATABASE_MISMATCH` on auth | Auth payload database does not match route DB | Align `auth.database` with `/api/databases/{db}/ws` |
 | Duplicate-looking changes after reconnect | At-least-once replay path | Deduplicate by event version in client reducer |
 | Resume returns fresh snapshot | Buffer replay expired for requested version | Accept snapshot fallback or increase practical reconnect cadence |
-| `SUBSCRIPTION_DATABASE_REPLACED` (**BL-1818, next train**) | The database was restored, unquarantined, dropped and created, or replaced by a replica's checkpoint | Subscribe again with no `resume_from`; the SDKs do it. See [When the database is replaced](#when-the-database-is-replaced-bl-1818-next-train) |
+| `SUBSCRIPTION_DATABASE_REPLACED` | The database was restored, unquarantined, dropped and created, or replaced by a replica's checkpoint | Subscribe again with no `resume_from`; the SDKs do it. See [When the database is replaced](#when-the-database-is-replaced) |
 | `INVALID_STREAM_SEQUENCE` during writes | Client sequence gap/out-of-order `stream_rows` frames | Ensure contiguous per-stream sequence numbers |
 | Stream closes with backpressure limit code | Pending rows/bytes exceeded hard limit | Reduce batch rate/size; tune streaming write thresholds |
 | Long-poll connect rejects `msgpack` | Long-poll supports JSON mode only | Use `wireMode: "json"` for long-poll |
@@ -1136,7 +1135,7 @@ Last verification context date (UTC): `2026-03-31` (from P10 session reports and
   - User impact: applications must implement version-based dedup/idempotent state transitions.
 - Distinct materialized-query "not ready" error code is not yet surfaced as a dedicated protocol contract.
   - User impact: client error handling for MQ-not-ready vs not-found remains coarse.
-- Long-poll fallback uses a bounded outbox: when it is full the session ends with `SLOW_CONSUMER` (**BL-1633, next train**); WebSocket overflow is `gap` then unregister (or `SLOW_CONSUMER` on the send-path HWM).
+- Long-poll fallback uses a bounded outbox: when it is full the session ends with `SLOW_CONSUMER`; WebSocket overflow is `gap` then unregister (or `SLOW_CONSUMER` on the send-path HWM).
 - A `TRUNCATE` sends subscribers nothing — no notice and no row events (pre-existing; the horizon notices do not cover it).
   - User impact: a client cache keeps a truncated table's rows until it subscribes again.
 

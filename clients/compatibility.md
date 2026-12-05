@@ -17,11 +17,11 @@ Aouda ships multiple artifacts from separate repositories. They do **not** share
 | Aouda server | `ghcr.io/aoudadb/aouda-server` (Docker), `Aouda.Server` (binary) | `aouda` | Release train (not npm SemVer) |
 | TypeScript client | `@aouda/client` (npm) | `aouda-client-ts` | SemVer |
 | .NET client | `Aouda.Client` (NuGet) | `aouda` | SemVer |
-| Studio | `ghcr.io/aoudadb/aouda-studio` (Docker, private; **BL-1982, next train** — `aouda/studio` was never published), hosted app | `aouda-studio` | App version |
+| Studio | `ghcr.io/aoudadb/aouda-studio` (Docker, private — `aouda/studio` was never published), hosted app | `aouda-studio` | App version |
 
 **Release order** when APIs change: server → SDKs → Studio → docs.
 
-**Platforms** (**BL-1982, next train**). The supported platform is **Linux** — the server image is `linux/amd64` + `linux/arm64`, the archives `linux-x64` and `linux-arm64` — and the Windows archives are built but **not supported for production** ([Deployment](../deployment/index.md#supported-platform-bl-1982-next-train)). The SDKs run wherever their runtime does: `@aouda/client` on Node and browsers, `Aouda.Client` on .NET 10; the statement is about where a server runs.
+**Platforms**. The supported platform is **Linux** — the server image is `linux/amd64` + `linux/arm64`, the archives `linux-x64` and `linux-arm64` — and the Windows archives are built but **not supported for production** ([Deployment](../deployment/index.md#supported-platform)). The SDKs run wherever their runtime does: `@aouda/client` on Node and browsers, `Aouda.Client` on .NET 10; the statement is about where a server runs.
 
 **.NET target.** The server and the .NET packages (`Aouda.Client`, `Aouda.Abstractions`, `Aouda.Embedded`,
 `Aouda.Testing`) target **`net10.0`** (**BL-739, 0.2.0**); every earlier release targets `net8.0`. A NuGet
@@ -30,7 +30,7 @@ package built for `net10.0` does not restore into a `net8.0` project, so an appl
 
 ---
 
-## The protocol version: one rule (**BL-1830, next train**)
+## The protocol version: one rule
 
 A server speaks **one** protocol version, and so does every SDK release: `3` in 0.18.0, `4` from the next train (**BL-1724, next train**: the wire moved after 0.18.0). It travels in the
 `X-Aouda-Protocol-Version` header of every HTTP and long-poll request and in the realtime `auth` message's `protocol_version`, and the
@@ -41,7 +41,7 @@ Version](../reference/http-api.md#protocol-version)).
 HTTP, `auth_error` of that code on the socket — and both SDKs end for good on it (`AoudaProtocolVersionException` in C#,
 `AoudaProtocolVersionError` in TypeScript): no retry, no reconnect, no fallback to long poll. An SDK also refuses a server whose
 `auth_ok` names another version, or none. **There is no window**: use the SDK release published with the server, and move the server,
-the SDKs and Studio's `@aouda/client` pin together. A request that names no version — `curl`, a probe, Hub — is served. The `aouda` CLI and the installer name `3` (**BL-1962, next train**), so a
+the SDKs and Studio's `@aouda/client` pin together. A request that names no version — `curl`, a probe, Hub — is served. The `aouda` CLI and the installer name `3`, so a
 CLI talks to a server of its own release: against another, a command prints the server's refusal and exits `1`.
 
 | Release | Protocol version | What a client of another release gets |
@@ -53,7 +53,7 @@ CLI talks to a server of its own release: against another, a command prints the 
 | `@aouda/client` `0.17.0` and before, Studio `0.16.0` and before | send `1` | The same |
 
 The protocol version moves by one for every release whose wire contract changed since the last, additive or not; every change
-between two releases shares that one bump. The server's own build holds it to that (**BL-1172, next train**): a generated
+between two releases shares that one bump. The server's own build holds it to that: a generated
 description of every route, body and realtime message is compared with the one the last release recorded, and a change while the
 version is still the released one fails the server's tests — so a wire change cannot ship under an old number. Error codes are not part of
 that description: a new refusal code is not a protocol change.
@@ -113,7 +113,7 @@ shipping breaking server, client, or Studio changes.
 
 ### Reading the matrix
 
-- **Wire protocol** — the `X-Aouda-Protocol-Version` header's number. From the next train a server and a client of different numbers do not talk ([the one rule](#the-protocol-version-one-rule-bl-1830-next-train)); up to 0.17.1 the server accepted `1`–`2` and the number did not move on a wire change.
+- **Wire protocol** — the `X-Aouda-Protocol-Version` header's number. From the next train a server and a client of different numbers do not talk ([the one rule](#the-protocol-version-one-rule)); up to 0.17.1 the server accepted `1`–`2` and the number did not move on a wire change.
 - **`@aouda/client`** — Minimum npm version for a server generation. Studio may pin a specific patch (see `aouda-studio/package.json`).
 - **`Aouda.Client`** — NuGet version for .NET apps and Hub; tracks API parity with the TS client but versions independently.
 - **Studio** — Requires a server reachable at runtime; build-time dependency is only `@aouda/client`.
