@@ -741,7 +741,7 @@ Core modules:
 | `databases.<db>.replicationMode` | string | `Replicate` | `Replicate`, `DoNotReplicate` | `aouda.json` (**BL-1463, 0.16.0**) | Per-db replication mode |
 | `databases.<db>.writeConcern` | string | `One` | `One`, `Majority`, `All` | `aouda.json` (**BL-1463, 0.16.0**) | Per-db write concern |
 | `databases.<db>.writeConcernTimeoutMs` | int | `5000` | `>=100` | `aouda.json` (**BL-1463, 0.16.0**) | Per-db write concern timeout |
-| `databases.<db>.onWriteConcernTimeout` | string | `DegradeAndLog` | `Fail`, `Degrade`, `DegradeAndLog` | `aouda.json` (**BL-1463, 0.16.0**) | Per-db timeout behavior |
+| `databases.<db>.onWriteConcernTimeout` | string | unset: `Fail` on a replica-set member, `DegradeAndLog` on a standalone (**w:majority by membership, next train**) | `Fail`, `Degrade`, `DegradeAndLog` | `aouda.json` (**BL-1463, 0.16.0**) | Per-db timeout behavior |
 | `CreateDatabaseRequest.durability` | string? | `null` (`strict`) | `strict`, `os`, `unlogged`, `memory` | create-db API | DB create-time durability level (**Lead S26, 0.6.0**; replaces `enableWal`, now refused) |
 | `CreateDatabaseRequest.replicationMode` | string | `Replicate` | `Replicate`, `DoNotReplicate` | create-db API | DB create-time operational setting |
 | `CreateDatabaseRequest.maxMemoryShareBytes` | long? | `null` | null or non-negative | create-db API | DB create-time cap on its share of the server budget (**BL-980, 0.4.0:** was `maxMemoryBytes`) |

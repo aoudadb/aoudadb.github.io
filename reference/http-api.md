@@ -92,7 +92,7 @@ The protocol requires a **`database`** field in all request bodies that target a
 | `X-Aouda-Protocol-Version` | No | The protocol version the client speaks: `4`. None named is served; any other value is `400 PROTOCOL_VERSION_UNSUPPORTED` ([Protocol Version](#protocol-version)). |
 | `X-Request-Id` | No | Correlation ID (echoed in response) |
 | `X-Read-Preference` | No | Read preference for query routing |
-| `X-Aouda-Token` | No | Consistency token (`AtLeast`). 42-character lowercase hex. Query `at_least` **wins** when both are sent. Empty value is `TOKEN_MALFORMED`. **Not** the fencing header `X-Aouda-Current-Token`. |
+| `X-Aouda-Token` | No | Consistency token (`AtLeast`). 66-character lowercase hex (**consistency token 2, next train**; 42 before). Query `at_least` **wins** when both are sent. Empty value is `TOKEN_MALFORMED`. **Not** the fencing header `X-Aouda-Current-Token`. (**BL-1442, next train**) No longer true: the fencing header is removed — a write in a replica set carries no fencing token. |
 | `X-Aouda-Wait-Ms` | No | Freshness wait budget in milliseconds (query `waitMs` wins). Default 250 when a token or lag budget is in play. Cap 30 000. |
 | `X-Aouda-On-Exceeded` | No | `wait` \| `fetchPrimary` \| `fail` (query `onExceeded` wins). Default is **role-aware** (BL-525): `wait` on `Primary`/`Standalone`, `fetchPrimary` on a secondary. An explicit value is never rewritten. |
 | `Authorization` | On the admin listener, yes. On the data-plane listener, no: no credential acts as `anonymous`. (**BL-1464, 0.16.0**) | `Bearer` one key (`aouda_<id>_<secret>`) or one session token. Sign-up, sign-in, refresh and password reset take no credential; a bearer on those routes is ignored. |
@@ -103,12 +103,12 @@ All API responses include:
 
 | Header | Description |
 |--------|-------------|
-| `X-Aouda-Protocol-Version` | The server's protocol version (`4`), on every response, refusals included |
+| `X-Aouda-Protocol-Version` | The server's protocol version (`4`; **BL-1724, next train**), on every response, refusals included |
 | `X-Served-By` | Address of the server that handled the request |
 | `X-Server-Role` | Current role (Primary, Secondary, Hidden, Standalone) |
 | `X-Request-Id` | Echoed from request if provided |
 | `X-Auth-Database` | **On 401 auth errors only (optional).** Legacy/discovery hint. Clients should use the same auth context as the request: server auth → `POST /api/auth/signin`; app auth → `POST /api/databases/{db}/auth/signin`. Omitted when not applicable. |
-| `X-Aouda-Token` | Observed consistency token (42-hex). Set on mutation and read success **and** on `TOKEN_*` errors. Same value as JSON `token`. Distinct from `X-Aouda-Current-Token` (integer fencing token on writes in a replica set). |
+| `X-Aouda-Token` | Observed consistency token (66-hex, **consistency token 2, next train**; 42 before). Set on mutation and read success **and** on `TOKEN_*` errors. Same value as JSON `token`. Distinct from `X-Aouda-Current-Token` (integer fencing token on writes in a replica set). (**BL-1442, next train**) No longer true: the fencing header is removed — a write in a replica set carries no fencing token. |
 
 <a id="access-principals-credentials-and-policy"></a>
 
@@ -694,7 +694,7 @@ POST /api/databases/mydb/query?readPreference=Secondary
 | `Hidden` | Explicitly target hidden replica |
 | `SecondaryWithMaxLag` | Secondary that also satisfies the lag budget (`maxLagBytes` / `maxLagSeconds` / `maxStalenessMs`). Enforced at **request time** on the receiving node. |
 
-Lag query parameters (AND-ed when both byte and time bounds are set): `maxLagBytes`, `maxLagSeconds` (measured staleness of the last applied commit-class WAL frame — **not** lag-bytes ÷ 1 MB/s), `maxStalenessMs` (bound as `maxLagSeconds = maxStalenessMs / 1000.0`). `MaxLagBytes` is unchanged. See [Freshness](../guides/freshness.md).
+Lag query parameters (AND-ed when both byte and time bounds are set): `maxLagBytes`, `maxLagSeconds` (measured staleness of the last applied commit-class WAL frame — **not** lag-bytes ÷ 1 MB/s), `maxStalenessMs` (bound as `maxLagSeconds = maxStalenessMs / 1000.0`). `MaxLagBytes` is unchanged. (**BL-945, next train**) On a replica the staleness is measured from the later of the last commit it applied and the last heartbeat of its primary whose position it had applied: a caught-up replica of an idle primary is not stale (before, a time budget was never met on a replica). See [Freshness](../guides/freshness.md).
 
 ### Behavior
 
@@ -709,7 +709,7 @@ Lag query parameters (AND-ed when both byte and time bounds are set): `maxLagByt
 
 User guide: [Freshness and replica consistency](../guides/freshness.md).
 
-The token is an opaque sortable **42-character lowercase hex** string. Semantics are `AtLeast` (lower bound), never point-in-time `AsOf`.
+The token is an opaque sortable **66-character lowercase hex** string (**consistency token 2, next train**: version 2 — it was 42 characters, version 1, which is now refused `400 TOKEN_MALFORMED`, `version 1 found, 2 expected`). Semantics are `AtLeast` (lower bound), never point-in-time `AsOf`. It names the database's **branch** — its WAL root and the term of the epoch its position lies in — so it is covered only on that branch, at or below the position the node has applied: a token from before a restore, a wiped data directory or a re-created database, of a write a crash lost from an `os` database's unsynced tail, or of a write a point-in-time recovery undid is `TOKEN_EPOCH_SUPERSEDED`; a token of an epoch the node has not seen yet waits (`onExceeded`). A standalone server opens a new epoch at every start. See [what a token survives](../guides/freshness.md#what-a-token-survives).
 
 | Mechanism | Details |
 |-----------|---------|
@@ -948,6 +948,7 @@ Auth errors use the shape of [the auth error envelope](#auth-error-envelope), wh
 | `SCHEMA_SERVER_TIME_COLUMN_NOT_BINDABLE` | 400 | A named mutation's `values` / `set` / `setExpr` names a server-time column (**NativeClients, 0.4.0**) |
 | `SCHEMA_UNKNOWN_MEMBER` | 400 | (**BL-1460, 0.14.0**) A schema document (`schema/apply`, `schema/diff`, their request bodies, a schema file read by the CLI or at start, an `--env` overlay) has a member the format does not have, or a known member in another case: member names are case-sensitive. Nothing is applied. `error` names every such member with its JSON pointer and, when one is close, the member meant: `unknown member 'nulable' at /tables/orders/columns/status; did you mean 'nullable'?`. At most 20 are listed, then `and N more.`; a name over 64 characters is cut to 64 plus `…` and gets no suggestion. Fix: rename or remove the member. Before, it was dropped without a word. A member of a request body outside a schema document — a table create, a materialized-query create, a removed access-model member — is `REQUEST_MEMBER_UNKNOWN` |
 | `SCHEMA_OVERLAY_MEMBER_NOT_ALLOWED` | — | (**BL-1460, 0.14.0**) An environment overlay (`<base>.<env>.json`) carries a member the merge does not apply: anything but `$schema`, `extends`, `settings.durability` and an existing table's `policy` and `durability`. Raised where an overlay is read (`aouda plan`, the CLI's `--env`, the start's `SchemaEnvironment`), not by an HTTP endpoint; `aouda plan` and the start report it as the finding `SCHEMA_OVERLAY_INVALID` ([Declaration Finding Codes](plan-codes.md)). Fix: move the member to the base file. Before, it was dropped |
+| `WRITE_CONCERN_UNSUPPORTED_FOR_DURABILITY` | 400 | (**BL-1167, next train**) `writeConcern` `majority` or `all` (asked, or the table's or database's default) on a database at durability `os`; `details`: `database=… writeConcern=… durability=os`. Nothing is inserted |
 | `EXPRESSION_OVERFLOW` | 400 | (**BL-1481, 0.15.0**) A `setExpr`, or a derived column's expression, overflowed 64-bit integer or 18-digit decimal arithmetic for a row; nothing written |
 | `TRANSFORM_DERIVED_READONLY` | 400 | Caller supplied a value for a derived column (including an identity or server-time stamp). At `…/bulk-load/:append`, also when `set-identity` was removed from a table's transform since `:begin` and a frame carries a value in such a column |
 
@@ -958,9 +959,14 @@ Auth errors use the shape of [the auth error envelope](#auth-error-envelope), wh
 | `MISDIRECTED_REQUEST` | 421 | Request sent to wrong server based on **role** (read preference). Distinct from `TOKEN_FETCH_PRIMARY`. |
 | `WRITE_NOT_ALLOWED` | 403 | Write operations not allowed on this server |
 | `NOT_PRIMARY` | 421 | Server is not the primary |
-| `TOKEN_MALFORMED` | 400 | Consistency token undecodable, empty, or wrong version. Error body/header carry the node's observed token. |
+| `REPLICA_APPLY_STOPPED` | 503 | (**BL-945, next train**) This node's copy of the database is a replica whose apply is stopped: a frame of its log could not be applied, or its stream failed its integrity check twice at one position. Every read of the database is refused here — no answer is served from a state the node knows is behind a frame it cannot apply. The message names the database, the position and the cause; no `Retry-After`, and the SDKs do not retry it: read from the primary or another member. An operator removes the cause and restarts the node (the apply retries from its replay position), or bootstraps the database again. [`GET /admin/replication/status`](#get-adminreplicationstatus) shows the stop, and `/health` reports the node unhealthy. |
+| `REPLICATION_POSITIONAL_DELETES_UNSUPPORTED` | 400 | (**Replication-Build-1, next train**) On a member of a replica set, a table of a replicated database whose deletes would name rows by their position in the node's segments — no primary key, a `Recent` or `BestEffort` key, or an edge table — created, or given such a key. The message names the database and the table. Nothing was changed. Give the table a primary key, or put it in a `DoNotReplicate` database. A node with a replicated database that holds such a table does not start as a member, and a restore into a member of a set that holds one is refused before anything changes (the same code names them). |
+| `REPLICATION_MODE_CHANGE_REFUSED` | 409 | (**Replication-Build-1, next train**) On a member of a replica set, a declaration would change an existing database's `replicationMode`. The message names the database and both modes. Drop it and create it again in the mode you want. |
+| `WRITE_CONCERN_TIMEOUT` | 504 | A write's concern was not achieved in its timeout. (**Replication-Build-1, next train**) Also a database's drop or create, or a restore, on a replica set's primary that a majority did not acknowledge in time: it is done on that member, and a failover before a majority holds it can undo it. Every data route waits for its concern — a row write, a named mutation, edges, vectors, a seed — and so does an operator's change to the access model, at its auth database's concern: a principal, role, OIDC trust, native client or signup setting written, a key or limited key minted, a credential revoked or deleted, an administrator ending a user's sessions or setting a user's password or MFA factor — and a holder's own revocation: a sign-out, one of the caller's sessions ended, the caller's own password changed (**Replication-Build-1, next train**); a sign-in flow's own records (a session begun or refreshed, the holder's own profile, an MFA step, a password-reset or invite token) are not waited for — and on the WebSocket write stream it is the `error` that ends the stream: the frame it names was written, and is not acknowledged. |
+| `WRITE_CONCERN_UNSUPPORTED_FOR_DURABILITY` | 400 | (**BL-1167, next train**) A write asked `writeConcern` `majority` or `all` on a database at durability `os` (or a table's or the database's default is so); nothing was written. A table created or altered with such a default in an `os` database is refused the same way, and a declared `os` database with one refuses the start. |
+| `TOKEN_MALFORMED` | 400 | Consistency token undecodable, empty, or wrong version (a 42-character version-1 token: `version 1 found, 2 expected`, **consistency token 2, next train**). Error body/header carry the node's observed token. Both SDKs forget the stored token (**consistency token 2, next train**). |
 | `TOKEN_FOREIGN_DATABASE` | 400 | Token issued for a different database. Do not retry the same string. |
-| `TOKEN_EPOCH_SUPERSEDED` | 409 | Failover lost the write, or future term. **Never waited.** Do not retry the same token. |
+| `TOKEN_EPOCH_SUPERSEDED` | 409 | The token is not on the branch this node holds: failover or a crash lost the write, a point-in-time recovery undid it, or the database was restored, wiped or re-created (another WAL root). (**consistency token 2, next train**: a token of a future term is no longer superseded — it waits like any token not yet applied.) **Never waited.** Do not retry the same token; both SDKs forget it. |
 | `TOKEN_UNSATISFIED` | 409 | Token or lag budget still unmet after `waitMs` (or immediately when `onExceeded=fail`). Never a stale answer. (**ADR 0072, 0.14.0**) On a read of a table with an `Expression` column the wait is for the formula maintainer to recompute every commit up to the token, and it is `TOKEN_UNSATISFIED` whatever `onExceeded` says. |
 | `TOKEN_FETCH_PRIMARY` | 421 | Replica cannot satisfy the freshness contract; retry against the current primary (`GET /admin/replication/topology`). Server does not proxy. |
 | `FORMULA_TOKEN_REQUIRES_PRIMARY` | 421 | (**ADR 0072, 0.14.0**) A consistency token on a read or subscribe of a table with an `Expression` column reached a replica, which computes no formulas and cannot judge it. Send the read to the primary, or read without a token. |
@@ -1285,6 +1291,8 @@ nothing is created or deleted.
 
 Poll `GET /api/databases/{name}` until `state=Active` before schema apply.
 
+(**Replication-Build-1, next train**) On the primary of a replica set, a replicated database's create answers `201` once a majority of the data-bearing members holds it; else `504 WRITE_CONCERN_TIMEOUT` — the database is created on that member, and a failover before a majority holds it can lose it. A standalone, a one-member set and a `DoNotReplicate` database answer at once.
+
 ---
 
 #### `PATCH /api/databases/{db}`
@@ -1365,6 +1373,8 @@ The endpoint performs a fast foreground switch, then returns `204`. All cleanup 
 
 **Idempotency:** Re-issuing `DELETE` while a drop is already in progress returns `204` without enqueuing a second job.
 
+(**Replication-Build-1, next train**) **On the primary of a replica set**, a replicated database is dropped by a frame: its log's last frame (`DatabaseDropped`), written through, after which the database's files go and its name is free on that member; every member drops it when its apply reaches that frame. The call answers `204` once a majority of the data-bearing members holds the drop — whatever the database's write concern — else `504 WRITE_CONCERN_TIMEOUT`: the database is dropped on that member, and a failover before a majority holds the drop can bring it back (then drop it again). A quarantined replicated database is refused there (`400`: unquarantine it first). A standalone, a one-member set and a `DoNotReplicate` database drop as described above.
+
 **Error responses:**
 
 | Status | Code | Condition |
@@ -1372,6 +1382,7 @@ The endpoint performs a fast foreground switch, then returns `204`. All cleanup 
 | `404` | `DATABASE_NOT_FOUND` | Database does not exist or is already dropped |
 | `401` | `AUTH_CREDENTIAL_MISSING` | No credential on the admin listener. A bad credential is `AUTH_KEY_MALFORMED` or `AUTH_CREDENTIAL_INVALID`. `UNAUTHORIZED` is not produced |
 | `403` | `AUTH_POLICY_DENIED` | The credential's statements do not `manage` this database. `FORBIDDEN` is not produced |
+| `504` | `WRITE_CONCERN_TIMEOUT` | (**Replication-Build-1, next train**) On a replica set's primary: dropped on that member, the drop not acknowledged by a majority in time |
 
 ---
 
@@ -2290,7 +2301,18 @@ except an upsert row that replaces a key a read returns: it is logged and buffer
 flush (the key disappears from reads), and counted in `rowsUpdated` **and** in `expiredRows`. The two counts overlap only for such a
 row, so `rowsInserted + rowsUpdated + expiredRows` can exceed the rows sent.
 
-**Errors:** `NAMED_MUTATION_NOT_FOUND` (404), `NAMED_MUTATION_BIND_FAILED` (400), `NAMED_QUERY_PARAM_REQUIRED` (400 — a required arg was omitted, including a missing `batchParam`), `NAMED_MUTATION_RETURNING_OVERFLOW` (400), `MEMORY_BUDGET_EXCEEDED` (503 + `Retry-After` — a DELETE / UPDATE whose matches do not fit the read budget now, nothing changed; **BL-817, 0.3.0**), `STATEMENT_TOO_LARGE` (400, no `Retry-After` — a DELETE / UPDATE whose matches alone exceed the read path's ceiling, which no retry can satisfy; nothing changed; narrow the statement), `WRITE_CONFLICT` (409 — a DELETE / UPDATE whose matched rows other writers kept changing through 16 attempts, nothing changed, retry; **BL-881, 0.3.0**), `IDENTITY_QUOTA_EXCEEDED` (429). On the data-plane listener, a caller with no `execute` statement for the name (`anonymous` included) gets 404 `NAMED_MUTATION_NOT_FOUND` (same envelope as unknown); the admin listener answers 401 / 403. A batch-element bind failure's 400 body includes `rowErrors: [{ "index", "code", "message" }]` naming the offending row index — the whole call fails, no row is inserted. `NAMED_MUTATION_BIND_FAILED` also covers a `values` / `set` entry that is an unrecognised object node, naming the column. Schema apply also rejects `NAMED_MUTATION_UNCAPPED_DELETE`, `NAMED_MUTATION_RETURNING_STAR`, `NAMED_MUTATION_VALUE_NODE_INVALID`, `NAMED_MUTATION_BATCH_NON_INSERT`, and `NAMED_MUTATION_BATCH_MAX_ITEMS_REQUIRED`.
+(**Replication-Build-1, next train**) A named mutation waits for its **write concern** as every write does: its table's, else its
+database's (the execute body has no `writeConcern` of its own). On a replica-set member, `majority` or `all` is answered only once that
+many members hold the write durably, and the result carries `writeConcernStatus` (an `upsert`'s too) as an
+[insert's](#post-apidatabasesdbtablesnamerows) does; a concern that does not hold in time is answered by `onWriteConcernTimeout` —
+`504 WRITE_CONCERN_TIMEOUT` for `Fail`, the write applied and not acknowledged. On a database at durability `os`, a `majority` or `all`
+default is refused `400 WRITE_CONCERN_UNSUPPORTED_FOR_DURABILITY` before anything is written. A standalone server waits for nothing. Until
+the train a named mutation waited for no concern: on a member it was answered before any replica held it. An `update` or `delete` that
+matched no row answers the position the database had reached and waits for its concern there, as the table routes do; one whose `execute`
+statement's `where` admits no row answers the token of the state the caller can read. Both answered a token at position 0 before, which a
+reader takes for the database's first term.
+
+**Errors:** `NAMED_MUTATION_NOT_FOUND` (404), `NAMED_MUTATION_BIND_FAILED` (400), `NAMED_QUERY_PARAM_REQUIRED` (400 — a required arg was omitted, including a missing `batchParam`), `NAMED_MUTATION_RETURNING_OVERFLOW` (400), `MEMORY_BUDGET_EXCEEDED` (503 + `Retry-After` — a DELETE / UPDATE whose matches do not fit the read budget now, nothing changed; **BL-817, 0.3.0**), `STATEMENT_TOO_LARGE` (400, no `Retry-After` — a DELETE / UPDATE whose matches alone exceed the read path's ceiling, which no retry can satisfy; nothing changed; narrow the statement), `WRITE_CONFLICT` (409 — a DELETE / UPDATE whose matched rows other writers kept changing through 16 attempts, nothing changed, retry; **BL-881, 0.3.0**), `IDENTITY_QUOTA_EXCEEDED` (429), `WRITE_CONCERN_TIMEOUT` (504 — applied, its write concern not met in time; do not re-send it as-is) and `WRITE_CONCERN_UNSUPPORTED_FOR_DURABILITY` (400, nothing written) (**Replication-Build-1, next train**). On the data-plane listener, a caller with no `execute` statement for the name (`anonymous` included) gets 404 `NAMED_MUTATION_NOT_FOUND` (same envelope as unknown); the admin listener answers 401 / 403. A batch-element bind failure's 400 body includes `rowErrors: [{ "index", "code", "message" }]` naming the offending row index — the whole call fails, no row is inserted. `NAMED_MUTATION_BIND_FAILED` also covers a `values` / `set` entry that is an unrecognised object node, naming the column. Schema apply also rejects `NAMED_MUTATION_UNCAPPED_DELETE`, `NAMED_MUTATION_RETURNING_STAR`, `NAMED_MUTATION_VALUE_NODE_INVALID`, `NAMED_MUTATION_BATCH_NON_INSERT`, and `NAMED_MUTATION_BATCH_MAX_ITEMS_REQUIRED`.
 
 ### Schema and branches
 
@@ -2674,7 +2696,7 @@ omitted is not sent as `null` or `false`.
 | `current` | boolean | (**WorkloadCore, 0.3.0**) **Whether the result is current for a reader starting now** — the one rule the server uses to route a source-table read to this result and to decide whether a consistency token is covered by it: no lost update (`isStale` for that reason), nothing queued or in flight for it or for a query it is built on (an incremental update, a bulk-load publish, a load past its commit point), no commit to its source still being routed, and its frontier (`token`) at the WAL head. `false` on older servers. |
 | `frontierLagBytes` | integer? | (**WorkloadCore, 0.3.0**) How many WAL bytes the query's frontier is behind the head. **Omitted** whenever the query is `current`: the frontier can sit below the head by frames that concern no query. A size, not a position: positions are only ever on the wire as tokens. |
 | `amplification` | object? | Per-query write- and read-amplification. **Omitted** when the query has neither ingested nor scanned anything — treat absent as "no data yet", not as zero. |
-| `token` | string? | The query's **frontier** (**WorkloadCore, 0.3.0**; the maintenance watermark before): the WAL position its result incorporates, encoded as a consistency token. A position to wait for, not a claim that the result is current — `current` is the claim. |
+| `token` | string? | The query's **frontier** (**WorkloadCore, 0.3.0**; the maintenance watermark before): the WAL position its result incorporates, encoded as a consistency token. A position to wait for, not a claim that the result is current — `current` is the claim. On a replica it is no higher than the position the replica has applied and holds the log's history for, as every token a replica returns (a read's, a subscription's snapshot or change) (**Replication-Build-1, next train**). |
 | `window` | object? | (**Horizon, 0.5.0**) The query's window as declared — `{ "keep": "7d" }`, with `column` when one was named. Absent for an unbounded query. |
 | `horizon` | string? | (**Horizon, 0.5.0**) The result's current horizon (UTC): groups at or after it are stored, older ones are computed from the source on read. It follows the server's clock minus `keep` on the query's bucket, is persisted before any reader sees it, and never moves back. Absent without a window. |
 | `currency` | string | (**Lead S27b, 0.6.0**) The query's currency as declared: `"current"` or `"rebuild"`. Always present. A `rebuild` query a change has left behind reads `current: false` and `isStale: true`, with a `staleReason` that names its currency, until its rebuild publishes; a `:commit` that waits for its queries (`mqWaitMs`) does not wait for it. |
@@ -2825,6 +2847,11 @@ A table may carry `absent` as any write body does; a cell left absent is not par
 **A seed's cell is read as an insert's cell is.** A `Date` or `Timestamp` cell takes the text forms an insert takes, read in the table's `culture` from the schema document; a malformed one is `400`, naming the row and the column. An integer outside its column's range — `Byte` 300, `Int16` 40000, `UInt64` -1 — is refused the same way, `400` naming the row and the column, and nothing of the seed is applied.
 
 **Response:** `200 OK` — `SeedApplyResult` with per-table `insertedCount` and `skippedCount` (existing primary keys skipped).
+
+(**Replication-Build-1, next train**) A seed waits for the **write concern** of every table it names (each table's, else the database's)
+after its rows are written: on a replica-set member a `majority` / `all` not achieved in time under `onWriteConcernTimeout: Fail` is
+`504 WRITE_CONCERN_TIMEOUT` — the seed is applied; send it again and its rows are skipped by key. A seed that inserted nothing waits for
+nothing. Its result carries no `writeConcernStatus`. Before, it was answered before any replica held its rows.
 
 **Authorization.** A `write` statement on **`<db>/table/*`** — one that names single tables does not open this route — and, for every table the document
 names, a `write` with no `where` (**BL-1227, 0.9.0; BL-1464, 0.16.0**): a seed of those tables is not a per-row write, so their rows pass no row check. An
@@ -3855,7 +3882,7 @@ The `id` column (an `autoIncrement` key) is left out of `columns`, so both rows'
 | `columns` | string[] | Yes | (**Lead S12, 0.6.0**) The column names. See [column arrays](#column-arrays-the-write-body). |
 | `data` | array[] | Yes | (**Lead S12, 0.6.0**) One array of values per column, all the same length. |
 | `absent` | object? | No | (**Lead S12, 0.6.0**) Per column, the rows whose cell is not given (not null). |
-| `writeConcern` | string? | No | Write-concern override for this request. Allowed: `"one"`, `"majority"`, `"all"`. Null/omitted = use table/database default. |
+| `writeConcern` | string? | No | Write-concern override for this request. Allowed: `"one"`, `"majority"`, `"all"`. Null/omitted = use table/database default. (**w:majority by membership, next train**) On a replica-set member, `majority` waits until ⌊N/2⌋ + 1 of the set's voting members (`Members`, the arbiter included), counted among the data-bearing ones and the primary included, hold the write durably in their logs — a number fixed by the configuration, never by which replicas are connected; `all` waits for every data-bearing member. A standalone server waits for nothing (`writeConcernStatus` is null). (**BL-1167, next train**) On a database at durability `os`, `majority` and `all` are refused `400 WRITE_CONCERN_UNSUPPORTED_FOR_DURABILITY` before anything is written (an `os` member's writes are durable in the page cache only, so no majority holds them through a power loss); `one` is accepted. |
 | `shape` | object? | No | (**BL-1179, next train**) `{ "<column>": "<type>" }`: the type of each column this insert **adds** to an `inferred` or `open` table, spelled as a column definition spells it (`"Int64"`, `"Timestamp"`, `"Decimal(18,4)"`; an array, vector or `Expression` type is `400`). A column the insert names that the table lacks and this does not name is typed by its values. An entry for a column the table has, of another type, is `400 INVALID_REQUEST` (a type mismatch). A column-batch frame has no `shape`: its columns take the frame's kinds. See [Writes add columns](../guides/schema.md#writes-add-columns). |
 | `identityInsert` | bool? | No | When `true`, enable **identity-insert** for this request (SQL Server `IDENTITY_INSERT` / Bond `isAutoIncrementDisabled: true`). Every `autoIncrement` column must be given (not absent) and non-null on every row; values (including literal `0`) are stored as-is with **no** ID allocation; after a **successful** insert the runtime counter advances to `max(inserted)` per autoIncrement column so subsequent normal inserts do not collide. Null/`false` = default behavior: `0` means auto-generate and `generatedValues` returns the allocated id; **omitting** the column (leaving it out of `columns`, or listing the row in `absent`) means the same as `0`. An explicit non-zero id without the flag is stored, and the counter moves past it before the insert commits, so a later generated id cannot repeat it (**ColumnarMerge S02, 0.2.0**) — as a JSON integer, a numeric string (`"300"`) or an integral number (`5.0`, `1e2`) alike, each stored as that integer (**BL-703, 0.2.0**; a string id used to be stored without moving the counter, and a fractional form failed with a `500`). |
 
@@ -3885,7 +3912,7 @@ The `id` column (an `autoIncrement` key) is left out of `columns`, so both rows'
 | `executionMs` | number | Server-side execution time in milliseconds |
 | `generatedValues` | object? | Generated values for auto-increment columns, as column arrays (**Lead S12, 0.6.0; breaking**: it was an object keyed by row index, `{"0": {"id": 42}}`): `columns` names the generated columns and `data` holds one array per column with **one cell per request row** — the value generated for that row, or `null` where the row gave its own value. Row *i* of the request is index *i*. Only present when the server allocated IDs — so not under `identityInsert: true`, where client-supplied values are stored as-is. |
 | `writeConcernStatus` | object? | Write-concern acknowledgement details. Null when `writeConcern` is `"one"` (no replication wait). See `WriteConcernStatus` below. |
-| `expiredRows` | number? | (**Horizon, 0.5.0**) Rows of the request accepted and left out because their time lay below the table's [retention](../guides/retention.md) horizon, or was an explicit `null` in a nullable time column — never stored, never returned, not in `rowsInserted`. A row that omits the column is not counted (it is stored, hidden by every read and dropped by the next flush). **Omitted when 0** (always, on a table without retention). Not reported by `POST …/rows/batch` or the WebSocket write stream. |
+| `expiredRows` | number? | (**Horizon, 0.5.0**) Rows of the request accepted and left out because their time lay below the table's [retention](../guides/retention.md) horizon, or was an explicit `null` in a nullable time column — never stored, never returned, not in `rowsInserted`. A row that omits the column is not counted (it is stored, hidden by every read and dropped by the next flush). **Omitted when 0** (always, on a table without retention). Not reported by `POST …/rows/batch` or the WebSocket write stream. (**Replication-Build-1, next train**) An insert or upsert whose every row expired writes nothing, and answers a token at the position the database had reached; on a replica-set member it waits for its write concern there. It answered a token at position 0 and waited for nothing. |
 
 **Materialized queries follow the insert, off its commit (**WorkloadCore S09, 0.3.0**).** An insert hands its change batch to its
 table's queries' maintainers at its commit, in the table's commit order and without waiting, and they apply it in the
@@ -3961,9 +3988,9 @@ like every other error of this endpoint, and an empty body is `400 MISSING_DATAB
 |-------|------|-------------|
 | `requested` | string | The write concern level that was requested. |
 | `achieved` | string | The write concern level that was actually achieved. |
-| `acksReceived` | number | Number of secondary ACKs received. |
-| `acksRequired` | number | Number of secondary ACKs required. |
-| `wasDegraded` | boolean | Whether the write was degraded due to timeout. |
+| `acksReceived` | number | Number of secondary ACKs received. (**w:majority by membership, next train**) Members whose acknowledgement counts: each counts once, and only for the stream connection it was made on. |
+| `acksRequired` | number | Number of secondary ACKs required. (**w:majority by membership, next train**) By membership: ⌊N/2⌋ for `majority` (the primary is the one more), every other data-bearing member for `all`. |
+| `wasDegraded` | boolean | Whether the write was degraded due to timeout. (**w:majority by membership, next train**) A concern not met is answered by the table's or database's `onWriteConcernTimeout`: `Degrade` / `DegradeAndLog` degrade it here, `Fail` answers `504 WRITE_CONCERN_TIMEOUT` instead — `Fail` is the default on a replica-set member, `DegradeAndLog` on a standalone. A primary demoted or shut down while the write waits answers the same way at once, never `achieved`. |
 
 **Errors:**
 
@@ -4023,6 +4050,7 @@ Update rows matching a WHERE filter.
 | `rowsUpdated` | number | Number of rows affected by the update |
 | `executionMs` | number | Server-side execution time in milliseconds |
 | `writeConcernStatus` | object? | Write-concern acknowledgement details. Null when `writeConcern` is `"one"`. Same structure as in insert response. |
+| `token` | string | The update's consistency token: its commit position, in the epoch that wrote it. (**Replication-Build-1, next train**) An update that matched no row answers the position the database had reached and, on a replica-set member, waits for its write concern there, as a delete that matched nothing does. It answered a token at position 0, which a reader takes for the database's first term, and waited for nothing. |
 
 **Note:** `where` is the compare. Returns `rowsUpdated: 0` with 200 status when the predicates match no rows, on the first scan or on the scan the update runs again after another writer changed a matched row (**BL-1120, 0.6.0**). That 0 is not an error: this call leaves the row unchanged. A predicate that matches N rows updates those N rows in the one transaction and returns N.
 
@@ -4076,7 +4104,8 @@ Delete rows matching a WHERE filter.
 |-------|------|-------------|
 | `rowsDeleted` | number | Number of rows deleted |
 | `executionMs` | number | Server-side execution time in milliseconds |
-| `writeConcernStatus` | object? | Write-concern acknowledgement details. Null when `writeConcern` is `"one"`. Same structure as in insert response. |
+| `writeConcernStatus` | object? | Write-concern acknowledgement details. Null when `writeConcern` is `"one"`. Same structure as in insert response. (**Replication-Build-1, next train**) On a replica-set member a delete now waits for its write concern at its own commit, as an insert and an update do, and reports it here; a `majority` or `all` that does not hold in time is `504 WRITE_CONCERN_TIMEOUT` by `onWriteConcernTimeout`. It never waited: the answer had no status and was sent before any replica held the delete, so an acknowledged `majority` delete could be lost in a failover. |
+| `token` | string | The delete's consistency token. (**Replication-Build-1, next train**) It names the delete's commit position, in the epoch that wrote it; it was at position 0. A delete that matched nothing answers the position the database had reached, as an update does. |
 
 **Note:** Returns `rowsDeleted: 0` with 200 status when WHERE predicates match no rows. This is not an error.
 
@@ -4153,7 +4182,7 @@ one. `then` is taken where it is TRUE; `else` where it is FALSE **or UNKNOWN** �
 `not` are three-valued (SQL `CASE`). A `when` that is no predicate (a number, a string, arithmetic, `upper(…)`) is `400
 QUERY_EXPR_TYPE`; an unknown function in it is `400 SCHEMA_EXPR_UNKNOWN_FUNCTION`. Up to this train `when` was a where clause
 (`{"and":[{"column":"score","op":"gt","value":100}]}`); that form is now refused (`400 INVALID_REQUEST`: a node without a `type`), on
-every route and in a schema document; a data directory written before this train is refused at start whatever it holds (format 24,
+every route and in a schema document; a data directory written before this train is refused at start whatever it holds (format 25,
 `aouda dump` / `aouda load` to cross it). `{"column":"x","op":"gt","value":1}` is `{"type":"call","fn":"gt","args":[{"type":"colRef","col":"x"},{"type":"literal","value":1}]}`;
 `in`, `nin`, `like`, `isNull` and `isNotNull` are not evaluated in an expression yet (`400 SCHEMA_EXPR_UNKNOWN_FUNCTION`), nor is
 `"ignoreCase": true` (refused with `QUERY_EXPR_TYPE`); write `in` as an `or` of `eq`s until they are. A derived column whose `when` is a
@@ -4278,9 +4307,14 @@ before, its vectors stayed found and exported, and each sealed one was counted a
 ```json
 {
   "rowsDeleted": 15000,
-  "executionMs": 3
+  "executionMs": 3,
+  "token": "01a1b2c3d4e5f60708090a0b0c0d0e0f10111213"
 }
 ```
+
+(**Replication-Build-1, next train**) A truncate answers its consistency token (`token`, at its commit), as a delete does — it answered
+none — and on a replica-set member it waits for its write concern at that commit and reports `writeConcernStatus` (same structure as the
+insert's); it never waited.
 
 (**Horizon, 0.5.0**) A truncate retires the table's segments instead of writing a deletion mask over every row, so the disk
 is freed at once; it is still one log record and atomic for readers. Subscribers are sent nothing — no `change` and no notice.
@@ -4555,6 +4589,11 @@ never refused.
 { "edgesInserted": 3, "token": "…" }
 ```
 
+(**Replication-Build-1, next train**) An edge insert waits for its **write concern** as a row insert does: the edge table's, else its
+database's. On a replica-set member a `majority` / `all` concern is acknowledged only once that many members hold the edges durably, and
+the answer carries `writeConcernStatus` (as an insert's); one not achieved in time is `504 WRITE_CONCERN_TIMEOUT` by
+`onWriteConcernTimeout` — the edges are written, do not re-send them as unwritten. Before, the answer was sent before any replica held them.
+
 Every edge must satisfy the `where` of the caller's `write` statements, checked on the source and destination columns as stored: else `403 AUTH_ROW_DENIED`, and none of the batch is written (**BL-1204, 0.9.0; BL-1464, 0.16.0**).
 
 #### `POST /api/databases/{db}/tables/{name}/edges:traverse`
@@ -4636,6 +4675,9 @@ refuses one the same way, at `:append` (as it does a vector of another length or
 ```json
 { "rowsInserted": 2, "token": "…" }
 ```
+
+(**Replication-Build-1, next train**) A vector insert waits for its table's (else its database's) **write concern** as an edge insert does,
+and answers `writeConcernStatus` or `504 WRITE_CONCERN_TIMEOUT` the same way.
 
 #### `POST /api/databases/{db}/tables/{name}/vectors/{column}:nearest`
 
@@ -4836,7 +4878,7 @@ The `memory` component's `hotBytesLimit` and `cacheBytesLimit` are the engine's 
 |---|---|---|---|
 | `wal` | no | each open database's log | `degraded`, naming every database whose log stopped after a failed write or sync (it refuses every write until the database is reopened). One database's stopped log does not take the node out of a load balancer, so the component is **not critical** (before this it was, and reported `healthy` for a stopped log: it read queue counters nothing wrote). `details`: `databasesWithALog`, `failStoppedDatabases`, and `db:<name>` per database. The queue thresholds `WalQueueCapacity`, `WalQueueDegradedPercent` and `WalQueueUnhealthyPercent` are gone |
 | `materializedQueries` | no | each open database's materialized queries (`aouda.materialized.lag_ms`, `queued_updates_count`) | the largest lag or the most queued updates of any one database is over `MqLagDegradedMs` / `MqLagUnhealthyMs` or `MqQueueDegradedDepth` / `MqQueueUnhealthyDepth`; the reason names the database. Also `degraded` for as long as a dropped update is on record (BL-427). `details` has `db:<name>` for each database with queries |
-| `replication` | no | on a secondary, each database's bytes behind the primary (`aouda.replication.lag_bytes`) | a database is behind by `ReplicationLagDegradedBytes` (default 10 000 000) or `ReplicationLagUnhealthyBytes` (default 60 000 000); the reason names it. A database whose primary position is not known is not judged, and the detail's `lagBytes` (the largest known lag) is absent when no database's is known (**next train**; it read `0`). There is no seconds figure: `lagSeconds` and `ReplicationLag…Seconds` are gone |
+| `replication` | no | on a secondary, each database's bytes behind the primary (`aouda.replication.lag_bytes`) | a database is behind by `ReplicationLagDegradedBytes` (default 10 000 000) or `ReplicationLagUnhealthyBytes` (default 60 000 000); the reason names it. A database whose primary position is not known is not judged, and the detail's `lagBytes` (the largest known lag) is absent when no database's is known (**next train**; it read `0`). There is no seconds figure: `lagSeconds` and `ReplicationLag…Seconds` are gone. On a replica-set member (any role) also its replication certificate (**BL-1546, next train**): `degraded` within 14 days of its expiry and `unhealthy` past it (every peer refuses an expired certificate), the reason naming the date; `details.certificateNotAfter` (ISO 8601, UTC) and `details.peerRefusals` (each refusal reason seen since the start, with its count: `TLS_HANDSHAKE_FAILED`, `CERT_NOT_TRUSTED`, …) |
 | `memory` | yes | the governor's ledger: every database's part and the process total | as above; `budgetManagerInitialized` is `false` and the usage zero before the databases are open |
 | `backup` | no | the server's backup record, kept over a restart (`aouda.backup.last_success_age_ms`, `last_failure_age_ms`) | `degraded` when the last set failed and none has succeeded since, or the last success is `BackupIntervalHours` old (default 24); `unhealthy` at twice that. `not_configured` before any set has run. `details`: `lastBackupUtc`, `hoursAgo`, `lastFailureUtc`, `runsSucceeded`, `runsFailed` |
 
@@ -5358,7 +5400,7 @@ Every error the backup controller raises is a JSON body with `error` (the messag
 | `BACKUP_NOT_FOUND` | 404 | `{id}`, restore: no such set, or no complete set at or before `targetTime` |
 | `BACKUP_SET_INCOMPLETE` | 409 | restore: the set has no completion record, or a member has no manifest |
 | `BACKUP_SET_REFUSED` | 400 | restore: the set record is of another version or damaged |
-| `BACKUP_MANIFEST_REFUSED` | 400 | restore: a member's manifest is of another backup format (`found=<n> expected=5 backup=<id> path=<manifest>`; a 0.17 backup is `found=4`). A set taken before this release has no set record and gets `BACKUP_SET_INCOMPLETE` first |
+| `BACKUP_MANIFEST_REFUSED` | 400 | restore: a member's manifest is of another backup format (`found=<n> expected=6 backup=<id> path=<manifest>`; every backup taken before the next train is `found=5`, **Replication-Build-1, next train**; a 0.17 backup is `found=4`). A set taken before this release has no set record and gets `BACKUP_SET_INCOMPLETE` first |
 | `BACKUP_DESTINATION_UNAVAILABLE` | 400 / 503 | 503: an `azure://` or `gcs://` destination, a provider that is not registered, a destination that cannot be reached; 400: restore, a member's backup cannot be read |
 | `BACKUP_ENGINE_NOT_READY` | 503 | the engine is not initialised yet |
 | `BACKUP_REQUEST_INVALID` | 400 | restore with neither `backupId` nor `targetTime` |
@@ -5377,6 +5419,8 @@ Every error the backup controller raises is a JSON body with `error` (the messag
 | `BACKUP_BUFFERS_UNSEALED` | 503 | a write buffer could not be sealed for the backup |
 | `BACKUP_BRANCH_UNAVAILABLE` | 409 | a branch could not be captured |
 | `BACKUP_DATABASE_NOT_OPEN` | 409 | backup: a registered database is not open — listed in `Aouda:SkipDatabases`, or quarantined; the message names it and why, and no set was taken (it was `400 BACKUP_DESTINATION_UNAVAILABLE`) |
+| `WRITE_CONCERN_TIMEOUT` | 504 | restore, on a replica set's primary (**Replication-Build-1, next train**): the restore replaced the set's replicated databases on this member and a majority did not acknowledge the roots the message names in time |
+| `REPLICATION_POSITIONAL_DELETES_UNSUPPORTED` | 400 | restore into a member of a replica set (**Replication-Build-1, next train**): a replicated database of the set holds a table whose deletes name rows by position (no primary key, a `Recent` or `BestEffort` key, an edge table); the message names the database and the table, and nothing was changed |
 | `BACKUP_JOB_NOT_FOUND` | 404 | `jobs/{id}`: the server process does not know the job — a process keeps its running job and its newest 20 finished ones in memory, and a restart forgets them; the run history (`GET /admin/backup/runs`) has every finished run by the same id (**StudioControl S05, next train**) |
 
 #### `POST /admin/backup/trigger`
@@ -5534,6 +5578,8 @@ An optional JSON body may carry `targetTime` for point-in-time recovery (PITR). 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `targetTime` | string? (ISO-8601) | null | Restore to the last transaction whose commit time is `<=` this instant. Null = exact restore. Compared in UTC. |
+
+(**Replication-Build-1, next train**) **In a replica set**, both restore routes run on the primary only: on another member they answer `503 READ_ONLY`. A set whose replicated databases hold a table whose deletes name rows by position is refused first, `400 REPLICATION_POSITIONAL_DELETES_UNSUPPORTED`, nothing changed. On the primary an exact restore **replaces** each replicated database of the set: the database's current log ends with a drop frame, the restored database is a new log, and the call answers once a majority of the data-bearing members holds both — else `504 WRITE_CONCERN_TIMEOUT`, naming them (the restore is done on that member; a failover before a majority holds it can undo it). A point-in-time recovery on the primary is a replacement too: each replicated database's log is replayed to the target beside it and the recovered database becomes a new log whose first frame opens it in the primary's term; the call answers at a majority as an exact restore does. A point-in-time recovery on any member of a replica set — a set with one data-bearing member included — makes **every** database it recovers a new log, a `DoNotReplicate` database too (only the replicated ones of a set with two or more data-bearing members are also ended with a drop frame), and it never moves the node's term: a consistency token of a write the recovery undid answers `TOKEN_EPOCH_SUPERSEDED`. On a standalone the recovered database keeps its log and the node takes a new term. Every replicated database of the set is restored beside itself before any log is ended with its drop frame: a restore that fails before that answers with nothing dropped or changed.
 
 #### `POST /admin/backup/restore`
 
@@ -5798,20 +5844,20 @@ Get replication status: this node's own, and the replica set's members as this n
   "currentPrimary": null,
   "walPosition": 1000,
   "lagBytes": 0,
-  "fencingToken": 0,
+  "term": 3,
+  "writeMajority": "available",
+  "writeMajorityHeard": ["node-a:5433", "node-b:5433", "node-c:5433"],
+  "writeMajorityNeeded": 2,
   "canAcceptWrites": true,
   "perDatabaseLag": {
     "app": {
       "walPosition": 1000,
       "primaryPosition": 1000,
       "lagBytes": 0,
-      "tokenCoveredPosition": 649,
-      "bulkLoadHold": {
-        "jobId": "a9e0605372aa4c3a9e772e5534cc1cfb",
-        "position": 650,
-        "sinceUtc": "2026-11-25T16:58:43.2467576Z",
-        "loadsHeld": 1
-      }
+      "tokenCoveredPosition": 1000,
+      "bulkLoadHold": null,
+      "appliedPosition": null,
+      "applyStopped": null
     }
   },
   "members": [
@@ -5822,8 +5868,7 @@ Get replication status: this node's own, and the replica set's members as this n
       "temperatureProfile": "Balanced",
       "isHidden": false,
       "isReadCandidate": true,
-      "perDatabaseStatus": { "app": { "walPosition": 1000, "lagBytes": 0 } },
-      "subscriptions": null
+      "perDatabaseStatus": { "app": { "walPosition": 1000, "lagBytes": 0 } }
     },
     {
       "address": "node-b:5433",
@@ -5832,8 +5877,7 @@ Get replication status: this node's own, and the replica set's members as this n
       "temperatureProfile": "Balanced",
       "isHidden": false,
       "isReadCandidate": true,
-      "perDatabaseStatus": { "app": { "walPosition": 700, "lagBytes": 300 } },
-      "subscriptions": null
+      "perDatabaseStatus": { "app": { "walPosition": 700, "lagBytes": 300 } }
     },
     {
       "address": "node-c:5433",
@@ -5845,8 +5889,7 @@ Get replication status: this node's own, and the replica set's members as this n
       "perDatabaseStatus": {
         "app": { "walPosition": 1000, "lagBytes": 0 },
         "archive": { "walPosition": 10, "lagBytes": null }
-      },
-      "subscriptions": null
+      }
     }
   ]
 }
@@ -5854,13 +5897,38 @@ Get replication status: this node's own, and the replica set's members as this n
 
 The top-level `lagBytes` is this node's, the largest of its databases; `0` on a primary and on a standalone server.
 
+(**BL-1442, next train**) `term` is this node's durable election term, the one counter a replica set fences with; it replaces `fencingToken`, which carried the same number. (**w:majority by membership, next train**) `writeMajority` is `"available"` on the primary of a replica set while it hears, within `ElectionTimeoutMs`, enough data-bearing members to achieve a `w:majority` write (`writeMajorityHeard`, itself first, against `writeMajorityNeeded`, ⌊N/2⌋ + 1), and `"unavailable"` while it does not; the primary logs `WRITE_MAJORITY_UNAVAILABLE set=<name> heard=<k> needed=<m>` and `WRITE_MAJORITY_AVAILABLE …` once per change, and the gauge `aouda.replication.write_majority_available_state` follows it. All three are `null` on any other node.
+
 `perDatabaseLag` has one entry per database this node has a position for, and is this node's own view. `primaryPosition` is the
 primary's position as this node knows it — on a primary and on a standalone server its own (it was `0` there, or
-a dead predecessor's after a failover) — and `0` when it is not known, with a `lagBytes` of `0`. (**Lead S18a, 0.6.0**) `tokenCoveredPosition` is
-the position a consistency token for that database is covered at here: `walPosition`, or one below `bulkLoadHold.position` while a
-replica has seen a bulk load committed and not fetched all of its segments (`jobId` empty when its closing frame could not be
-decoded; `loadsHeld` counts every such load). `bulkLoadHold` is `null` when there is none. A read presenting a token at or past
-the hold waits, then answers `TOKEN_UNSATISFIED` or `TOKEN_FETCH_PRIMARY` as for any lagging replica.
+a dead predecessor's after a failover) — and `0` when it is not known, with a `lagBytes` of `0`. (**Lead S18a, 0.6.0**) `tokenCoveredPosition` is the position a consistency token for that database is covered at here: on a replica its applied
+position, and never past an accepted bulk load that is not visible here yet — `bulkLoadHold` names the earliest such load (`position`
+is the head it was accepted at, which tokens stop at; `loadsHeld` counts every such load), `null` when there is none. A replica holds an
+accepted load from the accept in its log until it has catalogued the load or seen it aborted; the former hold on a load's closing frame
+("not fetched all of its segments") is gone, since a load's files now reach a replica before its closing frame. A read presenting a
+token past the hold waits, then answers `TOKEN_UNSATISFIED` or `TOKEN_FETCH_PRIMARY` as for any lagging replica.
+
+`appliedPosition` is, on a replica, the end of its last pass — every frame below it is applied and reads are
+answered at it — and `null` on a database that is not a replica. (**Replication-Build-1, next train**) `applyStopped` is `null` unless the database's apply is stopped on
+this node; then it says where and why, and the node refuses the database's reads with `503 REPLICA_APPLY_STOPPED` until an operator acts:
+
+```json
+"applyStopped": {
+  "position": 81920,
+  "tag": 200,
+  "cause": "unknown-tag",
+  "detail": "frame 200 at position 81920 is not applied by a replica's pass on this build",
+  "sinceUtc": "2026-12-03T03:40:12.5512331Z",
+  "retainedWalBytes": 4096
+}
+```
+
+`cause` is the code of the server's log line `REPLICA_APPLY_STOPPED database=<db> position=<p> tag=<t> cause=<code>`; `tag` is `0` when the
+stop is not a frame's (`stream-frame-corrupt`: the stream failed its integrity check twice at that position, which stops the database's
+log as well); `retainedWalBytes` is the log the database keeps from its replay position — where a restart of the node replays from — to its end. The replica keeps appending and acknowledging
+its log while its apply is stopped. The counter `aouda.replication.apply_stops_total` counts stops since the start.
+
+(**Replication-Build-1, next train**) A member has no `subscriptions` any more: replication is chosen per database (its `replicationMode`), never per table or per replica, and `GET /admin/replication/coverage` is gone (`404`).
 
 (**BL-1466, 0.13.1**) `members` is the topology's member list with what the anonymous topology does not carry. **Which secondary is
 behind is read here, and from the primary**: a secondary knows the other members from their heartbeats only. On a standalone node it
@@ -5870,7 +5938,6 @@ holds the node itself.
 |---|---|
 | `address`, `role`, `isSelf`, `temperatureProfile`, `isHidden`, `isReadCandidate` | as in the [topology](#get-adminreplicationtopology) |
 | `perDatabaseStatus` | database name → `{ "walPosition", "lagBytes" }`. `walPosition` is where the member is in that database's log; `lagBytes` is how many WAL bytes that is behind the primary, `0` for the primary itself. `lagBytes` is **`null` when this node does not know the primary's position** for the database, and a member this node has not heard from has an **empty** `perDatabaseStatus`: both are *unknown*, not *no lag*. Until this release an unknown lag was `0`, and so was every secondary's when the primary was asked and the asked node's own |
-| `subscriptions` | what a connected secondary receives, `[{ "database", "filterMode", "tableNames" }]`; `null` when not known |
 
 ---
 
@@ -6317,6 +6384,23 @@ Up to 0.13.0 a revoked key's stream stayed open.
 event: log
 data: {"timestampUtc":"...","level":"Information","category":"...","message":"..."}
 ```
+
+---
+
+#### `POST /admin/replication/bootstrap/{db}`
+
+(**Replication-Build-1, next train**) Re-bootstraps the database `{db}` on this **replica**: the replica's stream to the primary is closed, and the next
+one asks the database's image — the primary's backup cut, sent on the replication stream with each file's SHA-256 — whatever the primary
+would have answered for it. The image replaces the replica's copy whole, under the primary's WAL root and history (the copy's history is
+logged `EPOCH_HISTORY_DISCARDED … reason=re-image` first), is registered with the image's options, and is then followed from the primary's
+log. It is the recovery for a stopped apply (`REPLICA_APPLY_STOPPED`), or for any copy an operator no longer trusts. Requires `Manage` on the
+server. Replication itself stays documented as not supported until the replica-set phase's gate.
+
+| Status | Body | When |
+|---|---|---|
+| `202` | `{ "database": "<db>", "status": "requested" }` | The image is asked on the next stream. The replica logs `ImageRequest` and, once installed, `REPLICA_IMAGE_INSTALLED`; the primary logs `IMAGE_SENDING` / `IMAGE_SENT`. `GET /admin/replication/status` then shows the database's positions under the primary's root |
+| `404` | `{ "error": "…" }` | This replica holds no replicated database of that name (a `DoNotReplicate` database is node-local, never imaged) |
+| `409` | `{ "error": "…" }` | This node is a primary or a standalone: there is no primary to ask |
 
 ---
 
@@ -7116,6 +7200,7 @@ Acknowledges durable receipt of rows through the given sequence number. May incl
 | `id` | string | Stream ID. |
 | `through` | number | All rows in batches with `seq ≤ through` have been durably written, except the rows of batch `through` that `errors` names. |
 | `errors` | array? | Per-row rejection details. Null or absent when all rows were accepted. |
+| `write_concern_status` | object? | (**Replication-Build-1, next train**) Frame `through`'s write concern — its table's, else its database's (a stream names none of its own) — on a replica-set member for `majority` / `all`: `requested`, `achieved` (`one` when degraded), `acks_received`, `acks_required`, `was_degraded`, as an HTTP write's `writeConcernStatus`. Absent on a standalone and for `one`. |
 
 **Per-row error:**
 
@@ -7141,6 +7226,13 @@ Acknowledges durable receipt of rows through the given sequence number. May incl
   ]
 }
 ```
+
+(**Replication-Build-1, next train**) **A frame waits for its write concern.** On a replica-set member a frame to a table whose concern
+is `majority` or `all` is acknowledged only once that many members hold it durably, and the `stream_ack` carries `write_concern_status`. A
+frame whose concern is not achieved in time under `onWriteConcernTimeout: Fail` is **never acknowledged**: the server sends `error` with
+`WRITE_CONCERN_TIMEOUT` for the stream and closes it (`stream_closed`). That frame **was written** — its rows are applied; do not send it
+again as unwritten — and the frames sent behind it were not (the stream is gone: they get `STREAM_NOT_FOUND`). Before, every frame was
+acknowledged before any replica held it, whatever its table's concern. A standalone waits for nothing.
 
 `AUTH_ROW_DENIED` at an index is a row outside the `where` of every write statement of the caller; the frame's other rows are written. (**BL-1227, 0.9.0**) With
 `mode: "upsert"` that includes a row whose key names a stored row the caller may not write (another partition, another row conditions
@@ -7262,15 +7354,14 @@ Allocate a bulk-load session and acquire table locks. Returns a `jobId` that all
 | `conflictPolicy` | string? | `"block"` | `"block"`, `"failFast"` | How to handle a conflicting in-flight job on the same table. `"block"` waits for it, at most 30 s; `"failFast"` does not wait. A job that cannot have a table is refused `409 BULK_LOAD_TABLE_LOCKED` at its next `:append` or its `:commit` — never at `:begin`, which does not wait for the table: see [a table another load holds](#a-table-another-load-holds-bulk_load_table_locked). Case-insensitive. |
 | `afterJobId` | string? | null | a `jobId` a `:begin` returned | (**Lead S21b, 0.6.0**) The job this one follows: a job on the same tables, begun before it. This job takes its place in the tables' commit order after that one — it does not take the tables first, even if that job is still waiting for them behind another loader's job — and **commits only if that job committed**. If that job failed or was aborted, this job's commit is refused `409 BULK_LOAD_PREDECESSOR_NOT_COMMITTED` and none of its rows is loaded. A loader that sends job N+1 while job N commits names N here, so a failure in N leaves every later job uncommitted, and a sequence of jobs commits a prefix of them, in order. A job that follows a job on **other** tables waits, at its commit point, for that job's outcome (**Lead group 5 review, 0.6.0**: it read the outcome at once, and was refused or not by timing). A job that names itself is refused `400 BULK_LOAD_INVALID_OPTIONS`. Not a job id: `400 BULK_LOAD_INVALID_OPTIONS`. Both SDKs' multi-job loaders set it (`@aouda/client` from **Lead S22, 0.6.0**). |
 | `validation` | string? | `"coerce"` | `"coerce"`, `"strict"` | (**Lead S27a, 0.6.0**) What the load checks ([Bulk Load — a load's validation](../guides/bulk-load.md#a-loads-validation-coerce-or-strict-lead-s27a-060)). `"coerce"`: a null or absent cell in a NOT NULL column is stored as the type's default (`0`, `""`) — **except in a primary-key column**, which is refused (see [`:append`](#post-jobidappend)); keys are not checked for uniqueness — except a formula table's (a table with an Expression column), whose keys are checked at every level, as at `"strict"` (**BL-1488, 0.15.0**). (**BL-035, 0.9.0**) **An [array column](../guides/array-columns.md) has no default, so a NOT NULL array column refuses a null or missing cell at every level, `coerce` included.** `"strict"`: a null or absent cell in any NOT NULL column is refused the same way — except an absent cell of a column with a default, which takes the default at either level (only a null is refused there) — and a primary key the job holds twice, or one the table already holds, fails the job at its commit (`409 BULK_LOAD_DUPLICATE_PK`, nothing committed). Every load refuses a column its table does not have. An auto-increment column is exempt (a missing value takes the next id). Refused `400 BULK_LOAD_INVALID_OPTIONS`: any other value (case-sensitive); `"strict"` on a table whose key mode (`pkUniqueness`) is not `Strict` — a job is never stricter than its table — or with `applyTransforms`. |
-| `replicationMode` | string? | `"logShipSegments"` | `"logShipSegments"`, `"skipReplication"`, `"markForSnapshot"` | Replication strategy. `"skipReplication"` on a multi-node cluster without `forceSingleNodeReplicationBypass: true` is rejected (400 `BULK_LOAD_INVALID_OPTIONS`). Case-insensitive. |
-| `forceSingleNodeReplicationBypass` | bool? | `false` | `true`, `false`, null | Two-key safety valve: must be `true` to use `"skipReplication"` on a multi-node cluster. |
+| `replicationMode`, `forceSingleNodeReplicationBypass` | — | — | — | (**BL-1724, next train**) **Removed.** Every load is written to the database's log and replicates with it — a byte-identical log cannot skip a member, so there is no mode to choose. Either member, whatever its value (`null` included), is refused `400 BULK_LOAD_OPTION_REMOVED`, the message and `details` (`option=…`) naming it; nothing begins. Until the train they chose `"logShipSegments"` (the default), `"skipReplication"` or `"markForSnapshot"`, none of which changed what a single node wrote. |
 | `maxRowsPerSegment` | number? | null | Any positive integer | Override the maximum rows per sealed segment. Null = use server default. |
 | `embeddingModelVersion` | string? | null | Any valid model version string | Embedding model version for vector-indexed tables. **Required** when a table of the job has a vector column: its absence is refused at `:begin` with `400 BULK_LOAD_INVALID_OPTIONS` (`EmbeddingModelVersion is required for vector-bearing tables.`); it was accepted there and failed the job at its first `:append` (`409`) and `:commit` (`500 INTERNAL_ERROR`). |
 | `postLoadMqBehavior` | string? | `"auto"` | `"auto"`, `"skip"` (`"deferred"` until 0.3.x; refused `400` from the 0.4.0 — use `"auto"`) | Controls materialized-query handling after commit, for **all four** MQ types whose source tables are in this load. `"auto"` (default): the load's queries are brought current by the server, and you wait on `mqRebuildStatus` (below) — **do not** also call `POST .../materialized-queries/{name}:refresh` for these tables: it runs the table's pass that was starting anyway or, once that has run, re-scans the whole source table. (**WorkloadCore S10, 0.3.0**) `"auto"` records a pending job, as `"deferred"` did, and starts the table's **deferred pass** for each table it wrote right after the commit (multi-table and transform loads included): a fold of the load's segments for every query the fold can plan, the load's rows applied as inserts for any other query directly over the table, a rebuild for the rest (**WorkloadCore S17, 0.3.0**: by a background rebuild job after the pass, so the other queries on the table are not held behind one long rebuild), and the queries built on them caught up. The load does no materialized-query work while its rows stream and is not paced to a drain. Until the pass ends its queries read as behind (`isStale: true`, `pendingDeferredJobs` ≥ 1, `current: false`). Before S10, how `"auto"` did it depended on the table: a table of only `aggregate` and `latestPerKey`/`firstPerKey` queries was folded as the load wrote its segments and written by the table's pass after the commit; on any other table the queries accumulated during the load's own pass and published by shadow-swap after the commit (the ingest-fed path). (**WorkloadCore S09, 0.3.0**) Every `"auto"` load's maintenance runs after the commit point, in the background, and `:commit` waits for it only as long as `mqWaitMs` allows (below): on a table of only aggregates and latest / first per key the load used to write its queries before `:commit` returned, with `mqRebuildStatus: "completed"` (**ColumnarCore S12, 0.2.0**). `"skip"`: no pending job, no pass and no rebuild; use for multi-step pipelines that call `:refresh` explicitly themselves. (**LoadSpeed K31, 0.4.0**) `"deferred"` is refused `400 BULK_LOAD_INVALID_OPTIONS` with a message saying to use `"auto"`: it was folded into `"auto"`, which since M.3 leaves a loading table's pass to the quiet period as `"deferred"` did, and which with `mqWaitMs` 0 (the default) does not wait at `:commit`. Until then: `"deferred"` (**BatchFirst S08, 0.1.40**): the load writes only the table, marks its queries behind (`isStale: true`; **WorkloadCore S10, 0.3.0**: owed the pass, not marked stale as `"skip"` leaves them), and records a durable pending job; the table's deferred pass brings them current once bulk ingest into the table has been quiet for 2 s, or once the oldest pending job has waited 60 s, or at once on `:refresh` of any owed query — and an update, delete or upsert of the table brings its queries current before it applies. It was for very large or many back-to-back loads: many loads, one pass (a server before 0.1.40 refused it `400` too). See [Deferred loads](../guides/materialized.md#deferred-loads). |
 | `identityInsert` | bool? | `false` | `true`, `false`, null | Job-scoped identity-insert (same semantics as ordinary insert `identityInsert`). When `true`, every autoIncrement column must be present/non-null on every appended row; values (including literal `0`) are stored as-is with **no** ID allocation; after a **successful job commit** the runtime counter advances to `max(inserted)` per `(table, column)`. Failed or aborted jobs do **not** bump the counter. Null/`false` = default bulk-load path (missing/null autoIncrement values coerce to `0`; bulk-load alone does not allocate IDs or bump the counter). Equivalent to Bond `isAutoIncrementDisabled: true` for large ingest. |
 | `applyTransforms` | bool? | null | `true`, `false`, null | **Transform intent.** The server computes every write-time value (derived columns, expression defaults, checks) for the rows you append, and expands the lock set to the transform-graph closure. Mutually exclusive with `preTransformed`. |
 | `preTransformed` | bool? | null | `true`, `false`, null | **Transform intent.** The rows are already materialized — every derived column is present in the payload — so the server writes the named tables as-is with no transform pipeline. Mutually exclusive with `applyTransforms`. An identity column is refused `400 BULK_LOAD_IDENTITY_REQUIRES_TRANSFORMS`, the same as a server-time column: use `applyTransforms` (**BL-1278, BL-1170, 0.9.0**). |
-| `durability` | string? | the database's level for a load: `"os"` in a database at `os`, else `"strict"` | `"strict"`, `"os"` | (**Lead S26c, 0.6.0**) The job's own durability. `"strict"`: every segment file, its directory and the job's commit record are fsynced before the job is visible, so it survives a power loss — what every load did before. `"os"`: the files are written and renamed and the commit record written, none of it fsynced: it survives a process crash, and after a power loss it is kept whole or dropped whole and reported `"lost"` ([`GET {jobId}`](#get-jobid)). The server syncs an `"os"` job in the background from its commit; until then every durable write on the database waits for it. An `"os"` load writes no WAL frame. A table's own level does not change the default: an `unlogged` table still gets `"strict"`. Refused `400 BULK_LOAD_INVALID_OPTIONS`, the message naming the level: any other value (`"unlogged"` and `"memory"` are table and database levels, not a load's; case-sensitive), and `"os"` for a job of several tables, a table with vector columns, or an edge or vector table — so a multi-table load into an `os` database must name `"strict"`: `"strict"` is allowed in a database at `os`, and the refusal message ends "Name durability 'strict' to load …"; a job whose every table names `strict` defaults to it). See [Bulk Load — a load's durability](../guides/bulk-load.md#a-loads-durability-strict-or-os-lead-s26c-060). |
+| `durability` | string? | the database's level for a load: `"os"` in a database at `os`, else `"strict"` | `"strict"`, `"os"` | (**Lead S26c, 0.6.0**) The job's own durability. `"strict"`: every segment file, its directory and the job's commit record are fsynced before the job is visible, so it survives a power loss — what every load did before. `"os"`: the files are written and renamed and the commit record written, none of it fsynced: it survives a process crash, and after a power loss it is kept whole or dropped whole and reported `"lost"` ([`GET {jobId}`](#get-jobid)). The server syncs an `"os"` job in the background from its commit; until then every durable write on the database waits for it. An `"os"` load writes no WAL frame. A table's own level does not change the default: an `unlogged` table still gets `"strict"`. Refused `400 BULK_LOAD_INVALID_OPTIONS`, the message naming the level: any other value (`"unlogged"` and `"memory"` are table and database levels, not a load's; case-sensitive), and `"os"` for a job of several tables, a table with vector columns, or an edge or vector table — so a multi-table load into an `os` database must name `"strict"`: `"strict"` is allowed in a database at `os`, and the refusal message ends "Name durability 'strict' to load …"; a job whose every table names `strict` defaults to it). (**BL-1162, next train**) On a member of a replica set, an `"os"` job — named, or an `os` database's default — on a database with `replicationMode: "Replicate"` is refused `400 BULK_LOAD_FRAMELESS_ON_REPLICATED_DATABASE`, the message naming the database: an `"os"` load writes no WAL frame, so its rows would reach no replica. Load at `"strict"`. A standalone server is unchanged, and so is a `DoNotReplicate` database. See [Bulk Load — a load's durability](../guides/bulk-load.md#a-loads-durability-strict-or-os-lead-s26c-060). |
 
 **Transform intent is mandatory for a table with write-time compute.**
 
@@ -7331,7 +7422,7 @@ Content-Type: application/json
 {
   "database": "my_db",
   "tables": ["events"],
-  "options": {"replicationMode": "logShipSegments"},
+  "options": {"conflictPolicy": "block"},
   "idempotencyKey": "load-2026-05-22-batch-001"
 }
 
@@ -7707,8 +7798,8 @@ the server stops before the job's commit point, or its commit fails, nothing of 
 | `jobId` | string | Yes | — | Job identifier (also in the path). |
 | `nextSequence` | number? | No | — | (**Lead S21a, 0.6.0**) The frames this client sent (the number after its last). When given, the commit is refused `409 BULK_LOAD_CURSOR_MISMATCH` — nothing committed, the job still open — unless the job applied exactly these; `details` name the job's `nextSequence`. Omitted: the job commits what it applied. Both SDKs send it (`@aouda/client` from **Lead S22, 0.6.0**). |
 | `waitForDeferredWork` | bool | No | `false` | If `true`, the response is held until all post-processing (PK index rebuild, CSC mirror, RaBitQ encodings) completes. |
-| `writeConcern` | string? | No | `"acknowledged"` | Replication barrier. Allowed: `"acknowledged"`, `"majority"`, `"all"`. |
-| `writeConcernTimeoutMs` | number? | No | `300000` (5 min) | Max wait for the write-concern barrier. On timeout, returns 200 OK with `writeConcernTimedOut: true`. The data is durable; replicas catch up at their own pace. |
+| `writeConcern` | string? | No | the table's, else the database's | Replication barrier. Allowed: `"acknowledged"`, `"majority"`, `"all"`. (**BL-1167, next train**) `majority` / `all` on a database at durability `os` is refused `400 WRITE_CONCERN_UNSUPPORTED_FOR_DURABILITY` before anything is committed. (**BL-1724, next train**) A load's write concern is an ordinary write's: resolved from this member, else the table's, else the database's, and waited for at the end of the job's closing frame by the server's one write-concern wait, bounded by the table's or database's `writeConcernTimeoutMs`. A server that is in no replica set waits for nothing and answers `writeConcernAchieved: "one"`, `writeConcernTimedOut: false`. Until the train nothing waited: a `majority` / `all` load on a `Replicate` database was answered `writeConcernTimedOut: true` at once, and on a `DoNotReplicate` one as achieved. (Replication itself is not supported yet — [Replication](../guides/replication.md).) |
+| `writeConcernTimeoutMs` | number? | No | — | Not read: the wait is bounded by the table's or database's `writeConcernTimeoutMs`, as an ordinary write's is. On timeout, `:commit` still answers `200 OK` with `writeConcernTimedOut: true` and `writeConcernAchieved: "one"`: the load is committed and durable on this node. |
 | `mqWaitMs` | number? | No | `0` (**LoadSpeed M.2, 0.4.0**; `30000` in 0.3.0) | (**WorkloadCore S09, 0.3.0**) How long `:commit` waits, after the load is durable and its table locks are released, for every materialized query the load's rows reach to be current for the load. `0` = do not wait. `0`–`600000`; outside that, `400 BULK_LOAD_INVALID_OPTIONS`, checked before anything is committed. The answer is `mqStatus` below. |
 | `wait` | string? | No | `"visible"` | (**Lead S30, 0.6.0**) `"visible"`: answered once the job is committed. `"accepted"`: answered once the job is accepted, before its commit point — not durable yet (see above). Any other value is refused `400 BULK_LOAD_INVALID_OPTIONS`. Also taken by a body's end frame that commits its job. |
 
@@ -7725,7 +7816,7 @@ the server stops before the job's commit point, or its commit fails, nothing of 
 | `segmentsCreated` | number | Total segments created. |
 | `committedAtUtc` | string? | ISO 8601 UTC commit timestamp; `null` in an `accepted` answer (**Lead S30, 0.6.0**). (**Lead S20a, 0.6.0**) The time of the job's commit record — its closing `BulkLoadCommitted` frame's when it wrote one, else the catalog record that published its segments — not the time the response was written. |
 | `deferredWorkCompleted` | boolean | Whether deferred work completed before this response was sent. |
-| `token` | string | Commit consistency token of the closing `BulkLoadCommitted` frame (42-hex). Replaces the former `walPosition` number. Replicas that have applied this token have the complete load (**Lead S18a, 0.6.0**: a replica now covers it only once every segment is fetched; see `bulkLoadHold` on [`GET /admin/replication/status`](#get-adminreplicationstatus)). (**WorkloadCore S09, 0.3.0**) On a single node, where a load writes no closing frame, it is the WAL head at the load's commit (it used to carry position 0): a read with it requires the load, and so waits for the load's materialized queries. (**Lead S20a, 0.6.0**) What the token names, exactly: a position at which this node already shows the load — the closing frame's when the load wrote one, else the WAL head read at the commit point, else position 0 on a database without a WAL (covered at once). It is kept in the job's commit record, so a replayed `:begin` returns the same token. |
+| `token` | string | Commit consistency token of the closing `BulkLoadCommitted` frame (42-hex). Replaces the former `walPosition` number. Replicas that have applied this token have the complete load (**Lead S18a, 0.6.0**: a replica now covers it only once every segment is fetched; see `bulkLoadHold` on [`GET /admin/replication/status`](#get-adminreplicationstatus). **BL-945, next train**: a replica covers it once its apply has catalogued the load, whose files reach it before the closing frame; `bulkLoadHold` names an accepted load not yet visible, not a closing frame). (**WorkloadCore S09, 0.3.0**) On a single node, where a load writes no closing frame, it is the WAL head at the load's commit (it used to carry position 0): a read with it requires the load, and so waits for the load's materialized queries. (**Lead S20a, 0.6.0**) What the token names, exactly: a position at which this node already shows the load — the closing frame's when the load wrote one, else the WAL head read at the commit point, else position 0 on a database without a WAL (covered at once). It is kept in the job's commit record, so a replayed `:begin` returns the same token. |
 | `durability` | string | (**Lead S26c, 0.6.0**) The job's level, `"strict"` or `"os"`. Always present, an `accepted` answer included. |
 | `validation` | string? | (**Lead S27a, 0.6.0**) The validation the job was checked at, `"coerce"` or `"strict"`. |
 | `writeConcernRequested` | string | Echo of `writeConcern` from request. |
@@ -7837,7 +7928,6 @@ The server keeps a committed job's record for at least an hour after its commit 
 | `startedAtUtc` | string | ISO 8601 session start time. |
 | `lastUpdatedUtc` | string | ISO 8601 last state update time. |
 | `progress` | object? | Deferred work progress. Same structure as in commit response. Null if no deferred work is in progress. |
-| `replicas` | array | Per-replica fetch progress. Empty on single-node deployments. Each element has `serverId` (string), `segmentsFetched` (number), `segmentsTotal` (number), `lagSeconds` (number). |
 | `mqRebuildStatus` | string? | Materialized Query rebuild status after commit. One of `"pending"`, `"inProgress"`, `"completed"`, `"skipped"`, `"failed"`, `"unknown"` (and `"deferred"` until the 0.4.0). Present when the job has committed; null or absent while still in `"appending"` state. `"skipped"` means `postLoadMqBehavior` was `"skip"` or there are no dependent materialized queries. **`"deferred"` (BatchFirst, 0.1.40; gone in the 0.4.0, LoadSpeed K31)** meant the load was `postLoadMqBehavior: "deferred"` and its job was pending the table's deferred pass. An `"auto"` load whose table is still loading is `"pending"` until the catch-up has brought it in (**LoadSpeed M.3**), and `"failed"` if a pass after its commit leaves it owed only by queries in `error` (their rebuild failed; they are retried, or `:refresh` them). **`"unknown"` (BL-419, 0.1.22)** is the answer for a job whose in-memory session is gone (e.g. after a server restart) and is reconstructed from the WAL alone (**Lead S20a, 0.6.0**: from the job's commit record, which keeps its rows past any checkpoint; an aborted job reads as not found after a restart, as an unknown one does) — neither records rebuild progress, so this value is **terminal**: it will not transition to another value for this job. Treat it like `"skipped"`/`"completed"` for polling purposes (stop), not like `"pending"`/`"inProgress"` (keep waiting). |
 | `error` | string? | Human-readable error message. Set when `state = "failed"` or `"lost"`. |
 | `errorCode` | string? | Error code when `state = "failed"` — `BULK_LOAD_DUPLICATE_PK` for an accepted strict job its commit refused (**BL-1163, 0.6.0**) — or `BULK_LOAD_LOST` when `"lost"`. |

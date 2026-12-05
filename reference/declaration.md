@@ -62,7 +62,7 @@ and `ledger` is refused. `_serverauth`, `_auth` and `_settings` belong to the se
 | `replicationMode` | string | `"Replicate"` | `"Replicate"` or `"DoNotReplicate"` |
 | `writeConcern` | string | `"One"` | `"One"`, `"Majority"` or `"All"` |
 | `writeConcernTimeoutMs` | integer | `5000` | Milliseconds to wait for the write concern's acknowledgements; at least `100` |
-| `onWriteConcernTimeout` | string | `"DegradeAndLog"` | `"Fail"`, `"Degrade"` or `"DegradeAndLog"` |
+| `onWriteConcernTimeout` | string | unset: `Fail` on a replica-set member, `DegradeAndLog` on a standalone (**w:majority by membership, next train**) | `"Fail"`, `"Degrade"` or `"DegradeAndLog"` |
 | `defaultTemperature` | string | `"Auto"` | `"Auto"`, `"HotOnly"` or `"ColdPreferred"`, for new tables |
 | `memoryWeight` | number | `1` | Relative weight of this database's memory share; positive |
 | `maxMemoryShareBytes` | integer | none | Cap on the computed memory share, in bytes; not negative. `0` is no cap, as when it is absent |

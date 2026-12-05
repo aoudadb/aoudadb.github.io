@@ -40,7 +40,7 @@ member, with its type, is the [reference](../reference/declaration.md#databasesn
 | `replicationMode` | string | `"Replicate"` | `"Replicate"` or `"DoNotReplicate"` |
 | `writeConcern` | string | `"One"` | `"One"`, `"Majority"` or `"All"` |
 | `writeConcernTimeoutMs` | integer | `5000` | How long to wait for acknowledgements; at least `100` |
-| `onWriteConcernTimeout` | string | `"DegradeAndLog"` | `"Fail"`, `"Degrade"` or `"DegradeAndLog"` |
+| `onWriteConcernTimeout` | string | unset: `Fail` on a replica-set member, `DegradeAndLog` on a standalone (**w:majority by membership, next train**) | `"Fail"`, `"Degrade"` or `"DegradeAndLog"` |
 
 The environment that selects a schema file's overlay is no longer a member of the entry: it is the process setting
 `Aouda:Environment` (`--env`, `AOUDA_ENVIRONMENT`), one for the whole server. The old `MaxMemoryBytes`, `EnableWal` and

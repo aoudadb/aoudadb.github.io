@@ -142,12 +142,12 @@ If you do nothing:
 | `NodeConfig.Hidden` | `false` | Node is visible/read-candidate unless role says otherwise |
 | `NodeConfig.Backup` | `false` | No backup-node behavior unless explicitly set |
 | `NodeConfig.TemperatureProfile` | `Balanced` | Neutral hot/cold hinting |
-| `NodeConfig.Subscriptions` | empty list | Subscribe to all databases and all tables |
+| `NodeConfig.Subscriptions` | empty list | Subscribe to all databases and all tables (**Replication-Build-1, next train**) No longer true: removed — `Aouda:ReplicaSet:ThisNode:Subscriptions` refuses the start (`SETTING_REMOVED`); a member replicates every `Replicate` database whole. |
 | `ArchiveConfig.Enabled` | `false` | No standalone archive mode unless enabled |
 | `Databases:{db}:ReplicationMode` | `Replicate` | DB participates in replication by default |
 | `Databases:{db}:WriteConcern` | `One` | No ACK wait on writes by default |
 | `Databases:{db}:WriteConcernTimeoutMs` | `5000` | Timeout used when concern > `One` |
-| `Databases:{db}:OnWriteConcernTimeout` | `DegradeAndLog` | Timeout degrades by default when concern > `One` |
+| `Databases:{db}:OnWriteConcernTimeout` | `DegradeAndLog` | Timeout degrades by default when concern > `One` — (**w:majority by membership, next train**) no longer true: unset, it is `Fail` on a replica-set member and `DegradeAndLog` on a standalone |
 | Query read preference | `Primary` | Query parameter/header defaults to primary semantics |
 | Health threshold `ReplicationLagDegradedBytes` | `10000000` | Degraded health threshold for a database's replication lag, in bytes of the log |
 | Health threshold `ReplicationLagUnhealthyBytes` | `60000000` | Unhealthy health threshold for a database's replication lag, in bytes |
@@ -158,9 +158,9 @@ If you do nothing:
 
 - Replica set foundation and role model:
   - `Standalone`, `Primary`, `Secondary`, `Hidden`, `Backup`, `Arbiter`.
-  - Role-aware write blocking and fencing-token validation for write endpoints.
+  - Role-aware write blocking and fencing-token validation for write endpoints. (**BL-1442, next train**) No longer true: the fencing token is deleted; the term fences writes at each database's log.
 - WAL streaming and catch-up:
-  - Streaming protocol with HMAC and CRC, **version 7** (6 since 0.16.0, the v4 message layouts since
+  - Streaming protocol with CRC over mutual TLS (no HMAC: **BL-1546, next train**), **version 7** (6 since 0.16.0, the v4 message layouts since
     **BL-980, 0.4.0**). A replica and its primary speak one version: a primary closes a handshake of any other version without a
     response and logs one warning naming both (`Refusing a replication handshake of protocol version 6 from <endpoint>: this
     primary speaks version 7 only`). There is no rolling upgrade — run every node on the same build.
@@ -168,6 +168,8 @@ If you do nothing:
     window or drop, a named query's or named mutation's put, drop, freshness budget or deprecation — by name, and applies nothing
     of it. Its materialized queries, named queries and named mutations are the ones its checkpoint brought: one created, changed or
     dropped on the primary after the replica bootstrapped is not on the replica (BL-2022). The result tables' rows still replicate.
+    (**Replication-Build-1, next train**) No longer true: a materialized query's create and drop reach a replica at their place in the log, and the replica maintains the query's result itself, from the rows it replicates — the primary's result rows are not
+    applied on a replica, and a replica writes nothing to its log doing so.
   - (**BL-980, 0.4.0**) A replica **refuses** what it cannot apply instead of skipping it: a catalog-DDL frame with an
     unknown opcode or payload version, a DDL record that does not decode, or a frame of the retired page-append family (no
     current build writes one) fails the apply with an error naming it. A skipped DDL is a catalog that silently differs from the
@@ -186,30 +188,29 @@ If you do nothing:
 - Election and failover mechanics:
   - Heartbeat protocol and failure detection. (**BL-980, 0.4.0**) An election heartbeat must carry its profile, hints,
     hidden flag and per-database fields; one missing any of them is not accepted.
-  - Priority-based election with quorum and fencing token step-down.
+  - Priority-based election with quorum and fencing token step-down. (**BL-1442, next train**) The fencing token is deleted: the term is the one fence.
   - Role transition wiring in server startup service.
 - Routing controls:
   - Query endpoint supports `readPreference` query parameter and `X-Read-Preference` header.
   - Hidden replica behavior enforced (`421 Misdirected Request` when preference cannot be served).
   - Topology endpoint exposes `ReadCandidates` and hidden flags.
 - Per-database and per-table replication:
-  - Per-database broadcasters, subscriptions, and per-database ACKs.
-  - Per-table subscription filtering (`All`, `Include`, `Exclude`) with coverage endpoint.
+  - Per-database broadcasters, subscriptions, and per-database ACKs. (**Replication-Build-1, next train**) No longer true: the stream is protocol 8 — the primary reads each database's log from disk for each member (no broadcaster), there are no subscriptions, and a replica that is too far behind is sent to bootstrap (not `TooFarBehind`).
+  - Per-table subscription filtering (`All`, `Include`, `Exclude`) with coverage endpoint. (**Replication-Build-1, next train**) No longer true: replication is per database only (its `replicationMode`); per-table filtering, the table option `EnableReplication` and `GET /admin/replication/coverage` (now `404`) are removed. A table that must stay on one node goes in a `DoNotReplicate` database. In a replicated database of a set, a table whose deletes name rows by position (no primary key, a `Recent`/`BestEffort` key, an edge table) is refused (`REPLICATION_POSITIONAL_DELETES_UNSUPPORTED`).
   - Per-database lag tracking in status/topology and health checks.
   - (**Lead S26, 0.6.0**) Only tables at durability `strict` or `os` replicate: a table at `unlogged` or `memory` writes no
-    WAL frames, so a replica receives none of its inserts, and asking for per-table replication on one is refused. The level is
+    WAL frames, so a replica receives none of its inserts, and asking for per-table replication on one is refused. The level is (**Replication-Build-1, next train**) (The per-table option itself is removed.)
     the primary's promise to the writer; see [durability levels](write-durability.md#durability-levels-lead-s26-060).
 - Write concern:
   - Database-level defaults + table-level durability overrides + per-request override.
   - `w:1`, `w:majority`, `w:all` with timeout behavior (`Fail`, `Degrade`, `DegradeAndLog`).
   - `writeConcernStatus` surfaced in write responses when concern > `w:1`.
 - WAL retention integration:
-  - Replication slot creation/update on stream connections and ACKs.
+  - Replication slot creation/update on stream connections and ACKs. (**Replication-Build-1, next train**) One slot per member in each database, named `replica-<node id>` (the member's node id, 32 hex), created at the member's durable end and advanced by its acknowledgements only.
   - Slot reconnect behavior preserves slots across disconnect/reconnect.
 
 ### Planned / proposed
 
-- mTLS for inter-node auth (ADR direction; keyfile/HMAC is current implementation).
 - Dynamic cluster membership changes without restart.
 - Cloud control plane orchestration (layered model in ADR, not server-shipped).
 - Temperature-aware read routing as end-to-end server/client behavior.
@@ -248,12 +249,12 @@ If you do nothing:
 |---|---|---|---|---|---|
 | Replica set roles and write gating | Yes | No | No | P4 E0 report + `WriteGuardFilter` + server tests | Secondary/hidden/backup reject writes |
 | Heartbeat, election, fencing failover loop | Exists in code; not supported | No | No | P4 E4 report + election tests | Election port is replication port + 1; not proven end to end |
-| WAL stream replication (steady-state) | Yes | No | No | P4 E1 report + streaming tests | HMAC + CRC + ACK paths |
+| WAL stream replication (steady-state) | Yes | No | No | P4 E1 report + streaming tests | CRC + ACK paths, over mutual TLS 1.3 (**BL-1546, next train**) |
 | Too-far-behind checkpoint bootstrap | Yes | Yes | No | P4 E2 report + checkpoint tests; `ReplicaCheckpointBootstrapTests` (two nodes) | Every open database, per-database positions (**BL-763, 0.3.0**) |
 | Replica WAL replay into storage/catalog | Yes | No | No | P4 E3 report + replica state machine code/tests | Includes DDL and Tx frame handling |
 | Hidden replica read preference behavior | Yes | No | No | P4 E6 report + `HiddenReplicaQueryTests` | Non-hidden cannot serve `Hidden` preference |
 | Per-database replication subscriptions | Yes | No | No | P6 E1 report + multi-db tests | Protocol version 7 only; a handshake of another version is closed unanswered |
-| Per-table subscription routing | Yes | No | No | P6 E4 report + table filter tests | O(1) table-id filtering at server |
+| Per-table subscription routing | Yes | No | No | P6 E4 report + table filter tests | O(1) table-id filtering at server (**Replication-Build-1, next train**) Removed: replication is per database. |
 | Per-database lag/topology visibility | Yes | No | No | P6 E2 report + admin endpoints | Status + topology + health check |
 | Write concern wait/degrade/fail behavior | Yes | No | No | P6 E3 report + tracker/service tests | Hierarchy: request -> table -> DB |
 | SDK read preference parity (.NET + TS) | No | Yes | No | `.NET` `RemoteTableQuery.WithReadPreference`, TS no equivalent | TS gap |
@@ -270,13 +271,13 @@ If you do nothing:
 - WAL replication:
   - Aouda replicates WAL frames, not reconstructed table state snapshots.
 - Fencing token:
-  - Monotonic token used to prevent stale-primary writes in split-brain-like conditions.
+  - Monotonic token used to prevent stale-primary writes in split-brain-like conditions. (**BL-1442, next train**) Deleted: the election term is the one fence, reported as `term` in `/admin/replication/status`.
 - Read preference:
   - Query-time routing intent (`Primary`, `Secondary`, `Hidden`, etc.) validated by serving node role.
 - Write concern:
-  - Write durability target based on secondary ACK counts (`One`, `Majority`, `All`).
+  - Write durability target based on secondary ACK counts (`One`, `Majority`, `All`). (**w:majority by membership, next train**) Counted by membership — ⌊N/2⌋ + 1 voting members among the data-bearing ones, never the connected replicas; refused on an `os` database (**BL-1167, next train**).
 - Database subscriptions:
-  - Secondary can choose which databases and tables it receives.
+  - Secondary can choose which databases and tables it receives. (**Replication-Build-1, next train**) No longer true: a member receives every `Replicate` database whole; `_settings` and every `DoNotReplicate` database are node-local. A database's drop is the last frame of its log, followed by every member; a database's `replicationMode` cannot change on a member (`REPLICATION_MODE_CHANGE_REFUSED`).
 - Replication slots:
   - Retention cursors that keep WAL segments until consumers have acknowledged positions.
 
@@ -285,7 +286,7 @@ Invariants:
 - Non-primary roles do not accept writes (`RequireWritePermission`).
 - Hidden members do not serve default reads; they require explicit `Hidden` preference.
 - `w:1` does not register pending tracker waits.
-- ACK position updates advance slot positions; disconnect does not auto-delete replication slots.
+- ACK position updates advance slot positions; disconnect does not auto-delete replication slots. (**Replication-Build-1, next train**) The slot is the member's (`replica-<node id>`), one per member and database.
 - **A primary and its replicas run the same build** (**architecture review, 0.3.0**). A replica checkpoint now
   carries each segment's footer and its deletion masks — a new checkpoint file type, `DeletionMask`, which an older
   build does not know — and the two builds cannot read each other's segments. Upgrade every
@@ -298,7 +299,7 @@ High-level architecture path:
 
 1. Server startup (`ReplicationHostedService`) decides initial role from `ReplicaSetConfig`.
 2. Election subsystem (`ClusterHeartbeat`, `ElectionManager`, `FailureDetector`, `FencingGuard`) starts for clustered nodes.
-3. Primary nodes create per-database WAL broadcasters and run `WalStreamServer`.
+3. Primary nodes create per-database WAL broadcasters and run `WalStreamServer`. (**Replication-Build-1, next train**) No longer true: no broadcasters; `WalStreamServer` reads each database's log from disk (protocol 8).
 4. Secondary/hidden/backup nodes start `WalStreamClient` and apply received frames through `ReplicaStateMachine`.
 5. Query and write endpoints consult `ReplicationState` for role/read/write rules.
 6. Slot integration updates retention positions from ACK flow, linking replication to WAL lifecycle.
@@ -329,7 +330,7 @@ Key implementation anchors:
    - Secondary `WalStreamClient` handshake to primary `WalStreamServer`.
 2. Key decisions:
    - Server compares requested position with minimum streamable WAL position.
-   - If too far behind, server responds with `TooFarBehind`.
+   - If too far behind, server responds with `TooFarBehind`. (**Replication-Build-1, next train**) No longer true: a database whose position is not retained is answered bootstrap.
 3. State mutations and persistence:
    - Secondary requests checkpoint transfer. The primary writes an **image** of every open database — its catalog (tables with
      their keys, partitioning and policy, and every catalogued segment) and exactly the files of those segments, after flushing
@@ -383,7 +384,7 @@ Key implementation anchors:
    - `QueryReadPreferenceTests`
    - `HiddenReplicaQueryTests`
 
-### Walk-through D: Admin topology and coverage inspection
+### Walk-through D: Admin topology and coverage inspection (**Replication-Build-1, next train**) `GET /admin/replication/coverage` is removed (`404`); topology and status no longer carry subscriptions.
 
 1. Entry point:
    - `GET /admin/replication/topology` and `GET /admin/replication/coverage`.
@@ -417,7 +418,7 @@ Key implementation anchors:
 | Setting | Type | Default | Allowed values | Where set | Notes |
 |---|---|---|---|---|---|
 | `Aouda:ReplicaSet:Name` | string | `""` | non-empty for cluster mode | appsettings/env | Empty/null means standalone |
-| `Aouda:ReplicaSet:Members` | string[] | `[]` | `host:port` entries | appsettings/env | Static membership list |
+| `Aouda:ReplicaSet:Members` | string[] | `[]` | `host:port` entries | appsettings/env | Static membership list. Each member on its own host: two members on one host are refused, `SETTING_INVALID` (a certificate names a host; **BL-1546, next train**) |
 | `Aouda:ReplicaSet:ThisNode:ServerId` | Guid? | `null` | valid GUID | appsettings/env | Auto-generated if unset |
 | `Aouda:ReplicaSet:ThisNode:Address` | string? | `null` | `host:port` | appsettings/env | Should match member list entry |
 | `Aouda:ReplicaSet:ThisNode:Priority` | int | `5` | `0..100` | appsettings/env | Higher number is more preferred for primary election; `0` means never candidate |
@@ -425,12 +426,16 @@ Key implementation anchors:
 | `Aouda:ReplicaSet:ThisNode:Backup` | bool | `false` | true/false | appsettings/env | Backup role startup behavior |
 | `Aouda:ReplicaSet:ThisNode:TemperatureProfile` | enum/string | `Balanced` | `Balanced`, `OLTP`, `OLAP`, `Custom` | appsettings/env | Unknown values parse to `Balanced` |
 | `Aouda:ReplicaSet:ThisNode:HotTableHints` | string[] | `[]` | table names | appsettings/env | Hinting signal only |
-| `Aouda:ReplicaSet:ThisNode:Subscriptions` | list | empty | per-db filter list | appsettings/env | Empty means all DBs/tables |
-| `...Subscriptions[*].DatabaseName` | string | n/a | existing DB names | appsettings/env | Secondary subscription scope |
-| `...Subscriptions[*].Tables.Mode` | enum | `All` | `All`, `Include`, `Exclude` | appsettings/env | Include/Exclude require names |
-| `...Subscriptions[*].Tables.TableNames` | string[] | `[]` | non-empty for Include/Exclude | appsettings/env | Resolved to `TableId` at connect |
+| `Aouda:ReplicaSet:ThisNode:Subscriptions` | list | empty | per-db filter list | appsettings/env | Empty means all DBs/tables (**Replication-Build-1, next train**) Removed: refused at start, `SETTING_REMOVED`. |
+| `...Subscriptions[*].DatabaseName` | string | n/a | existing DB names | appsettings/env | Secondary subscription scope (**Replication-Build-1, next train**) Removed with `Subscriptions`. |
+| `...Subscriptions[*].Tables.Mode` | enum | `All` | `All`, `Include`, `Exclude` | appsettings/env | Include/Exclude require names (**Replication-Build-1, next train**) Removed with `Subscriptions`. |
+| `...Subscriptions[*].Tables.TableNames` | string[] | `[]` | non-empty for Include/Exclude | appsettings/env | Resolved to `TableId` at connect (**Replication-Build-1, next train**) Removed with `Subscriptions`. |
 | `Aouda:ReplicaSet:ThisNode:Archive:*` | object | n/a | see archive fields | appsettings/env | Effective archive config on a backup node; starts `WalArchiveWorker` when enabled + destinationed |
-| `Aouda:ReplicaSet:KeyFile` | string? | `null` | file path | appsettings/env | HMAC keyfile auth when set. Read as the other secret files are (**BL-1425, 0.12.0**): `$NAME` expanded, relative to the working directory, strict UTF-8, one trailing newline removed and no other trimming ([secret files](keys-that-survive-a-wipe.md#secret-files)). ⚠️ Without it nothing on the replication port is authenticated — see the warning in §2.10.1 |
+| `Aouda:ReplicaSet:Tls:CertFile` | path | none | PEM: this node's certificate (and intermediates) | appsettings/env | **Required** when a replica set is configured (or the node will join one). TLS 1.3, both the TLS server and client authentication key usages, a SAN naming this node's host (`ThisNode:Address`) and no other member's, no wildcard, issued by `Tls:CAFile`. Re-read every 60 s when it changes (**BL-1546, next train**) |
+| `Aouda:ReplicaSet:Tls:PrivateKeyFile` | path | none | PEM, unencrypted | appsettings/env | **Required**. The key of `CertFile`: ECDSA P-256 / P-384 or RSA ≥ 2048. A file readable by group or others is a warning (**BL-1546, next train**) |
+| `Aouda:ReplicaSet:Tls:CAFile` | path | none | PEM: one or two CA certificates | appsettings/env | **Required**. The set's whole trust (never the system store); two during a CA rotation (**BL-1546, next train**) |
+| `Aouda:ReplicaSet:ListenAddress` | IP literal | none | `10.0.0.5`, `::1`, `0.0.0.0` | appsettings/env | **Required**. The interface both replication listeners bind (the stream port and `ReplicationPort + 1`); a host name is refused (**BL-1546, next train**) |
+| `Aouda:ReplicaSet:KeyFile` | — | — | — | — | **Removed** (**BL-1546, next train**): the start is refused with `SETTING_REMOVED`, naming the three `Tls` settings. A saved cluster state that still carries it refuses the start too. The three paths are read as the other secret files are ([secret files](keys-that-survive-a-wipe.md#secret-files)) and a pasted key is shown as `<redacted>` |
 | `Aouda:ReplicaSet:HeartbeatIntervalMs` | int | `2000` | positive | appsettings/env | Heartbeat period |
 | `Aouda:ReplicaSet:ElectionTimeoutMs` | int | `10000` | positive | appsettings/env | Failure/election threshold |
 | `Aouda:ReplicaSet:ReplicationPort` | int | `5433` | `1..65535` | appsettings/env | WAL stream port; election uses `+1` |
@@ -440,12 +445,12 @@ Key implementation anchors:
 | `databases.<db>.replicationMode` | string | `Replicate` | `Replicate`, `DoNotReplicate` | `aouda.json` (**BL-1463, 0.16.0**) | Source-side DB replication switch |
 | `databases.<db>.writeConcern` | string | `One` | `One`, `Majority`, `All` | `aouda.json` (**BL-1463, 0.16.0**) | DB write concern default |
 | `databases.<db>.writeConcernTimeoutMs` | int | `5000` | `>=100` | `aouda.json` (**BL-1463, 0.16.0**) | Used for concern > `One` |
-| `databases.<db>.onWriteConcernTimeout` | string | `DegradeAndLog` | `Fail`, `Degrade`, `DegradeAndLog` | `aouda.json` (**BL-1463, 0.16.0**) | Timeout behavior |
+| `databases.<db>.onWriteConcernTimeout` | string | `DegradeAndLog` ((**w:majority by membership, next train**) unset: `Fail` on a replica-set member, `DegradeAndLog` on a standalone) | `Fail`, `Degrade`, `DegradeAndLog` | `aouda.json` (**BL-1463, 0.16.0**) | Timeout behavior |
 | `Aouda:Health:Thresholds:ReplicationLagDegradedBytes` | long | `10000000` | positive | appsettings/env | Health degraded threshold: bytes a database may be behind the primary (it was `…DegradedSeconds`, `10`, which compared the bytes at an assumed 1 MB/s) |
 | `Aouda:Health:Thresholds:ReplicationLagUnhealthyBytes` | long | `60000000` | positive | appsettings/env | Health unhealthy threshold, in bytes (it was `…UnhealthySeconds`, `60`) |
 | Query parameter `readPreference` | string | `Primary` behavior | `Primary`, `PrimaryPreferred`, `Secondary`, `SecondaryPreferred`, `Nearest`, `Hidden`, `SecondaryWithMaxLag` (case-insensitive; unknown values silently default to `Primary`) | per request | Overrides header when both set |
 | Header `X-Read-Preference` | string | unset | same values as `readPreference` query parameter | per request | Used when query param absent |
-| Header `X-Aouda-Fencing-Token` | int string | unset | integer token | per request | Validated on write endpoints |
+| Header `X-Aouda-Fencing-Token` | int string | unset | integer token | per request | Validated on write endpoints — (**BL-1442, next train**) no longer: the fencing token is deleted |
 
 Configuration precedence and operational notes:
 
@@ -472,27 +477,20 @@ Election priority rule:
 
 This is a concrete 3-node local setup to get replication communication working.
 
-#### Step 1: create a shared keyfile
+#### Step 1: mint the certificates
 
-Use the same keyfile on all nodes.
-
-{: .warning }
-**Always set `KeyFile`.** It is optional and has no default, and without it the replication port authenticates nothing. The port
-listens on every interface, so any host that can reach it can subscribe to every replicated database and receive its WAL stream, and
-can make the primary build and send a full checkpoint image of those databases; a replica also accepts whatever a host posing as its
-primary sends. The server only logs a warning at startup. A keyfile signs the handshake, the checkpoint request and manifest, heartbeats and votes,
-but the link is not encrypted (no TLS): keep the replication port (and the election port, `ReplicationPort + 1`) on a private network
-or behind a firewall either way. Failing closed without a key is open work (**BL-1210**).
-
-```powershell
-# Windows PowerShell
-[Convert]::ToBase64String((1..64 | ForEach-Object {Get-Random -Max 256})) | Set-Content cluster.key
-```
+The members authenticate each other with mutual TLS 1.3; a member refuses to start without its certificate, its key, the set's CA and
+a listen address, and there is no unauthenticated mode (**BL-1546, next train**). Each member is on its own host: here three loopback
+addresses (all of `127.0.0.0/8` is loopback). Mint a CA and one certificate per member, each naming its member's host:
 
 ```bash
-# Linux/macOS
-openssl rand -base64 64 > cluster.key
+aouda replication certs --member 127.0.0.1:5433 --member 127.0.0.2:5434 --member 127.0.0.3:5435 --out ./replication-tls
 ```
+
+This writes `replication-tls/ca.crt` (every node), `replication-tls/<host>/node.crt` and `node.key` (that node only) and
+`replication-tls/ca-private/ca.key` (keep it off the nodes). The certificates are valid 90 days (`--days`); `/health` degrades 14 days
+before they expire, and a renewed file is used without a restart. A peer without a valid certificate gets a TLS alert and nothing else,
+and the node logs `replication peer refused: <REASON> from <endpoint>`.
 
 #### Step 2: create per-node configs
 
@@ -506,16 +504,21 @@ Node 1 (`appsettings.node1.json`, preferred primary):
     "ReplicaSet": {
       "Name": "local-rs",
       "Members": [
-        "127.0.0.1:5001",
-        "127.0.0.1:5002",
-        "127.0.0.1:5003"
+        "127.0.0.1:5433",
+        "127.0.0.2:5434",
+        "127.0.0.3:5435"
       ],
-      "KeyFile": "./cluster.key",
+      "ListenAddress": "127.0.0.1",
+      "Tls": {
+        "CertFile": "./replication-tls/127.0.0.1/node.crt",
+        "PrivateKeyFile": "./replication-tls/127.0.0.1/node.key",
+        "CAFile": "./replication-tls/ca.crt"
+      },
       "ReplicationPort": 5433,
       "HeartbeatIntervalMs": 2000,
       "ElectionTimeoutMs": 10000,
       "ThisNode": {
-        "Address": "127.0.0.1:5001",
+        "Address": "127.0.0.1:5433",
         "Priority": 10,
         "Hidden": false,
         "Backup": false
@@ -535,16 +538,21 @@ Node 2 (`appsettings.node2.json`, secondary):
     "ReplicaSet": {
       "Name": "local-rs",
       "Members": [
-        "127.0.0.1:5001",
-        "127.0.0.1:5002",
-        "127.0.0.1:5003"
+        "127.0.0.1:5433",
+        "127.0.0.2:5434",
+        "127.0.0.3:5435"
       ],
-      "KeyFile": "./cluster.key",
+      "ListenAddress": "127.0.0.2",
+      "Tls": {
+        "CertFile": "./replication-tls/127.0.0.2/node.crt",
+        "PrivateKeyFile": "./replication-tls/127.0.0.2/node.key",
+        "CAFile": "./replication-tls/ca.crt"
+      },
       "ReplicationPort": 5434,
       "HeartbeatIntervalMs": 2000,
       "ElectionTimeoutMs": 10000,
       "ThisNode": {
-        "Address": "127.0.0.1:5002",
+        "Address": "127.0.0.2:5434",
         "Priority": 5,
         "Hidden": false,
         "Backup": false
@@ -564,16 +572,21 @@ Node 3 (`appsettings.node3.json`, secondary):
     "ReplicaSet": {
       "Name": "local-rs",
       "Members": [
-        "127.0.0.1:5001",
-        "127.0.0.1:5002",
-        "127.0.0.1:5003"
+        "127.0.0.1:5433",
+        "127.0.0.2:5434",
+        "127.0.0.3:5435"
       ],
-      "KeyFile": "./cluster.key",
+      "ListenAddress": "127.0.0.3",
+      "Tls": {
+        "CertFile": "./replication-tls/127.0.0.3/node.crt",
+        "PrivateKeyFile": "./replication-tls/127.0.0.3/node.key",
+        "CAFile": "./replication-tls/ca.crt"
+      },
       "ReplicationPort": 5435,
       "HeartbeatIntervalMs": 2000,
       "ElectionTimeoutMs": 10000,
       "ThisNode": {
-        "Address": "127.0.0.1:5003",
+        "Address": "127.0.0.3:5435",
         "Priority": 5,
         "Hidden": false,
         "Backup": false
@@ -642,7 +655,8 @@ Expected:
 
 Common setup mistakes:
 - `ThisNode.Address` does not match the exact entry in `Members`.
-- Different `KeyFile` content across nodes.
+- A certificate whose SAN is not the node's host in `Members`, or one issued by another CA than the others' `Tls:CAFile` (the peers log `PEER_NOT_A_MEMBER` / `CERT_NOT_TRUSTED`; **BL-1546, next train**).
+- Two members on one host (refused at start, `SETTING_INVALID` naming `Aouda:ReplicaSet:Members`).
 - Mismatched `ReplicaSet.Name`.
 - Reused `DataPath` between nodes.
 
@@ -684,12 +698,12 @@ const client = createAoudaClient({
 
 const status = await client.admin.replication.status();
 const topology = await client.admin.replication.topology();
-const coverage = await client.admin.replication.coverage();
+const coverage = await client.admin.replication.coverage(); 
 
-console.log(status.role, topology.primary, Object.keys(coverage.databases));
+console.log(status.role, topology.primary);
 ```
 
-Expected result: TS client fetches status/topology/coverage through `admin.replication`.
+Expected result: TS client fetches status/topology through `admin.replication`. (**Replication-Build-1, next train**) The coverage call is removed with its route.
 
 Common mistake: expecting TS query builder to expose read preference or write concern options; those are currently missing in TS client APIs.
 
@@ -730,7 +744,7 @@ Common mistake: passing invalid writeConcern strings (for example `w:majority`) 
 |---|---|---|---|---|---|
 | Replication status, with per-member and per-database lag (`members`, `perDatabaseLag`) | `AoudaClient.GetReplicationStatusAsync()` | `client.admin.replication.status()` | `GET /admin/replication/status` | Implemented | Surface parity (`Aouda.Client` read neither before, `@aouda/client` no `members`) |
 | Topology discovery | `AoudaClient.GetTopologyAsync()` | `client.admin.replication.topology()` | `GET /admin/replication/topology` | Implemented | Surface parity |
-| Coverage discovery | No first-class method | `client.admin.replication.coverage()` | `GET /admin/replication/coverage` | Partial | .NET gap |
+| Coverage discovery | No first-class method | `client.admin.replication.coverage()` | `GET /admin/replication/coverage` | Partial | .NET gap (**Replication-Build-1, next train**) No longer true: the route is removed (`404`) and `@aouda/client`'s `coverage()` with it: replication is per database (`replicationMode`), with no subscriptions or table filters to cover. |
 | Query read preference | `RemoteTableQuery.WithReadPreference(...)` | No first-class support | `readPreference` param / `X-Read-Preference` header | Partial | TS gap; server supports HTTP path |
 | Hidden replica targeting | `ReadPreference.Hidden` | No first-class support | `readPreference=Hidden` | Partial | TS gap |
 | Per-request write concern | No first-class support | No first-class support | `Insert/Update/Delete` `writeConcern` field | Partial | Protocol supports, SDKs lag |
@@ -743,7 +757,7 @@ Common mistake: passing invalid writeConcern strings (for example `w:majority`) 
 |---|---|---|---|---|
 | TS query read preferences | TS table/query API option for read preference | Use direct HTTP/transport with query/header | Follow-up after P4 E6 | High |
 | SDK write concern options | `.NET`/TS mutation API option for write concern | Use raw HTTP payload with `writeConcern` | Follow-up after P6 E3 | High |
-| `.NET` coverage endpoint wrapper | `AoudaClient.GetReplicationCoverageAsync()` | Call raw transport to `/admin/replication/coverage` | Client enhancement task (not yet created) | Medium |
+| `.NET` coverage endpoint wrapper | `AoudaClient.GetReplicationCoverageAsync()` | Call raw transport to `/admin/replication/coverage` | Client enhancement task (not yet created) | Medium (**Replication-Build-1, next train**) No longer true: nothing to wrap: the route is removed (`404`). |
 | Lag-threshold + token on replica reads | *(shipped P38)* `maxLagBytes` / `maxLagSeconds` / `maxStalenessMs` / `at_least` | Use [Freshness](freshness.md). `MaxLagSeconds` is measured staleness | P38 | — |
 | Slot diagnostics endpoint | `/admin/replication/slots` and per-slot lag metrics | Infer indirectly from logs/counters | P4 I4 follow-up notes | Medium |
 | Specific named-replica targeting | `Specific` read preference + target member input | Route request directly to chosen node URL | ADR 0010 future scope | Medium |
@@ -758,7 +772,7 @@ When to use:
 Steps:
 1. Configure the same `ReplicaSet.Name` and full `Members` list on all nodes, and run the same Aouda build on all of them.
 2. Set each node `ThisNode.Address`; keep one node with highest `Priority`.
-3. Configure `KeyFile` on all nodes.
+3. Configure `Tls:CertFile`, `Tls:PrivateKeyFile`, `Tls:CAFile` and `ListenAddress` on all nodes (`aouda replication certs` mints them; **BL-1546, next train**).
 4. Start servers and call:
    - `GET /admin/replication/topology`
    - `GET /admin/replication/status` on each node.
@@ -807,6 +821,8 @@ Expected result checks:
 
 ### Scenario 4: Subscription-based replica traffic reduction
 
+(**Replication-Build-1, next train**) No longer true: `ThisNode.Subscriptions` refuses the start (`SETTING_REMOVED`) and `GET /admin/replication/coverage` is removed (`404`): a member replicates every `Replicate` database whole. Keep a database on one node with `replicationMode: DoNotReplicate`.
+
 When to use:
 - Replicas should consume only selected DB/table subsets.
 
@@ -850,11 +866,18 @@ Monitor first:
 Recovery/restart expectations:
 
 - Replica set config changes require restart.
+- (**IR-M3, next train**) A member's start marks its data directory a member's (`replication/election.state`, version 2). A stopped
+  member's directory is then refused by every open that would write on it as a standalone — `aouda table backfill`, the embedded engine,
+  a server started without its replica-set configuration — with `MEMBER_DATA_DIRECTORY_REFUSED`, because such an open takes a term no
+  election granted. To make the directory a standalone's for good, stop the server and run
+  `aouda replication clear-member --data-dir <dir>`; it must not rejoin its set as it is — start the member on an empty data directory
+  and let it bootstrap. An `election.state` written by a development build before this (version 1) is refused
+  (`FILE_FORMAT_REFUSED: kind=election-state found=1 expected=2`): delete it, and the node starts as a new, unseeded one.
 - Secondary reconnect should resume from retained slot position when possible.
 - If WAL history is unavailable, checkpoint bootstrap path is used.
 
 Suggested tuning sequence:
-1. Stabilize replica set membership, keyfile auth, and role behavior first.
+1. Stabilize replica set membership, mutual TLS between members, and role behavior first.
 2. Tune write concern defaults (`One` -> `Majority`) for critical DBs.
 3. Apply per-table subscriptions to reduce unnecessary replica traffic.
 4. Tune health thresholds for operational alerting sensitivity.
@@ -865,14 +888,14 @@ Suggested tuning sequence:
 | Which secondary is behind, per database? | `GET /admin/replication/status` on the primary (`members[].perDatabaseStatus[db].lagBytes`; `null` is unknown) |
 | How far behind is this node, per database? | `GET /admin/replication/status` on it (`perDatabaseLag`) |
 | Why is write latency suddenly higher? | Check write concern level and `WriteConcernWait*` counters |
-| How do I detect stale-primary write attempts? | Look for fencing token conflicts (`409 STALE_FENCING_TOKEN`) |
+| How do I detect stale-primary write attempts? | Look for fencing token conflicts (`409 STALE_FENCING_TOKEN`) — (**BL-1442, next train**) no longer: a deposed primary's writes are refused `421 NOT_PRIMARY` at its log |
 
 ## 2.14 Troubleshooting by symptom
 
 | Symptom | Likely cause | What to do |
 |---|---|---|
 | Writes return `503 READ_ONLY` | Request hit non-primary node | Route writes to current primary; inspect topology |
-| Writes return `409 STALE_FENCING_TOKEN` | Client's fencing token is older than the node's current one (for example after a primary change) | Refresh token/state and target current primary |
+| Writes return `409 STALE_FENCING_TOKEN` | Client's fencing token is older than the node's current one (for example after a primary change) | Refresh token/state and target current primary — (**BL-1442, next train**) no longer returned: the fencing token is deleted |
 | Query returns `421 Misdirected Request` | Requested read preference not satisfiable on node | Use topology read candidates or adjust preference |
 | Hidden node does not serve default reads | Expected behavior (`Hidden` requires explicit preference) | Query with `readPreference=Hidden` only for hidden workloads |
 | `writeConcern=majority` frequently degrades | Insufficient ACK quorum or timeout too short | Check subscriber counts, lag, timeout config |
@@ -880,6 +903,7 @@ Suggested tuning sequence:
 | A rolling upgrade from 0.2.x: members on different builds | Not supported (**architecture review, 0.3.0**: the checkpoint carries deletion masks as a new file type, and 0.2.x segments are not readable by this build) | Run the same build on every member; move a 0.2.x replica set by export and reload |
 | Coverage warns "replicated but no subscriber" | Table is replicated but all secondaries filtered it out | Adjust `Subscriptions` include/exclude rules |
 | Health endpoint marks replication degraded | Lag exceeds configured threshold | Check per-db lag, network path, and replica load |
+| `aouda table backfill`, the embedded engine or a standalone start fails with `MEMBER_DATA_DIRECTORY_REFUSED` (**IR-M3, next train**) | The data directory is a replica-set member's: its terms are its election's | Run the work against the set's primary, or start the node with its replica-set configuration; to leave the set for good, `aouda replication clear-member --data-dir <dir>` on the stopped node |
 
 ## 2.15 Verification ledger
 
@@ -899,9 +923,9 @@ Last verification date (UTC): `2026-03-31`.
 | WAL streaming protocol and transport behavior | `WalStreamProtocolTests.cs`, `WalStreamIntegrationTests.cs`, `WalStreamProtocolV2Tests.cs`, `WalStreamProtocolV4Tests.cs` | Pass | Strong | Covers the v4 handshake (older versions closed unanswered, **BL-980, 0.4.0**), auth, CRC, integration |
 | Checkpoint bootstrap flow | `CheckpointProtocolTests.cs`, `CheckpointCoordinatorTests.cs`, `CheckpointTransferTests.cs` | Pass | Strong | Includes atomic apply and corruption checks |
 | Election and failover mechanics | `ElectionManagerTests.cs`, `ClusterIntegrationTests.cs`, `FailureDetectorTests.cs`, `FencingGuardTests.cs` | Pass | Strong | Priority, quorum, fencing, transitions |
-| Replica replay and ordering correctness | `ReplicaStateMachine*` tests | Pass | Medium/Strong | Includes out-of-order and transaction frame handling |
+| Replica replay and ordering correctness | `ReplicaStateMachine*` tests | Pass | Medium/Strong | Includes out-of-order and transaction frame handling (**Replication-Build-1, next train**) No longer true: the replica-only applier is deleted; a replica applies its durable log with crash recovery's own replay, in passes. |
 | Read preference and hidden behavior | `QueryReadPreferenceTests.cs`, `HiddenReplicaQueryTests.cs` | Pass | Strong | Includes 421 paths and hidden explicit reads |
-| Admin status/topology/coverage endpoints | `ReplicationIntegrationTests.cs`, `ReplicationControllerTests.cs` | Pass | Medium/Strong | Contract and wiring behavior covered |
+| Admin status/topology/coverage endpoints | `ReplicationIntegrationTests.cs`, `ReplicationControllerTests.cs` | Pass | Medium/Strong | Contract and wiring behavior covered (**Replication-Build-1, next train**) No longer true: the coverage endpoint is removed (`404`). |
 | Write concern waiting and timeout behavior | `PendingWriteTrackerTests.cs`, `WriteConcernServiceTests.cs`, `WriteConcernConfigTests.cs` | Pass | Strong | Quorum math, timeout behavior, config validation |
 | TS admin replication client surface | `../aouda-client-ts/tests/admin.test.ts` | Pass | Medium | Contract-level tests, not server E2E |
 
@@ -922,7 +946,7 @@ _Updated 2026-04-08 after P16 completion._
 ### Resolved gaps
 
 - ~~Dynamic cluster membership~~ — ✅ **Resolved (P16 Epic A, task A.3)**: full cluster lifecycle REST APIs at `/admin/cluster/` — join, leave, promote, failover, drain, config. Runtime cluster state persists to `cluster-state.json`. Join-on-startup via `--join` CLI flag. See `docs/tasks/P16/P16-SA3-Cluster-Lifecycle-APIs-And-Witness.md`.
-- ~~Witness/arbiter node role~~ — ✅ **Resolved (P16 Epic A, task A.8)**: `NodeConfig.Arbiter = true`, participates in elections but stores no data. CLI: `--role witness`.
+- ~~Witness/arbiter node role~~ — ✅ **Resolved (P16 Epic A, task A.8)**: `NodeConfig.Arbiter = true`, participates in elections but stores no data. CLI: `--role witness`. (**w:majority by membership, next train**) `ThisNode:Arbiter` is removed (refused at start, `SETTING_REMOVED`): the set names its arbiter, identically on every member, `Aouda:ReplicaSet:TieBreaker:Arbiter`, and a set's shape is checked at start (one data-bearing member takes no tie-breaker; nor do three or more when odd).
 - ~~Cloud control plane orchestration~~ — ✅ **Resolved (P16 Epics F)**: Hub control plane with `IClusterProvisioner`, K8s operator reconciling `AoudaCluster` CRD objects. See `docs/tasks/P16/P16-Completion-Report.md` §7.
 - ~~No first-class cluster management from Studio~~ — ✅ **Resolved (P16 Epic C)**: Studio cluster ops (add/remove node, promote, failover), topology visualization, node detail views.
 - ~~No Kubernetes deployment~~ — ✅ **Resolved (P16 Epic E)**: Helm chart (`charts/aouda-cluster/`) with StatefulSet, replication bootstrap settings, witness support (chart reference only; `replicaCount > 1` is not supported). See `docs/dev/Functionality-Cloud-And-Hub.md` §5.

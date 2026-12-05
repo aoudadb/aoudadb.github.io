@@ -122,7 +122,7 @@ Starting `aouda start` (or `Aouda.Server.exe start`) with no arguments produces:
 | Replication mode | `Replicate` per-db | Tables replicated to secondaries by default |
 | Write concern | `One` per-db | Acknowledged by primary WAL only |
 | Write concern timeout | `5 000 ms` | Applies when `majority` or `all` is requested |
-| Write concern timeout behavior | `DegradeAndLog` | Logs a warning and degrades to `One`; does not fail the write |
+| Write concern timeout behavior | unset: `Fail` on a replica-set member, `DegradeAndLog` on a standalone (**w:majority by membership, next train**) | `DegradeAndLog` logs a warning and degrades to `One`; `Fail` answers `504 WRITE_CONCERN_TIMEOUT` |
 
 ---
 
@@ -548,7 +548,7 @@ aouda.json: { "version": 1, "databases": { "analytics": { "kind": "data", "durab
 | `databases.<db>.defaultTemperature` | `string` | `Auto` | `Auto`, `HotOnly`, `ColdPreferred` |
 | `databases.<db>.writeConcern` | `string` | `One` | `One`, `Majority`, `All` |
 | `databases.<db>.writeConcernTimeoutMs` | `int` | `5000` | ACK wait timeout (≥ 100 ms) |
-| `databases.<db>.onWriteConcernTimeout` | `string` | `DegradeAndLog` | `Fail`, `Degrade`, `DegradeAndLog` |
+| `databases.<db>.onWriteConcernTimeout` | `string` | unset: `Fail` on a replica-set member, `DegradeAndLog` on a standalone (**w:majority by membership, next train**) | `Fail`, `Degrade`, `DegradeAndLog` |
 | `databases.<db>.schema` | `string?` | `null` | Path of a schema file the server applies to this database at start, after the declared databases and the auth startup and before the server is ready. Absolute, or relative to the directory of `aouda.json`. Refused on a `"kind": "auth"` database. Its overlay (`<stem>.<env>.json` beside it) is merged over it for the process setting `Aouda:Environment` (`--env`; **BL-1463, 0.16.0**), which replaces the old `SchemaEnvironment`. Omitted = nothing is applied (**BL-1388, 0.11.0**) |
 | `databases.<db>.schemaAllowDestructive` | `bool` | `false` | Lets the start-time apply run destructive changes (drop table, drop column). When `false` they are refused, logged, and the start goes on. Needs `schema` (**BL-1388, 0.11.0**) |
 | `databases.<auth>.roles.<role>`, `.principals.<name>`, `.signup` | `object` | none | The access section of a `"kind": "auth"` database: roles (`description`, `statements`), principals (`roles`, `statements`, `attributes`, `credentials`) and what a sign-up may do. Created, updated and removed to match the file at start and reload; the built-in roles `admin`, `writer` and `reader` cannot be declared (**BL-1464, 0.16.0**; [Declared access](declared-access.md)) |

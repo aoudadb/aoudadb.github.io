@@ -247,7 +247,11 @@ declares a key-only operator in the declaration file's `server.principals` needs
 
 **The data-directory lock and its limits** (**BL-1462, 0.14.0**). The server holds an exclusive `flock` on
 `<data>/Server/aouda.lock` while it runs; `aouda table backfill` and a second server on the same directory take the
-same lock and refuse. The kernel releases it when the process exits, `kill -9` included, so there is never a stale lock to delete.
+same lock and refuse. The kernel releases the lock when the process exits, `kill -9` included, so there is never a stale lock to
+delete. (**IR-M3, next train**) A replica-set member's data directory is also marked a member's in its `replication/election.state`:
+`aouda table backfill`, the embedded engine and a server started without its replica-set configuration refuse it even when it is
+stopped (`MEMBER_DATA_DIRECTORY_REFUSED`), because they would take a term no election granted; `aouda replication clear-member
+--data-dir <dir>` clears the mark.
 It protects a directory on a **local filesystem, between processes on one host**. On a mount without `flock` (some NFS, CIFS and
 FUSE mounts answer `ENOLCK` or `EOPNOTSUPP`) .NET treats the failure as success and the lock is silently not held; on NFS mounted
 `nolock`, or a CIFS share used from two hosts, it covers one host only; and `DOTNET_SYSTEM_IO_DISABLEFILELOCKING=1` turns it off.

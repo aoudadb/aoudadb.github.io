@@ -32,7 +32,7 @@ package built for `net10.0` does not restore into a `net8.0` project, so an appl
 
 ## The protocol version: one rule
 
-A server speaks **one** protocol version, and so does every SDK release: `3` from the next train. It travels in the
+A server speaks **one** protocol version, and so does every SDK release: `3` in 0.18.0, `4` from the next train (**BL-1724, next train**: the wire moved after 0.18.0). It travels in the
 `X-Aouda-Protocol-Version` header of every HTTP and long-poll request and in the realtime `auth` message's `protocol_version`, and the
 server answers with its own in every response's header and in `auth_ok.protocol.version` ([HTTP API: Protocol
 Version](../reference/http-api.md#protocol-version)).

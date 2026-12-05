@@ -40,7 +40,7 @@ a safe fraction from detected host memory whether or not you have replicas — s
 
 | Concern | `Replicate` (default) | `DoNotReplicate` (single-node profile) |
 |---|---|---|
-| Bulk-load `LogShipSegments` WAL frames | Written for every `strict` load | Written for every `strict` load too — one table or several, `skipReplication` included; **no setting elides them**. An `os` load, and a load into a database without a WAL, write none |
+| Bulk-load WAL frames | Written for every `strict` load | Written for every `strict` load too — one table or several; **no setting elides them** (**BL-1724, next train**: the load's `replicationMode` option, whose `skipReplication` wrote them too, is removed). An `os` load, and a load into a database without a WAL, write none |
 | Replication streaming | Runs for this database | Not started for this database |
 | Per-table replication override | May be enabled | Rejected — a table cannot opt into replication while its database has it disabled |
 
