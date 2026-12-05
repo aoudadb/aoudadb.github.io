@@ -18,12 +18,13 @@ any other.
 **On this page:** [The model](#the-model-on-one-screen) · [The column](#the-column) · [Input and formula rows](#input-rows-and-formula-rows) ·
 [Writing a formula](#writing-a-formula) · [References](#references) · [What a formula may contain](#what-a-formula-may-contain) ·
 [Types](#types-the-driven-column-decides) · [When values change](#when-values-change-eventual-consistency-and-tokens) ·
-[Null and explain](#a-cell-that-cannot-be-computed-null-and-explain) · [Live](#live-subscriptions) · [Security](#security) ·
+[Null and explain](#a-cell-that-cannot-be-computed-null-and-explain) · [What if?](#what-if-evaluate-without-writing) ·
+[Live](#live-subscriptions) · [Security](#security) ·
 [DDL](#changing-the-schema) · [Restart, replicas, branches, backup](#restart-replicas-branches-and-backup) ·
 [Limits](#limits-and-what-is-not-there) · [Known issues](#known-issues) · [Troubleshooting](#troubleshooting)
 
 Related: [Build a live financial model](financial-model.md) (a walk-through of everything here) ·
-[HTTP API: explain](../reference/http-api.md#explain-a-formula-cell) · [Expression nodes](../reference/http-api.md#expression-node-format) ·
+[HTTP API: explain](../reference/http-api.md#explain-a-formula-cell) · [HTTP API: what-if](../reference/http-api.md#evaluate-a-what-if-formula-cells) · [Expression nodes](../reference/http-api.md#expression-node-format) ·
 [Freshness](freshness.md) · [Real-time streaming](real-time.md) · [Materialized queries](materialized.md) · [.NET client](../clients/dotnet.md#8c-formula-tables-adr-0072-0140) ·
 [TypeScript client](../clients/typescript.md#13a-formula-tables-adr-0072-0140).
 
@@ -340,6 +341,114 @@ write you just made. The full contract is in the [HTTP reference](../reference/h
 
 ---
 
+## What if? Evaluate without writing
+
+(**BL-2063, next train**) *What happens to Profit and Tax if Revenue is 1500?* An **evaluation** answers it **without writing anything**:
+you send the cells you would change and the values you would give them, and the database computes every formula cell that reads them —
+the same cells, in the same order, with the same functions and the same null rules the formula maintainer uses — and says which would
+change. Nothing is stored. No row, no event, no [consistency token](#when-values-change-eventual-consistency-and-tokens) moves, and no formula
+cell is woken, so other users see nothing of it. It is how a sheet shows a figure moving as someone types.
+
+```bash
+curl -s -X POST "$AOUDA/api/databases/finance/formulas/evaluate" -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" -d '{
+  "sets": [ { "name": "growth", "overrides": [
+    { "table": "pnl", "key": { "Field": "Revenue", "Period": 2026 }, "column": "value", "value": 1500.00, "basedOn": 1000.00 } ] } ]
+}'
+```
+
+On the [model above](#the-model-on-one-screen):
+
+```json
+{ "sets": [ { "name": "growth", "position": "02eab762…8af9c15c29dbbca40eb",
+  "changed": [
+    { "table": "pnl", "key": { "Field": "Profit", "Period": 2026 }, "column": "value", "stored": 400.00, "value": 900.00,
+      "reason": null, "withheld": false, "explain": null },
+    { "table": "pnl", "key": { "Field": "Tax", "Period": 2026 }, "column": "value", "stored": 88.00, "value": 198.00,
+      "reason": null, "withheld": false, "explain": null } ],
+  "overrides": [
+    { "table": "pnl", "key": { "Field": "Revenue", "Period": 2026 }, "column": "value", "value": 1500.00, "stored": 1000.00,
+      "stale": false, "formulaCell": false } ] } ] }
+```
+
+Profit and Tax would change; each says what it holds now (`stored`) and what it would hold (`value`). The override says what it replaces
+(`stored`) and, because the call gave `basedOn`, whether that is still the value you started from (`stale`). The route and every field are in
+the [HTTP reference](../reference/http-api.md#evaluate-a-what-if-formula-cells); the SDKs' calls are below.
+
+### The rules
+
+- **A set is the whole draft.** All the overrides of a set apply **together**, against the stored values: send everything the user has
+  changed since they started, not the latest edit. Nothing is remembered between calls. Several sets in one call are independent drafts
+  evaluated side by side — a `low` and a `high` case in one request, one answer each.
+- **Type over a formula.** An override may name a formula row's driven column, as typing over a computed figure does in a spreadsheet: that
+  cell is **not** computed in this evaluation, it holds your value, and the cells that read it compute from it. It is not in `changed`;
+  its `overrides` entry says `formulaCell: true`. Overriding `Profit` with 500.00 above changes Tax to 110.00.
+- **`stale`** tells you the saved value moved under your draft. Give `basedOn` — the value the user saw when they began — and the answer says
+  `true` when the stored value is now different, `false` when it is the same, and says nothing when you gave no `basedOn`. **`null` is a value
+  in both places**: `"basedOn": null` says the stored value was null, and leaving `basedOn` out says nothing. A nullable cell can be
+  overridden with `"value": null`.
+- **A null and its reason.** A cell that would have no value is listed with `"value": null`, and `reason` says why when something went wrong
+  (`"division by zero."`; a value the column cannot hold; a value a check of the table refused), as [`explain`](#a-cell-that-cannot-be-computed-null-and-explain)
+  does. A cell that is null only because an input is null has no reason. Overriding `Revenue` with 0.00 in a model that also has
+  `Margin = round(Profit / Revenue, 2)` lists Margin with `"value": null, "reason": "division by zero."`.
+- **What may be overridden.** Any column a formula may read — an input, a formula row's driven column, any other column except an
+  `Expression` column. A changed formula, a new row and a new column are **not** answered: a row that does not exist, an `Expression`
+  column, a column or table that does not exist, a key that is not the full primary key, a value the column cannot hold **unchanged** (a
+  `Decimal` given as a JSON string, or with more decimals than the column's scale — it is never rounded), or the same cell twice in a set is
+  `400 FORMULA_OVERRIDE_INVALID`, naming the override; nothing is evaluated.
+- **A check on a driven column** is judged on the computed value as a write would judge it. **Not predicted:** a unique key or a foreign key
+  on a driven column (they depend on other rows' writes: the answer is the computed value, which a real write could see refused), a **derived**
+  or **server-time** column that a write would recompute (it is read as stored: BL-2065), and a formula over a
+  [materialized query](materialized.md)'s result (an override of a row the query reads does not reach it: BL-2067).
+- **Bounds.** At most 16 sets a call, 1 000 overrides a set, and 100 000 formula cells evaluated a call, each refused before anything is
+  evaluated (`400 FORMULA_EVALUATE_TOO_LARGE`); a call that runs past 10 seconds is stopped and refused, never answered in part.
+- **It reads what is stored.** Cells outside the overrides' closures are read as stored, and a stored formula value can be a moment behind the
+  maintainer. To evaluate on top of your own write, send its [token](#when-values-change-eventual-consistency-and-tokens) (`at_least`, and
+  `waitMs`): the call waits until the maintainer has recomputed every formula table of the database up to it, as a token read does, and
+  answers `409 TOKEN_UNSATISFIED` when it has not. The SDKs send their last write's token themselves.
+- **Where it runs.** On the primary. A replica, a branch and a node whose formula maintainer is not running refuse it
+  `503 FORMULA_NOT_MAINTAINED` — before the request is read, with or without a token ([Restart, replicas, branches](#restart-replicas-branches-and-backup)).
+  It never blocks a commit or the maintainer.
+- **Cost.** One set over a closure of 5 008 cells took 65 ms at the median and 106 ms at the 99th percentile on an idle 8-vCPU machine
+  (200 calls); about 2 400 cells meet a 50 ms target. That is a measurement, not a promise: it grows with the closure, not with the
+  database. A caller whose statements carry a row condition pays for one extra read of each table's keys.
+
+### Security: an override is a probe
+
+(**BL-2063, next train**) An evaluation needs `read`; **it tells a caller nothing the caller could not have computed by reading**. The care is
+needed because an override can be used to *measure*: with a formula `if(x > hidden, 1, 0)`, overriding `x` with different numbers and watching
+the result finds the value of `hidden` — a row the caller may not read — by bisection. So:
+
+- **An override on a row the caller may not read is answered exactly as a row that does not exist**: the same `400 FORMULA_OVERRIDE_INVALID`
+  and the same wording, the key apart. An override naming a **table** the caller may not read is the table's policy's `403 AUTH_POLICY_DENIED`,
+  as a read of it is, whatever the table holds or whether it exists.
+- **A changed cell on a row the caller may not read is left out.**
+- **A cell whose computation reads a row the caller may not read — directly, or through other cells that do — is `withheld`**: it is listed
+  with `"withheld": true` and no `stored`, `value`, `reason` or `explain`. It is listed **whether or not its value would change**: if only
+  the changed ones were listed, the entry's presence would be the bit the probe wants.
+- A caller who may read every row involved sees every value.
+
+A viewer who may read the Retail and Group rows of a table, not Online's, overriding Retail's revenue, where `Group/Total = Retail + Online`,
+`Retail/Double = Retail × 2` and `Online/Mirror = Retail × 2`:
+
+```json
+"changed": [
+  { "table": "fin", "key": { "dept": "Group", "line": "Total" }, "column": "amount",
+    "stored": null, "value": null, "reason": null, "withheld": true, "explain": null },
+  { "table": "fin", "key": { "dept": "Retail", "line": "Double" }, "column": "amount",
+    "stored": 2000.00, "value": 3000.00, "reason": null, "withheld": false, "explain": null } ]
+```
+
+`Total` reads Online's revenue, so it is withheld; `Online/Mirror` is on a row the viewer may not read, so it is not there; the administrator,
+who may read everything, gets all three with their values. What an evaluation cannot hide is the model's **structure**: how many cells a
+change reaches, hidden ones included, shows through the cells bound and the time a call takes.
+
+### From the SDKs
+
+C# `AoudaClient.EvaluateAsync` and TypeScript `client.evaluate` take the overrides as typed values and answer the same fields; see the
+[.NET](../clients/dotnet.md#what-if-evaluation-bl-2063-next-train) and [TypeScript](../clients/typescript.md#what-if-evaluation-bl-2063-next-train) client pages.
+
+---
+
 ## Live subscriptions
 
 (**ADR 0072, 0.14.0**) A formula table is subscribed to like any table, by its own columns:
@@ -451,12 +560,15 @@ a query a formula reads.
 | A chain of formulas, each reading the next | 16 (`FORMULA_DEPTH_EXCEEDED`) |
 | A reference's key | The full strict primary key. A declared unique key is not served (BL-1405). |
 | Token wait | `waitMs` default 250 ms, at most 30 000 ms |
+| A what-if evaluation (**BL-2063, next train**) | 16 sets a call, 1 000 overrides a set, 100 000 formula cells evaluated a call, a 10 s deadline (`FORMULA_EVALUATE_TOO_LARGE`) |
 
 There is no configuration key for any of this.
 
 **Not there, by decision:** a text formula syntax (`= Revenue - Cost`: the SDK builders write the JSON); history of values or formulas;
 column-level security (private formulas); a variant type (one type per driven column); ranges or aggregation across rows in a formula (a
-`SUM` is a [materialized query](materialized.md) whose result row a formula reads); scenarios; Excel compatibility or `A1` addressing; a
+`SUM` is a [materialized query](materialized.md) whose result row a formula reads); a structural what-if (**BL-2063, next train**: an
+[evaluation](#what-if-evaluate-without-writing) answers changed *values*, not new rows, changed formulas or new columns); an
+evaluation as of a past point; Excel compatibility or `A1` addressing; a
 grid or UI component; values computed per viewer.
 
 ---
@@ -481,6 +593,9 @@ grid or UI component; values computed per viewer.
   the cell.
 - **BL-1492** — in the C# SDK a typed (POCO) read gives a non-nullable property its type's default for a null: map a driven column as
   `decimal?`, or a null formula cell reads as `0`.
+- **BL-2065**, **BL-2067** (**BL-2063, next train**) — a [what-if evaluation](#what-if-evaluate-without-writing) reads a **derived** or
+  **server-time** column as stored (a write would recompute it), and does not carry an override through a [materialized query](materialized.md)'s
+  result to a formula that reads it.
 - **BL-1449**, **BL-1450** — in the TypeScript client: two first `subscribe` calls on a fresh client can race the WebSocket opening (wait for
   the first one's snapshot); every HTTP request leaves an `abort` listener on a long-lived client.
 
@@ -504,7 +619,9 @@ grid or UI component; values computed per viewer.
 | `409 FORMULA_TABLE_REFERENCED` | DDL on a table or column a formula reads, or an Expression column added to the source of a materialized query a formula reads | Change those formulas first (`TRUNCATE` is allowed) |
 | `409 TOKEN_UNSATISFIED` on a read | The formulas did not catch up with your token within `waitMs` — or a materialized query a formula **of this table** (or of a formula table it reads) reads cannot catch up (**BL-1505, 0.15.0**) | Read again, with a longer wait for a large model; check the queries your formulas read |
 | `421 FORMULA_TOKEN_REQUIRES_PRIMARY` | A token read of a formula table went to a replica | Send it to the primary, or read without a token |
-| `503 FORMULA_NOT_MAINTAINED` | This node's formula maintainer is not running (a branch, a role not resolved yet, a promoted node: BL-1441) | Wait on the primary |
+| `503 FORMULA_NOT_MAINTAINED` | This node's formula maintainer is not running (a branch, a role not resolved yet, a promoted node: BL-1441), or a what-if evaluation (**BL-2063, next train**) was sent to a replica | Wait or evaluate on the primary |
 | `400 EXPR_CELLREF_NOT_ALLOWED` | A `cellRef` outside a formula | Move it into a formula |
+| `400 FORMULA_OVERRIDE_INVALID` (**BL-2063, next train**) | An override of a [what-if](#what-if-evaluate-without-writing) names an `Expression` column, a missing table, column or row (a row the caller may not read is a missing row), a partial key, a value the column cannot hold unchanged, or a cell twice | The message names the set and the override: fix or drop it and send the whole draft again |
+| `400 FORMULA_EVALUATE_TOO_LARGE` (**BL-2063, next train**) | A what-if past 16 sets, 1 000 overrides a set, 100 000 cells, or its 10 s deadline | Send fewer sets or overrides, or evaluate a smaller part of the model |
 | A formula cell is null | It cannot be computed | `explain` it |
 | A formula cell keeps an old value | A check on the driven column refuses null as well as the new value | `explain` it; let the check admit null |

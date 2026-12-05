@@ -970,7 +970,7 @@ Auth errors use the shape of [the auth error envelope](#auth-error-envelope), wh
 | `TOKEN_UNSATISFIED` | 409 | Token or lag budget still unmet after `waitMs` (or immediately when `onExceeded=fail`). Never a stale answer. (**ADR 0072, 0.14.0**) On a read of a table with an `Expression` column the wait is for the formula maintainer to recompute every commit up to the token, and it is `TOKEN_UNSATISFIED` whatever `onExceeded` says. |
 | `TOKEN_FETCH_PRIMARY` | 421 | Replica cannot satisfy the freshness contract; retry against the current primary (`GET /admin/replication/topology`). Server does not proxy. |
 | `FORMULA_TOKEN_REQUIRES_PRIMARY` | 421 | (**ADR 0072, 0.14.0**) A consistency token on a read or subscribe of a table with an `Expression` column reached a replica, which computes no formulas and cannot judge it. Send the read to the primary, or read without a token. |
-| `FORMULA_NOT_MAINTAINED` | 503 | (**ADR 0072, 0.14.0**) This node's formula maintainer is not running (a branch, a server whose replication role is not resolved yet, a promoted node until BL-1441 is fixed), so it cannot wait for the formulas. Read here; wait on the primary. Not a sign of overload: the SDKs do not retry it. `explain` is refused too on a node that serves a replica's rows — a replica, or a promoted node until BL-1441 is fixed (**BL-1511, 0.15.0**). Explain on the primary. |
+| `FORMULA_NOT_MAINTAINED` | 503 | (**ADR 0072, 0.14.0**) This node's formula maintainer is not running (a branch, a server whose replication role is not resolved yet, a promoted node until BL-1441 is fixed), so it cannot wait for the formulas. Read here; wait on the primary. Not a sign of overload: the SDKs do not retry it. `explain` is refused too on a node that serves a replica's rows — a replica, or a promoted node until BL-1441 is fixed (**BL-1511, 0.15.0**). Explain on the primary. (**BL-2063, next train**) The [what-if evaluation](#evaluate-a-what-if-formula-cells) is refused on a node that serves a replica's rows or does not maintain formulas, before its body and before any token is judged. |
 | `EXPR_CELLREF_NOT_ALLOWED` | 400 | (**ADR 0072, 0.14.0**) A `cellRef` node outside a formula (the value of an `Expression` column): in a `setExpr`, a derived column, a named query or mutation, a `selectExpr` or a materialized query's output. |
 | `FORMULA_COLUMN_INVALID` | 400 | (**ADR 0072, 0.14.0**) An `Expression` column's declaration, or a later change to its table, breaks a rule of the column type (the Expression column nullable and plain; its driven column a nullable scalar of the same table that nothing else computes or drives; the table with a strict primary key, an ordinary table). The message names the table, the column and the rule; nothing was changed. See [Formulas](../guides/formulas.md#the-column). |
 | `FORMULA_INVALID` | 400 | (**ADR 0072, 0.14.0**) A formula is not one valid expression: it does not parse, uses a `param`, an unknown function or operator, a type its driven column cannot hold without loss (the message says what to write, e.g. `round(x, 2)`), is computed by a `setExpr`, or arrives through a transform. The message names the row; nothing was written. |
@@ -979,6 +979,8 @@ Auth errors use the shape of [the auth error envelope](#auth-error-envelope), wh
 | `FORMULA_CYCLE` | 400 | (**ADR 0072, 0.14.0**) The formulas would read each other in a cycle; the message names its members in order. |
 | `FORMULA_DEPTH_EXCEEDED` | 400 | (**ADR 0072, 0.14.0**) A chain of formulas, each reading the next, would be longer than 16; the message names it. |
 | `FORMULA_LIMIT_EXCEEDED` | 400 | (**ADR 0072, 0.14.0**) The database would hold more than 100 000 formula cells. Remove formulas, or keep inputs as plain values. |
+| `FORMULA_OVERRIDE_INVALID` | 400 | (**BL-2063, next train**) A [what-if evaluation](#evaluate-a-what-if-formula-cells) cannot take one of its overrides: an `Expression` column; a table or column that does not exist or that no formula may read; a row that does not exist **or that the caller may not read** (answered alike); a key that is not the table's full primary key; a value the column cannot hold unchanged (a `Decimal` as a JSON string, too many decimals); the same cell twice in a set. The message names the set and the override. Nothing was evaluated: fix or drop the override and send the whole draft again. |
+| `FORMULA_EVALUATE_TOO_LARGE` | 400 | (**BL-2063, next train**) A [what-if evaluation](#evaluate-a-what-if-formula-cells) past a bound: more than 16 sets in a call, more than 1 000 overrides in a set, more than 100 000 formula cells to evaluate in a call (each refused before anything is evaluated), or its 10 s deadline (the call is stopped and nothing of it is answered). The message names the bound. Send fewer sets or overrides, or evaluate a smaller part of the model. |
 | `FORMULA_REFERENCE_NOT_READABLE` | 403 | (**ADR 0072, 0.14.0**) A formula reads a row its writer may not read (no read access to the table, a row outside the writer's row or partition conditions, or a row that does not exist and cannot be judged on its key); also a server write that set a formula with no caller to check. The message names the formula row and the reference, never whether the row exists; nothing was written. |
 | `FORMULA_VALUE_WRITE_REFUSED` | 409 | (**ADR 0072, 0.14.0**) A write sets the driven column of a row whose formula is set after the write (a formula row's value is computed), or gives a formula and a value in one row. The whole statement is refused, naming the row. Write the formula as null in the same write to make the row an input. |
 | `FORMULA_TABLE_REFERENCED` | 409 | (**ADR 0072, 0.14.0**) A DDL would break a formula's reference — drop or rename a table a formula reads, drop, rename or retype a column one reads, change such a table's primary key or loosen its uniqueness, change a formula table's key while it has formula cells, add an Expression column to a source table of a materialized query whose result a formula reads (any table on the query's chain, its upstream queries' sources included) — or change a driven column's type so a formula no longer fits. The message names the cells (through the table routes and `schema/apply`, where it is a failed entry). `TRUNCATE` is allowed. |
@@ -2518,6 +2520,167 @@ column cannot, or `column` is neither an Expression column nor a column one driv
 `Retry-After`.
 
 The SDKs: `ExplainAsync` (C#) and `table.explain(key, column)` (TypeScript).
+
+---
+
+### Evaluate a what-if (formula cells)
+
+(**BL-2063, next train**) `POST /api/databases/{db}/formulas/evaluate` answers "what would change if these cells held these
+values?" for the [formula](../guides/formulas.md#what-if-evaluate-without-writing) cells of a database. The request carries one or more
+**sets** of **overrides**; each set is a whole draft, evaluated together against the stored values, and the answer says which formula
+cells would change and how. **It writes nothing**: no row, no WAL record, no change event, no consistency token or formula watermark
+moves, and no formula cell is woken. The route is the database's, not a table's, because an override may name any table.
+
+The caller needs to be authenticated; what it may see is decided by the tables' own security ([below](#evaluate-what-the-caller-sees)).
+
+```json
+{
+  "sets": [
+    { "name": "low",   "overrides": [ { "table": "pnl", "key": { "Field": "Revenue", "Period": 2026 }, "column": "value", "value": 900.00, "basedOn": 1000.00 } ] },
+    { "name": "typed", "overrides": [ { "table": "pnl", "key": { "Field": "Profit",  "Period": 2026 }, "column": "value", "value": 500.00 } ] }
+  ],
+  "explain": false
+}
+```
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `sets` | array | Yes | One or more sets (at most 16). The sets are independent of each other: each is evaluated against the stored values, never against another set. The answer has one entry per set, in this order. |
+| `sets[].name` | string | No | Your name for the set, echoed in the answer. |
+| `sets[].overrides` | array | Yes | The set's overrides (at most 1 000), applied **together**. A draft is the whole of what the user changed so far, not the latest edit; nothing is remembered between calls. |
+| `…overrides[].table` | string | Yes | The table of the row. |
+| `…overrides[].key` | object | Yes | The row's **full** primary key, column → value (typed as a `/query` filter value is). |
+| `…overrides[].column` | string | Yes | The column that holds the value instead. |
+| `…overrides[].value` | any | Yes | The value the cell holds in this evaluation, exactly as the column holds it — never rounded. **`null` is a value**; a member that is left out is `400 INVALID_REQUEST`. |
+| `…overrides[].basedOn` | any | No | The stored value your draft started from. The answer says `stale` when the stored value is no longer this. Left out says nothing; **`null` says the stored value was null**. |
+| `explain` | bool | No | Default `false`. `true` gives each changed cell its [explanation](#explain-a-formula-cell) as this evaluation computed it. |
+
+**What an override may target.** Any column a formula may read: an input row's driven column, **a formula row's driven column** ("typing
+over" a computed figure — the cell is then not evaluated, and the cells that read it compute from your value), or any other column that
+is not an `Expression` column. A call is refused whole, `400 FORMULA_OVERRIDE_INVALID` naming the set and the override, for: an
+`Expression` column (a changed formula is a different kind of question, and not answered); a table or column that does not exist, or that
+no formula may read (an edge table, an engine-owned table, a materialized query's result over a formula table, a result's maintenance
+column); a row that does not exist (a new row is not answered either) **or that the caller may not read**; a key that is not the table's full primary key;
+a value the column cannot hold unchanged (too many decimals, out of range, a string with an unpaired surrogate); the same cell twice in
+one set. A `Decimal` column takes a JSON **number**: a JSON string is refused (`a String is not a Decimal value`).
+
+**Response:** `200`
+
+```json
+{
+  "sets": [
+    {
+      "name": "low",
+      "position": "02eab762a03fd979a0000000000000000100000000000008af41d4571d125343c1",
+      "changed": [
+        { "table": "pnl", "key": { "Field": "Profit", "Period": 2026 }, "column": "value",
+          "stored": 400.00, "value": 300.00, "reason": null, "withheld": false, "explain": null },
+        { "table": "pnl", "key": { "Field": "Tax", "Period": 2026 }, "column": "value",
+          "stored": 88.00, "value": 66.00, "reason": null, "withheld": false, "explain": null }
+      ],
+      "overrides": [
+        { "table": "pnl", "key": { "Field": "Revenue", "Period": 2026 }, "column": "value",
+          "value": 900.00, "stored": 1000.00, "stale": false, "formulaCell": false }
+      ]
+    },
+    {
+      "name": "typed",
+      "position": "02eab762a03fd979a0000000000000000100000000000008af41d4571d125343c1",
+      "changed": [
+        { "table": "pnl", "key": { "Field": "Tax", "Period": 2026 }, "column": "value",
+          "stored": 88.00, "value": 110.00, "reason": null, "withheld": false, "explain": null }
+      ],
+      "overrides": [
+        { "table": "pnl", "key": { "Field": "Profit", "Period": 2026 }, "column": "value",
+          "value": 500.00, "stored": 400.00, "formulaCell": true }
+      ]
+    }
+  ]
+}
+```
+
+| Field | Description |
+|-------|-------------|
+| `name` | The set's name as sent; `null` when none. |
+| `position` | A [consistency token](#consistency-tokens-and-freshness) for the position the stored values were read at, **never above what the stored formula values reflect**. Hold it as you would a read's token. |
+| `changed[]` | Every formula cell the caller may see whose value, **or reason for having none**, would differ from what is stored: `table`, `key`, `column` (the driven column), `stored`, `value` (`null` when the cell would have none) and `reason`. "Differs" is the formula maintainer's own comparison. Empty when nothing changes. The order is the order the cells were computed; do not rely on it beyond that. A formula cell you typed over is **not** listed here: it is in `overrides[]`. |
+| `changed[].reason` | Why `value` is null, in [`explain`](#explain-a-formula-cell)'s words (`"division by zero."`, a value the column cannot hold, a value a check of the table refused), or `null`. A cell that is null only because an operand is null has no reason, as in `explain`. |
+| `changed[].withheld` | `true` when the cell's computation reads a row the caller may not read ([below](#evaluate-what-the-caller-sees)): `stored`, `value`, `reason` and `explain` are then `null`. |
+| `changed[].explain` | With `"explain": true` and not withheld: `references` (each cell the formula read, with the value **in this evaluation** — an override, a value computed here, or the stored one — and `isFormulaCell`) and `readBy` (the formula cells that read this one, those the caller may read). `null` otherwise. |
+| `overrides[]` | One entry per override, in the set's order: the cell, the `value` it held, the `stored` value it replaced, and `formulaCell` (`true` when it typed over a formula cell). |
+| `overrides[].stale` | Present only when the override gave `basedOn`: `true` when the stored value differs from it — the saved value moved under the draft — and `false` when it is equal. Absent otherwise. A `basedOn` the column cannot hold is `stale: true`, not an error. |
+
+Values are plain JSON: a `Decimal` is a number with its scale (`400.00`), a `Date` its ISO text (`"2026-12-31"`), a `Timestamp` and a
+`Guid` their text. An override of a `Date` or a `Timestamp` column is its text, as a write takes it.
+
+**The same computation as a write.** An evaluation runs the formula maintainer's own steps — the cells that read an overridden cell, in
+dependency order, each computed by the evaluator `explain` uses — up to the point where the maintainer would write. For a set of overrides
+of input cells it answers what the maintainer publishes after the same values are written as ordinary writes. A table's **check** on a driven column is judged as the write would judge it: a value the check refuses is `null`
+with the refusal as the `reason`; a check that refuses null too leaves the stored value, and the cell is not listed. **Not predicted:** a
+unique key or foreign key on a driven column (they depend on other rows' writes: the answer is the computed value, which a real write could
+see refused); a **derived** or **server-time** column that a real write would recompute (read as stored: BL-2065); and a formula over the
+result of a [materialized query](../guides/materialized.md) (an override of a row the query reads does not reach it: BL-2067).
+
+**Bounds.** At most **16 sets** a call, **1 000 overrides** a set, and **100 000 formula cells** evaluated a call (the sum of the sets'
+closures — the database's cell cap), each refused before anything is evaluated; and a **10 s deadline**, past which the call is stopped and
+refused — nothing partial is answered. All are `400 FORMULA_EVALUATE_TOO_LARGE`, naming the bound; there is no configuration key. The
+message never counts cells the caller may not see.
+
+**Freshness.** Cells outside the closure are read **as stored**, and a stored formula value can be behind the maintainer. Without a token the
+call reads what is stored, as a read does. To evaluate against your own write, send the write's token as an ordinary
+[`at_least`](#consistency-tokens-and-freshness): the call waits up to `waitMs` for the formula maintainer to have recomputed **every**
+formula table of the database up to the token (the closure is known only after the wait), and answers `409 TOKEN_UNSATISFIED` when it has
+not. The response carries `X-Aouda-Token` as a read's does. The SDKs present their last write's token themselves.
+
+**Where it runs.** An evaluation reads this node's own tables, so a node that does not maintain formulas — a replica, a server whose
+replication role is not resolved yet, a promoted node until BL-1441 is fixed — refuses it `503 FORMULA_NOT_MAINTAINED`, **before the body
+and before any token is judged** (a token on a replica gets this, not `421 FORMULA_TOKEN_REQUIRES_PRIMARY`). Send it to the primary. A
+branch computes no formulas (BL-1436): `POST /api/databases/{db}/branches/{name}/formulas/evaluate` exists, answers `404 NOT_FOUND` for a
+branch that does not exist and `503 FORMULA_NOT_MAINTAINED` for one that does. It never blocks a commit or the formula maintainer.
+
+<a id="evaluate-what-the-caller-sees"></a>
+**What the caller sees.** Security is the tables': an evaluation needs `read`, and tells the caller nothing it could not compute by
+reading. An override is a **probe** — with a formula `if(x > hidden, 1, 0)`, varying the override of `x` and watching the result
+finds `hidden` by bisection, which the stored values alone never show — so:
+
+- **An override on a row the caller may not read is refused exactly as a row that does not exist is**: the same `400 FORMULA_OVERRIDE_INVALID`
+  with the same wording, the key apart. An override naming a **table** the caller may not read is the table's policy's `403`
+  (`AUTH_POLICY_DENIED`), the same whatever the table holds or whether it exists.
+- **A changed cell on a row the caller may not read is left out** of `changed[]`.
+- **A cell whose computation reads, directly or through another evaluated cell, a row the caller may not read is `withheld: true`**, with no
+  `stored`, `value`, `reason` or `explain` — **whether or not its value would change**. Listing only the changed ones would give the probe its
+  answer through the entry's presence. On a table with a check, a cell is withheld too when a cell of its own row computed before it is
+  (the check judges the row with that cell's value in it).
+- A caller who may read everything sees every value.
+
+What stays visible is the model's **structure**: the size of a closure, hidden cells included, shows through the cells bound and a call's time.
+A caller whose statements carry a row condition costs the call one read of each table's keys, not a read per row.
+
+The same evaluation as a caller with a row condition (Retail and Group rows readable, Online's not), the override of Retail's revenue; the
+cell that reads Online's revenue is withheld and Online's own cell is left out:
+
+```json
+{
+  "sets": [ { "name": "draft",
+    "position": "0264879f7d6b960a0100000000000000010000000000000b5f2e135621858a4571",
+    "changed": [
+      { "table": "fin", "key": { "dept": "Group", "line": "Total" }, "column": "amount",
+        "stored": null, "value": null, "reason": null, "withheld": true, "explain": null },
+      { "table": "fin", "key": { "dept": "Retail", "line": "Double" }, "column": "amount",
+        "stored": 2000.00, "value": 3000.00, "reason": null, "withheld": false, "explain": null }
+    ],
+    "overrides": [ { "table": "fin", "key": { "dept": "Retail", "line": "Revenue" }, "column": "amount",
+      "value": 1500.00, "stored": 1000.00, "stale": false, "formulaCell": false } ] } ]
+}
+```
+
+**Refusals,** in the order they are made: `404 DATABASE_NOT_FOUND`; `503 FORMULA_NOT_MAINTAINED` (above); `400 INVALID_REQUEST` (no `sets`, a
+set with no `overrides` list, a null override, an override without `value`; an empty `overrides` list is answered, with nothing changed);
+`403 AUTH_POLICY_DENIED` for the first table an override names that the caller may not read; `409 TOKEN_UNSATISFIED` (or the gate's other
+token codes); `400 FORMULA_EVALUATE_TOO_LARGE` for more than 16 sets or more than 1 000 overrides in a set — counted before any override is
+looked at, so a call past these bounds gets this even when an override is also invalid; `400 FORMULA_OVERRIDE_INVALID`; then
+`400 FORMULA_EVALUATE_TOO_LARGE` for the 100 000 cells bound (counted once every override's row is known to exist and be readable) and the
+deadline. Nothing is evaluated in any of them. The SDKs: `EvaluateAsync` (C#) and `client.evaluate(…)` (TypeScript).
 
 ---
 
@@ -8010,4 +8173,5 @@ the header "stays `2`" was a wire change the old header did not move for — whi
 | 2.19 | 0.14.0 (ADR 0072) | **Formulas (additive on the wire):** the column type `Expression` with `drives` (create table, add column, the column listing, `…/schema`, schema documents); a formula is the column's value, a JSON object in JSON rows (the canonical text in column-batch frames); the `cellRef` expression node (valid only in a formula, with its shorthands) and thirteen new functions; [`POST …/tables/{table}/explain`](#explain-a-formula-cell); a token read of a table with an `Expression` column judged by the formula maintainer's progress; new codes `FORMULA_COLUMN_INVALID`, `FORMULA_INVALID`, `FORMULA_REFERENCE_INVALID`, `FORMULA_REFERENCE_NOT_PRIMARY_KEY`, `FORMULA_CYCLE`, `FORMULA_DEPTH_EXCEEDED`, `FORMULA_LIMIT_EXCEEDED` (400), `FORMULA_REFERENCE_NOT_READABLE` (403), `FORMULA_VALUE_WRITE_REFUSED`, `FORMULA_TABLE_REFERENCED` (409), `FORMULA_TOKEN_REQUIRES_PRIMARY` (421), `FORMULA_NOT_MAINTAINED` (503), `EXPR_CELLREF_NOT_ALLOWED`, `EXPR_CELLREF_INVALID`. `X-Aouda-Protocol-Version` stays `2`. A server of an earlier train refuses the `Expression` type and has no `explain` route (`404`). |
 | 2.20 | next train (Operability S19, **BL-1830**) | **The protocol version means something (breaking on the wire):** one number, `3`, for every transport — the `X-Aouda-Protocol-Version` header and the realtime `auth` message's new `protocol_version`, echoed in `auth_ok.protocol.version` (which was a separate streaming `1`). There is no window: a request naming another version, or naming one badly (empty, repeated, `+3`, `03`, `3.0`, text), is `400 PROTOCOL_VERSION_UNSUPPORTED` with a `remedy` and no `Retry-After` on every route, readable by a cross-origin caller; on the socket `auth_error` with that code and the server's `protocol_version`, before the credential is looked at. A request that names no version is served. `UNSUPPORTED_VERSION` and the range check (1–2) are gone. Both SDKs send it on every request, treat the refusal as terminal, and refuse an `auth_ok` of another version. **An old client** (`Aouda.Client` ≤ 0.17.1 sends `2`, `@aouda/client` ≤ 0.17.0 and Studio ≤ 0.16.0 send `1`) **is refused on every data call**. |
 | 2.21 | next train, after 0.18.0 (StudioControl) | **StudioControl's routes and answers (breaking on the wire; protocol `3` → `4`):** the wire gains `PATCH /api/databases/{db}`, the table `stats`, `flush`, `demote` and database `checkpoint` routes, the backup `jobs`, `runs` and `destination:test` routes, the seal-threshold and memory-intent members of the table policy, and the backup schedule answers `BackupScheduleStatusDto`. `X-Aouda-Protocol-Version`, the realtime `auth` message's `protocol_version` and `auth_ok.protocol.version` are `4`. A client that names protocol `3` (`Aouda.Client` and `@aouda/client` of 0.18.0) is refused `400 PROTOCOL_VERSION_UNSUPPORTED` naming both versions on every request, and on the socket with `auth_error` of that code. |
+| 2.22 | next train (Scenarios, **BL-2063**) | **What-if evaluation (additive on the wire):** [`POST /api/databases/{db}/formulas/evaluate`](#evaluate-a-what-if-formula-cells) (and its branch twin, which always answers `503 FORMULA_NOT_MAINTAINED`) takes sets of overrides and answers, per set, the formula cells whose value would change and each override's stored value and `stale` flag; it writes nothing. New codes `FORMULA_OVERRIDE_INVALID` and `FORMULA_EVALUATE_TOO_LARGE` (400); `FORMULA_NOT_MAINTAINED` gains the evaluate case. An older server has no route (`404`). |
 
