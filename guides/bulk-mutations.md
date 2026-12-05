@@ -788,7 +788,7 @@ Content-Type: application/json
       "alias": "tier",
       "expr": {
         "type": "conditional",
-        "when": { "column": "price", "op": "gt", "value": 100 },
+        "when": { "type": "call", "fn": "gt", "args": [{ "type": "colRef", "col": "price" }, { "type": "literal", "value": 100 }] },
         "then": { "type": "literal", "value": "premium" },
         "else": { "type": "literal", "value": "standard" }
       }

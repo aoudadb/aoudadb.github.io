@@ -85,9 +85,7 @@ application.
 | `CircuitBreakerPolicy` | `CircuitBreakerPolicy.Default` (opens after 5 failures in 30 s) | While open, calls fail at once with `CircuitBreakerOpenException`. `CircuitBreakerPolicy.Disabled` turns it off. |
 | `AuthFailurePolicy` (**BL-1386, 0.11.0**) | nothing happens | Opt-in: `FailFast` throws `AoudaAuthenticationFatalException` for a rejected key instead of a failure a caller may retry later; `OnSustained` is called once after `SustainedAfter` (default 3) failures in a row. See [Getting Started](../getting-started/index.md#a-rejected-key-is-not-a-retry-bl-1386-0110). |
 | `SubscriptionConsumerQueueCapacity` (**BL-1421, 0.12.0**) | `10_000` | The unread-event bound of every subscription consumer on this client (table and named-query subscribes, typed tables too). Validated `>= 1` when the client is built (`ArgumentOutOfRangeException`-style refusal at construction). `SubscribeOptions.ConsumerQueueCapacity` overrides it for one subscription. See §8a. |
-| `AutoCreateSchema` | `false` | Typed inserts create a missing table from the type. |
-| `AutoReconcileSchema` | `true` | Before the first typed insert to a table, compare it with the type and change the table to match (see `ReconcilePolicy`). A typed update does not reconcile. (**BL-1178, 0.9.0**) ⚠️ Set `false` for tables from `aouda.schema.json`: since **BL-1177 (0.9.0)** the server refuses DDL on them, and an insert that needs to add or drop a column fails with `AoudaSchemaException`. |
-| `ReconcilePolicy` | `Safe` | Default `Safe` only adds columns the row type has and the table lacks. `Unsafe` is opt-in and drops non-key columns a row type omits; a primary-key column stays. A typed update does not reconcile. (**BL-1178, 0.9.0**) Bulk load never reconciles. See [Schema § what `InferenceMode` decides](../guides/schema.md#what-inferencemode-decides-and-what-it-does-not). |
+| `AutoCreateSchema` | `false` | Typed inserts create a missing table from the type, `inferred` (**BL-1179, next train**). The client changes no table otherwise: the `AutoReconcileSchema` and `ReconcilePolicy` options are deleted (**BL-1179, next train**; a configuration that still names them is ignored). A typed insert or update tells the server the types of the columns the table lacks (the write's `shape`), and the server adds them to an `inferred` or `open` table; a `declarative` table answers `409 SCHEMA_EVOLUTION_FORBIDDEN`. See [Schema § Writes add columns](../guides/schema.md#writes-add-columns). |
 | `TreatMissingAsEmpty` | `false` | A query on a missing table returns no rows instead of an error. |
 | `ConsistencyTokenStore` | in-memory, per client | Holds the read-your-writes token. Share one store between clients that must see each other's writes. See [Freshness](../guides/freshness.md). |
 
@@ -178,7 +176,6 @@ AddAouda(this IServiceCollection services, Action<AoudaClientOptions> configure,
     "ApiKeyFile": "/run/secrets/deposit_service_key",
     "ApplicationName": "quote-service",
     "Timeout": "00:00:15",
-    "AutoReconcileSchema": false,
     "FailFastOnAuthFailure": true,
     "WaitUntilReadyOnStart": true,
     "ReadyTimeout": "00:02:00"
@@ -228,8 +225,6 @@ public sealed class QuoteReader(IAoudaClient aouda)
 | `ApplicationName` | string | none | Sent in the `User-Agent`, so the server's log names this service |
 | `AutoCreateSchema` | bool | the client's `false` | `AoudaClientOptions.AutoCreateSchema` |
 | `TreatMissingAsEmpty` | bool | the client's `false` | `AoudaClientOptions.TreatMissingAsEmpty` |
-| `AutoReconcileSchema` | bool | the client's `true` | Set `false` for a service that writes to tables a schema file declares |
-| `ReconcilePolicy` | `Safe` or `Unsafe` | the client's `Safe` | `AoudaClientOptions.ReconcilePolicy` |
 | `FailFastOnAuthFailure` | bool | `false` | `true` sets `AuthFailurePolicy.FailFast` (see §3a for the one gap in which it can trip during a start) |
 
 And `AoudaStartupOptions` (set from the same section, or in the `startup` callback, which runs after the section):
@@ -571,8 +566,8 @@ var rows = await samples.Where("Id", "eq", 300L).ToListAsync();
 - **A POCO with array properties writes and creates its columns** (**BL-1374, 0.9.1**). `double[]`, `float[]`, `int[]`, `long[]`,
   `byte[]` and `string[]` properties map to `Double[]`, `Float32[]`, `Int32[]`, `Int64[]`, `Byte[]` and `String[]` (nullable
   columns; a `byte[]` is the `Byte[]` column, a scalar `byte` stays `Byte`). `GetTable<T>().InsertAsync` / `InsertManyAsync` /
-  `BulkLoadAsync`, `GetTable(name).InsertAsync(entity)`, `UpdateAsync(new { … })`, `AutoCreateSchema` and the default reconcile all
-  take them. The match is on the exact CLR type: `uint[]`, `short[]`, `bool[]`, `decimal[]`, `int?[]`, jagged arrays and
+  `BulkLoadAsync`, `GetTable(name).InsertAsync(entity)`, `UpdateAsync(new { … })` and `AutoCreateSchema` all take them (**BL-1179, next train**: a typed insert
+  adds **no** array column to a table that lacks it — a write adds scalar columns only, `400 INVALID_REQUEST`; add the column first with `POST …/columns` or schema apply). The match is on the exact CLR type: `uint[]`, `short[]`, `bool[]`, `decimal[]`, `int?[]`, jagged arrays and
   `List<T>` / `IReadOnlyList<T>` properties are refused (`NotSupportedException` naming the property) before anything is sent;
   mark them `[AoudaIgnore]`. In 0.9.0 every typed write of such a POCO threw `unsupported type 'Int32[]'`.
 - **Writes** take the same arrays: dictionary rows (as JSON; a row whose only array values are `byte[]` may go in a frame, as base64 text, with the same result), `UpdateAsync`, named-mutation arguments and

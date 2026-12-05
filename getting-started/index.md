@@ -1118,8 +1118,9 @@ Use both together for the common surrogate-key pattern. You can have a primary k
 ### How a C# property becomes a column type
 
 `SchemaInferrer` maps each property through this table. It is the same map used by
-`AutoCreateSchema` (create the table) and by `AutoReconcileSchema` (compare an existing table
-against the model), so a mismatch here is what a reconcile failure is reporting.
+`AutoCreateSchema` (create the table) and by a typed insert's `shape` (the types of the columns the table lacks,
+sent with the first typed insert of the row type; **BL-1179, next train**), so this table is what a column the client
+has added looks like.
 
 | C# type | Column `type` |
 |---|---|
@@ -1150,69 +1151,39 @@ read as UTC; a `Timestamp` is the instant and a `Date` is the calendar day on th
 > public enum RoomType { Direct = 0, Group = 1, Public = 2 }
 > ```
 >
-> — has an underlying type of `int`, so the model expects an **`Int32`** column. It does not
-> matter that every value fits in a byte. If the schema file declares
+> — has an underlying type of `int`, so a table the client **creates** (`AutoCreateSchema`), and a column it **adds**, is `Int32`, however small the
+> values are. A table whose schema file declares `"Type": { "type": "Byte" }` keeps its `Byte` column: since **BL-1179 (next train)** the client no
+> longer compares the model with the table, a typed insert writes the enum's integer, and the server stores it when it fits (0–255) and refuses it
+> when it does not. (Before, the first typed write through `AutoReconcileSchema` failed with `AoudaSchemaException: … column 'Type' has type 'Byte' in the
+> database but the model expects 'Int32'`; that option is deleted.) Nothing is migrated automatically, and that is deliberate: widening a populated column rewrites it,
+> which is a decision an operator makes, not a side effect of an application's first insert. To make the model and the schema agree, either:
 >
-> ```json
-> "Type": { "type": "Byte" }
-> ```
->
-> then the column and the model disagree, and the first write through
-> `AutoReconcileSchema` fails:
->
-> ```
-> AoudaSchemaException: Table 'Rooms': column 'Type' has type 'Byte' in the database
-> but the model expects 'Int32'. Automatic type migration is not supported by
-> AutoReconcileSchema.
-> ```
->
-> **This is not migrated automatically, and that is deliberate** — the two directions are not
-> symmetric. Reading a `Byte` into an `Int32` is lossless; writing an `Int32` into a `Byte` is
-> not, and a reconcile cannot know which way the data will travel. Widening a populated column
-> rewrites it, which is a decision an operator makes, not a side effect of an application's first
-> insert. Fix it at the declaration, one of two ways:
->
-> - **Change the schema to match the model** — `"Type": { "type": "Int32" }`. Correct for a new
->   or empty table, and the default choice.
-> - **Change the enum to match the schema** — `public enum RoomType : byte { … }`. Correct when
->   the `Byte` column already holds data you would rather not rewrite, and when the value range
->   genuinely is 0–255.
+> - **Change the schema to match the model** — `"Type": { "type": "Int32" }`. Correct for a new or empty table, and the default choice.
+> - **Change the enum to match the schema** — `public enum RoomType : byte { … }`. Correct when the `Byte` column already holds data you would rather not
+>   rewrite, and when the value range genuinely is 0–255.
 >
 > If the column is already populated and you need it widened, do it explicitly through
 > `ISchemaOperations.ApplyAsync` (a Tier-1 widening; see
-> [Schema § changing a column type](../guides/schema.md#columndefinition-entry-in-columns)) and
-> keep `AutoReconcileSchema = false` until that has run.
+> [Schema § changing a column type](../guides/schema.md#columndefinition-entry-in-columns)). On an `open` table
+> ([Schema evolution](../guides/schema.md#schema-evolution)) a write whose number does not fit a column widens it by itself, along the same lossless promotions.
 >
 > The same trap applies to any property whose C# type you have not checked against the schema
 > file. `bool IsPublic` is `Bool`, not `String`; `DateOnly` is `Date`, not `Timestamp`.
 
-> **⚠️ A typed update writes values. It does not change the table's columns.** (**BL-1178, 0.9.0**)
+> **⚠️ A typed write never changes a table by DDL.** (**BL-1179, next train**; it was the reconcile of **BL-1178, 0.9.0**)
 >
-> `UpdateAsync(new { name = "b" })` sets `name` and leaves every other column in place. It does not reconcile, whatever
-> `ReconcilePolicy` is.
+> `UpdateAsync(new { name = "b" })` sets `name` and leaves every other column in place. A typed insert writes the row type's columns
+> and drops nothing: a derived column such as `SearchText`, a server-stamped column, or a column left off the row type stays. What the
+> client does tell the server is the types of the columns the table **lacks** — the first typed insert of a row type reads the table's columns once
+> and sends those types as the insert's `shape` — and the **table's `schemaEvolution`** decides what happens:
 >
-> `AutoReconcileSchema` still defaults to `true`. `ReconcilePolicy` defaults to `Safe`: before the first typed insert, the client
-> adds the columns the class has and the table lacks, and it does not drop a column the class omits. (**BL-1178, 0.9.0**)
-> `Unsafe` is opt-in. It drops non-key columns the class does not declare — a derived column such as `SearchText`, a
-> server-stamped column, or a column left off the row type on purpose — and it never drops a primary-key column.
+> | The table is | A row type with a property the table lacks |
+> |---|---|
+> | `inferred` or `open` (what `AutoCreateSchema` creates) | the column is added, nullable, typed from the property (`DateTime` `Timestamp`, `[AoudaDecimal(18,4)]` `Decimal(18,4)`) |
+> | `declarative` (the default of a table created over HTTP; every table a schema file declares) | `409 SCHEMA_EVOLUTION_FORBIDDEN`, an `AoudaException` with that `ErrorCode`, and the table is unchanged |
 >
-> If the table comes from `aouda.schema.json`, turn reconcile off:
->
-> ```csharp
-> var client = new AoudaClient(new AoudaClientOptions
-> {
->     ServerUrl = "http://localhost:5433",
->     DatabaseName = "myapp",
->     AutoReconcileSchema = false, // the schema file owns these tables
-> });
-> ```
->
-> From the 0.9.0 (**BL-1177**), the server refuses HTTP DDL on a table that schema apply created, in every `InferenceMode`.
-> A default client is `Safe`, so that insert no longer tries to drop a column the class omits: the write succeeds and the column
-> stays. (**BL-1178, 0.9.0**) An explicit `Unsafe` client still fails that drop with `AoudaSchemaException`, and the column
-> survives. On 0.7.0 and earlier the default was `Unsafe`: in `On` (the default) or `Off`, the drop succeeded and the insert
-> reported success. `Safe` is no fix for a class that has a property the table lacks: the add is refused too, and the write throws.
-> Bulk load never reconciles.
+> So a service that writes to tables `aouda.schema.json` declares needs no option: add the property's column to the file, or the write is refused. There is no
+> `AutoReconcileSchema` or `ReconcilePolicy` any more. Bulk load adds no column from a model.
 
 
 ### Seeding explicit IDs (identity-insert)

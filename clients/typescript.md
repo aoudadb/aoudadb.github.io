@@ -1030,6 +1030,28 @@ job `i` is keyed `{key}.{i}`, so repeating the call replays the jobs that commit
 one at a time.
 `client.bulkLoadJobs(table, jobs, options)` is the same call.
 
+### A write's `shape` (**BL-1179, next train**) {#a-writes-shape-bl-1179-next-train}
+
+On a table whose `schemaEvolution` is `'inferred'` or `'open'`, an insert, an update, a write stream's frame or a bulk load adds the columns it names that the table lacks
+(nullable; earlier rows read null). Their types come from the values — a JSON integer is `Int64`, a fraction `Double`, text `String` — so a `Date` is text there and `1.0` is an integer.
+**Name the types of the columns the write adds** in `shape`: `{ column: 'Type' }`, the type spelled as a column definition spells it.
+
+```typescript
+await client.table('readings').insert(
+  { id: 1, at: new Date(), amount: 12.5 },
+  { shape: { at: 'Timestamp', amount: 'Decimal(18,4)' } }
+);
+await client.table('readings').where('id', '=', 1).update({ flag: true }, { shape: { flag: 'Bool' } });
+const stream = await client.table('readings').openWriteStream({ shape: { at: 'Timestamp' } });
+await client.table('readings').bulkLoad(rows, { shape: { at: 'Timestamp' } }); // one table's columns, fixed at :begin
+```
+
+`shape` is on `insert`, `insertMany` (and a `ColumnBatch` insert), `update`'s options, `openWriteStream`'s options and `bulkLoad`'s options. An insert with a shape is sent as JSON column arrays (a column-batch frame
+carries none). Only columns the write **adds** go in it: an entry for a column the table has, of another type, is `400 INVALID_REQUEST` (a type mismatch), and an array, vector or `Expression` type is refused — a write adds no
+array column. A shape that is not an object of non-empty type names is a `TypeError` before anything is sent, and a bulk load of several tables takes none. A write that needs a column on a `declarative` table rejects with an
+`AoudaConflictError` coded `SCHEMA_EVOLUTION_FORBIDDEN`. Adding a column by writing needs `write` on the table without a row condition (`403 AUTH_POLICY_DENIED` otherwise). A bulk load whose pinned column changed type
+before `:commit` rejects with an `AoudaConflictError` coded `BULK_LOAD_SCHEMA_CHANGED`: nothing was loaded, begin it again.
+
 ### Several tables in one load, and operating a load
 
 `client.bulkLoadMultiTable(tables, rows, options?)` loads several tables in **one job**: every row carries a `_table` field (a column batch
@@ -1111,6 +1133,13 @@ table `durability` takes `level` (`'strict'`, `'unlogged'` or `'memory'`). See
 await client.databases.create('events', { durability: 'os' });
 const db = await client.databases.get('events');
 db.options.durability; // 'os'
+```
+
+(**BL-1179, next train**) `options.schemaEvolution` (`'declarative'`, `'inferred'` or `'open'`; the `SchemaEvolution` type) is the setting a table created in the database
+without one takes; omitted, `'declarative'`. `DatabaseOptionsInfo.schemaEvolution` reads it back. See [Schema evolution](../guides/schema.md#schema-evolution).
+
+```typescript
+await client.databases.create('scratch', { schemaEvolution: 'inferred' }); // its tables may be altered over HTTP, and writes add columns
 ```
 
 ```typescript
@@ -1217,6 +1246,19 @@ await client.tables.dropColumn('users', 'phoneNumber');
 // Delete a table
 await client.tables.deleteTable('users');
 ```
+
+**Schema evolution** (**BL-1179, next train**; [the setting](../guides/schema.md#schema-evolution)). `createTable({ …, schemaEvolution: 'inferred' })` names the new table's setting, and `tables.get()` /
+`TableSchema.schemaEvolution` reads it back. Without one the table takes its database's default, `'declarative'` unless the database names another — and a `declarative` table refuses every call
+above except a schema apply: `addColumn`, `renameColumn`, `dropColumn`, `deleteTable`, `renameTable`, `updatePolicy` and `updateTableOptions` reject with an `AoudaConflictError` coded
+`SCHEMA_EVOLUTION_FORBIDDEN` (409, never retried; the message names the table and what to do). The one call it takes is the setting itself:
+
+```typescript
+await client.tables.updateTableOptions('users', { schemaEvolution: 'inferred' }); // alone: releases a declarative table (needs `manage`)
+await client.tables.addColumn('users', { database: 'mydb', name: 'phone', type: 'String' }); // now served
+```
+
+A schema document's table takes `schemaEvolution` too (`SchemaTableDefinition`); `schema.apply` adopts it. A write on an `inferred` or `open` table adds the columns it names — see
+[`shape`](#a-writes-shape-bl-1179-next-train) — and on a `declarative` one rejects with the same `AoudaConflictError`.
 
 More of `client.tables`, every call under `/api/databases/{db}/tables`:
 

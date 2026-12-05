@@ -110,6 +110,7 @@ Create the two tables. They have the same shape: the key, an ordinary `Decimal(1
 curl -s -X POST "$AOUDA/api/databases/finance/tables" "${A[@]}" -d '{
   "database": "finance",
   "name": "pnl",
+  "schemaEvolution": "inferred",
   "columns": [
     { "name": "dept",    "type": "String", "primaryKeyOrder": 1 },
     { "name": "line",    "type": "String", "primaryKeyOrder": 2 },
@@ -132,6 +133,7 @@ foreach (var name in new[] { "pnl", "balance" })
     {
         Database = "finance",
         Name = name,
+        SchemaEvolution = "inferred",
         Columns =
         [
             new() { Name = "dept", Type = "String", PrimaryKeyOrder = 1 },
@@ -151,6 +153,7 @@ for (const name of ["pnl", "balance"]) {
   await client.tables.createTable({
     database,
     name,
+    schemaEvolution: "inferred",
     columns: [
       { name: "dept", type: "String", primaryKeyOrder: 1 },
       { name: "line", type: "String", primaryKeyOrder: 2 },
@@ -161,6 +164,9 @@ for (const name of ["pnl", "balance"]) {
   });
 }
 ```
+
+`"schemaEvolution": "inferred"` (**BL-1179, next train**) lets the tables be dropped and changed over HTTP, as [step 8](#step-8-what-the-database-refuses) does: a table created without a setting takes its
+database's, `declarative` unless the database names another, and refuses HTTP DDL with `409 SCHEMA_EVOLUTION_FORBIDDEN`. See [Schema evolution](schema.md#schema-evolution).
 
 A table with a formula column needs a primary key (a formula addresses a row by it) and is otherwise an ordinary table. The rules of the
 declaration are in [Formulas: the column](formulas.md#the-column).

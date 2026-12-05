@@ -36,6 +36,7 @@ member, with its type, is the [reference](../reference/declaration.md#databasesn
 | `maxMemoryShareBytes` | integer | none | Cap on this database's share of the memory budget; none, or not negative |
 | `memoryWeight` | number | `1` | Relative weight when the budget is divided; positive |
 | `defaultTemperature` | string | `"Auto"` | `"Auto"`, `"HotOnly"` or `"ColdPreferred"` for new tables |
+| `schemaEvolution` | string | `"declarative"` | `"declarative"`, `"inferred"` or `"open"`: the [schema-evolution setting](schema.md#schema-evolution) a table created here without one takes (**BL-1179, next train**). A table keeps the setting it was created with; changing this changes no existing table |
 | `replicationMode` | string | `"Replicate"` | `"Replicate"` or `"DoNotReplicate"` |
 | `writeConcern` | string | `"One"` | `"One"`, `"Majority"` or `"All"` |
 | `writeConcernTimeoutMs` | integer | `5000` | How long to wait for acknowledgements; at least `100` |
@@ -48,7 +49,7 @@ The environment that selects a schema file's overlay is no longer a member of th
 ### Who owns what
 
 The declaration owns the **operational fields** of a database it declares: `maxMemoryShareBytes`, `memoryWeight`,
-`defaultTemperature`, `durability`, `replicationMode`, `writeConcern`, `writeConcernTimeoutMs` and `onWriteConcernTimeout`. They are
+`defaultTemperature`, `schemaEvolution`, `durability`, `replicationMode`, `writeConcern`, `writeConcernTimeoutMs` and `onWriteConcernTimeout`. They are
 re-applied at every start, so a change in the file wins over a change made through the API. They are applied **before the database
 opens**, so the start that reads a change runs it — the level, the memory share and weight, the replication mode — and a restored
 database reopens at its declared level the same way (before, each lagged one restart). A declaration with a
