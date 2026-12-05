@@ -2649,7 +2649,8 @@ finds `hidden` by bisection, which the stored values alone never show — so:
 - **A changed cell on a row the caller may not read is left out** of `changed[]`.
 - **A cell whose computation reads, directly or through another evaluated cell, a row the caller may not read is `withheld: true`**, with no
   `stored`, `value`, `reason` or `explain` — **whether or not its value would change**. Listing only the changed ones would give the probe its
-  answer through the entry's presence. A cell judged by a check of its table is withheld too when another cell of its row is.
+  answer through the entry's presence. On a table with a check, a cell is withheld too when a cell of its own row computed before it is
+  (the check judges the row with that cell's value in it).
 - A caller who may read everything sees every value.
 
 What stays visible is the model's **structure**: the size of a closure, hidden cells included, shows through the cells bound and a call's time.
@@ -2674,9 +2675,12 @@ cell that reads Online's revenue is withheld and Online's own cell is left out:
 ```
 
 **Refusals,** in the order they are made: `404 DATABASE_NOT_FOUND`; `503 FORMULA_NOT_MAINTAINED` (above); `400 INVALID_REQUEST` (no `sets`, a
-set without `overrides`, an override without `value`); `403 AUTH_POLICY_DENIED` for the first table an override names that the caller may
-not read; `409 TOKEN_UNSATISFIED` (or the gate's other token codes); `400 FORMULA_OVERRIDE_INVALID`; `400 FORMULA_EVALUATE_TOO_LARGE`. Nothing
-is evaluated in any of them. The SDKs: `EvaluateAsync` (C#) and `client.evaluate(…)` (TypeScript).
+set with no `overrides` list, a null override, an override without `value`; an empty `overrides` list is answered, with nothing changed);
+`403 AUTH_POLICY_DENIED` for the first table an override names that the caller may not read; `409 TOKEN_UNSATISFIED` (or the gate's other
+token codes); `400 FORMULA_EVALUATE_TOO_LARGE` for more than 16 sets or more than 1 000 overrides in a set — counted before any override is
+looked at, so a call past these bounds gets this even when an override is also invalid; `400 FORMULA_OVERRIDE_INVALID`; then
+`400 FORMULA_EVALUATE_TOO_LARGE` for the 100 000 cells bound (counted once every override's row is known to exist and be readable) and the
+deadline. Nothing is evaluated in any of them. The SDKs: `EvaluateAsync` (C#) and `client.evaluate(…)` (TypeScript).
 
 ---
 

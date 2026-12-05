@@ -427,8 +427,8 @@ the result finds the value of `hidden` — a row the caller may not read — by 
   the changed ones were listed, the entry's presence would be the bit the probe wants.
 - A caller who may read every row involved sees every value.
 
-A viewer who may read the Retail and Group rows of a table, not Online's, overriding Retail's revenue, where `Group/Total = Retail + Online`
-and `Online/Mirror = Retail × 2`:
+A viewer who may read the Retail and Group rows of a table, not Online's, overriding Retail's revenue, where `Group/Total = Retail + Online`,
+`Retail/Double = Retail × 2` and `Online/Mirror = Retail × 2`:
 
 ```json
 "changed": [
@@ -567,7 +567,7 @@ There is no configuration key for any of this.
 **Not there, by decision:** a text formula syntax (`= Revenue - Cost`: the SDK builders write the JSON); history of values or formulas;
 column-level security (private formulas); a variant type (one type per driven column); ranges or aggregation across rows in a formula (a
 `SUM` is a [materialized query](materialized.md) whose result row a formula reads); a structural what-if (**BL-2063, next train**: an
-[evaluation](#what-if-evaluate-without-writing) answers changed *values*, not new rows, changed formulas or new columns); history, or an
+[evaluation](#what-if-evaluate-without-writing) answers changed *values*, not new rows, changed formulas or new columns); an
 evaluation as of a past point; Excel compatibility or `A1` addressing; a
 grid or UI component; values computed per viewer.
 
