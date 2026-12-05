@@ -57,11 +57,11 @@ That is the default. **A signed-up principal can do nothing until the applicatio
 
 `signup` is one setting per auth database, read and written at `GET` / `PUT /api/auth/{authDatabase}/signup`. A change applies to every signup principal at its next request: the roles and statements are resolved, not copied. `POST /api/databases/{db}/auth/signup` reads the **governing** auth database's setting. Closed is `403 AUTH_SIGNUP_DISABLED`.
 
-### Organisation sign-in: `signup.oidc` (**BL-1623, next train**)
+### Organisation sign-in: `signup.oidc`
 
 `signup.oidc` lets the people of an external issuer — an organisation in Aouda Hub, a tenant of an identity provider — sign in to an
 application auth database without being listed one by one. Each entry names an `issuer`, an `audience`, the `claims` a token must carry,
-and the `roles` and `statements` its principals hold (the exact members are in the [declaration reference](../reference/declaration.md#signupoidc-bl-1623-next-train)).
+and the `roles` and `statements` its principals hold (the exact members are in the [declaration reference](../reference/declaration.md#signupoidc)).
 It works with `"enabled": false`: password self-signup and issuer sign-in are separate.
 
 ```json

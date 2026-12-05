@@ -55,14 +55,14 @@ says what a backup holds, what a restore returns, what happens to retention, and
 - **Branches** are backed up with their parent and come back with an exact restore (§5.3).
 - **What it holds.** Every column value of every table, and in an auth database the credential hashes. A backup is as sensitive as the
   data (§9).
-- **Definitions are in the backup** (**BL-1950, next train**): every materialized query's definition, every named query and every named
+- **Definitions are in the backup**: every materialized query's definition, every named query and every named
   mutation, as they were at the cut (a branch's with the branch). An exact restore brings back exactly those — onto a new host as on the
   same one: a query dropped after the backup comes back, one created after it is gone — and rebuilds each materialized query's result
   from its restored source at the first open (a result's own checkpoint is not backed up), so a query is not ready until its rebuild ends.
   Before this release a backup held no definition: a restore onto a new host had no materialized query (its result table was back,
   owned by nothing), no named query and no named mutation, and one on the same host kept today's.
   A named query or mutation created, changed or dropped while the backup is taken is in it whole or not at all: the backup reads each
-  store under its lock (**BL-2019, next train**; a put that finished during the cut could leave a backup whose restored database
+  store under its lock (a put that finished during the cut could leave a backup whose restored database
   would not open). A restore refuses a backup that holds half of one, before it changes anything.
 
 ## 3. Restore
@@ -83,7 +83,7 @@ server on it with `aouda start --data-path <dir>`.
 - **Every blob is checked against its key as it is read** — its SHA-256 and its length, before the file gets its name: a backed-up file,
   the catalog, an archived WAL segment, a branch's files. A blob that does not match refuses the restore with `BACKUP_BLOB_DAMAGED` (409),
   naming the file and the set; nothing is written under that file's name. A successful restore is therefore a verified one, and its
-  answer says nothing more about it (**BL-1748, next train**: the `integrityVerified` it carried, always `true`, is gone).
+  answer says nothing more about it (the `integrityVerified` it carried, always `true`, is gone).
 - **A restore that stops part-way leaves a database that refuses to open.** From its first change to its last step a restore marks the
   database `restore.incomplete`; a database that holds it is not opened (`RESTORE_INCOMPLETE`) — the server keeps it quarantined, an
   embedded open throws — until a restore of it completes. A refused blob, a cancellation or a crash
@@ -91,7 +91,7 @@ server on it with `aouda start --data-path <dir>`.
 
 - **A failed restore does not take the operator's sign-in.** The server's auth database (`_serverauth`, and every other auth database in
   the set) is restored into a copy beside it, and swapped in by rename, **last**, only once every other member has restored. The copies are
-  restored and opened **first**, before any other member is touched (**BL-1711, next train**), so a refusal of an auth database — its replay,
+  restored and opened **first**, before any other member is touched, so a refusal of an auth database — its replay,
   or a set that leaves nobody able to operate the server (below) — changes nothing at all. A restore
   that fails — a full disk, a damaged blob, in any member or in the auth database itself — leaves it as it was: the operator's key still
   signs in, a restart opens it, and the restore can be run again. The data member a failed restore stopped in still refuses to open
@@ -100,7 +100,7 @@ server on it with `aouda start --data-path <dir>`.
   point-in-time restore's replay, an exact restore's first open — so a replay that is refused there (`PITR_KEYLESS_DELETE_UNRESOLVED`,
   a damaged archived frame) fails the restore with its own code and leaves the working auth database in place, signing the operator
   in; it used to run after the swap and quarantine the only auth database left.
-- **A restore never leaves the server with nobody who can operate it** (**BL-1711, next train**). The copy of the server auth database is
+- **A restore never leaves the server with nobody who can operate it**. The copy of the server auth database is
   judged on the open copy — replayed, so at a point-in-time restore's target — before anything is swapped: it must hold an enabled
   principal that holds `manage` on `server` **and** has a credential that signs in by itself — a stored key that is neither revoked nor
   expired, a password, or an OIDC trust. A limited key does not count (it lives with its parent), nor does a derived key (it signs in only
@@ -115,7 +115,7 @@ server on it with `aouda start --data-path <dir>`.
   files were restored and that does not open (a database this server knows, at the reopen; one it did not know, at its registration)
   is quarantined with the cause, and the restore answers `500 BACKUP_RESTORE_FAILED` (a point-in-time restore: `PITR_FAILED`) naming it
   and its cause, and the members that did open. It used to answer success while the member's failure was only in the server log. A cancelled restore returns only once every download it started has finished.
-  The same holds for a database **outside the set** (**BL-1821, next train**): a restore stops and reopens every engine, so a database that
+  The same holds for a database **outside the set**: a restore stops and reopens every engine, so a database that
   was open before it and does not reopen fails the restore the same way, its message naming it after `Not in the set, and did not
   reopen:` with its state and cause. A database that was not open before the restore — quarantined by the operator or by an earlier
   failure, or listed in `Aouda:SkipDatabases` — is not named: the restore did not close it.
@@ -126,12 +126,11 @@ server on it with `aouda start --data-path <dir>`.
   restore deletes first is **not** counted: a disk with less free space than the backup needs space freed first, or an offline restore
   onto another volume.
 
-- **A restore ends the live subscriptions of the databases it replaced** (**BL-1818, next train**), by name, once it has finished —
+- **A restore ends the live subscriptions of the databases it replaced**, by name, once it has finished —
   succeeded, failed or cancelled: `SUBSCRIPTION_DATABASE_REPLACED` (subscribe again with no `resume_from`; both SDKs do), or
   `DATABASE_QUARANTINED` for a database that did not open. Up to 0.17.1 they stayed open and silent. See
-  [When the database is replaced](real-time.md#when-the-database-is-replaced-bl-1818-next-train).
-- **After a restore, who may sign in and what they may do are the restored auth database's at once** (**BL-1819, BL-1820, next
-  train**). The server caches access decisions, keyed by each auth database's permission version; a restore puts another history under
+  [When the database is replaced](real-time.md#when-the-database-is-replaced).
+- **After a restore, who may sign in and what they may do are the restored auth database's at once**. The server caches access decisions, keyed by each auth database's permission version; a restore puts another history under
   the name, whose version can equal the cached one. Up to 0.17.1 that cache could answer from the database the restore replaced: a
   principal whose role the restore took away was still admitted for up to 30 seconds, an OIDC trust of the restored auth database was
   refused ("The token's issuer is not trusted.") until a permission change or a restart, a realtime session open across the restore
@@ -160,7 +159,7 @@ instant** (`targetTime`).
 - **Rows buffered at the backup come back** (§2), and so do the buffered rows of tables created after it.
 - **Tables created after the backup come back** through any route — REST, a table an insert inferred, an edge table or a vector column,
   schema apply, Embedded — with one row per key.
-- **Definitions are the target's** (**BL-2017, next train**). A change to a materialized query (its create, its coalescing window, its
+- **Definitions are the target's**. A change to a materialized query (its create, its coalescing window, its
   drop), a named query or a named mutation (a create, a change, a freshness budget, a deprecation, a drop) is logged with the commit time
   it was acknowledged at, so a PITR has exactly the definitions the database had at the target — on a new host and on the same host
   alike: the backup's, rolled forward to the target. A query created after the target is not there, one dropped after it is back, and
@@ -179,7 +178,7 @@ instant** (`targetTime`).
   the database stays quarantined until a new restore — to an earlier target or from a later backup. Give the table a primary key and every
   target is exact.
 - **Edge and vector writes** made after the target are not restored: each carries its own commit time, and the replay stops at the first
-  one past the target (**BL-1726, next train**).
+  one past the target.
 - **A table that changed inside the window comes back as it was at the target** (**Durability-1, next train**): a column added or made
   nullable, a primary-key change, a widened column type, a dropped column and a derived column each apply at their own place in the log,
   as they did live. Before this release a restore across a column made nullable brought nulls back as zeros, one across a key change
@@ -215,7 +214,7 @@ instant** (`targetTime`).
   restored, and the answer says so (§10).
 - **The WAL-root incarnation the backup was taken in.** An exact restore starts a new incarnation, so a PITR from a backup that
   predates it needs the archive, or a backup taken after the restore.
-- **A backup's history ends at a later restore in place** (**BL-1631, next train**). After the database was restored in place (a PITR
+- **A backup's history ends at a later restore in place**. After the database was restored in place (a PITR
   or an exact restore), a PITR of a backup taken *before* that restore, to a target *after* it, is refused with
   `PITR_WINDOW_UNAVAILABLE` (409): the log that backup belongs to ends where the restore cut it. After a **PITR** in place the message
   says so — *this backup's history ends there: the database was restored in place after it, and its log continues as incarnation <n>* —
@@ -237,7 +236,7 @@ Restore exactly to keep them; a per-branch point in time is not available.
 A PITR and an exact restore onto another host from the destination alone are supported: segment ids are not reissued and `.hot` rows come
 back. A restored copy must archive to **its own** destination while its source still runs: the two servers' retention policies would
 prune each other's backups. (The archive keeps one record per WAL root, written by that root's server alone, so two servers archiving
-to one destination no longer lose each other's archived WAL — **BL-1672, next train**.) The runbook is
+to one destination no longer lose each other's archived WAL.) The runbook is
 [Restore to a new host](restore-to-a-new-host.md).
 
 ## 5. Retention
@@ -257,7 +256,7 @@ Backups and the archive grow until you prune them. **There is no default policy:
 - **An unreadable kept manifest withholds blob collection** in that database's destination for the pass; the plan says why.
 - **The WAL archive is kept from the oldest listed backup's redo-start**, so retention never prunes the log a
   listed backup's PITR needs. `Aouda:Archive:WalRetentionDays` (default 7) bounds archived WAL that no listed backup needs.
-- **A blob is deleted only as the copy that was found old** (**BL-2018, next train**). Two servers (a source and a restored
+- **A blob is deleted only as the copy that was found old**. Two servers (a source and a restored
   copy) may share a destination's blobs; one that reuses a blob writes it again before it names it, and a prune or the archive's
   retention that judged the older copy collectable no longer deletes the newer one. On **S3 this needs bucket versioning**: a delete
   names the object version it found old. In a bucket without versioning a copy has no version to delete by, so nothing is deleted:
@@ -265,7 +264,7 @@ Backups and the archive grow until you prune them. **There is no default policy:
   that expires noncurrent versions (each rewrite leaves one), to collect unreferenced blobs. A delete removes the version it found
   old and every older one of the same key, so no older copy becomes current again.
 - **The archive record of a WAL root nobody writes any more** (every restore leaves one) is deleted when every entry is past the
-  retention and no listed backup needs it, and only as the record that was read (**BL-2020, next train**): a server stopped for
+  retention and no listed backup needs it, and only as the record that was read: a server stopped for
   longer than the retention that saves its record again keeps it, with every entry its archive slot covers. On S3 this too needs
   versioning; without it such records, and the blobs only they name, are kept.
 
@@ -404,18 +403,18 @@ Point-in-time restore is available over HTTP, the CLI and both SDKs.
 
 **After a restore, a client's consistency tokens are ahead of the node.** A read that carries one answers `409 TOKEN_UNSATISFIED` until it is
 discarded. `@aouda/client` clears the tokens of the client that ran a successful restore, for every database, and has
-`client.forgetConsistencyTokens()` for a client that did not (**BL-1731, next train**); `Aouda.Client` has no such call yet — discard its
+`client.forgetConsistencyTokens()` for a client that did not; `Aouda.Client` has no such call yet — discard its
 store, or use a new client.
 
 ## 8. Operations
 
-- **Metrics** (**BL-851, next train**): `GET /api/admin/metrics` has `aouda.backup.last_success_age_ms` — the last backup set that succeeded on
+- **Metrics**: `GET /api/admin/metrics` has `aouda.backup.last_success_age_ms` — the last backup set that succeeded on
   this server, by hand or by the schedule, **kept over a restart**, and no point when none is known — `last_failure_age_ms`,
   `last_duration_ms`, `runs_total` (`succeeded`, `failed`, `skipped`), `restores_total`, `uploaded_bytes_total`, and the log's
   `aouda.wal.archived_bytes_total`, `archive_errors_total` and, per database, `aouda.wal.slots_count` and `slot_lag_bytes` (the log's
   position minus its lowest slot). Alert on `last_success_age_ms`. `lastBackupHoursAgo` is gone with `GET /api/admin/metrics/summary`: it
   was always `-1` (BL-1841).
-- **Health**: `GET /health/detailed` reports a backup component (**BL-1843, next train**: read from the same record as `aouda.backup.last_success_age_ms`, so a server that restarted knows its last backup; `degraded` when the last backup failed and none has succeeded since, or the last success is older than `Aouda:Health:Thresholds:BackupIntervalHours`, `unhealthy` at twice that; `not_configured` before any backup) and an archive
+- **Health**: `GET /health/detailed` reports a backup component (read from the same record as `aouda.backup.last_success_age_ms`, so a server that restarted knows its last backup; `degraded` when the last backup failed and none has succeeded since, or the last success is older than `Aouda:Health:Thresholds:BackupIntervalHours`, `unhealthy` at twice that; `not_configured` before any backup) and an archive
   that is not advancing.
 - **A WAL segment that is not whole stops the archive in front of it** (**Durability-1, next train**). A sealed segment that is short,
   damaged or longer than its manifest entry is not archived, and nothing after it is; each pass tries again and reports it in the server
@@ -443,9 +442,9 @@ refused key (401 / 403) has the authentication envelope instead, and a `507 DISK
 | The backup could not take its fence | `BACKUP_FENCE_TIMEOUT` 503 | Retry; a less loaded server takes it |
 | A buffer could not be sealed for the backup | `BACKUP_BUFFERS_UNSEALED` 503 | Retry |
 | A branch could not be captured | `BACKUP_BRANCH_UNAVAILABLE` 409 | Repair or delete the branch the message names, retry |
-| A registered database is not open (listed in `Aouda:SkipDatabases`, or quarantined) | `BACKUP_DATABASE_NOT_OPEN` 409, naming it and why; no set is taken (**BL-1953, next train**; it was `400 BACKUP_DESTINATION_UNAVAILABLE`) | Open it — take it out of `Aouda:SkipDatabases` and restart, or resolve its quarantine — or drop it, then retry |
+| A registered database is not open (listed in `Aouda:SkipDatabases`, or quarantined) | `BACKUP_DATABASE_NOT_OPEN` 409, naming it and why; no set is taken (it was `400 BACKUP_DESTINATION_UNAVAILABLE`) | Open it — take it out of `Aouda:SkipDatabases` and restart, or resolve its quarantine — or drop it, then retry |
 | Restore of a set taken before this release | `BACKUP_SET_INCOMPLETE` 409: the set has no completion record | Restore it with the build that took it, or take a new backup after the upgrade |
-| A set whose manifest is of another version | `BACKUP_MANIFEST_REFUSED` 400, `found=<n> expected=5 backup=<id> path=<manifest>` (a 0.17 backup is `found=4`, **BL-1950, next train**) | Restore it with the build that took it |
+| A set whose manifest is of another version | `BACKUP_MANIFEST_REFUSED` 400, `found=<n> expected=5 backup=<id> path=<manifest>` (a 0.17 backup is `found=4`) | Restore it with the build that took it |
 | Restore of a set one database failed | `BACKUP_SET_INCOMPLETE` 409 | Restore another set; a prune removes it |
 | A set record of another version | `BACKUP_SET_REFUSED` 400 | Restore with the build that took it |
 | A target at or before the backup, or in the future; or a PITR of an exact-restore-only set | `BACKUP_TARGET_TIME_INVALID` 400 | Pick a target after the set's last cut, or restore the set exactly |
@@ -456,13 +455,13 @@ refused key (401 / 403) has the authentication envelope instead, and a `507 DISK
 | A keyless delete the restore cannot apply | `PITR_KEYLESS_DELETE_UNRESOLVED` 409 | Restore to before the instant named, or from a later backup |
 | A damaged pending restore (`PITR_TARGET`) | `PITR_TARGET_REFUSED` | Run the restore again |
 | A damaged log manifest | `WAL_MANIFEST_REFUSED` | The file and both versions are named; restore from a backup |
-| A damaged versioned file | `FILE_FORMAT_REFUSED`, start exits 78; a table opened on its first use answers `503 FILE_FORMAT_REFUSED` with no `Retry-After` (**BL-1744, next train**) | The file is named; restore from a backup |
+| A damaged versioned file | `FILE_FORMAT_REFUSED`, start exits 78; a table opened on its first use answers `503 FILE_FORMAT_REFUSED` with no `Retry-After` | The file is named; restore from a backup |
 | A damaged WAL frame that is not a crash's torn tail, or a missing WAL segment | `FILE_FORMAT_REFUSED: kind=wal-segment`; the database stays quarantined, the server and its other databases run | The segment and the position are named; restore from a backup, or `unquarantine?salvagePastCorruptWal=true` to skip the frame and lose its writes |
 | A read meets a cold segment whose column file is missing or short | `COLD_SEGMENT_UNREADABLE`, HTTP 500, logged | The read is refused, not answered with nulls; restore from a backup |
 | `azure://` or `gcs://` | `BACKUP_DESTINATION_UNAVAILABLE` 503 | Use `s3://` or a path |
 | A restore failed part-way over several databases | the message ends `Databases already restored: …`, and says the auth databases were not changed | Restore again once the cause is fixed; those databases are already at the restore, and the operator is still signed in |
-| A set restore would leave nobody able to operate the server (**BL-1711, next train**) | `RESTORE_LEAVES_NO_OPERATOR` 409, naming the set and the server auth database, counting its server managers and how many can sign in | Nothing was changed. Declare an operator in `server.principals` and restart, then restore again; or restore another set or target; or restore offline (`--to`) and start it with that declaration |
-| A database outside the set did not reopen after the restore (**BL-1821, next train**) | `BACKUP_RESTORE_FAILED` 500 (a point-in-time restore: `PITR_FAILED` 500), `Not in the set, and did not reopen: '<db>': <state>: <cause>` | The members are restored; fix the cause named and unquarantine that database |
+| A set restore would leave nobody able to operate the server | `RESTORE_LEAVES_NO_OPERATOR` 409, naming the set and the server auth database, counting its server managers and how many can sign in | Nothing was changed. Declare an operator in `server.principals` and restart, then restore again; or restore another set or target; or restore offline (`--to`) and start it with that declaration |
+| A database outside the set did not reopen after the restore | `BACKUP_RESTORE_FAILED` 500 (a point-in-time restore: `PITR_FAILED` 500), `Not in the set, and did not reopen: '<db>': <state>: <cause>` | The members are restored; fix the cause named and unquarantine that database |
 | A restored member did not open | `BACKUP_RESTORE_FAILED` 500 (a point-in-time restore: `PITR_FAILED` 500), the message naming each member that did not open, its quarantine and its cause, and `Restored and open: …` | Fix the cause named, then restore the set again (it clears the quarantine), or unquarantine the member |
 | The data volume cannot hold the restore | `DISK_FULL` 507 + `Retry-After`, naming the bytes needed and free; offline, `DISK_FULL` and exit 1 | Nothing was changed: free space (or restore offline onto a larger volume) and retry |
 | A blob of the set or the WAL archive does not match its key | `BACKUP_BLOB_DAMAGED` 409, naming the file and the set | Restore another set: the destination's copy is damaged. The database the restore stopped in refuses to open until a restore of it completes |
@@ -471,7 +470,7 @@ refused key (401 / 403) has the authentication envelope instead, and a `507 DISK
 
 ## 11. Formats and upgrading
 
-A backup carries its own format (`manifest.json`, version **5**: the definition stores, **BL-1950, next train**; 0.17 wrote version 4). A
+A backup carries its own format (`manifest.json`, version **5**: the definition stores; 0.17 wrote version 4). A
 build reads one version: an older backup is **listed** (`pitrEligible: false`) but cannot be restored by a version-5 build — a 0.17
 backup is refused `BACKUP_MANIFEST_REFUSED: found=4 expected=5 …`, because it holds no definition and its restore would leave every
 materialized query, named query and named mutation missing; a version-3 backup (`complete: false`) — a set taken before this release has no set
@@ -502,4 +501,4 @@ never-sealing mutable table is covered entirely by the snapshot. `memory` tables
 
 **Embedded**: `BackupEngine.CreateBackupAsync`, `RestoreEngine.RestoreAsync` (set `TargetTime`, then reopen — the replay happens on open) are available to a host that
 embeds the engine. Retention is the server's (§5): the engine's `BackupSetRetentionPlanner` and `BackupSetPruner` are what it runs, with no saved policy or
-schedule of their own (**BL-1692, next train**: `BackupLifecycleManager` is deleted).
+schedule of their own (`BackupLifecycleManager` is deleted).

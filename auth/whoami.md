@@ -52,7 +52,7 @@ The body, for a stored or derived key (ids and the hash are placeholders):
 }
 ```
 
-`credential.type` is `key` (stored), `derived-key`, `limited-key`, or `session`. A session adds `signedInWith`, `aal`, and for an OIDC session `issuer` and `subject`; a session that signed up through `signup.oidc` adds `signupEntries`, the entries its token matched (**BL-1623, next train**). Anonymous sends `"credential": null`. `from` on a statement is `principal`, `role:<name>`, or `signup`.
+`credential.type` is `key` (stored), `derived-key`, `limited-key`, or `session`. A session adds `signedInWith`, `aal`, and for an OIDC session `issuer` and `subject`; a session that signed up through `signup.oidc` adds `signupEntries`, the entries its token matched. Anonymous sends `"credential": null`. `from` on a statement is `principal`, `role:<name>`, or `signup`.
 
 `aouda whoami --server <url> --json` prints this body. Exit `0` on success, `77` when the credential is refused, `69` when the server cannot be reached.
 

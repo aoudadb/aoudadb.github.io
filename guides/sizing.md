@@ -37,7 +37,7 @@ is room for, the rest wait, and one that waits 10 s is refused with `503 MEMORY_
 exhausting the heap. Both are visible on `GET /api/server/memory` (`chargedByConsumer.PasswordHashing`; the rest of the gap in
 `untrackedAtLastGen2Bytes`). Token refreshes do not hash.
 
-**A password needs at least 122 MiB of budget** (**BL-1851, next train**). One hash takes its 64 MiB in one grant, and one grant
+**A password needs at least 122 MiB of budget**. One hash takes its 64 MiB in one grant, and one grant
 can hold at most the governed budget less its reserve: under `Aouda:Memory:MaxTotalRamBytes = 127926272` (122 MiB) no sign-in,
 sign-up or password change can ever run, and each is refused `400 STATEMENT_TOO_LARGE` (no retry helps). The server still starts —
 API keys, service keys and tokens work, and that is how a small embedded host or a memory test runs — but it says so once at the
@@ -50,7 +50,7 @@ A 2 GiB cap is a reasonable **explicit** choice, not a hidden default. Hot data 
 
 ## Large hosts
 
-Set an explicit ceiling so Aouda does not grow into all remaining RAM. Per-database `maxMemoryShareBytes` on HTTP create (config: `MaxMemoryShareBytes`) is a **cap on that database's share** of the one server budget, not a second independent heap. The old name, `maxMemoryBytes`, is a member the create body does not have: `400 REQUEST_MEMBER_UNKNOWN` (**BL-1832, next train**; from 0.4.0 it was refused with `400 INVALID_REQUEST`).
+Set an explicit ceiling so Aouda does not grow into all remaining RAM. Per-database `maxMemoryShareBytes` on HTTP create (config: `MaxMemoryShareBytes`) is a **cap on that database's share** of the one server budget, not a second independent heap. The old name, `maxMemoryBytes`, is a member the create body does not have: `400 REQUEST_MEMBER_UNKNOWN` (from 0.4.0 it was refused with `400 INVALID_REQUEST`).
 
 ## Sizing CPU
 
@@ -149,7 +149,7 @@ Open-file limit: soft 1024 -> 1048576 (hard 1048576).
 `LimitNOFILE`. If the log line reports a hard limit near 1024, raise it there.
 
 `GET /api/admin/metrics` reports current usage as `aouda.process.open_files_count` and the soft limit as
-`aouda.process.open_files_limit_count`, which has no point on Windows, where there is no such limit (**BL-851, next train**; the
+`aouda.process.open_files_limit_count`, which has no point on Windows, where there is no such limit (the
 `process` block of `GET /api/server/metrics`, gone with that route, also had the hard limit).
 
 ## Inserts and their materialized queries (**BatchFirst S13, 0.1.40**)
@@ -177,7 +177,7 @@ inside its own commit, which is removed (next bullet).
   maintained its table's aggregates and latest / first-per-key queries inside its own commit: they were current when
   it returned, and a rate above what the writer plus its queries could do showed up as a lower achieved rate. Watch
   `stalenessMs` on `GET /api/databases/{db}/materialized-queries/{name}` — how old the oldest change the query does
-  not yet reflect is (**ColumnarMerge S01, 0.2.0**); `currentLagMs` (**BL-1477, next train**) is how long it has been behind without a
+  not yet reflect is (**ColumnarMerge S01, 0.2.0**); `currentLagMs` is how long it has been behind without a
   break, which under a steady stream grows however promptly each commit is applied.
 - **Batch.** 1,000–5,000 rows per call. Each commit is maintained as one batch per query, so small
   commits pay the per-commit cost many times over.
@@ -397,7 +397,7 @@ Aouda answers hot-tier pressure in cost order, and **the first answer costs the 
 | Rung | What it does | Cost to the writer | Default | Key |
 |---|---|---|---|---|
 | ~~**0 — drain harder**~~ | (**WorkloadCore S17, 0.3.0**) **Removed** — see below | — | — | ~~`Aouda:Memory:HotDrainAccelerationEnabled`~~ |
-| **0.5 — seal cold** | The flush writes a cold segment instead of a hot one | A read of those rows comes from disk | **on** (always, **BL-1831, next train**) | — (`Aouda:Memory:HotAdmissionEnabled` is removed) |
+| **0.5 — seal cold** | The flush writes a cold segment instead of a hot one | A read of those rows comes from disk | **on** (always) | — (`Aouda:Memory:HotAdmissionEnabled` is removed) |
 | **1 — pace the writer** | (**WorkloadCore S16, 0.3.0**) The ingest stall curve: hot bytes past 80 % of the ceiling are one of its debts | Latency, bounded (≤ 10 s a write; never for a write of 64 KiB or less) | **on**, inert below 80 % | `Aouda:Memory:HotPacingWaterMark` |
 | **2 — refuse** | Typed retryable `503` with `Retry-After` | The write fails and must be retried | **on** | — |
 | **3 — break a pin** | Demotes a `HotOnly` table's segments anyway | Only if you asked for it | per table | `residency.hotOnlyBackstop` |
@@ -475,12 +475,12 @@ disk, a few milliseconds per hot flush and up to tens of milliseconds per cold o
 segment adds one fsync of a small mask file. Inserts are unaffected. On a slow or network-backed volume this is the cost to
 watch: `SegmentPublishFsyncMicros` in the engine's counters is the total.
 
-An eager open (an embedded engine opened with lazy residency off; a server always opens lazily, **BL-1831, next train**) that finds the hot tier too small for a Hot segment now **demotes** that segment to a
+An eager open (an embedded engine opened with lazy residency off; a server always opens lazily) that finds the hot tier too small for a Hot segment now **demotes** that segment to a
 cold copy; it used to leave the table unreadable until a restart. A `HotOnly` table is exempt and keeps the old behaviour,
 with a warning. (**BL-767, 0.3.0**)
 
 `Aouda:Memory:FlushAlwaysHotFirst` and `Aouda:Memory:HotAdmissionEnabled`, which made every flush build a hot segment first or stop
-consulting the ceiling, are removed (**BL-1831, next train**); a configuration that still sets one gets a start-up warning that
+consulting the ceiling, are removed; a configuration that still sets one gets a start-up warning that
 nothing reads it.
 
 ### Bulk loads into graph and vector tables
@@ -538,15 +538,14 @@ checkpoint is forced, and the stall curve starts slowing writers), `T26` = 0.85 
 writes** are refused, `503 WAL_CAPACITY_EXCEEDED`; a materialized result's own maintenance is still admitted up to `MaxWalBytes`, so a
 result that is behind catches up and releases its WAL instead of pinning it — at `MaxWalBytes` everything but a
 checkpoint is refused). A schema change (a create, an added or altered column, a policy) is refused at `T27` the same way, before
-anything of it changes (**BL-1632, next train**: it was saved in the catalog and then refused by the log). A **definition** change —
+anything of it changes (it was saved in the catalog and then refused by the log). A **definition** change —
 a materialized query's create or coalescing window, a named query's or named mutation's create, change, freshness budget,
 deprecation or drop — is one small frame and is admitted up to `MaxWalBytes`, as a result's maintenance is, so a materialized query
-created under a full WAL exists and its build waits for room (**BL-2024, next train**). At `MaxWalBytes` it is refused before
+created under a full WAL exists and its build waits for room. At `MaxWalBytes` it is refused before
 anything of it changes. A materialized query's drop also drops its result table, a schema change, and is refused at `T27`. The cap is not configurable; it is derived:
 
 - **At open:** a tenth of the volume's free space, at least `min(256 MB, free / 4)` and at most 4 GiB. The volume is the one the
-  database's directory is on — a data directory on its own mount (a container's volume) reads that mount's free space (**BL-1844, next
-  train**; on Linux it read the free space of `/`, so a small data volume got a cap the disk could not hold and a large one a cap too
+  database's directory is on — a data directory on its own mount (a container's volume) reads that mount's free space ( on Linux it read the free space of `/`, so a small data volume got a cap the disk could not hold and a large one a cap too
   small).
 - **After a reclaim** (at most once a minute): the larger of that bootstrap — now over the free space **plus the WAL's own
   files** — and **twice the largest working set** the log has held when retention reclaimed it, never more than half that
@@ -898,12 +897,12 @@ threshold you choose; a log line is gone from a polling system the moment it scr
 
 ## When ingest outruns flush
 
-Writes that do not fit **wait** for memory — before they take any lock, for up to one 10-second sampling tick — and then return **HTTP 503** with `MEMORY_BUDGET_EXCEEDED` and a `Retry-After` estimated from the queue they waited in (**WorkloadCore S06, 0.3.0**), or `WAL_CAPACITY_EXCEEDED` and `Retry-After` from the WAL. Retry; the process stays up. Small writes (≤ 64 KiB) and sign-ins are admitted from a held reserve whatever else holds the memory. (**BL-1706, next train**) **How large one write may be:** no write larger than the database's memory room — its budget less the reserve held for small writes (`max(32 MB, 3 %)` of it, at most an eighth: 10 MB of a 128 MiB server's 80 MB budget) — can ever be admitted, and one that is (a column body is estimated at 256 bytes a row, so about 275,000 rows on a 128 MiB server) is refused at once with `400 STATEMENT_TOO_LARGE` and no `Retry-After`: send it in smaller requests, or give the database more memory. It waited 10 s and was `503` + `Retry-After` for ever. (**BL-1698, next train**) A body that carries rows is charged to the same budget before it is parsed — its buffer, and a JSON body's parse by its tokens — so a body too large for the memory free now is `503` + `Retry-After` before it is decoded rather than parsed whole first. (**BL-1850, next train**) An insert into a table with [insert transforms](insert-transforms.md) asks for the ingress **and an upper bound of every copy its transforms can make** before it takes any lock: a table that tees is 1 plus the sum of its tee targets' bounds, a table that routes is its largest route target's bound, a table with no transform is 1 (a chain `A → B → C` of tees asks for three times the body). A write that lands as a tee's copy or a route's target is inside that admission and is not asked again. A request whose copies do not fit is refused whole, before anything is written, with the `503` above ([Insert transforms](insert-transforms.md#failure-semantics-the-batch-fails-the-row-does-not-skip) has the rest). After flush and checkpoint, WAL segments below every consumer slot are deleted. The local point-in-time-recovery window is that same bound — **write volume** since the last backup (`MaxSlotWalKeepBytes`), not a number of days; enable WAL archiving to recover further back. Studio Inspect shows bytes on disk versus reclaimable, and `earliestRecoverablePitrPosition`. A database that cannot open (including leftover `insert.wal`) is **quarantined** — inspect it, then drop it if you do not need it (**BL-934, 0.4.0**: `aouda wal convert` is removed; restore from a backup or delete the leftover `insert.wal`). The rest of the server keeps serving.
+Writes that do not fit **wait** for memory — before they take any lock, for up to one 10-second sampling tick — and then return **HTTP 503** with `MEMORY_BUDGET_EXCEEDED` and a `Retry-After` estimated from the queue they waited in (**WorkloadCore S06, 0.3.0**), or `WAL_CAPACITY_EXCEEDED` and `Retry-After` from the WAL. Retry; the process stays up. Small writes (≤ 64 KiB) and sign-ins are admitted from a held reserve whatever else holds the memory. **How large one write may be:** no write larger than the database's memory room — its budget less the reserve held for small writes (`max(32 MB, 3 %)` of it, at most an eighth: 10 MB of a 128 MiB server's 80 MB budget) — can ever be admitted, and one that is (a column body is estimated at 256 bytes a row, so about 275,000 rows on a 128 MiB server) is refused at once with `400 STATEMENT_TOO_LARGE` and no `Retry-After`: send it in smaller requests, or give the database more memory. It waited 10 s and was `503` + `Retry-After` for ever. A body that carries rows is charged to the same budget before it is parsed — its buffer, and a JSON body's parse by its tokens — so a body too large for the memory free now is `503` + `Retry-After` before it is decoded rather than parsed whole first. An insert into a table with [insert transforms](insert-transforms.md) asks for the ingress **and an upper bound of every copy its transforms can make** before it takes any lock: a table that tees is 1 plus the sum of its tee targets' bounds, a table that routes is its largest route target's bound, a table with no transform is 1 (a chain `A → B → C` of tees asks for three times the body). A write that lands as a tee's copy or a route's target is inside that admission and is not asked again. A request whose copies do not fit is refused whole, before anything is written, with the `503` above ([Insert transforms](insert-transforms.md#failure-semantics-the-batch-fails-the-row-does-not-skip) has the rest). After flush and checkpoint, WAL segments below every consumer slot are deleted. The local point-in-time-recovery window is that same bound — **write volume** since the last backup (`MaxSlotWalKeepBytes`), not a number of days; enable WAL archiving to recover further back. Studio Inspect shows bytes on disk versus reclaimable, and `earliestRecoverablePitrPosition`. A database that cannot open (including leftover `insert.wal`) is **quarantined** — inspect it, then drop it if you do not need it (**BL-934, 0.4.0**: `aouda wal convert` is removed; restore from a backup or delete the leftover `insert.wal`). The rest of the server keeps serving.
 (**WorkloadCore S06, 0.3.0**) A refusal no longer names a **class** that hit its own share: the per-class ceilings and `Aouda:Memory:PerClassAdmissionEnabled` are removed. A refusal now says how long the request waited, what was queued ahead of it, and the budget less the held reserve it was measured against. `reservedByClass` on `GET /api/server/memory` still says who was holding the budget, and `grants` what was waiting.
 
 Two refusals are new in this release and are worth knowing before you meet them. A query whose result exceeds `Aouda:Query:MaxResultRows` (default 1 000 000) is refused rather than materialised (**LoadScan, 0.5.0**: a `/query` with no page that asks for column-batch frames is streamed and holds one batch of frames, so neither this nor the read budget refuses an export of a whole table in the cases measured; but the server's read-path ceiling, a fraction of the memory it governs, still refused one: a dump of a 15.3 million-row table failed on a server with 2 GB and passed on one with 4 GB, **BL-1763**, [Dump and load](dump-load.md#memory-time-and-secrets)); and a `POST …/named-queries/batch` whose results genuinely exceed its read budget (the transient pool `T15`, less what other reads hold — the class ceiling it was measured against is gone, **WorkloadCore S06, 0.3.0**) is refused, where it previously succeeded while holding far more memory than it had reserved. The batch's refusal is the typed
 retryable `503`; the result ceiling is the client's to fix and answers `400 RESULT_TOO_LARGE` with no `Retry-After` (**release
-blockers, 0.3.0**; it was the same `503`, and a client that honoured its `Retry-After` was refused the same way every time). (**BL-1743, next train**) The result ceiling does not hold the server's own reads of who is asking — a credential, a principal's standing, the principal store — so a value below the number of principals or roles locks no one out. An authenticated request is not refused for the reads that check its credential and its policy: those are charged to the budget and never refused.
+blockers, 0.3.0**; it was the same `503`, and a client that honoured its `Retry-After` was refused the same way every time). The result ceiling does not hold the server's own reads of who is asking — a credential, a principal's standing, the principal store — so a value below the number of principals or roles locks no one out. An authenticated request is not refused for the reads that check its credential and its policy: those are charged to the budget and never refused.
 (**ColumnarRead, 0.3.0**) A large scan's decode buffers and a GROUP BY's, top-K's or `DISTINCT`'s growing state are now
 charged to the query's read budget as they grow, so a GROUP BY with more groups than its budget holds fails with the typed
 retryable error while it grows, rather than after.

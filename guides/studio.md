@@ -458,10 +458,10 @@ The **CLUSTER** section (**Nodes**, **Replication**, **AI Ops**) is shown on a n
 
 **Nodes** shows a **Topology** diagram with one card per member, the primary first and witnesses last (a witness has a dashed border):
 - The role badge, **This node** and **Draining** badges, and the member's address
-- **Lag**, from the member's per-database lag in `GET /admin/replication/status` (`members`), the largest of its databases in bytes, with a count of the databases whose lag is unknown. Studio no longer takes lag from the topology, which carries none (**BL-1477, next train**)
+- **Lag**, from the member's per-database lag in `GET /admin/replication/status` (`members`), the largest of its databases in bytes, with a count of the databases whose lag is unknown. Studio no longer takes lag from the topology, which carries none
 - **Hidden from reads** and **Not a read candidate**, from the topology
 
-A member the server has no WAL position for, or no primary position to measure against, shows **Lag: unknown** (it showed `0 B`). The status needs `manage` on `server` and the topology does not: when the status cannot be read the cards stay and say **Lag: not available**, where the page said "No members in topology" (**BL-1477, next train**). There are no connection lines between the cards, and no healthy / lagging / disconnected state: a lag of 1 MiB or more is shown amber and 10 MiB or more red.
+A member the server has no WAL position for, or no primary position to measure against, shows **Lag: unknown** (it showed `0 B`). The status needs `manage` on `server` and the topology does not: when the status cannot be read the cards stay and say **Lag: not available**, where the page said "No members in topology". There are no connection lines between the cards, and no healthy / lagging / disconnected state: a lag of 1 MiB or more is shown amber and 10 MiB or more red.
 
 Below the diagram the **Cluster nodes** table lists each member's address, role, temperature profile, hidden, read candidate, drain state and an **Open** link. **Replication** adds the node's own **Status** (role, primary, whether it can accept writes, fencing token), **Replication placement** (read candidates and members), **Per-database lag** (WAL position, primary position, lag in bytes, this node's own) and **Coverage** (per-table replication subscriptions).
 
@@ -471,7 +471,7 @@ Below the diagram the **Cluster nodes** table lists each member's address, role,
 - **Cluster member snapshot**: role, whether it is this node, read candidate, hidden (from the topology)
 - **Runtime node info**: version, node id, uptime, process id, machine, OS, CPU count, working set and GC heap, and "Disk usage: N/A" (the connected node's disk and CPU are on **Settings → Server**, [Server Settings](#server-settings)). These come from `/admin/node`, so they are **the connected node's**, whichever member's page it is
 - **WAL and lag snapshot**: this node's own per-database view, from `perDatabaseLag`, again the connected node's
-- **Member lag** (**BL-1477, next train**): the member's own per-database WAL position and lag from the status `members`, with "unknown" where the server has no primary position. "Unknown" also covers a member the server has not heard from; "Not available" means the status lists no such member or this account may not read it
+- **Member lag**: the member's own per-database WAL position and lag from the status `members`, with "unknown" where the server has no primary position. "Unknown" also covers a member the server has not heard from; "Not available" means the status lists no such member or this account may not read it
 
 ---
 
@@ -730,7 +730,7 @@ docker run -p 3000:3000 \
   ghcr.io/aoudadb/aouda-studio:<version>
 ```
 
-The image is **`ghcr.io/aoudadb/aouda-studio`** (**BL-1982, next train**; `aouda/studio`, the name older pages carried, was never published), `linux/amd64`. Studio and the server move together (the protocol version): run the Studio image of the server's release.
+The image is **`ghcr.io/aoudadb/aouda-studio`** (`aouda/studio`, the name older pages carried, was never published), `linux/amd64`. Studio and the server move together (the protocol version): run the Studio image of the server's release.
 
 Fully self-contained: no external CDN, font, or icon dependencies. Works air-gapped.
 

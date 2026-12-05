@@ -184,7 +184,7 @@ Invariants:
   two live rows with one key, and a DELETE or UPDATE removes exactly the rows its `where` matched: `DELETE … WHERE V = 10` over
   `(Id 1, V 10)` and `(Id 1, V 20)` removes the first only, and `DELETE … WHERE Id = 1` removes both. (Before, it also removed
   every copy of a matched key held in a segment.) On a `Strict` table a key is meant to have one live copy, and an insert or upsert keeps it so. **A change of the
-  mode to `Strict` over a table that holds a key twice is refused** (**BL-1674, next train**): the change waits for the table's writes
+  mode to `Strict` over a table that holds a key twice is refused**: the change waits for the table's writes
   and bulk loads in flight (up to 60 s), checks every live key in every tier — the buffer, hot and cold segments; a copy already deleted
   does not count — and, finding one twice, changes nothing and fails with `SCHEMA_PK_DUPLICATES` naming the table and one repeated key
   (in a schema apply, the change's entry is `Failed` with a reason that begins with the code; a declared schema refuses the start with

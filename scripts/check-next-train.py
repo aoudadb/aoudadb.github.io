@@ -69,8 +69,6 @@ _NOT_SHIPPED = re.compile(r"not\s+yet\s+(?:shipped|released)|unreleased|next\s+t
 # Clear an id in the same commit that removes its markers (dev/Release-And-Version-Bump.md section 2).
 _ALLOW = {
     "BL-332",   # Studio Backups page: point-in-time restore / retention / prune UI still pending
-    "BL-1472",  # 0.14.0 names it only as unfinished ("Any other failed start is unchanged (BL-1472)"); Operability S16 ships it
-    "BL-1672",  # 0.17.0 names it only as a known limitation (Durability-1 S04); Operability S13 ships the per-root record (aouda Unreleased)
     "BL-1179",  # 0.18.0 names it only as decided ("nothing is built yet", Query-1); Query-2 S20-S22 build it (aouda Unreleased)
 }
 

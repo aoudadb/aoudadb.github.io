@@ -20,10 +20,10 @@ Aouda runs from **one binary**. `aouda` and `Aouda.Server` are two names for the
 
 ---
 
-## Supported platform (**BL-1982, next train**)
+## Supported platform
 
 **Linux is the supported platform for a pilot**: the server in a container (the image is one manifest for `linux/amd64` and `linux/arm64` —
-**BL-1982, next train**; earlier images are `linux/amd64` only), or under systemd through `aouda service install`. Both architectures of Linux
+earlier images are `linux/amd64` only), or under systemd through `aouda service install`. Both architectures of Linux
 are supported.
 
 **Windows is built but not supported for production.** The Windows archives (`win-x64`, `win-arm64`) keep being published and labelled that way
