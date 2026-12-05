@@ -1174,9 +1174,61 @@ catching it:
 
 | Code (status) | Exception |
 |---|---|
-| `FORMULA_COLUMN_INVALID`, `FORMULA_INVALID`, `FORMULA_REFERENCE_INVALID`, `FORMULA_REFERENCE_NOT_PRIMARY_KEY`, `FORMULA_CYCLE`, `FORMULA_DEPTH_EXCEEDED`, `FORMULA_LIMIT_EXCEEDED` (400); `FORMULA_REFERENCE_NOT_READABLE` (403); `FORMULA_VALUE_WRITE_REFUSED`, `FORMULA_TABLE_REFERENCED` (409) | `AoudaFormulaRefusedException` (an `AoudaRequestException`), with `Kind` a `FormulaErrorKind`: `ColumnInvalid`, `Invalid`, `ReferenceInvalid`, `ReferenceNotPrimaryKey`, `Cycle`, `DepthExceeded`, `LimitExceeded`, `ReferenceNotReadable`, `ValueWriteRefused`, `TableReferenced` |
+| `FORMULA_COLUMN_INVALID`, `FORMULA_INVALID`, `FORMULA_REFERENCE_INVALID`, `FORMULA_REFERENCE_NOT_PRIMARY_KEY`, `FORMULA_CYCLE`, `FORMULA_DEPTH_EXCEEDED`, `FORMULA_LIMIT_EXCEEDED`, `FORMULA_OVERRIDE_INVALID`, `FORMULA_EVALUATE_TOO_LARGE` (**BL-2063, next train**) (400); `FORMULA_REFERENCE_NOT_READABLE` (403); `FORMULA_VALUE_WRITE_REFUSED`, `FORMULA_TABLE_REFERENCED` (409) | `AoudaFormulaRefusedException` (an `AoudaRequestException`), with `Kind` a `FormulaErrorKind`: `ColumnInvalid`, `Invalid`, `ReferenceInvalid`, `ReferenceNotPrimaryKey`, `Cycle`, `DepthExceeded`, `LimitExceeded`, `OverrideInvalid`, `EvaluateTooLarge` (**BL-2063, next train**), `ReferenceNotReadable`, `ValueWriteRefused`, `TableReferenced` |
 | `FORMULA_TOKEN_REQUIRES_PRIMARY` (421) | `AoudaFormulaTokenRequiresPrimaryException` (an `AoudaMisdirectedRequestException`): read from the primary |
-| `FORMULA_NOT_MAINTAINED` (503) | `AoudaFormulaNotMaintainedException` (an `AoudaServiceUnavailableException`): **not retried** and not counted against the circuit breaker; it is the node's state, not overload |
+| `FORMULA_NOT_MAINTAINED` (503) | `AoudaFormulaNotMaintainedException` (an `AoudaServiceUnavailableException`): **not retried** and not counted against the circuit breaker; it is the node's state, not overload. (**BL-2063, next train**) Also what a replica answers to an evaluation |
+
+### What-if evaluation (**BL-2063, next train**)
+
+`client.EvaluateAsync(…)` answers *what would change if these cells held these values?* and **writes nothing** — no row, no event, no
+consistency token moves ([the guide](../guides/formulas.md#what-if-evaluate-without-writing); the route and every field:
+[HTTP reference](../reference/http-api.md#evaluate-a-what-if-formula-cells)). It is a call of the database client, not of a table, because an
+override may name any table. On the `pnl` model above:
+
+```csharp
+using System.Text.Json;
+using Aouda.Client.Formulas;
+
+// One draft (the keystroke): every override of the set applies together, against the stored values.
+var answer = await client.EvaluateAsync(
+[
+    FormulaOverride.Of("pnl", "value", 1500m, ("Field", "Revenue"), ("Period", 2026L)).WithBasedOn(1000m),
+]);
+
+foreach (var cell in answer.Changed)                       // every formula cell whose value, or reason for none, would change
+    Console.WriteLine($"{cell.Table} {cell.Key["Field"]}: {cell.Stored} -> {cell.Value} {cell.Reason}");   // Profit: 400.00 -> 900.00; Tax: 88.00 -> 198.00
+foreach (var o in answer.Overrides)                        // one per override, in order
+    Console.WriteLine($"{o.Column} was {o.Stored}; stale: {o.Stale}; typed over a formula: {o.FormulaCell}");
+
+// Two drafts side by side, each cell explained as this evaluation computed it.
+var both = await client.EvaluateAsync(
+    [
+        new FormulaSet("low",  [FormulaOverride.Of("pnl", "value", 900m,  ("Field", "Revenue"), ("Period", 2026L))]),
+        new FormulaSet("typed", [FormulaOverride.Of("pnl", "value", 500m,  ("Field", "Profit"),  ("Period", 2026L))]),   // typing over a formula
+    ],
+    new FormulaEvaluateOptions { Explain = true });
+var tax = both.Sets.Single(s => s.Name == "typed").Changed.Single();   // Tax: 88.00 -> 110.00, with its references
+```
+
+- **Overrides.** `FormulaOverride.Of(table, column, value, (keyColumn, keyValue)…)`, or `new FormulaOverride(table, key, column, value)` with a
+  key dictionary: the row's **full** primary key. `null` is a value (the column becomes null in this evaluation). `.WithBasedOn(x)` says what the
+  stored value was when the draft began: the answer then says `Stale` (`true` when the stored value is no longer `x`, `false` when it is);
+  `.WithBasedOn(null)` says it was null; **not calling it says nothing** and `Stale` is `null`. An override is immutable: `WithBasedOn`
+  returns a copy.
+- **Values.** Give the value as the column holds it: a `decimal` for a `Decimal` column, never a `string` (`a String is not a Decimal value`) and
+  never more decimals than the column's scale — nothing is rounded. A `double.NaN` is sent as the text `"NaN"` and judged by the server.
+- **The answer.** `FormulaEvaluateSetResponse` — `Name`, `Position` (a consistency token's text), `Changed` (`Table`, `Key`, `Column`, `Stored`,
+  `Value`, `Reason`, `Withheld`, `Explain`) and `Overrides` (`Table`, `Key`, `Column`, `Value`, `Stored`, `Stale`, `FormulaCell`). The several-set
+  overload answers a `FormulaEvaluateResponse` with `Sets`, one per set, in order. `Stored`, `Value` and the key values are `JsonElement`s: a
+  `Decimal` is a number (`GetDecimal()`; a computed decimal past `System.Decimal`'s range arrives as its exact text), a `Date` ISO text. A
+  `Value` is null when the cell would have none, with a `Reason` when something went wrong (`"division by zero."`).
+- **Always the primary.** The client's read preference does not apply: a replica refuses an evaluation, so the call goes to the primary. It
+  presents the client's stored consistency token like a read, so it **waits for the formula maintainer** to have recomputed up to your last
+  write (up to the server's default wait; past it `409 TOKEN_UNSATISFIED`, read again as for any formula read). It resends on a transient
+  failure, which is harmless: it writes nothing. An answer with another number of sets than were asked is an `AoudaException`.
+- **Security is the server's.** A cell that reads a row the caller may not read is `Withheld` with no `Stored`, `Value` or `Reason`; an override on
+  a row the caller may not read is `OverrideInvalid`, exactly as a missing row is; an override naming a **table** the caller may not read is that
+  table's policy refusal (`403 AUTH_POLICY_DENIED`), as a read of it is.
 
 ## 8d) Backup and restore {#backup}
 

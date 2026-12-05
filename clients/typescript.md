@@ -2584,13 +2584,62 @@ try {
 
 | Code (status) | Error |
 |---|---|
-| `FORMULA_COLUMN_INVALID`, `FORMULA_INVALID`, `FORMULA_REFERENCE_INVALID`, `FORMULA_REFERENCE_NOT_PRIMARY_KEY`, `FORMULA_CYCLE`, `FORMULA_DEPTH_EXCEEDED`, `FORMULA_LIMIT_EXCEEDED` (400) | `FormulaValidationError` (an `AoudaValidationError`); `kind` is `columnInvalid`, `invalid`, `referenceInvalid`, `referenceNotPrimaryKey`, `cycle`, `depthExceeded` or `limitExceeded`. Nothing was written. |
+| `FORMULA_COLUMN_INVALID`, `FORMULA_INVALID`, `FORMULA_REFERENCE_INVALID`, `FORMULA_REFERENCE_NOT_PRIMARY_KEY`, `FORMULA_CYCLE`, `FORMULA_DEPTH_EXCEEDED`, `FORMULA_LIMIT_EXCEEDED`, `FORMULA_OVERRIDE_INVALID`, `FORMULA_EVALUATE_TOO_LARGE` (**BL-2063, next train**) (400) | `FormulaValidationError` (an `AoudaValidationError`); `kind` is `columnInvalid`, `invalid`, `referenceInvalid`, `referenceNotPrimaryKey`, `cycle`, `depthExceeded`, `limitExceeded`, `overrideInvalid` or `evaluateTooLarge` (**BL-2063, next train**). Nothing was written. |
 | `FORMULA_VALUE_WRITE_REFUSED`, `FORMULA_TABLE_REFERENCED` (409) | `FormulaConflictError` (an `AoudaConflictError`); `kind` is `valueWriteRefused` or `tableReferenced` |
 | `FORMULA_REFERENCE_NOT_READABLE` (403) | `FormulaReferenceNotReadableError`; `kind` is `referenceNotReadable` |
 | `FORMULA_TOKEN_REQUIRES_PRIMARY` (421) | `FormulaTokenRequiresPrimaryError` |
-| `FORMULA_NOT_MAINTAINED` (503) | `FormulaNotMaintainedError`: a node whose formula maintainer is not running; **never retried** and never counted toward the circuit breaker |
+| `FORMULA_NOT_MAINTAINED` (503) | `FormulaNotMaintainedError`: a node whose formula maintainer is not running; **never retried** and never counted toward the circuit breaker. (**BL-2063, next train**) Also what a replica answers to `evaluate` |
 
 `isFormulaError(e)` tests for all five, and `FORMULA_CODES` maps each server code to its status. Errors carry `code` and `statusCode`.
+
+### What-if evaluation (**BL-2063, next train**)
+
+`client.evaluate(…)` answers *what would change if these cells held these values?* and **writes nothing** — no row, no event, no consistency
+token moves ([the guide](../guides/formulas.md#what-if-evaluate-without-writing); the route and every field:
+[HTTP reference](../reference/http-api.md#evaluate-a-what-if-formula-cells)). It is a call of the client, not of a table: an override may name any
+table. On the `pnl` model above:
+
+```typescript
+// One draft (the keystroke): every override applies together, against the stored values.
+const answer = await client.evaluate(
+  [{ table: "pnl", key: { Field: "Revenue", Period: 2026 }, column: "value", value: 1500, basedOn: 1000 }],
+);
+for (const cell of answer.changed) {          // every formula cell whose value, or reason for none, would change
+  console.log(cell.table, cell.key, cell.stored, "->", cell.value, cell.reason);   // Profit 400 -> 900, Tax 88 -> 198
+}
+for (const o of answer.overrides) {           // one per override, in order
+  if (o.stale) console.log(`${o.column} moved under the draft: it was ${o.stored}`);
+}
+
+// Two drafts side by side, each changed cell explained as this evaluation computed it.
+const both = await client.evaluate({
+  sets: [
+    { name: "low", overrides: [{ table: "pnl", key: { Field: "Revenue", Period: 2026 }, column: "value", value: 900 }] },
+    { name: "typed", overrides: [{ table: "pnl", key: { Field: "Profit", Period: 2026 }, column: "value", value: 500 }] },   // typing over a formula
+  ],
+  explain: true,
+});
+const tax = both.sets[1].changed[0];          // Tax 88 -> 110, with tax.explain.references
+```
+
+- **One set or several.** `evaluate(overrides, { explain? })` is one draft and answers a `FormulaEvaluation`; `evaluate({ sets, explain? })` is
+  several and answers a `FormulaEvaluationResult` (`{ sets }`, one per set, in order). The types are `FormulaOverride`, `FormulaSet`,
+  `FormulaEvaluation`, `FormulaChangedCell`, `FormulaOverrideAnswer`.
+- **`value` is required; `null` is a value.** `basedOn` says what the stored value was when the draft began: the answer's `stale` is `true` when the
+  stored value is no longer that, `false` when it is, and **absent** when you gave none. `basedOn: null` says it was null; **`undefined` (or leaving
+  it out) says nothing**. A set with no override, a table or column with no name and a missing `value` are refused before anything is sent.
+- **Values** go as the column holds them, never rounded: a `number` for a `Decimal` column (a `string` is refused, and so is a value with
+  more decimals than the column's scale — `0.1 + 0.2` has too many: `round` it), a `bigint` for an `Int64` past 2^53, a `Date` as its ISO text. **`NaN`
+  and `±Infinity` are refused with a `RangeError` before sending** — JSON has no form for them, and they would otherwise go as `null`. An answer's
+  `stored`, `value` and keys are plain JSON values; `reason` is `null` unless the cell would have no value because something went wrong
+  (`"division by zero."`).
+- **Always the primary's call.** A replica refuses it (`FormulaNotMaintainedError`, 503, not retried). The client presents its stored
+  consistency token like a read, so the call **waits for the formula maintainer** to catch up with your last write (the server's default wait;
+  past it `409 TOKEN_UNSATISFIED`, an `AoudaConflictError`: read again). It resends on a transient failure, which is harmless: it writes nothing.
+- **Security is the server's.** A changed cell that reads a row the caller may not read comes back `withheld: true` with `null` `stored`, `value`
+  and `reason`, whether or not it would change; an override on a row the caller may not read is `FormulaValidationError` with `kind`
+  `"overrideInvalid"`, exactly as a missing row is; an override naming a **table** the caller may not read is that table's policy refusal (`403`,
+  `AUTH_POLICY_DENIED`), as a read of it is.
 
 ## 14) Columnar Output
 
