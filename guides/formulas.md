@@ -494,7 +494,7 @@ naming the rule; a scenario route on a table that is not a scenario table is ref
 
 ```json
 {"error":"Scenario table 'broken' has the column 'key' (String, primary key 2) (ADR 0079 D-9).","code":"SCENARIO_TABLE_INVALID","details":null,"requestId":null}
-{"error":"Table 'pnl' is not a scenario table (ADR 0079 D-9).","code":"SCENARIO_TABLE_INVALID","details":"Nothing was changed. Keep the scenario table's fixed columns as they are (others may be added), or create a new table.","requestId":"…"}
+{"error":"Table 'pnl' is not a scenario table (ADR 0079 D-9).","code":"SCENARIO_TABLE_INVALID","requestId":"…","remedy":"Nothing was written. Name a table created with \"scenarios\": true (a scenario table), or create one."}
 ```
 
 You do not write the rows by hand: the routes below write them with the right texts. A raw write is allowed — the table is an ordinary one — but its
@@ -627,13 +627,16 @@ A few rules worth knowing:
 - **The model may change under a Keep.** A table or column dropped meanwhile makes that override `invalid`; a scenario table dropped during Keep
   stops it (the one whose write landed is `kept`, the rest `invalid`); a table changed between Keep's read and its write answers `stale`. Never
   an error after a write.
-- A Keep that ends in a server failure after some writes landed answers like any failed write. The scenario table tells what was kept (those
-  overrides are gone): run **Keep again**.
+- A Keep that ends in a server failure **after some writes landed** (a capacity refusal on a later override) answers `500 WRITE_APPLIED_RESPONSE_FAILED`
+  with no `Retry-After` (**BL-2063, next train**): the earlier writes are applied, and neither SDK re-sends it. The scenario table tells what was kept
+  (those overrides are gone): run **Keep again**. A failure before the first write is the ordinary refusal — `503 MEMORY_BUDGET_EXCEEDED` with a
+  `Retry-After`, nothing applied — which the SDKs re-send.
 
 ### Discard
 
 `DELETE /api/databases/finance/scenarios/drafts/low` deletes the scenario's rows — **that scenario's only**, and only those your `delete`
-statements admit — and answers how many: `{"rowsDeleted":1,"token":"…"}`. Discarding a scenario with no rows answers `rowsDeleted: 0`.
+statements admit — and answers how many: `{"rowsDeleted":1,"token":"…"}`. Discarding a scenario with no rows answers `rowsDeleted: 0`. A table that is
+not a scenario table is `400 SCENARIO_TABLE_INVALID`, whatever your `delete` statements admit (**BL-2063, next train**).
 
 ### Private drafts and shared cases
 
@@ -812,7 +815,7 @@ and discarding one makes room **once the maintainer has computed the discard** (
 straight after the discard may still be refused):
 
 ```json
-{"error":"a database keeps at most 16 live scenarios (ADR 0079 D-16); this write to live scenario table 'cases' would open 1 more beside the 16 there are.","code":"SCENARIO_LIVE_LIMIT","details":"Nothing was written. Discard a live scenario you no longer need, or keep the draft in a scenario table that is not live (ADR 0079 D-16).","requestId":"…"}
+{"error":"a database keeps at most 16 live scenarios (ADR 0079 D-16); this write to live scenario table 'cases' would open more than that.","code":"SCENARIO_LIVE_LIMIT","details":"Nothing was written. Discard a live scenario you no longer need, or keep the draft in a scenario table that is not live (ADR 0079 D-16).","requestId":"…"}
 ```
 
 The cap is a limit, not a setting. A scenario you do not need computed all the time belongs in a scenario table that is **not** live — evaluate it when you look.
