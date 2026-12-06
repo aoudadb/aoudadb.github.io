@@ -2924,7 +2924,8 @@ table as it is). A **scenario table dropped during Keep** stops it: the override
 (`scenario table 'drafts' does not exist.`) and nothing more is written. A failure that ends the call **after some writes landed** (a
 capacity refusal on a later override, a write conflict) is `500 WRITE_APPLIED_RESPONSE_FAILED` (**BL-2063, next train**) — no list, no `Retry-After`, and a `remedy`
 that says *Keep again*: the kept overrides are the ones gone from the scenario, and **Keep again is the remedy**. Neither SDK re-sends it. A failure **before the
-first write** is the ordinary refusal (`503 MEMORY_BUDGET_EXCEEDED` with `Retry-After`, nothing applied), which the SDKs re-send. The SDKs never re-send a scenario
+first write** — a target's update, or the removal of the row of an override its target already holds — is the ordinary refusal (`503 MEMORY_BUDGET_EXCEEDED` with
+`Retry-After`, nothing applied), which the SDKs re-send. The SDKs never re-send a scenario
 write after an outcome that proves nothing.
 
 **Response codes.** `400 SCENARIO_TABLE_INVALID` (not a scenario table), `404 TABLE_NOT_FOUND` (no such table), `403` (the policy's, for the

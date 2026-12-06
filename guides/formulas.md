@@ -494,7 +494,7 @@ naming the rule; a scenario route on a table that is not a scenario table is ref
 
 ```json
 {"error":"Scenario table 'broken' has the column 'key' (String, primary key 2) (ADR 0079 D-9).","code":"SCENARIO_TABLE_INVALID","details":null,"requestId":null}
-{"error":"Table 'pnl' is not a scenario table (ADR 0079 D-9).","code":"SCENARIO_TABLE_INVALID","requestId":"…","remedy":"Nothing was written. Name a table created with \"scenarios\": true (a scenario table), or create one."}
+{"error":"Table 'pnl' is not a scenario table (ADR 0079 D-9).","code":"SCENARIO_TABLE_INVALID","details":null,"requestId":"…","remedy":"Nothing was written. Name a table created with \"scenarios\": true (a scenario table), or create one."}
 ```
 
 You do not write the rows by hand: the routes below write them with the right texts. A raw write is allowed — the table is an ordinary one — but its
@@ -629,8 +629,8 @@ A few rules worth knowing:
   an error after a write.
 - A Keep that ends in a server failure **after some writes landed** (a capacity refusal on a later override) answers `500 WRITE_APPLIED_RESPONSE_FAILED`
   with no `Retry-After` (**BL-2063, next train**): the earlier writes are applied, and neither SDK re-sends it. The scenario table tells what was kept
-  (those overrides are gone): run **Keep again**. A failure before the first write is the ordinary refusal — `503 MEMORY_BUDGET_EXCEEDED` with a
-  `Retry-After`, nothing applied — which the SDKs re-send.
+  (those overrides are gone): run **Keep again**. A failure before the first write (a target's update, or the removal of the row of an override its target
+  already holds) is the ordinary refusal — `503 MEMORY_BUDGET_EXCEEDED` with a `Retry-After`, nothing applied — which the SDKs re-send.
 
 ### Discard
 
