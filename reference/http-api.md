@@ -979,7 +979,7 @@ Auth errors use the shape of [the auth error envelope](#auth-error-envelope), wh
 | `FORMULA_CYCLE` | 400 | (**ADR 0072, 0.14.0**) The formulas would read each other in a cycle; the message names its members in order. |
 | `FORMULA_DEPTH_EXCEEDED` | 400 | (**ADR 0072, 0.14.0**) A chain of formulas, each reading the next, would be longer than 16; the message names it. |
 | `FORMULA_LIMIT_EXCEEDED` | 400 | (**ADR 0072, 0.14.0**) The database would hold more than 100 000 formula cells. Remove formulas, or keep inputs as plain values. |
-| `FORMULA_OVERRIDE_INVALID` | 400 | (**BL-2063, next train**) A [what-if evaluation](#evaluate-a-what-if-formula-cells) cannot take one of its overrides: an `Expression` column; a table or column that does not exist or that no formula may read; a row that does not exist **or that the caller may not read** (answered alike); a key that is not the table's full primary key; a value the column cannot hold unchanged (a `Decimal` as a JSON string, too many decimals); the same cell twice in a set. The message names the set and the override. Nothing was evaluated: fix or drop the override and send the whole draft again. |
+| `FORMULA_OVERRIDE_INVALID` | 400 | (**BL-2063, next train**) A [what-if evaluation](#evaluate-a-what-if-formula-cells) cannot take one of its overrides: an `Expression` column; a table or column that does not exist or that no formula may read; a row that does not exist **or that the caller may not read** (answered alike); a key that is not the table's full primary key; a value the column cannot hold unchanged (a `Decimal` as a JSON string, too many decimals), or `null` for a column that is not nullable; the same cell twice in a set. The message names the set and the override. Nothing was evaluated: fix or drop the override and send the whole draft again. |
 | `SCENARIO_TABLE_INVALID` | 400 | (**BL-2063, next train**) A [scenario table](#the-scenario-table)'s declaration, or a change to one, breaks its fixed shape (a missing or mistyped fixed column, a primary key that is not `scenario, key, table, column`, an `Expression` column, a table that is not `Strict`, an edge or engine-owned table) or the attribute (it is fixed at create); or a scenario route names a table that is not a scenario table. The message names the rule. Nothing was changed. |
 | `SCENARIO_LIVE_LIMIT` | 409 | (**BL-2063, next train**) A write would open a 17th **[live scenario](#live-scenario-tables)** in the database (16 at most, across all its live scenario tables; a name in two live tables counts twice). Nothing was written. Discard a live scenario you no longer need, or keep the draft in a scenario table that is not live. Not retried by the SDKs: waiting does not make room. |
 | `FORMULA_EVALUATE_TOO_LARGE` | 400 | (**BL-2063, next train**) A [what-if evaluation](#evaluate-a-what-if-formula-cells) past a bound: more than 16 sets in a call, more than 1 000 overrides in a set, more than 100 000 formula cells to evaluate in a call (each refused before anything is evaluated), or its 10 s deadline (the call is stopped and nothing of it is answered). The message names the bound. Send fewer sets or overrides, or evaluate a smaller part of the model. |
@@ -2554,7 +2554,7 @@ The caller needs to be authenticated; what it may see is decided by the tables' 
 | `…overrides[].table` | string | Yes | The table of the row. |
 | `…overrides[].key` | object | Yes | The row's **full** primary key, column → value (typed as a `/query` filter value is). |
 | `…overrides[].column` | string | Yes | The column that holds the value instead. |
-| `…overrides[].value` | any | Yes | The value the cell holds in this evaluation, exactly as the column holds it — never rounded. **`null` is a value**; a member that is left out is `400 INVALID_REQUEST`. |
+| `…overrides[].value` | any | Yes | The value the cell holds in this evaluation, exactly as the column holds it — never rounded. **`null` is a value** of a nullable column (of a column that is not nullable it is `400 FORMULA_OVERRIDE_INVALID`, as a write refuses it); a member that is left out is `400 INVALID_REQUEST`. |
 | `…overrides[].basedOn` | any | No | The stored value your draft started from. The answer says `stale` when the stored value is no longer this. Left out says nothing; **`null` says the stored value was null**. |
 | `explain` | bool | No | Default `false`. `true` gives each changed cell its [explanation](#explain-a-formula-cell) as this evaluation computed it. |
 
@@ -2564,8 +2564,8 @@ is not an `Expression` column. A call is refused whole, `400 FORMULA_OVERRIDE_IN
 `Expression` column (a changed formula is a different kind of question, and not answered); a table or column that does not exist, or that
 no formula may read (an edge table, an engine-owned table, a materialized query's result over a formula table, a result's maintenance
 column); a row that does not exist (a new row is not answered either) **or that the caller may not read**; a key that is not the table's full primary key;
-a value the column cannot hold unchanged (too many decimals, out of range, a string with an unpaired surrogate); the same cell twice in
-one set. A `Decimal` column takes a JSON **number**: a JSON string is refused (`a String is not a Decimal value`).
+a value the column cannot hold unchanged (too many decimals, out of range, a string with an unpaired surrogate) or `null` for a column that is not
+nullable (a write refuses it, so a set and a Keep would too); the same cell twice in one set. A `Decimal` column takes a JSON **number**: a JSON string is refused (`a String is not a Decimal value`).
 
 **Response:** `200`
 
@@ -2730,11 +2730,13 @@ time) may be added:
 The names are ordinal, the primary key is `Strict` and exactly those four columns in that order, no fixed column is computed or
 auto-increment, and the table holds no `Expression` column, is not an edge table and is not engine-owned. Any number of scenario tables may
 exist (one per project, private drafts in one and shared cases in another); **no formula may read one**, so a scenario write wakes no formula
-cell and counts against no cap.
+cell and counts against no cap. A scenario table may be [partitioned](../guides/partitioning.md) (by `key`, say): a scenario is read by its name
+across partitions — by set, evaluate, Keep, discard and a live table's values — so the routes need no partition filter, and the caller's row
+policy decides which rows are its scenario as it does on any table.
 
 **Rows are validated at commit, on every write path** — a raw `POST …/rows`, an upsert, a load, a named mutation, a WebSocket write — with the
 routes' own rules: the table and column exist and may be overridden (an `Expression` column may not), the key is the table's full primary key
-in its canonical text, the value is canonical text for the column's type. A row that is not is `400 FORMULA_OVERRIDE_INVALID`. A raw write is
+in its canonical text, the value is canonical text for the column's type (the text `null` only for a nullable column). A row that is not is `400 FORMULA_OVERRIDE_INVALID`. A raw write is
 allowed and records what it writes: **an override written without a `basedOn` (`basedOnKnown: false`) is not tracked for staleness**. A target
 dropped or changed *later* fails nothing: the override is reported `invalid` ([evaluate](#evaluate-a-what-if-formula-cells), [Keep](#keep-a-scenario)).
 
@@ -2823,8 +2825,8 @@ whole (a note column goes back to its default; an owner column is stamped again)
 
 One entry per override, in the request's order: `value` as the column holds it, `basedOn` the stored value read (**`null` is a stored null**), and
 `formulaCell` — `true` when it types over a formula cell. **One call is one write:** when any override is refused, nothing is written. The
-request holds at most **1 000 overrides**, and a scenario whose overrides (the caller's rows of it) pass that bound is refused wherever it is
-used. Refusals: `400 INVALID_REQUEST` (no `overrides`, a null override, no `value`, a `basedOn`); `403` — the policy's, for a table an override
+request holds at most **1 000 overrides**, and a scenario whose overrides (the caller's rows of it — every row counts, one that names no cell
+today too) pass that bound is refused wherever it is used, evaluate as Keep. Refusals: `400 INVALID_REQUEST` (no `overrides`, a null override, no `value`, a `basedOn`); `403` — the policy's, for a table an override
 names that the caller may not read or for a scenario table the caller may not write — `AUTH_POLICY_DENIED`, answered alike whatever the table
 holds; `404 TABLE_NOT_FOUND` for a scenario table that does not exist; `400 SCENARIO_TABLE_INVALID` for a table that is not a scenario table
 (`"Table 'pnl' is not a scenario table (ADR 0079 D-9)."`); `400 FORMULA_OVERRIDE_INVALID` naming the override (a row that is missing **or that the
