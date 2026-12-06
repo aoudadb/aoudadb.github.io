@@ -1295,7 +1295,9 @@ await client.Scenario("drafts", "low").DiscardAsync();     // deletes that scena
   `ScenarioKeepResponse` — `Overrides` (`Outcome` `ScenarioKeepAnswer.Kept`, `.Stale` or `.Refused`; `Stored`, `Written`, `FormulaRemoved`,
   `Unconditional`, `Code`, `Reason`) and `Invalid`. A `Stale` or `Refused` override **stays in the scenario**; others may read figures computed from
   a partly kept scenario; a Keep that fails midway leaves the overrides it kept kept. **Keep again continues** and never writes a value twice.
-  Check the answer: a Keep that returns has not necessarily kept everything.
+  Check the answer: a Keep that returns has not necessarily kept everything. A Keep that **fails after some of its writes landed** is
+  `500 WRITE_APPLIED_RESPONSE_FAILED` (an `AoudaException` with that `ErrorCode` and `StatusCode` 500; **BL-2063, next train**): the earlier writes are applied, it is **not**
+  re-sent for you — call `KeepAsync` again. One that fails before any write is a capacity refusal the SDK re-sends.
 - **Writes are never re-sent after an outcome that proves nothing** (a timeout, a connection lost after the request went out, a plain 503): the
   call throws, and you call it again. That is safe for `KeepAsync` and `DiscardAsync`, by the design above; **not blindly for `SetAsync`**: a set
   that landed and is sent again re-bases each override on the value stored *then*, so a change another writer made in between becomes what the

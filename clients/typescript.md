@@ -2701,7 +2701,8 @@ await client.scenario("drafts", "low").discard();   // deletes that scenario's r
   `overrides` (`outcome` `"kept"`, `"stale"` or `"refused"`; `stored`, `written`, `formulaRemoved`, `unconditional`, `code`, `reason`) and
   `invalid`. A `"stale"` or `"refused"` override **stays in the scenario**; others may read figures computed from a partly kept scenario; a Keep that
   fails midway leaves the overrides it kept kept. **Keep again continues** and never writes a value twice. Check the answer: a Keep that resolves
-  has not necessarily kept everything.
+  has not necessarily kept everything. A Keep that **fails after some of its writes landed** is `500 WRITE_APPLIED_RESPONSE_FAILED` (an `AoudaServerError`; **BL-2063, next train**):
+  the earlier writes are applied, it is **not** re-sent for you — call `keep()` again. One that fails before any write is a capacity refusal the SDK re-sends.
 - **Writes are never re-sent after an outcome that proves nothing** (a timeout, a connection lost after the request went out, a plain 503): the
   call rejects, and you call it again. That is safe for `keep` and `discard`, by the design above; **not blindly for `set`**: a set that
   landed and is sent again re-bases each override on the value stored *then*, so a change another writer made in between becomes what the draft

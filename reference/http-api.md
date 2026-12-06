@@ -2863,7 +2863,8 @@ writes nothing**, the scenario's rows included.
 
 `DELETE /api/databases/{db}/scenarios/{scenarioTable}/{scenario}` — no body. Deletes the scenario's rows **the caller's `delete` statements
 admit** and no other scenario's, and answers `{ "rowsDeleted": 2, "token": "…" }`. Discarding a scenario that has no rows (or none the caller may
-delete) is `200` with `rowsDeleted: 0`.
+delete) is `200` with `rowsDeleted: 0`. A table that is **not a scenario table** is `400 SCENARIO_TABLE_INVALID` whatever the caller's `delete`
+statements admit — it is refused before they are asked (**BL-2063, next train**).
 
 #### Keep a scenario
 
@@ -2920,12 +2921,15 @@ caller's rows** of the scenario and refuses with `400 FORMULA_EVALUATE_TOO_LARGE
 **While Keep runs.** A target dropped, or its `Expression` column dropped, between Keep's read and its write is answered, never an exception:
 an override on a dropped table is `invalid`, a write refused on a table whose columns changed meanwhile is `stale` (Keep again decides on the
 table as it is). A **scenario table dropped during Keep** stops it: the override whose write landed is `kept`, each one after it is `invalid`
-(`scenario table 'drafts' does not exist.`) and nothing more is written. A failure that ends the call after writes landed (capacity, a write
-conflict) is answered as any write's failure, with no list: the kept overrides are the ones gone from the scenario, and **Keep again is the
-remedy**. The SDKs never re-send a scenario write after an outcome that proves nothing.
+(`scenario table 'drafts' does not exist.`) and nothing more is written. A failure that ends the call **after some writes landed** (a
+capacity refusal on a later override, a write conflict) is `500 WRITE_APPLIED_RESPONSE_FAILED` (**BL-2063, next train**) — no list, no `Retry-After`, and a `remedy`
+that says *Keep again*: the kept overrides are the ones gone from the scenario, and **Keep again is the remedy**. Neither SDK re-sends it. A failure **before the
+first write** — a target's update, or the removal of the row of an override its target already holds — is the ordinary refusal (`503 MEMORY_BUDGET_EXCEEDED` with
+`Retry-After`, nothing applied), which the SDKs re-send. The SDKs never re-send a scenario
+write after an outcome that proves nothing.
 
 **Response codes.** `400 SCENARIO_TABLE_INVALID` (not a scenario table), `404 TABLE_NOT_FOUND` (no such table), `403` (the policy's, for the
-scenario table; or the caller's `delete`), `400 FORMULA_EVALUATE_TOO_LARGE`, `503 FORMULA_NOT_MAINTAINED`. The answer's `token` is the last commit
+scenario table; or the caller's `delete`), `400 FORMULA_EVALUATE_TOO_LARGE`, `503 FORMULA_NOT_MAINTAINED`, and `500 WRITE_APPLIED_RESPONSE_FAILED` after some writes landed (above). The answer's `token` is the last commit
 Keep made (the log's position when it wrote nothing).
 
 The SDKs: `client.Scenario(table, name)` with `SetAsync`, `EvaluateAsync`, `DiscardAsync`, `KeepAsync` (C#) and `client.scenario(table, name)`
