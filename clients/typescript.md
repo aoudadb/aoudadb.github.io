@@ -2759,7 +2759,7 @@ for (const row of result.rows as unknown as ScenarioValueRow[]) // only the cell
   a replica refuses the token (`FormulaTokenRequiresPrimaryError`); a read without one may be a step behind.
 - **A database keeps 16 live scenarios.** A `set` that would open a 17th is `FormulaConflictError` with `kind` `"scenarioLiveLimit"` (409, **never retried**: discard one, or keep the draft in a scenario
   table that is not live). A `set` into a live table is also `FormulaReferenceNotReadableError` (403) when you may not read a row the override's formulas read; it names the override, never the row.
-- Discarding or keeping a scenario empties its values rows; **`keep()` is still not atomic**. A live table needs a formula table to compute from.
+- A discard empties the scenario's values rows (and frees its place under the cap once the maintainer has computed it); a Keep takes out the overrides it kept, and an override it leaves keeps its figures. **`keep()` is still not atomic**. A live table needs a formula table to compute from.
 
 ## 14) Columnar Output
 

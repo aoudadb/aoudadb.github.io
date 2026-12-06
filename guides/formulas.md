@@ -738,11 +738,14 @@ itself (an override on an input is not a computed cell). Several scenarios share
   0.33 → 0.28) with nothing sent to the scenario — when a formula is added, edited or removed, and at every restart.
 - **An override that names no cell today** (its row deleted, its table or column dropped) is left out of the computation, as in an [evaluation](#evaluate-a-scenario);
   it takes effect again if the row comes back.
-- **Keep and discard empty it.** A scenario's values rows go when its override rows do: after `DELETE …/scenarios/cases/high` the next read of `high` answers no rows.
-  Keep is [still not atomic](#keep-apply-it-as-ordinary-writes): a live scenario is the same stored scenario, computed.
+- **Its values follow its override rows.** A discard empties them: after `DELETE …/scenarios/cases/high` the next read of `high` answers no rows. A
+  [Keep](#keep-apply-it-as-ordinary-writes) takes out the overrides it kept — their cells now hold those values in the model, so they no longer differ — and an
+  override it leaves (`stale`, `refused`, `invalid`) keeps its figures in the values table. Keep is still not atomic: a live scenario is the same stored scenario, computed.
 
-The values are exactly what [evaluating the same scenario](#evaluate-a-scenario) answers as `changed` — one computation, the formula maintainer's, not a second
-implementation — so a keystroke-by-keystroke draft (an evaluation) and a shared case everyone watches (a live scenario) never disagree.
+The values are exactly what [evaluating the same scenario](#evaluate-a-scenario) answers as `changed` to a caller who may read every row of the scenario and of what
+its cells read — one computation, the formula maintainer's, not a second implementation — so a keystroke-by-keystroke draft (an evaluation) and a shared case everyone
+watches (a live scenario) never disagree. A caller with less access evaluates their own rows of the scenario and sees a cell that reads a row they may not read as
+`withheld` ([the probe rule](#security-an-override-is-a-probe)); the values table is computed as the database ([below](#security-of-a-live-scenario)).
 
 ### Read it, subscribe to it, and what "eventually" means
 
@@ -799,8 +802,10 @@ the database's, readable by exactly those the values table's policy admits, and 
 
 ### The cap, and the cost
 
-A database keeps at most **16 live scenarios** — the distinct scenario names across all of its live scenario tables. A write that would open a 17th is refused
-**`409 SCENARIO_LIVE_LIMIT`** and writes nothing; changing a scenario that already exists is never a new one, and discarding one makes room:
+A database keeps at most **16 live scenarios**, counted per live scenario table: a scenario name in two live tables is two live scenarios (each is its own
+computation). A write that would open a 17th is refused **`409 SCENARIO_LIVE_LIMIT`** and writes nothing; changing a scenario that already exists is never a new one,
+and discarding one makes room **once the maintainer has computed the discard** (a read of the values table with the discard's token waits for that; a write sent
+straight after the discard may still be refused):
 
 ```json
 {"error":"a database keeps at most 16 live scenarios (ADR 0079 D-16); this write to live scenario table 'cases' would open 1 more beside the 16 there are.","code":"SCENARIO_LIVE_LIMIT","details":"Nothing was written. Discard a live scenario you no longer need, or keep the draft in a scenario table that is not live (ADR 0079 D-16).","requestId":"…"}
@@ -946,7 +951,7 @@ a query a formula reads.
 | Token wait | `waitMs` default 250 ms, at most 30 000 ms |
 | A what-if evaluation (**BL-2063, next train**) | 16 sets a call, 1 000 overrides a set, 100 000 formula cells evaluated a call, a 10 s deadline (`FORMULA_EVALUATE_TOO_LARGE`) |
 | A stored scenario (**BL-2063, next train**) | 1 000 overrides (a set, an evaluation of it, a Keep — the rows you may read); scenario overrides count against no formula cap and wake nothing |
-| Live scenarios (**BL-2063, next train**) | 16 a database, across all its live scenario tables (`SCENARIO_LIVE_LIMIT`, 409); a limit, not a setting. A values table is written by the maintainer alone (`FORMULA_VALUE_WRITE_REFUSED`) |
+| Live scenarios (**BL-2063, next train**) | 16 a database, across all its live scenario tables, a name in two live tables counting twice (`SCENARIO_LIVE_LIMIT`, 409); a limit, not a setting. A values table is written by the maintainer alone (`FORMULA_VALUE_WRITE_REFUSED`) |
 
 There is no configuration key for any of this.
 
