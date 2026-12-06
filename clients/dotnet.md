@@ -1174,7 +1174,7 @@ catching it:
 
 | Code (status) | Exception |
 |---|---|
-| `FORMULA_COLUMN_INVALID`, `FORMULA_INVALID`, `FORMULA_REFERENCE_INVALID`, `FORMULA_REFERENCE_NOT_PRIMARY_KEY`, `FORMULA_CYCLE`, `FORMULA_DEPTH_EXCEEDED`, `FORMULA_LIMIT_EXCEEDED`, `FORMULA_OVERRIDE_INVALID`, `FORMULA_EVALUATE_TOO_LARGE` (**BL-2063, next train**) (400); `FORMULA_REFERENCE_NOT_READABLE` (403); `FORMULA_VALUE_WRITE_REFUSED`, `FORMULA_TABLE_REFERENCED` (409) | `AoudaFormulaRefusedException` (an `AoudaRequestException`), with `Kind` a `FormulaErrorKind`: `ColumnInvalid`, `Invalid`, `ReferenceInvalid`, `ReferenceNotPrimaryKey`, `Cycle`, `DepthExceeded`, `LimitExceeded`, `OverrideInvalid`, `EvaluateTooLarge` (**BL-2063, next train**), `ReferenceNotReadable`, `ValueWriteRefused`, `TableReferenced` |
+| `FORMULA_COLUMN_INVALID`, `FORMULA_INVALID`, `FORMULA_REFERENCE_INVALID`, `FORMULA_REFERENCE_NOT_PRIMARY_KEY`, `FORMULA_CYCLE`, `FORMULA_DEPTH_EXCEEDED`, `FORMULA_LIMIT_EXCEEDED`, `FORMULA_OVERRIDE_INVALID`, `FORMULA_EVALUATE_TOO_LARGE`, `SCENARIO_TABLE_INVALID` (**BL-2063, next train**) (400); `FORMULA_REFERENCE_NOT_READABLE` (403); `FORMULA_VALUE_WRITE_REFUSED`, `FORMULA_TABLE_REFERENCED` (409) | `AoudaFormulaRefusedException` (an `AoudaRequestException`), with `Kind` a `FormulaErrorKind`: `ColumnInvalid`, `Invalid`, `ReferenceInvalid`, `ReferenceNotPrimaryKey`, `Cycle`, `DepthExceeded`, `LimitExceeded`, `OverrideInvalid`, `EvaluateTooLarge`, `ScenarioTableInvalid` (**BL-2063, next train**), `ReferenceNotReadable`, `ValueWriteRefused`, `TableReferenced` |
 | `FORMULA_TOKEN_REQUIRES_PRIMARY` (421) | `AoudaFormulaTokenRequiresPrimaryException` (an `AoudaMisdirectedRequestException`): read from the primary |
 | `FORMULA_NOT_MAINTAINED` (503) | `AoudaFormulaNotMaintainedException` (an `AoudaServiceUnavailableException`): **not retried** and not counted against the circuit breaker; it is the node's state, not overload. (**BL-2063, next train**) Also what a replica answers to an evaluation |
 
@@ -1229,6 +1229,82 @@ var tax = both.Sets.Single(s => s.Name == "typed").Changed.Single();   // Tax: 8
 - **Security is the server's.** A cell that reads a row the caller may not read is `Withheld` with no `Stored`, `Value` or `Reason`; an override on
   a row the caller may not read is `OverrideInvalid`, exactly as a missing row is; an override naming a **table** the caller may not read is that
   table's policy refusal (`403 AUTH_POLICY_DENIED`), as a read of it is.
+
+### Stored scenarios (**BL-2063, next train**)
+
+`client.Scenario(table, name)` is a draft the database keeps — the rows of a **scenario table** that carry one scenario's name — with four calls
+that map one to one onto the routes ([the guide](../guides/formulas.md#scenarios-a-draft-the-database-keeps); every field:
+[HTTP reference](../reference/http-api.md#scenarios-set-evaluate-discard-and-keep)). It is a name, not a connection: nothing is sent until you call
+one of them. The scenario table is declared with `Scenarios = true` on the `CreateTableRequest` and the seven fixed columns (`scenario`, `key`,
+`table`, `column`, `value`, `basedOn`, `basedOnKnown`):
+
+```csharp
+using Aouda.Client.Formulas;
+using Aouda.Protocol.Schema;
+
+await client.Schema.CreateTableAsync(new CreateTableRequest
+{
+    Database = client.DatabaseName, Name = "drafts", Scenarios = true,
+    Columns =
+    [
+        new() { Name = "scenario", Type = "String", PrimaryKeyOrder = 1 }, new() { Name = "key", Type = "String", PrimaryKeyOrder = 2 },
+        new() { Name = "table", Type = "String", PrimaryKeyOrder = 3 }, new() { Name = "column", Type = "String", PrimaryKeyOrder = 4 },
+        new() { Name = "value", Type = "String" }, new() { Name = "basedOn", Type = "String", IsNullable = true },
+        new() { Name = "basedOnKnown", Type = "Bool" },
+    ],
+});
+
+var plan = client.Scenario("drafts", "plan");
+
+// Set: each override is stored with the stored value, as you read it, recorded as its basedOn (no WithBasedOn here).
+var set = await plan.SetAsync(
+[
+    FormulaOverride.Of("pnl", "value", 1500m, ("Field", "Revenue"), ("Period", 2026L)),
+    FormulaOverride.Of("pnl", "value", 700m, ("Field", "Profit"), ("Period", 2026L)),     // typing over a formula: set.Overrides[1].FormulaCell
+    FormulaOverride.Of("capex", "value", 130000m, ("Item", "Pump")),
+]);
+
+// Evaluate the stored scenario, with an unsaved edit on top (it wins on the same cell). Nothing is written.
+var answer = await plan.EvaluateAsync([FormulaOverride.Of("pnl", "value", 640m, ("Field", "Cost"), ("Period", 2026L))]);
+foreach (var o in answer.Overrides.Where(o => o.FromScenario && o.Stale == true))
+    Console.WriteLine($"{o.Table}.{o.Column} moved under the draft: it was based on another value than {o.Stored}");
+foreach (var gone in answer.Invalid ?? [])                 // stored overrides that name no cell today; the rest was evaluated
+    Console.WriteLine($"{gone.Table} {gone.Key}: {gone.Reason}");
+
+// Low and plan side by side: a set that names a scenario.
+var both = await client.EvaluateAsync(
+    [FormulaSet.OfScenario("drafts", "low", name: "low"), FormulaSet.OfScenario("drafts", "plan", name: "plan")]);
+
+// Keep: one conditional write per override, as you. NOT ATOMIC: read every answer.
+var kept = await plan.KeepAsync();
+foreach (var o in kept.Overrides)
+    Console.WriteLine($"{o.Table} {o.Column}: {o.Outcome} {(o.FormulaRemoved ? "(formula removed)" : "")} {o.Code} {o.Reason}");
+foreach (var gone in kept.Invalid)
+    Console.WriteLine($"{gone.Table} {gone.Key}: no longer names a cell ({gone.Reason})");
+
+await client.Scenario("drafts", "low").DiscardAsync();     // deletes that scenario's rows only; answers RowsDeleted
+```
+
+- **`SetAsync`** takes `FormulaOverride`s **without** `WithBasedOn` (an `ArgumentException` before anything is sent: the server records the stored
+  value, so the draft knows what it started from). One call is one write: any refused override writes nothing. Setting a cell again re-bases it
+  and replaces its row. It answers a `ScenarioSetResponse`: each override with its `BasedOn` (`null` is a stored null) and `FormulaCell`.
+- **`EvaluateAsync`** is the [what-if](#what-if-evaluation-bl-2063-next-train) of the stored scenario: `FromScenario` marks the stored overrides, `Stale`
+  follows the recorded `basedOn`, `Invalid` lists stored overrides that name no cell today (`null` when none). `FormulaSet.OfScenario(table,
+  scenario, unsaved, name)` is the several-scenarios form for `client.EvaluateAsync(sets)`.
+- **`KeepAsync` is not atomic.** There is no transaction: each override is its own conditional write, answered on its own in a
+  `ScenarioKeepResponse` — `Overrides` (`Outcome` `ScenarioKeepAnswer.Kept`, `.Stale` or `.Refused`; `Stored`, `Written`, `FormulaRemoved`,
+  `Unconditional`, `Code`, `Reason`) and `Invalid`. A `Stale` or `Refused` override **stays in the scenario**; others may read figures computed from
+  a partly kept scenario; a Keep that fails midway leaves the overrides it kept kept. **Keep again continues** and never writes a value twice.
+  Check the answer: a Keep that returns has not necessarily kept everything.
+- **Writes are never re-sent after an outcome that proves nothing** (a timeout, a connection lost after the request went out, a plain 503): the
+  call throws, and you call it again. That is safe for `KeepAsync` and `DiscardAsync`, by the design above; **not blindly for `SetAsync`**: a set
+  that landed and is sent again re-bases each override on the value stored *then*, so a change another writer made in between becomes what the
+  draft "started from" and Keep would overwrite it. Read the scenario's rows (an ordinary query) to see whether the set landed before setting
+  again. A capacity refusal the server did not apply is retried. An evaluation writes nothing and is re-sent on a transient failure as before.
+- **Security is the server's:** the scenario is the rows of the table *you* may read, written and deleted under *your* statements; **two callers'
+  private drafts with the same scenario name share each cell's row**, so the second caller's `SetAsync` of a held cell is `403 AUTH_ROW_DENIED`
+  (name private drafts apart); a table that is not a scenario table is `AoudaFormulaRefusedException` with `Kind` `ScenarioTableInvalid` from
+  `SetAsync`, `DiscardAsync` and `KeepAsync`, and `OverrideInvalid` from `EvaluateAsync` (the evaluation's refusal of a set).
 
 ## 8d) Backup and restore {#backup}
 
