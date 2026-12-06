@@ -97,8 +97,8 @@ server on it with `aouda start --data-path <dir>`.
   signs in, a restart opens it, and the restore can be run again. The data member a failed restore stopped in still refuses to open
   until a restore of it completes (above). A crash during the swap is finished by the next start: the old auth database before the
   swap's commit, the restored one from it — never neither. The copy is **opened before the swap** — a
-  point-in-time restore's replay, an exact restore's first open — so a replay that is refused there (`PITR_KEYLESS_DELETE_UNRESOLVED`,
-  a damaged archived frame) fails the restore with its own code and leaves the working auth database in place, signing the operator
+  point-in-time restore's replay, an exact restore's first open — so a replay that is refused there (a damaged archived frame, a bulk
+  load whose files are gone) fails the restore with its own code and leaves the working auth database in place, signing the operator
   in; it used to run after the swap and quarantine the only auth database left.
 - **A restore never leaves the server with nobody who can operate it**. The copy of the server auth database is
   judged on the open copy — replayed, so at a point-in-time restore's target — before anything is swapped: it must hold an enabled
@@ -173,10 +173,10 @@ instant** (`targetTime`).
 - **Bulk loads.** A `strict` load committed before the target is restored from the bulk-load store or from the archive; if its
   files are not there the restore is refused, naming the job (`PITR_BULK_LOAD_UNAVAILABLE`, HTTP 409).
   An `os` load made after the backup is **not** restored (BL-1717).
-- **A table without a primary key** is exact up to the first delete or update, after the backup, of a row that the table flushed, bulk-loaded or
-  merged after the backup. Past that instant the restore is refused with `PITR_KEYLESS_DELETE_UNRESOLVED`, naming the table and the instant, and
-  the database stays quarantined until a new restore — to an earlier target or from a later backup. Give the table a primary key and every
-  target is exact.
+- **A table without a primary key** restores exactly to every target (**Replication-Build-2, next train**): each of its rows keeps an
+  identity wherever a flush, a merge or a bulk load puts it, and a delete or an update names its rows by it, so the restore applies it past
+  any flush after the backup. (Before this train the restore was refused past the first delete or update of a row flushed, bulk-loaded or
+  merged after the backup, `PITR_KEYLESS_DELETE_UNRESOLVED`; no server of this train sends that code.)
 - **Edge and vector writes** made after the target are not restored: each carries its own commit time, and the replay stops at the first
   one past the target.
 - **A table that changed inside the window comes back as it was at the target** (**Durability-1, next train**): a column added or made
@@ -449,10 +449,9 @@ refused key (401 / 403) has the authentication envelope instead, and a `507 DISK
 | A set record of another version | `BACKUP_SET_REFUSED` 400 | Restore with the build that took it |
 | A target at or before the backup, or in the future; or a PITR of an exact-restore-only set | `BACKUP_TARGET_TIME_INVALID` 400 | Pick a target after the set's last cut, or restore the set exactly |
 | The archive does not cover the window, or an archived segment of it is not the whole segment its entry spans (the message names the segment's seq and what was found) | `PITR_WINDOW_UNAVAILABLE` 409 | Pick a target before the segment, restore exactly, or point `--archive` at the archive's destination. Nothing was changed — unless the message ends *The database '…' refuses to open (RESTORE_INCOMPLETE) until a restore of it completes*: the staging found the segment after the database's backup files were restored. Restore it again (to an earlier target, exactly, or once the archive is whole) |
-| A point-in-time restore that cannot be resumed (a keyless table whose rows an interrupted open flushed before their deletes were read) | the open is refused: *The point-in-time restore cannot be resumed … Run the restore again; it starts from the backup.* | Run the restore again. Any other interrupted point-in-time restore is resumed by the next open, with no action |
+| A point-in-time restore that cannot be resumed (a keyless table whose rows an interrupted open flushed before their deletes were read) | (**Replication-Build-2, next train**: no longer refused — such a delete names its rows by identity, which the flushed rows keep, and the next open resumes the restore) | Nothing: the next open resumes it |
 | A schema change that cannot fit in one WAL segment | no code of its own: the route's error, a table create `500`, with *A catalog change of N bytes (F frames) cannot fit in a B-byte segment: a change is logged in one, which holds M bytes of it. Nothing was changed.* | Nothing was changed: the table, column or rule was not saved and nothing was logged. No route can reach this limit with the default 64 MB segment |
 | A bulk load committed before the target is not in the store | `PITR_BULK_LOAD_UNAVAILABLE` 409 | Restore before the load's commit (the message names the job) or from a later backup |
-| A keyless delete the restore cannot apply | `PITR_KEYLESS_DELETE_UNRESOLVED` 409 | Restore to before the instant named, or from a later backup |
 | A damaged pending restore (`PITR_TARGET`) | `PITR_TARGET_REFUSED` | Run the restore again |
 | A damaged log manifest | `WAL_MANIFEST_REFUSED` | The file and both versions are named; restore from a backup |
 | A damaged versioned file | `FILE_FORMAT_REFUSED`, start exits 78; a table opened on its first use answers `503 FILE_FORMAT_REFUSED` with no `Retry-After` | The file is named; restore from a backup |
