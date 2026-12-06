@@ -715,6 +715,10 @@ table must exist, have exactly these columns, be `Strict`, and belong to one liv
 A values table cannot be dropped while its live table exists, and **a formula may not read a values table** (`400 FORMULA_REFERENCE_INVALID`: its rows are
 the maintainer's output, an edge the formulas' dependency graph cannot see, so a formula over one could not settle). A live table needs a **formula table to
 compute from**: with none, there is nothing to evaluate and a token read of its values table waits until `409 TOKEN_UNSATISFIED`.
+Declare a live table over an **empty** values table (**BL-2063, next train**): rows the values table already holds when the live table is created —
+your own, or a dropped live table's — are not checked then, and readers see them as computed figures until the server's next start, which
+deletes the rows of every scenario the live table does not hold. To reuse a values table after dropping its live table, truncate it first
+(once its live table is gone it is an ordinary table).
 
 ### What it holds, and when it changes
 

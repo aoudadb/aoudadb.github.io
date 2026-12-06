@@ -2640,8 +2640,9 @@ not. The response carries `X-Aouda-Token` as a read's does. The SDKs present the
 **Where it runs.** An evaluation reads this node's own tables, so a node that does not maintain formulas — a replica, a server whose
 replication role is not resolved yet, a promoted node until BL-1441 is fixed — refuses it `503 FORMULA_NOT_MAINTAINED`, **before the body
 and before any token is judged** (a token on a replica gets this, not `421 FORMULA_TOKEN_REQUIRES_PRIMARY`). Send it to the primary. A
-branch computes no formulas (BL-1436): `POST /api/databases/{db}/branches/{name}/formulas/evaluate` exists, answers `404 NOT_FOUND` for a
-branch that does not exist and `503 FORMULA_NOT_MAINTAINED` for one that does. It never blocks a commit or the formula maintainer.
+branch computes no formulas (BL-1436): `POST /api/databases/{db}/branches/{name}/formulas/evaluate` exists and, after the access every
+branch read asks (`read` on every table, else `403`), answers `404 NOT_FOUND` for a branch that does not exist and `503
+FORMULA_NOT_MAINTAINED` for one that does. It never blocks a commit or the formula maintainer.
 
 <a id="evaluate-what-the-caller-sees"></a>
 **What the caller sees.** Security is the tables': an evaluation needs `read`, and tells the caller nothing it could not compute by
@@ -8225,6 +8226,7 @@ the server stops before the job's commit point, or its commit fails, nothing of 
 | `tables` | string[] | Tables involved in the load. |
 | `rowsLoaded` | number | Total rows the job loaded across all tables: durably committed when `state` is `"committed"`. When it is `"accepted"` (**Lead S30, 0.6.0**), the rows the job took, **not durable yet**: its outcome (`GET {jobId}`) says whether they are. |
 | `expiredRows` | number? | (**Horizon, 0.5.0**) Rows the load sent that were left out because their time lay below their table's [retention](../guides/retention.md) horizon, or was an explicit `null` — accepted, never written, never visible, not in `rowsLoaded`. **Omitted when 0.** Such a table is loaded one segment per time slice and never spilled ([Bulk Load](../guides/bulk-load.md#loading-a-table-with-retention)). |
+| `scenarioRowsInvalid` | number? | (**BL-2063, next train**) Rows of a **restore** load (`restore: true`, the server operator's) into a [scenario table](../guides/formulas.md) that name no cell an override may target today — their target table, column or row dropped or changed after the row was written. They are loaded as dumped, counted in `rowsLoaded`, and read back `invalid` by an evaluation or a Keep. Any other load refuses such a row (`400 FORMULA_OVERRIDE_INVALID`). **Omitted when 0.** |
 | `perTableRowCounts` | object | Per-table row counts (`{ tableName: count }`). Always present. |
 | `segmentsCreated` | number | Total segments created. |
 | `committedAtUtc` | string? | ISO 8601 UTC commit timestamp; `null` in an `accepted` answer (**Lead S30, 0.6.0**). (**Lead S20a, 0.6.0**) The time of the job's commit record — its closing `BulkLoadCommitted` frame's when it wrote one, else the catalog record that published its segments — not the time the response was written. |
