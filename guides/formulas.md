@@ -615,6 +615,10 @@ crane's row is gone, so that override is in `invalid` and stays.
 
 A few rules worth knowing:
 
+- **A typed-over formula goes stale when anything it reads moves.** Its `basedOn` is the value the formula had computed when you typed over it
+  (Profit, 400); if another writer changes Cost, the formula recomputes and its stored value is no longer the one your draft started from, so the
+  override is `stale` (and Keep leaves it) even though nobody wrote Profit. That is the same question as for an input — "is what is stored still
+  what you saw?" — and the answer is safe: Keep never writes a typed-over figure over a number you have not seen.
 - **The order.** Keep writes the overrides of formula cells first, each before the cells it reads, then the input cells. The maintainer
   recomputes between Keep's commits, so in any other order Keep's own write of an input would move a formula cell it still had to keep and make it
   `stale` for good. In this order `stale` always means *someone else* moved the cell.
