@@ -888,6 +888,14 @@ on a small model and shows their real answers; the SDKs wrap them as `client.Sce
 every dependent figure of each case computed in a table you subscribe to, with no call to evaluate. It costs the maintainer work on every commit that reaches the case, and a database keeps 16
 of them: [live scenarios](formulas.md#live-scenarios-the-values-table).
 
+(**BL-2063, next train**) **The same on a sheet's scale.** [`examples/scenarios-project-model/`](https://github.com/aoudadb/aoudadb.github.io/tree/main/examples/scenarios-project-model)
+is a 10-year project model — capex, opex and financing for 40 assets, **3 000 formula cells** — with a scripted session on it: 200 keystrokes of a
+growing draft, a low and a high case side by side, a stored draft, a Keep with one stale override and a live case followed by a subscriber, each step
+with the answer it must get. Aouda's C# and TypeScript SDK acceptance tests drive that file against a real server. Two things carry over to a model
+of your own: write every running total in closed form (the cash balance as the opening cash plus the cash flows so far, not last year's balance plus
+this year's flow) — a formula chain is at most 16 cells, and a year-to-year carry under a P&L passes it — and expect a case to move much of the
+model: lowering every year's price by 8 % changes 1 327 of the 3 000 cells.
+
 ---
 
 ## Where to go next
