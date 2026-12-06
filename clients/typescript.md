@@ -2585,7 +2585,7 @@ try {
 | Code (status) | Error |
 |---|---|
 | `FORMULA_COLUMN_INVALID`, `FORMULA_INVALID`, `FORMULA_REFERENCE_INVALID`, `FORMULA_REFERENCE_NOT_PRIMARY_KEY`, `FORMULA_CYCLE`, `FORMULA_DEPTH_EXCEEDED`, `FORMULA_LIMIT_EXCEEDED`, `FORMULA_OVERRIDE_INVALID`, `FORMULA_EVALUATE_TOO_LARGE`, `SCENARIO_TABLE_INVALID` (**BL-2063, next train**) (400) | `FormulaValidationError` (an `AoudaValidationError`); `kind` is `columnInvalid`, `invalid`, `referenceInvalid`, `referenceNotPrimaryKey`, `cycle`, `depthExceeded`, `limitExceeded`, `overrideInvalid`, `evaluateTooLarge` or `scenarioTableInvalid` (**BL-2063, next train**). Nothing was written. |
-| `FORMULA_VALUE_WRITE_REFUSED`, `FORMULA_TABLE_REFERENCED` (409) | `FormulaConflictError` (an `AoudaConflictError`); `kind` is `valueWriteRefused` or `tableReferenced` |
+| `FORMULA_VALUE_WRITE_REFUSED`, `FORMULA_TABLE_REFERENCED`, `SCENARIO_LIVE_LIMIT` (**BL-2063, next train**) (409) | `FormulaConflictError` (an `AoudaConflictError`); `kind` is `valueWriteRefused`, `tableReferenced` or `scenarioLiveLimit` (**BL-2063, next train**) |
 | `FORMULA_REFERENCE_NOT_READABLE` (403) | `FormulaReferenceNotReadableError`; `kind` is `referenceNotReadable` |
 | `FORMULA_TOKEN_REQUIRES_PRIMARY` (421) | `FormulaTokenRequiresPrimaryError` |
 | `FORMULA_NOT_MAINTAINED` (503) | `FormulaNotMaintainedError`: a node whose formula maintainer is not running; **never retried** and never counted toward the circuit breaker. (**BL-2063, next train**) Also what a replica answers to `evaluate` |
@@ -2711,6 +2711,55 @@ await client.scenario("drafts", "low").discard();   // deletes that scenario's r
   private drafts with the same scenario name share each cell's row**, so the second caller's `set` of a held cell is `403 AUTH_ROW_DENIED`
   (name private drafts apart); a table that is not a scenario table is `FormulaValidationError` with `kind` `"scenarioTableInvalid"` from
   `set`, `discard` and `keep`, and `"overrideInvalid"` from `evaluate` (the evaluation's refusal of a set).
+
+### Live scenarios (**BL-2063, next train**)
+
+A **live** scenario table is one whose scenarios the formula maintainer keeps **computed**, in a values table you read and subscribe to like any table
+([the guide](../guides/formulas.md#live-scenarios-the-values-table); every wire fact is in the [HTTP reference](../reference/http-api.md#live-scenario-tables)). The handle above is
+unchanged — `set`, `evaluate`, `discard`, `keep` — and the SDK adds the declaration, the values table's typed row and one typed refusal. Create the values table first, then declare the scenario
+table live with it:
+
+```typescript
+import { scenarioValueOf } from "@aouda/client";
+import type { ScenarioValueRow } from "@aouda/client";
+
+await client.tables.createTable({
+  database: "finance",
+  name: "casevalues",
+  columns: [
+    { name: "scenario", type: "String", primaryKeyOrder: 1 },
+    { name: "key", type: "String", primaryKeyOrder: 2 },
+    { name: "table", type: "String", primaryKeyOrder: 3 },
+    { name: "column", type: "String", primaryKeyOrder: 4 },
+    { name: "value", type: "String", isNullable: true },
+    { name: "reason", type: "String", isNullable: true },
+  ],
+});
+await client.tables.createTable({
+  database: "finance",
+  name: "cases",
+  scenarios: { live: true, values: "casevalues" },
+  columns: [/* the seven columns of a scenario table, as above */],
+});
+
+await client.scenario("cases", "low").set([{ table: "pnl", key: { Field: "Revenue", Period: 2026 }, column: "value", value: 900 }]);
+
+// the read carries the client's consistency token from the set, so it waits for the maintainer
+const result = await client.table("casevalues").where("scenario", "=", "low").execute();
+for (const row of result.rows as unknown as ScenarioValueRow[]) // only the cells that differ from the stored value
+  console.log(row.table, row.column, row.key, scenarioValueOf(row), row.reason);
+```
+
+- **`scenarios`** is `ScenariosDeclaration` — `true` (a stored scenario table) or `{ live: true, values }` — on `createTable` and on a table's schema, which reads the object back. A malformed object
+  (`live` not `true`, an empty or missing `values`, another member) is a `TypeError` before anything is sent. **`ScenarioValueRow`** is the values table's row: `scenario`, `key` (the cell's key text,
+  **opaque**), `table`, `column`, `value` (the cell's value as canonical JSON text, `null` when the value is null in the scenario) and `reason`; `scenarioValueOf(row)` parses `value` (a whole number past
+  2^53 is a `bigint`; read the text for a decimal's exact digits). Subscribe with the table's `subscribe` (a grid on `scenario = "low"`).
+- **Only the maintainer writes the values table.** Any other write is `FormulaConflictError` with `kind` `"valueWriteRefused"` (409).
+- **A live value is eventual**, as a formula's is: the maintainer computes it after the write. A read that carries the client's token waits (`409 TOKEN_UNSATISFIED` if the wait runs out: read again);
+  a replica refuses the token (`FormulaTokenRequiresPrimaryError`); a read without one may be a step behind.
+- **A database keeps 16 live scenarios.** A `set` that would open a 17th is `FormulaConflictError` with `kind` `"scenarioLiveLimit"` (409, **never retried**: discard one, or keep the draft in a scenario
+  table that is not live). A `set` into a live table is also `FormulaReferenceNotReadableError` (403) when you may not read a row the override's formulas read; it names the override, never the row.
+- A discard empties the scenario's values rows (and frees its place under the cap once the maintainer has computed it); a Keep takes out the overrides it kept, and an override it leaves keeps its figures. **`keep()` is still not atomic**. A live table needs a formula table to compute from.
 
 ## 14) Columnar Output
 
