@@ -393,8 +393,9 @@ the [HTTP reference](../reference/http-api.md#evaluate-a-what-if-formula-cells);
 - **What may be overridden.** Any column a formula may read — an input, a formula row's driven column, any other column except an
   `Expression` column. A changed formula, a new row and a new column are **not** answered: a row that does not exist, an `Expression`
   column, a column or table that does not exist, a key that is not the full primary key, a value the column cannot hold **unchanged** (a
-  `Decimal` given as a JSON string, or with more decimals than the column's scale — it is never rounded), or the same cell twice in a set is
-  `400 FORMULA_OVERRIDE_INVALID`, naming the override; nothing is evaluated.
+  `Decimal` given as a JSON string, or with more decimals than the column's scale — it is never rounded; `null` for a column that is not
+  nullable, which a write refuses too), or the same cell twice in a set is `400 FORMULA_OVERRIDE_INVALID`, naming the override; nothing is
+  evaluated.
 - **A check on a driven column** is judged on the computed value as a write would judge it. **Not predicted:** a unique key or a foreign key
   on a driven column (they depend on other rows' writes: the answer is the computed value, which a real write could see refused), a **derived**
   or **server-time** column that a write would recompute (it is read as stored: BL-2065), and a formula over a
@@ -496,6 +497,9 @@ naming the rule; a scenario route on a table that is not a scenario table is ref
 {"error":"Scenario table 'broken' has the column 'key' (String, primary key 2) (ADR 0079 D-9).","code":"SCENARIO_TABLE_INVALID","details":null,"requestId":null}
 {"error":"Table 'pnl' is not a scenario table (ADR 0079 D-9).","code":"SCENARIO_TABLE_INVALID","details":null,"requestId":"…","remedy":"Nothing was written. Name a table created with \"scenarios\": true (a scenario table), or create one."}
 ```
+
+A scenario table may be partitioned (by `key`, say) (**BL-2063, next train**): every scenario route reads a scenario by its name across
+partitions, under the caller's row policy, and needs no partition filter.
 
 You do not write the rows by hand: the routes below write them with the right texts. A raw write is allowed — the table is an ordinary one — but its
 rows are **validated at commit** on every write path (the cell must exist and be overridable, the texts canonical), and **an override written
