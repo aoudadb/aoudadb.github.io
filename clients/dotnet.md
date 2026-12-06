@@ -1174,7 +1174,7 @@ catching it:
 
 | Code (status) | Exception |
 |---|---|
-| `FORMULA_COLUMN_INVALID`, `FORMULA_INVALID`, `FORMULA_REFERENCE_INVALID`, `FORMULA_REFERENCE_NOT_PRIMARY_KEY`, `FORMULA_CYCLE`, `FORMULA_DEPTH_EXCEEDED`, `FORMULA_LIMIT_EXCEEDED`, `FORMULA_OVERRIDE_INVALID`, `FORMULA_EVALUATE_TOO_LARGE`, `SCENARIO_TABLE_INVALID` (**BL-2063, next train**) (400); `FORMULA_REFERENCE_NOT_READABLE` (403); `FORMULA_VALUE_WRITE_REFUSED`, `FORMULA_TABLE_REFERENCED` (409) | `AoudaFormulaRefusedException` (an `AoudaRequestException`), with `Kind` a `FormulaErrorKind`: `ColumnInvalid`, `Invalid`, `ReferenceInvalid`, `ReferenceNotPrimaryKey`, `Cycle`, `DepthExceeded`, `LimitExceeded`, `OverrideInvalid`, `EvaluateTooLarge`, `ScenarioTableInvalid` (**BL-2063, next train**), `ReferenceNotReadable`, `ValueWriteRefused`, `TableReferenced` |
+| `FORMULA_COLUMN_INVALID`, `FORMULA_INVALID`, `FORMULA_REFERENCE_INVALID`, `FORMULA_REFERENCE_NOT_PRIMARY_KEY`, `FORMULA_CYCLE`, `FORMULA_DEPTH_EXCEEDED`, `FORMULA_LIMIT_EXCEEDED`, `FORMULA_OVERRIDE_INVALID`, `FORMULA_EVALUATE_TOO_LARGE`, `SCENARIO_TABLE_INVALID` (**BL-2063, next train**) (400); `FORMULA_REFERENCE_NOT_READABLE` (403); `FORMULA_VALUE_WRITE_REFUSED`, `FORMULA_TABLE_REFERENCED`, `SCENARIO_LIVE_LIMIT` (**BL-2063, next train**) (409) | `AoudaFormulaRefusedException` (an `AoudaRequestException`), with `Kind` a `FormulaErrorKind`: `ColumnInvalid`, `Invalid`, `ReferenceInvalid`, `ReferenceNotPrimaryKey`, `Cycle`, `DepthExceeded`, `LimitExceeded`, `OverrideInvalid`, `EvaluateTooLarge`, `ScenarioTableInvalid` (**BL-2063, next train**), `ReferenceNotReadable`, `ValueWriteRefused`, `TableReferenced`, `ScenarioLiveLimit` (**BL-2063, next train**) |
 | `FORMULA_TOKEN_REQUIRES_PRIMARY` (421) | `AoudaFormulaTokenRequiresPrimaryException` (an `AoudaMisdirectedRequestException`): read from the primary |
 | `FORMULA_NOT_MAINTAINED` (503) | `AoudaFormulaNotMaintainedException` (an `AoudaServiceUnavailableException`): **not retried** and not counted against the circuit breaker; it is the node's state, not overload. (**BL-2063, next train**) Also what a replica answers to an evaluation |
 
@@ -1305,6 +1305,52 @@ await client.Scenario("drafts", "low").DiscardAsync();     // deletes that scena
   private drafts with the same scenario name share each cell's row**, so the second caller's `SetAsync` of a held cell is `403 AUTH_ROW_DENIED`
   (name private drafts apart); a table that is not a scenario table is `AoudaFormulaRefusedException` with `Kind` `ScenarioTableInvalid` from
   `SetAsync`, `DiscardAsync` and `KeepAsync`, and `OverrideInvalid` from `EvaluateAsync` (the evaluation's refusal of a set).
+
+### Live scenarios (**BL-2063, next train**)
+
+A **live** scenario table is one whose scenarios the formula maintainer keeps **computed**, in a values table you read and subscribe to like any table
+([the guide](../guides/formulas.md#live-scenarios-the-values-table); every wire fact is in the [HTTP reference](../reference/http-api.md#live-scenario-tables)). The handle above is
+unchanged — `SetAsync`, `EvaluateAsync`, `DiscardAsync`, `KeepAsync` — and the SDK adds the declaration, the values table's typed row and one typed refusal. Create the values table first, then
+declare the scenario table live with it:
+
+```csharp
+await client.Schema.CreateTableAsync(new CreateTableRequest
+{
+    Database = client.DatabaseName, Name = "casevalues",
+    Columns =
+    [
+        new() { Name = "scenario", Type = "String", PrimaryKeyOrder = 1 }, new() { Name = "key", Type = "String", PrimaryKeyOrder = 2 },
+        new() { Name = "table", Type = "String", PrimaryKeyOrder = 3 }, new() { Name = "column", Type = "String", PrimaryKeyOrder = 4 },
+        new() { Name = "value", Type = "String", IsNullable = true }, new() { Name = "reason", Type = "String", IsNullable = true },
+    ],
+});
+await client.Schema.CreateTableAsync(new CreateTableRequest
+{
+    Database = client.DatabaseName, Name = "cases", Scenarios = ScenariosDeclaration.LiveInto("casevalues"),
+    Columns = [/* the seven columns of a scenario table, as above */],
+});
+
+await client.Scenario("cases", "low").SetAsync([FormulaOverride.Of("pnl", "value", 900m, ("Field", "Revenue"), ("Period", 2026L))]);
+
+// the read carries the client's consistency token from the set, so it waits for the maintainer
+var rows = await client.GetTable<ScenarioValueRow>("casevalues").Where("scenario", "eq", "low").ToListAsync();
+foreach (var r in rows)   // only the cells that differ from the stored value
+    Console.WriteLine($"{r.Table}.{r.Column} {r.Key} = {r.ParseValue()} {r.Reason}");
+
+// a grid subscribes the same way
+await foreach (var e in client.GetTable<ScenarioValueRow>("casevalues").Where("scenario", "eq", "low").SubscribeAsync(ct))
+    Console.WriteLine($"{e.Type} {e.Row?.Column} {e.Row?.Value}");
+```
+
+- **`ScenariosDeclaration.LiveInto("casevalues")`** is the `Scenarios` member of the request (`true` converts implicitly to a stored scenario table, as before); a table detail's `Scenarios` reads it back
+  (`Live`, `Values`). **`ScenarioValueRow`** is the values table's row: `Scenario`, `Key` (the cell's key text, **opaque**), `Table`, `Column`, `Value` (the cell's value as canonical JSON text, `null`
+  when the value is null in the scenario) and `Reason`; `ParseValue()` gives the value as a `JsonElement` (a number keeps its digits: `GetDecimal()`) or `null`.
+- **Only the maintainer writes the values table.** Any other write is `AoudaFormulaRefusedException` with `Kind` `ValueWriteRefused` (409), whatever type it is written through; the row class is a read shape.
+- **A live value is eventual**, as a formula's is: the maintainer computes it after the write. A read that carries the client's token waits (`409 TOKEN_UNSATISFIED` — `AoudaRequestException` with
+  that `ErrorCode` — if the wait runs out: read again); a replica refuses the token (`AoudaFormulaTokenRequiresPrimaryException`); a read without one may be a step behind.
+- **A database keeps 16 live scenarios.** A `SetAsync` that would open a 17th is `AoudaFormulaRefusedException` with `Kind` `ScenarioLiveLimit` (409, **not retried**: discard one, or keep the draft in a
+  scenario table that is not live). A `SetAsync` into a live table is also `Kind` `ReferenceNotReadable` (403) when you may not read a row the override's formulas read; it names the override, never the row.
+- Discarding or keeping a scenario empties its values rows; **`KeepAsync` is still not atomic**. A live table needs a formula table to compute from.
 
 ## 8d) Backup and restore {#backup}
 

@@ -109,6 +109,8 @@ between two versions of one partition). The server's declaration is exported bes
   To carry the rest: stop the old server, start its build on a **copy** of the data directory, drop those tables there, and dump the copy.
   Their rows do not cross: keep the old data directory and its backups, which only the old build reads, and write those rows
   again from their source.
+- **A live scenario table's values** (**BL-2063, next train**). The rows of a [values table](formulas.md#live-scenarios-the-values-table) are the formula maintainer's computed output and may move while a dump
+  runs, so they are noted (`DUMP_SCENARIO_VALUES_NOT_DUMPED`) and not dumped. The values table itself is: `aouda load` creates it empty, and the maintainer computes it after the load.
 - **A branch's rows.** Each branch is noted (`DUMP_BRANCH_NOT_DUMPED`) and not dumped. A [backup](backup.md) carries branches and an exact restore
   brings them back, but only a build of the same data-directory format reads it: before an upgrade that changes the format, copy what you
   need out of a branch into its parent.

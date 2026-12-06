@@ -884,11 +884,15 @@ When the planner decides, `POST …/scenarios/drafts/low/keep` applies the case 
 answer, and Keep again after fixing what it names. [The formulas guide](formulas.md#scenarios-a-draft-the-database-keeps) runs every one of these calls
 on a small model and shows their real answers; the SDKs wrap them as `client.Scenario("drafts", "low")` and `client.scenario("drafts", "low")`.
 
+(**BL-2063, next train**) A case everyone watches — a board's low and high figures on a screen — can be made **live**: declare the scenario table with its values table and the database keeps
+every dependent figure of each case computed in a table you subscribe to, with no call to evaluate. It costs the maintainer work on every commit that reaches the case, and a database keeps 16
+of them: [live scenarios](formulas.md#live-scenarios-the-values-table).
+
 ---
 
 ## Where to go next
 
-- [Formulas: scenarios](formulas.md#scenarios-a-draft-the-database-keeps) — keep a low and a high case, evaluate them side by side, apply one with Keep.
+- [Formulas: scenarios](formulas.md#scenarios-a-draft-the-database-keeps) — keep a low and a high case, evaluate them side by side, apply one with Keep; [live scenarios](formulas.md#live-scenarios-the-values-table) — have the database keep a case's figures computed in a table you subscribe to.
 - [Formulas](formulas.md) — every rule this guide used, the functions, the limits and what is deliberately not there.
 - [Freshness](freshness.md) — tokens, and why a token read of a formula table on a replica is refused.
 - [Real-time streaming](real-time.md) — subscriptions, resuming, and the `change` message.

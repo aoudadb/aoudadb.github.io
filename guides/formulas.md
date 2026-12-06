@@ -18,7 +18,7 @@ any other.
 **On this page:** [The model](#the-model-on-one-screen) · [The column](#the-column) · [Input and formula rows](#input-rows-and-formula-rows) ·
 [Writing a formula](#writing-a-formula) · [References](#references) · [What a formula may contain](#what-a-formula-may-contain) ·
 [Types](#types-the-driven-column-decides) · [When values change](#when-values-change-eventual-consistency-and-tokens) ·
-[Null and explain](#a-cell-that-cannot-be-computed-null-and-explain) · [What if?](#what-if-evaluate-without-writing) · [Scenarios](#scenarios-a-draft-the-database-keeps) ·
+[Null and explain](#a-cell-that-cannot-be-computed-null-and-explain) · [What if?](#what-if-evaluate-without-writing) · [Scenarios](#scenarios-a-draft-the-database-keeps) · [Live scenarios](#live-scenarios-the-values-table) ·
 [Live](#live-subscriptions) · [Security](#security) ·
 [DDL](#changing-the-schema) · [Restart, replicas, branches, backup](#restart-replicas-branches-and-backup) ·
 [Limits](#limits-and-what-is-not-there) · [Known issues](#known-issues) · [Troubleshooting](#troubleshooting)
@@ -659,6 +659,174 @@ C# `client.Scenario("drafts", "plan")` and TypeScript `client.scenario("drafts",
 the scenario's table is declared with `scenarios: true` in `createTable`. Neither SDK re-sends a scenario write after an outcome that proves
 nothing — a timeout, a plain 503: call it again, which for Keep is safe. See the [.NET](../clients/dotnet.md#stored-scenarios-bl-2063-next-train) and
 [TypeScript](../clients/typescript.md#stored-scenarios-bl-2063-next-train) client pages.
+A scenario table declared **live** adds nothing to those calls: the SDKs declare it (`ScenariosDeclaration.LiveInto` in C#, `scenarios: { live: true, values }` in
+TypeScript), type the values table's row (`ScenarioValueRow`) and type its one new refusal, `SCENARIO_LIVE_LIMIT`; [live scenarios](#live-scenarios-the-values-table) below says the rest.
+
+---
+
+## Live scenarios: the values table
+
+(**BL-2063, next train**) A stored scenario is **evaluated when you ask**. A **live** scenario is evaluated **for you, all the time**: the database
+keeps each live scenario's computed figures in a table, so a grid can subscribe to "the low case" and see every dependent number move when an input
+of the model — or an override of the case — changes. You do not call anything to see them. Every JSON answer below is output of a real server, run on
+the model of [the first sections](#the-model-on-one-screen) (`pnl` with `Profit`, `Tax` and `Margin` as formula rows) and a `cases` scenario table;
+a request or an answer is shortened where marked.
+
+A live scenario costs the maintainer work on **every commit that reaches its cells** ([the cost](#the-cap-and-the-cost)), and a values table is a **copy
+of computed figures that readers see under that table's own policy** ([security](#security-of-a-live-scenario)): both are reasons it is a choice made per
+scenario table, not the default of a scenario.
+
+### Declare it: the values table first
+
+A live scenario table is a [scenario table](#the-scenario-table) with `"scenarios": { "live": true, "values": "<table>" }` instead of `true`. The
+**values table** is an ordinary table you create **first**, with a fixed shape — and nothing else in it, because only the formula maintainer writes it:
+
+| Column | Type | |
+|---|---|---|
+| `scenario` | `String` | primary key 1 — the live scenario's name |
+| `key` | `String` | primary key 2 — the cell's key as the formula index writes it (`s:Profit` U+001F `i:2026`: each part typed, joined by U+001F) |
+| `table` | `String` | primary key 3 — the cell's table |
+| `column` | `String` | primary key 4 — the cell's column (a formula row's driven column) |
+| `value` | `String`, nullable | the cell's value in the scenario, as its JSON text (`"300"`, `"0.33"`); SQL null when the value is null in the scenario |
+| `reason` | `String`, nullable | why it is null there (`"division by zero."`, as [`explain`](#a-cell-that-cannot-be-computed-null-and-explain) says it); SQL null otherwise |
+
+```bash
+curl -s -X POST "$AOUDA/api/databases/finance/tables" "${A[@]}" -d '{
+  "database": "finance", "name": "casevalues",
+  "columns": [
+    { "name": "scenario", "type": "String", "primaryKeyOrder": 1 }, { "name": "key",    "type": "String", "primaryKeyOrder": 2 },
+    { "name": "table",    "type": "String", "primaryKeyOrder": 3 }, { "name": "column", "type": "String", "primaryKeyOrder": 4 },
+    { "name": "value",    "type": "String", "isNullable": true },   { "name": "reason", "type": "String", "isNullable": true } ] }'
+
+curl -s -X POST "$AOUDA/api/databases/finance/tables" "${A[@]}" -d '{
+  "database": "finance", "name": "cases", "scenarios": { "live": true, "values": "casevalues" },
+  "columns": [ …the seven columns of a scenario table… ] }'
+```
+
+The table detail (`GET …/tables/cases`) and the schema read `"scenarios":{"live":true,"values":"casevalues"}` back (a stored scenario table says `true`). The
+attribute is **fixed at create**, like a stored one's. A live declaration that breaks a rule is `400 SCENARIO_TABLE_INVALID`, naming it — the values
+table must exist, have exactly these columns, be `Strict`, and belong to one live table:
+
+```json
+{"error":"Scenario table 'cases' names its values table 'casevalues', which does not exist; create the values table first (ADR 0079 D-9).","code":"SCENARIO_TABLE_INVALID","details":null,"requestId":null}
+{"error":"Values table 'badvalues' has the columns scenario, key, table, column, value and reason and no other ('note' is one): only the formula maintainer writes it (ADR 0079 D-15).","code":"SCENARIO_TABLE_INVALID","details":null,"requestId":null}
+```
+
+A values table cannot be dropped while its live table exists, and **a formula may not read a values table** (`400 FORMULA_REFERENCE_INVALID`: its rows are
+the maintainer's output, an edge the formulas' dependency graph cannot see, so a formula over one could not settle). A live table needs a **formula table to
+compute from**: with none, there is nothing to evaluate and a token read of its values table waits until `409 TOKEN_UNSATISFIED`.
+
+### What it holds, and when it changes
+
+Set and discard scenarios with the [routes you already have](#set-record-the-draft-and-what-it-was-based-on). The first read of the values table after
+setting `low` (revenue 900) answers the cells that now differ from the stored model:
+
+```json
+{"columns":["scenario","key","table","column","value","reason"],"types":["String","String","String","String","String","String"],
+ "data":[["low","low","low"],["s:Profit\u001Fi:2026","s:Margin\u001Fi:2026","s:Tax\u001Fi:2026"],["pnl","pnl","pnl"],["value","value","value"],["300","0.33","66"],[null,null,null]],"rowCount":3, …}
+```
+
+It holds **only the cells whose value in the scenario differs from the stored one**: three rows here, not the model's whole size, and no row for `Revenue`
+itself (an override on an input is not a computed cell). Several scenarios share the table, told apart by `scenario`; one read of the whole table answers all of them.
+
+- **A cell back at its stored value loses its row.** Setting `low`'s revenue to what the model holds (1000) makes nothing differ; the next read of
+  `low` answers `"rowCount":0`.
+- **A cell that cannot be computed in the scenario has a null value and a reason.** With revenue overridden to `0` the margin is a division by zero:
+  `"data":[["zero","zero","zero"],["s:Profit\u001Fi:2026","s:Margin\u001Fi:2026","s:Tax\u001Fi:2026"],…,["-650",null,"-143"],[null,"division by zero.",null]]`.
+- **The scenario follows the model.** A scenario is recomputed when its overrides change (set, [Keep](#keep-apply-it-as-ordinary-writes) or discard), **when
+  a commit changes a cell its overrides' closure reads** — another writer moving `Cost` from 600 to 650 moved `low`'s answers (`Profit` 300 → 250, `Tax` 66 → 55, `Margin`
+  0.33 → 0.28) with nothing sent to the scenario — when a formula is added, edited or removed, and at every restart.
+- **An override that names no cell today** (its row deleted, its table or column dropped) is left out of the computation, as in an [evaluation](#evaluate-a-scenario);
+  it takes effect again if the row comes back.
+- **Keep and discard empty it.** A scenario's values rows go when its override rows do: after `DELETE …/scenarios/cases/high` the next read of `high` answers no rows.
+  Keep is [still not atomic](#keep-apply-it-as-ordinary-writes): a live scenario is the same stored scenario, computed.
+
+The values are exactly what [evaluating the same scenario](#evaluate-a-scenario) answers as `changed` — one computation, the formula maintainer's, not a second
+implementation — so a keystroke-by-keystroke draft (an evaluation) and a shared case everyone watches (a live scenario) never disagree.
+
+### Read it, subscribe to it, and what "eventually" means
+
+The values table is an **ordinary table**: query it, filter it, and subscribe to it like any table (a grid subscribes to `scenario = "low"` — the
+[same subscribe message](#live-subscriptions), with `"target": "casevalues"`). There is no other call.
+
+```json
+{ "type": "subscribe", "id": "low-case", "target": "casevalues",
+  "filter": { "and": [ { "column": "scenario", "op": "eq", "value": "low" } ] } }
+```
+
+*(a shape, not output: the subscribe message of the section below, aimed at the values table)*
+
+A subscriber receives the maintainer's rows as it writes them: a cell that differs arrives as an insert or an update, a cell back at its stored value as a delete
+(a cell may be written more than once while a burst of commits settles: the last row is the answer). **A live value is eventual, as a formula's is** ([When values change](#when-values-change-eventual-consistency-and-tokens)): the maintainer computes the scenario
+*after* the write that changed it, in the pass that follows the commit, so a plain read right after a write may still show the figures of before.
+
+- **A read that carries the write's consistency token waits** for the maintainer: the `token` of the write is sent as `X-Aouda-Token` (both SDKs do it for
+  you) and the read answers once the live values reflect it. The reads above did exactly that. When the wait runs out (`waitMs`, default 250 ms, at most 30 000)
+  the answer is `409 TOKEN_UNSATISFIED`; wait again.
+- **A values table has a cover of its own**: its token read waits for the live computation of **its** live table's scenarios and for the base formulas those read, not
+  for another live table's. A live computation that fails again and again holds its values table's cover, and the database's formula watermark, until it succeeds.
+- **A replica** serves the replicated values rows and computes none; a token read of a values table there is refused `421 FORMULA_TOKEN_REQUIRES_PRIMARY`, as for a
+  formula table. A change event of a values table carries what its values reflect, so a subscriber can keep the highest token it has seen.
+
+### Nobody writes it but the maintainer
+
+Every other write to a values table is refused **`409 FORMULA_VALUE_WRITE_REFUSED`** and nothing is written — an insert, an upsert, an update, a merge, a delete, a
+truncate, a delete-before and a bulk load alike, from any caller (the server's operator included):
+
+```json
+{"error":"table 'casevalues' is a live scenario table's values table: the formula maintainer computes its rows from the scenarios' overrides, and a write to it is refused (ADR 0079 D-15). Change the overrides in the scenario table instead.","code":"FORMULA_VALUE_WRITE_REFUSED","details":"Nothing was written. A computed value is the formula maintainer's to write: write a formula row's formula as null to make it an input; a live scenario's values follow its overrides.","requestId":"…"}
+```
+
+The rows are the maintainer's output; to change a figure, change the scenario's overrides (or the model).
+
+### Security of a live scenario
+
+A live value is computed **as the database does** — every formula value is (see [Security](#security)) — and **read under the values table's policy**. Two rules follow, and
+neither is optional:
+
+- **Who may set an override in a live table.** The override's **writer must be able to read every row its closure reads** — its own row, every formula cell that
+  depends on it, and every row those read — because what is written is a value computed from them, shown to readers of the values table. A writer who may not is
+  refused **`403 FORMULA_REFERENCE_NOT_READABLE`**, which names the **override**, never the hidden row (what the writer learns is that the override's closure reads a row they
+  may not read: structure, which an [evaluation's](#security-an-override-is-a-probe) cells bound already shows). This is the rule a formula's writer is held to, applied to the
+  override; it is checked **at the write**, on every path that writes the live table's rows, and a grant or a formula changed *later* does not re-check an override already stored.
+  *(The refusal's code and rule are stated here; this page's run used the server's operator, who may read everything, so it shows no output of it.)*
+- **Who may read the values table.** Whoever may read it sees the computed figures of every scenario in it, **whether or not they may read the rows those figures were computed from**.
+  Give `read` on a values table to the people who may see the model's figures, the way you would on a [materialized query's result](materialized.md); a private draft in a live
+  table is therefore not private from a reader of its values table. A row condition on the values table's `scenario` column restricts it, as on any table.
+
+The [evaluation's](#security-an-override-is-a-probe) probe rule — a cell that reads a row you may not read is `withheld` — does **not** apply to a live scenario: its figures are
+the database's, readable by exactly those the values table's policy admits, and that is why the writer's rule above is what keeps a hidden row from reaching them.
+
+### The cap, and the cost
+
+A database keeps at most **16 live scenarios** — the distinct scenario names across all of its live scenario tables. A write that would open a 17th is refused
+**`409 SCENARIO_LIVE_LIMIT`** and writes nothing; changing a scenario that already exists is never a new one, and discarding one makes room:
+
+```json
+{"error":"a database keeps at most 16 live scenarios (ADR 0079 D-16); this write to live scenario table 'cases' would open 1 more beside the 16 there are.","code":"SCENARIO_LIVE_LIMIT","details":"Nothing was written. Discard a live scenario you no longer need, or keep the draft in a scenario table that is not live (ADR 0079 D-16).","requestId":"…"}
+```
+
+The cap is a limit, not a setting. A scenario you do not need computed all the time belongs in a scenario table that is **not** live — evaluate it when you look.
+
+**The cost is a measurement, not a promise.** The maintainer recomputes a live scenario **whole** each time a commit reaches its cells, and writes the values rows that changed.
+Measured on an 8-vCPU, 30 GB server with nothing else running, on a model where every commit moves every cell of every scenario (the worst case: every figure differs):
+
+| The scenario's closure | One live scenario costs a commit about | The base pass for the same cells |
+|---|---|---|
+| 1 000 formula cells | 30–35 ms | about 0.25 s |
+| 5 000 | 100–155 ms | about 2.5 s |
+| 20 000 | 400 ms | about 19 s |
+
+It is **linear in the live scenarios a commit reaches** — at the cap of 16 and 5 000 cells the formulas' own lag behind a commit grew from 2.5 s to 6.7 s — so a model of thousands of cells with
+many live scenarios is the case to size, not a handful of named cases (low, base, high). A commit never waits for it: the cost is **lag in the figures**, never a slower write. See
+[Sizing](sizing.md#formula-tables-what-they-cost) for the formula cells themselves.
+
+### Restart, crash, restore and dump
+
+- **Every start recomputes every live scenario** — a restart, a crash recovery, a promoted replica — after the base formulas; a values table needs no repair, and rows of a scenario the live table no longer holds are deleted.
+- **A bulk load or restore into a live table** (or a truncate of it) recomputes every scenario its rows bring.
+- **`aouda dump` does not write the values table's rows** (`DUMP_SCENARIO_VALUES_NOT_DUMPED`: they are computed output that may move while the dump runs), and `aouda load` creates the values table empty; the
+  maintainer computes it after the load. A [backup](backup.md) is an exact copy and carries both.
 
 ---
 
@@ -758,6 +926,9 @@ a query a formula reads.
 - A **branch** validates formulas written on it like the main database (its index of formulas is built when it opens) but computes none: it
   shows the values it inherited, and a formula written on the branch has a null value (BL-1436). `explain` still works on a branch: it
   shows what the formula computes now from the branch's rows, beside the null the branch stores.
+- **Live scenarios** (**BL-2063, next train**): a restart or crash recomputes every live scenario; a replica serves the replicated values table and computes none, and refuses a
+  token read of it `421 FORMULA_TOKEN_REQUIRES_PRIMARY`; `aouda dump` does not carry a values table's rows (the maintainer computes them after a load). See
+  [the live section](#restart-crash-restore-and-dump).
 - **Point-in-time restore**: see BL-1485 under [Known issues](#known-issues) before restoring a database that has formula tables to a point in
   time.
 
@@ -775,6 +946,7 @@ a query a formula reads.
 | Token wait | `waitMs` default 250 ms, at most 30 000 ms |
 | A what-if evaluation (**BL-2063, next train**) | 16 sets a call, 1 000 overrides a set, 100 000 formula cells evaluated a call, a 10 s deadline (`FORMULA_EVALUATE_TOO_LARGE`) |
 | A stored scenario (**BL-2063, next train**) | 1 000 overrides (a set, an evaluation of it, a Keep — the rows you may read); scenario overrides count against no formula cap and wake nothing |
+| Live scenarios (**BL-2063, next train**) | 16 a database, across all its live scenario tables (`SCENARIO_LIVE_LIMIT`, 409); a limit, not a setting. A values table is written by the maintainer alone (`FORMULA_VALUE_WRITE_REFUSED`) |
 
 There is no configuration key for any of this.
 
@@ -782,7 +954,7 @@ There is no configuration key for any of this.
 column-level security (private formulas); a variant type (one type per driven column); ranges or aggregation across rows in a formula (a
 `SUM` is a [materialized query](materialized.md) whose result row a formula reads); a structural what-if (**BL-2063, next train**: an
 [evaluation](#what-if-evaluate-without-writing) answers changed *values*, not new rows, changed formulas or new columns); an **atomic Keep**
-(**BL-2063, next train**: a [Keep](#keep-apply-it-as-ordinary-writes) is one write per override and **not atomic**; a transaction across tables is BL-1122); a scenario on a branch (a branch computes no formulas, BL-1436); an
+(**BL-2063, next train**: a [Keep](#keep-apply-it-as-ordinary-writes) is one write per override and **not atomic**; a transaction across tables is BL-1122); a scenario on a branch (a branch computes no formulas, BL-1436); a live scenario that is not eventual (its values follow the write that changed them, as a formula's do), or one computed incrementally (the maintainer recomputes a woken scenario whole, which is why the cap is 16); an
 evaluation as of a past point; Excel compatibility or `A1` addressing; a
 grid or UI component; values computed per viewer.
 
