@@ -1297,11 +1297,14 @@ await client.Scenario("drafts", "low").DiscardAsync();     // deletes that scena
   a partly kept scenario; a Keep that fails midway leaves the overrides it kept kept. **Keep again continues** and never writes a value twice.
   Check the answer: a Keep that returns has not necessarily kept everything.
 - **Writes are never re-sent after an outcome that proves nothing** (a timeout, a connection lost after the request went out, a plain 503): the
-  call throws, and you call it again — safe for Keep and set, by the design above. A capacity refusal the server did not apply is retried. An
-  evaluation writes nothing and is re-sent on a transient failure as before.
+  call throws, and you call it again. That is safe for `KeepAsync` and `DiscardAsync`, by the design above; **not blindly for `SetAsync`**: a set
+  that landed and is sent again re-bases each override on the value stored *then*, so a change another writer made in between becomes what the
+  draft "started from" and Keep would overwrite it. Read the scenario's rows (an ordinary query) to see whether the set landed before setting
+  again. A capacity refusal the server did not apply is retried. An evaluation writes nothing and is re-sent on a transient failure as before.
 - **Security is the server's:** the scenario is the rows of the table *you* may read, written and deleted under *your* statements; **two callers'
   private drafts with the same scenario name share each cell's row**, so the second caller's `SetAsync` of a held cell is `403 AUTH_ROW_DENIED`
-  (name private drafts apart); a table that is not a scenario table is `AoudaFormulaRefusedException` with `Kind` `ScenarioTableInvalid`.
+  (name private drafts apart); a table that is not a scenario table is `AoudaFormulaRefusedException` with `Kind` `ScenarioTableInvalid` from
+  `SetAsync`, `DiscardAsync` and `KeepAsync`, and `OverrideInvalid` from `EvaluateAsync` (the evaluation's refusal of a set).
 
 ## 8d) Backup and restore {#backup}
 
