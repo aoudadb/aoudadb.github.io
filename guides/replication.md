@@ -137,11 +137,11 @@ If you do nothing:
 | `Aouda:ReplicaSet` | `null` | Server starts in `Standalone` role |
 | `ReplicaSet.HeartbeatIntervalMs` | `2000` | Heartbeats every 2s when clustered |
 | `ReplicaSet.ElectionTimeoutMs` | `10000` | Primary failure detection threshold |
-| `ReplicaSet.ReplicationPort` | `5433` | WAL streaming port; election uses `+1` offset |
+| `ReplicaSet.ReplicationPort` | `5433` | WAL streaming port; election uses `+1` offset. (**Replication-Build-2, next train**) The election port speaks election protocol 2: each message carries its length, the magic `ELCT`, version 2 and the set's name and members hash; a peer of the previous protocol is refused (`ELECTION_PROTOCOL_REFUSED`), one of another set dropped (`REPLICA_SET_MISMATCH`), and heartbeats go over one kept mutual-TLS connection per peer |
 | `NodeConfig.Priority` | `5` | Eligible default election weight |
 | `NodeConfig.Hidden` | `false` | Node is visible/read-candidate unless role says otherwise |
 | `NodeConfig.Backup` | `false` | No backup-node behavior unless explicitly set |
-| `NodeConfig.TemperatureProfile` | `Balanced` | Neutral hot/cold hinting |
+| `NodeConfig.TemperatureProfile` | `Balanced` | Neutral hot/cold hinting (**Replication-Build-2, next train**) Removed (nothing read it): refused at start, `SETTING_REMOVED`. |
 | `NodeConfig.Subscriptions` | empty list | Subscribe to all databases and all tables (**Replication-Build-1, next train**) No longer true: removed — `Aouda:ReplicaSet:ThisNode:Subscriptions` refuses the start (`SETTING_REMOVED`); a member replicates every `Replicate` database whole. |
 | `ArchiveConfig.Enabled` | `false` | No standalone archive mode unless enabled |
 | `Databases:{db}:ReplicationMode` | `Replicate` | DB participates in replication by default |
@@ -187,7 +187,10 @@ If you do nothing:
     table that receives no row after the image applies it at its next row, and a bulk-loaded copy is not marked: **BL-1951**).
 - Election and failover mechanics:
   - Heartbeat protocol and failure detection. (**BL-980, 0.4.0**) An election heartbeat must carry its profile, hints,
-    hidden flag and per-database fields; one missing any of them is not accepted.
+    hidden flag and per-database fields; one missing any of them is not accepted. (**Replication-Build-2, next train**) Election protocol 2: a heartbeat carries
+    the sender's role, flags, priority, lease generation and its databases' roots (last term, end) — no profile, no hints, no timestamp
+    (silence is measured on the receiver's clock) — and one that does not decode, names another set or claims another member is dropped
+    before anything reads it.
   - Priority-based election with quorum and fencing token step-down. (**BL-1442, next train**) The fencing token is deleted: the term is the one fence.
   - Role transition wiring in server startup service.
 - Routing controls:
@@ -405,7 +408,7 @@ Key implementation anchors:
 | Capability question | Typical systems | Aouda approach | User impact |
 |---|---|---|---|
 | How is replication state transferred? | Mix of snapshot/state shipping and log paths | WAL-first replication model plus checkpoint bootstrap fallback | Clearer durability model and predictable catch-up path |
-| Can workload-specialized replicas be represented directly? | Usually external routing metadata only | `TemperatureProfile` and `HotTableHints` embedded in node config + heartbeat/topology | Better placement signals for future smart routing |
+| Can workload-specialized replicas be represented directly? | Usually external routing metadata only | `TemperatureProfile` and `HotTableHints` embedded in node config + heartbeat/topology (**Replication-Build-2, next train**) Removed: nothing read them | Better placement signals for future smart routing |
 | Are subscriptions coarse or fine-grained? | Often DB-level only | Per-database + per-table filtering in the (v4) handshake and coverage API | Reduce replica traffic and tailor read replicas |
 | Is write concern integrated with server config hierarchy? | Often request-only or static-only | Request -> table -> database hierarchy with timeout behavior and explicit status response | Stronger durability control per workload without full cluster-wide defaults |
 | Is replication observability first-class? | External tooling required for many details | Built-in `status`, `topology`, `coverage`, health thresholds, and counters | Faster diagnosis and safer operations |
@@ -413,7 +416,7 @@ Key implementation anchors:
 ## 2.10 Configuration and settings reference (complete surface)
 
 {: .note }
-**Precedence and restart:** [Server configuration](server-configuration.md). Keys below bind at **startup** from code defaults, optional `appsettings.json`, `AOUDA_*` env vars, or CLI flags (CLI wins). After API cluster join, `{DataPath}/cluster-state.json` overrides static `Aouda:ReplicaSet` on restart.
+**Precedence and restart:** [Server configuration](server-configuration.md). Keys below bind at **startup** from code defaults, optional `appsettings.json`, `AOUDA_*` env vars, or CLI flags (CLI wins). After API cluster join, `{DataPath}/cluster-state.json` overrides static `Aouda:ReplicaSet` on restart. (**Replication-Build-2, next train**) No longer: membership is static — `Aouda:ReplicaSet`, identical on every member; the join and leave routes and `--join` are removed, and a saved cluster record is not read.
 
 | Setting | Type | Default | Allowed values | Where set | Notes |
 |---|---|---|---|---|---|
@@ -424,8 +427,8 @@ Key implementation anchors:
 | `Aouda:ReplicaSet:ThisNode:Priority` | int | `5` | `0..100` | appsettings/env | Higher number is more preferred for primary election; `0` means never candidate |
 | `Aouda:ReplicaSet:ThisNode:Hidden` | bool | `false` | true/false | appsettings/env | Hidden cannot serve default reads |
 | `Aouda:ReplicaSet:ThisNode:Backup` | bool | `false` | true/false | appsettings/env | Backup role startup behavior |
-| `Aouda:ReplicaSet:ThisNode:TemperatureProfile` | enum/string | `Balanced` | `Balanced`, `OLTP`, `OLAP`, `Custom` | appsettings/env | Unknown values parse to `Balanced` |
-| `Aouda:ReplicaSet:ThisNode:HotTableHints` | string[] | `[]` | table names | appsettings/env | Hinting signal only |
+| `Aouda:ReplicaSet:ThisNode:TemperatureProfile` | enum/string | `Balanced` | `Balanced`, `OLTP`, `OLAP`, `Custom` | appsettings/env | Unknown values parse to `Balanced` (**Replication-Build-2, next train**) Removed: refused at start, `SETTING_REMOVED`. |
+| `Aouda:ReplicaSet:ThisNode:HotTableHints` | string[] | `[]` | table names | appsettings/env | Hinting signal only (**Replication-Build-2, next train**) Removed: refused at start, `SETTING_REMOVED`. |
 | `Aouda:ReplicaSet:ThisNode:Subscriptions` | list | empty | per-db filter list | appsettings/env | Empty means all DBs/tables (**Replication-Build-1, next train**) Removed: refused at start, `SETTING_REMOVED`. |
 | `...Subscriptions[*].DatabaseName` | string | n/a | existing DB names | appsettings/env | Secondary subscription scope (**Replication-Build-1, next train**) Removed with `Subscriptions`. |
 | `...Subscriptions[*].Tables.Mode` | enum | `All` | `All`, `Include`, `Exclude` | appsettings/env | Include/Exclude require names (**Replication-Build-1, next train**) Removed with `Subscriptions`. |
@@ -945,8 +948,8 @@ _Updated 2026-04-08 after P16 completion._
 
 ### Resolved gaps
 
-- ~~Dynamic cluster membership~~ — ✅ **Resolved (P16 Epic A, task A.3)**: full cluster lifecycle REST APIs at `/admin/cluster/` — join, leave, promote, failover, drain, config. Runtime cluster state persists to `cluster-state.json`. Join-on-startup via `--join` CLI flag. See `docs/tasks/P16/P16-SA3-Cluster-Lifecycle-APIs-And-Witness.md`.
-- ~~Witness/arbiter node role~~ — ✅ **Resolved (P16 Epic A, task A.8)**: `NodeConfig.Arbiter = true`, participates in elections but stores no data. CLI: `--role witness`. (**w:majority by membership, next train**) `ThisNode:Arbiter` is removed (refused at start, `SETTING_REMOVED`): the set names its arbiter, identically on every member, `Aouda:ReplicaSet:TieBreaker:Arbiter`, and a set's shape is checked at start (one data-bearing member takes no tie-breaker; nor do three or more when odd).
+- ~~Dynamic cluster membership~~ — ✅ **Resolved (P16 Epic A, task A.3)**: full cluster lifecycle REST APIs at `/admin/cluster/` — join, leave, promote, failover, drain, config. Runtime cluster state persists to `cluster-state.json`. Join-on-startup via `--join` CLI flag. See `docs/tasks/P16/P16-SA3-Cluster-Lifecycle-APIs-And-Witness.md`. (**Replication-Build-2, next train**) Membership is static again, on purpose: join, leave, drain and the config patch are removed (`404` / `405`), `--join` and `--role` refuse the start (`SETTING_REMOVED`), and a set is changed by reconfiguring and restarting every member.
+- ~~Witness/arbiter node role~~ — ✅ **Resolved (P16 Epic A, task A.8)**: `NodeConfig.Arbiter = true`, participates in elections but stores no data. CLI: `--role witness` (**Replication-Build-2, next train**) (removed with `--join`, `SETTING_REMOVED`). (**w:majority by membership, next train**) `ThisNode:Arbiter` is removed (refused at start, `SETTING_REMOVED`): the set names its arbiter, identically on every member, `Aouda:ReplicaSet:TieBreaker:Arbiter`, and a set's shape is checked at start (one data-bearing member takes no tie-breaker; nor do three or more when odd).
 - ~~Cloud control plane orchestration~~ — ✅ **Resolved (P16 Epics F)**: Hub control plane with `IClusterProvisioner`, K8s operator reconciling `AoudaCluster` CRD objects. See `docs/tasks/P16/P16-Completion-Report.md` §7.
 - ~~No first-class cluster management from Studio~~ — ✅ **Resolved (P16 Epic C)**: Studio cluster ops (add/remove node, promote, failover), topology visualization, node detail views.
 - ~~No Kubernetes deployment~~ — ✅ **Resolved (P16 Epic E)**: Helm chart (`charts/aouda-cluster/`) with StatefulSet, replication bootstrap settings, witness support (chart reference only; `replicaCount > 1` is not supported). See `docs/dev/Functionality-Cloud-And-Hub.md` §5.

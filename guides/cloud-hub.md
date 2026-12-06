@@ -50,7 +50,7 @@ The Aouda server binary is a single executable supporting subcommand dispatch.
 
 | Command | Purpose | Key Options |
 |---------|---------|-------------|
-| `aouda start` | Production server with persistent storage | `--data-dir <path>`, `--bind <ip:port>`, `--port <port>`, `--join <primary:port>`, `--role <role>` |
+| `aouda start` | Production server with persistent storage | `--data-dir <path>`, `--bind <ip:port>`, `--port <port>` ((**Replication-Build-2, next train**) `--join` and `--role` are removed: a set is configured, `SETTING_REMOVED`) |
 | `aouda stop` | Gracefully stop a locally-running server | `--server <url>`, `--force` |
 | `aouda reload` | (**BL-1427, 0.14.0**) Re-read a running server's declaration (databases, schema, roles and principals) and converge it without a restart; exit `0` nothing to change, `2` applied changes, `1` refused or partial | `--server <url>`, `--key-file <path>` / `--key-env <name>` (a server key; `--key` is refused), `--json` |
 | `aouda version` | Print version and exit | — |
@@ -89,10 +89,14 @@ This gives fast startup with persistent-across-restarts behavior. For a fully ep
 | `--data-dir` | `Aouda:DataPath` | `AOUDA_DATAPATH`, `AOUDA_DATA_PATH` (alias) |
 | `--bind` | `Aouda:Bind` | `AOUDA_BIND` |
 | `--port` | `Aouda:Port` | `AOUDA_PORT` |
-| `--role` | `Aouda:Role` | `AOUDA_ROLE` |
-| `--join` | `Aouda:Join` | `AOUDA_JOIN` |
+| `--role` | `Aouda:Role` | `AOUDA_ROLE` — (**Replication-Build-2, next train**) removed, refused at start (`SETTING_REMOVED`) |
+| `--join` | `Aouda:Join` | `AOUDA_JOIN` — (**Replication-Build-2, next train**) removed, refused at start (`SETTING_REMOVED`) |
 
 ### Cluster Bootstrap via CLI
+
+(**Replication-Build-2, next train**) **Membership is static**: `--join` and `--role` below are removed and refuse the start (`SETTING_REMOVED`). Configure
+`Aouda:ReplicaSet` (`Name`, `Members`, `ThisNode:Address`, `Tls`, `ListenAddress`, and `TieBreaker:Arbiter` for a witness) identically on
+every member instead; the [replication guide](replication.md) has the settings. Before this train:
 
 ```bash
 # Start primary
@@ -416,6 +420,7 @@ Access is a principal's statements. The credential is an `aouda_` key or a sessi
 ### Cluster API Examples
 
 ```bash
+# (**Replication-Build-2, next train**) join, leave and the config patch are removed (404 / 405): membership is static.
 # Join a node to a cluster
 curl -s -X POST http://localhost:5000/admin/cluster/join \
      -H "Content-Type: application/json" \
