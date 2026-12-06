@@ -5863,7 +5863,6 @@ Get replication status: this node's own, and the replica set's members as this n
       "address": "node-a:5433",
       "role": "Primary",
       "isSelf": true,
-      "temperatureProfile": "Balanced",
       "isHidden": false,
       "isReadCandidate": true,
       "perDatabaseStatus": { "app": { "walPosition": 1000, "lagBytes": 0 } }
@@ -5872,7 +5871,6 @@ Get replication status: this node's own, and the replica set's members as this n
       "address": "node-b:5433",
       "role": "Secondary",
       "isSelf": false,
-      "temperatureProfile": "Balanced",
       "isHidden": false,
       "isReadCandidate": true,
       "perDatabaseStatus": { "app": { "walPosition": 700, "lagBytes": 300 } }
@@ -5881,7 +5879,6 @@ Get replication status: this node's own, and the replica set's members as this n
       "address": "node-c:5433",
       "role": "Secondary",
       "isSelf": false,
-      "temperatureProfile": "Balanced",
       "isHidden": false,
       "isReadCandidate": true,
       "perDatabaseStatus": {
@@ -5934,73 +5931,29 @@ holds the node itself.
 
 | Member field | Meaning |
 |---|---|
-| `address`, `role`, `isSelf`, `temperatureProfile`, `isHidden`, `isReadCandidate` | as in the [topology](#get-adminreplicationtopology) |
+| `address`, `role`, `isSelf`, `isHidden`, `isReadCandidate` | as in the [topology](#get-adminreplicationtopology) |
 | `perDatabaseStatus` | database name → `{ "walPosition", "lagBytes" }`. `walPosition` is where the member is in that database's log; `lagBytes` is how many WAL bytes that is behind the primary, `0` for the primary itself. `lagBytes` is **`null` when this node does not know the primary's position** for the database, and a member this node has not heard from has an **empty** `perDatabaseStatus`: both are *unknown*, not *no lag*. Until this release an unknown lag was `0`, and so was every secondary's when the primary was asked and the asked node's own |
 
 ---
 
-### Cluster Lifecycle Endpoints
+### Cluster Endpoints
 
 All endpoints are under `/admin/cluster/`.
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `POST` | `/admin/cluster/join` | Join a running cluster |
-| `DELETE` | `/admin/cluster/leave` | Leave the current cluster (revert to standalone) |
 | `POST` | `/admin/cluster/promote` | Promote this node to primary via election |
 | `POST` | `/admin/cluster/failover` | Step down this primary and trigger a new election |
-| `POST` | `/admin/cluster/drain/{nodeAddress}` | Mark a member as draining |
-| `GET` | `/admin/cluster/config` | Get current cluster configuration |
-| `PATCH` | `/admin/cluster/config` | Update mutable cluster configuration fields |
+| `GET` | `/admin/cluster/config` | Get the cluster configuration this node runs with |
 
-#### `POST /admin/cluster/join`
-
-Join this node to a running replica set while the server is running.
-Idempotent: repeating the same call returns 200 without restarting replication.
-
-**Request body:**
-
-```json
-{
-  "replicaSetName": "rs0",
-  "primaryAddress": "primary:5000",
-  "thisNodeAddress": "this:5001",
-  "role": "secondary"
-}
-```
-
-`role` is optional: `"secondary"` (default) or `"witness"` (arbiter — votes but stores no data).
-
-**Responses:**
-
-| Status | Meaning |
-|--------|---------|
-| `200` | Joined successfully (or already a member of this cluster) |
-| `409` | Node is already a member of a different cluster — call `DELETE /admin/cluster/leave` first |
-
-**200 response:**
-
-```json
-{ "message": "Joined cluster successfully", "replicaSetName": "rs0" }
-```
-
-After a successful join, `cluster-state.json` is written to `{dataPath}/cluster-state.json`.
-On the next server restart the node reconnects automatically without the `--join` flag.
-
----
-
-#### `DELETE /admin/cluster/leave`
-
-Remove this node from its cluster and revert to standalone mode.
-Idempotent: safe to call when already standalone.
-
-**Response (200):**
-
-```json
-{ "message": "Left cluster, now running as standalone" }
-```
-
----
+(**Replication-Build-2, next train**) **Membership is static.** A replica set is `Aouda:ReplicaSet` — its `Name`, its `Members` and the
+timings — configured identically on every member; a change of members, or of the heartbeat interval or election timeout, is a
+configuration change and a restart of every member. The routes that changed it at runtime are removed: `POST /admin/cluster/join`,
+`DELETE /admin/cluster/leave` and `POST /admin/cluster/drain/{nodeAddress}` answer `404`, and `PATCH /admin/cluster/config` answers `405`.
+A server started with `--join` or `--role` (`Aouda:Join`, `Aouda:Role`), or with `Aouda:ReplicaSet:ThisNode:TemperatureProfile` or
+`…:HotTableHints`, is refused at start with `SETTING_REMOVED`, naming the setting. A cluster record saved by an older build's join in the
+`_settings` database is not read (`CLUSTER_RECORD_IGNORED` is logged at start). To take a node out of a set, stop it, remove
+`Aouda:ReplicaSet` and run `aouda replication clear-member --data-dir <dir>` on its data directory.
 
 #### `POST /admin/cluster/promote`
 
@@ -6030,31 +5983,9 @@ Only callable on the current primary.
 
 ---
 
-#### `POST /admin/cluster/drain/{nodeAddress}`
-
-Mark a member node as draining. The drain state is visible in `GET /admin/cluster/config`
-and is reset on server restart (in-memory only — operational state, not persisted).
-
-**Path parameter:** `nodeAddress` — host:port of the member to drain.
-
-**Responses:**
-
-| Status | Meaning |
-|--------|---------|
-| `200` | Node marked as draining |
-| `404` | Unknown node address |
-
-**200 response:**
-
-```json
-{ "nodeAddress": "node1:5000", "isDraining": true }
-```
-
----
-
 #### `GET /admin/cluster/config`
 
-Get the current cluster configuration.
+Get the cluster configuration this node runs with.
 
 **Standalone response (200):**
 
@@ -6069,37 +6000,14 @@ Get the current cluster configuration.
   "mode": "cluster",
   "replicaSetName": "rs0",
   "members": [
-    { "address": "node1:5000", "isDraining": false },
-    { "address": "node2:5000", "isDraining": true }
+    { "address": "node1:5000" },
+    { "address": "node2:5000" }
   ],
   "thisNode": { "address": "node1:5000", "priority": 5, "arbiter": false },
   "heartbeatIntervalMs": 2000,
   "electionTimeoutMs": 10000
 }
 ```
-
----
-
-#### `PATCH /admin/cluster/config`
-
-Update mutable cluster configuration fields without a restart.
-
-**Mutable fields:** `heartbeatIntervalMs`, `electionTimeoutMs`
-
-**Immutable fields (rejected with 400):** `replicaSetName`, `members`, `thisNode`
-
-**Request body (all fields optional):**
-
-```json
-{ "heartbeatIntervalMs": 3000 }
-```
-
-**Responses:**
-
-| Status | Meaning |
-|--------|---------|
-| `200` | Updated; body is the new `ClusterConfigResponse` |
-| `400` | Immutable field supplied (body lists mutable fields) or node is standalone |
 
 ---
 
@@ -6404,10 +6312,11 @@ server. Replication itself stays documented as not supported until the replica-s
 
 #### `GET /admin/replication/topology`
 
-Get cluster topology: the replica set's name, its members (address, role, temperature profile, hidden, read candidate), the
-read candidates and the primary. No credential is needed — a node joining with `--join` reads it before it has one — so it names no
+Get cluster topology: the replica set's name, its members (address, role, hidden, read candidate), the
+read candidates and the primary. No credential is needed, so it names no
 database and carries no WAL position or table subscription (**BL-1466, 0.13.1**). A member has **exactly** the
-six fields below: `perDatabaseStatus` and `subscriptions`, sent as `{}` and `null` since 0.13.1, are removed. Per-database positions and
+five fields below: `perDatabaseStatus` and `subscriptions`, sent as `{}` and `null` since 0.13.1, are removed, and (**Replication-Build-2, next train**) so is
+`temperatureProfile` — temperature profiles were removed, nothing read them. Per-database positions and
 lag are on the admin-only [`GET /admin/replication/status`](#get-adminreplicationstatus) as `members`.
 
 **Response:**
@@ -6420,7 +6329,6 @@ lag are on the admin-only [`GET /admin/replication/status`](#get-adminreplicatio
       "address": "node1:5433",
       "role": "Primary",
       "isSelf": true,
-      "temperatureProfile": "Balanced",
       "isHidden": false,
       "isReadCandidate": true
     }
