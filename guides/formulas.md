@@ -18,13 +18,13 @@ any other.
 **On this page:** [The model](#the-model-on-one-screen) · [The column](#the-column) · [Input and formula rows](#input-rows-and-formula-rows) ·
 [Writing a formula](#writing-a-formula) · [References](#references) · [What a formula may contain](#what-a-formula-may-contain) ·
 [Types](#types-the-driven-column-decides) · [When values change](#when-values-change-eventual-consistency-and-tokens) ·
-[Null and explain](#a-cell-that-cannot-be-computed-null-and-explain) · [What if?](#what-if-evaluate-without-writing) ·
+[Null and explain](#a-cell-that-cannot-be-computed-null-and-explain) · [What if?](#what-if-evaluate-without-writing) · [Scenarios](#scenarios-a-draft-the-database-keeps) ·
 [Live](#live-subscriptions) · [Security](#security) ·
 [DDL](#changing-the-schema) · [Restart, replicas, branches, backup](#restart-replicas-branches-and-backup) ·
 [Limits](#limits-and-what-is-not-there) · [Known issues](#known-issues) · [Troubleshooting](#troubleshooting)
 
 Related: [Build a live financial model](financial-model.md) (a walk-through of everything here) ·
-[HTTP API: explain](../reference/http-api.md#explain-a-formula-cell) · [HTTP API: what-if](../reference/http-api.md#evaluate-a-what-if-formula-cells) · [Expression nodes](../reference/http-api.md#expression-node-format) ·
+[HTTP API: explain](../reference/http-api.md#explain-a-formula-cell) · [HTTP API: what-if](../reference/http-api.md#evaluate-a-what-if-formula-cells) · [HTTP API: scenarios](../reference/http-api.md#scenarios-set-evaluate-discard-and-keep) · [Expression nodes](../reference/http-api.md#expression-node-format) ·
 [Freshness](freshness.md) · [Real-time streaming](real-time.md) · [Materialized queries](materialized.md) · [.NET client](../clients/dotnet.md#8c-formula-tables-adr-0072-0140) ·
 [TypeScript client](../clients/typescript.md#13a-formula-tables-adr-0072-0140).
 
@@ -449,6 +449,215 @@ C# `AoudaClient.EvaluateAsync` and TypeScript `client.evaluate` take the overrid
 
 ---
 
+## Scenarios: a draft the database keeps
+
+(**BL-2063, next train**) A [what-if](#what-if-evaluate-without-writing) holds the draft in the caller: close the tab and it is gone, and nobody
+else can see it. A **scenario** is the same draft **stored in the database**, as rows of a table you own — so it survives a reload, can be
+shared (a `low` and a `high` case the whole team evaluates), is secured by the table's own statements, and can be **kept**: applied to the model as
+ordinary writes. Every JSON answer below is output of a real server, run on the model of [the first sections](#the-model-on-one-screen) plus a `capex`
+table; keys and tokens are shortened where marked.
+
+There is **no scenario column on the model** and no copy of it. A "low" case does not double the formula cells: it is a handful of rows in a
+scenario table that no formula reads, evaluated on demand by the very computation a write would run. (A key column that multiplies every formula
+cell by the number of cases is the shape this replaces.)
+
+### The scenario table
+
+An ordinary table you create with `"scenarios": true` and the fixed columns below; others (an owner, a note) may be added. The table is yours:
+**its security is the table's**, and a database may hold as many as you like — one per project, private drafts in one and shared cases in another.
+
+```bash
+curl -s -X POST "$AOUDA/api/databases/finance/tables" "${A[@]}" -d '{
+  "database": "finance", "name": "drafts", "scenarios": true,
+  "columns": [
+    { "name": "scenario",     "type": "String", "primaryKeyOrder": 1 },
+    { "name": "key",          "type": "String", "primaryKeyOrder": 2 },
+    { "name": "table",        "type": "String", "primaryKeyOrder": 3 },
+    { "name": "column",       "type": "String", "primaryKeyOrder": 4 },
+    { "name": "value",        "type": "String" },
+    { "name": "basedOn",      "type": "String", "isNullable": true },
+    { "name": "basedOnKnown", "type": "Bool" }
+  ]
+}'
+```
+
+| Column | Holds |
+|---|---|
+| `scenario` | The scenario's name. |
+| `key` | The overridden row's key as the formula index writes it: each part typed (`s:Revenue`, `i:2026`), joined by the character U+001F. |
+| `table`, `column` | The overridden cell. |
+| `value` | The override, as its column holds it, in its JSON text. |
+| `basedOn`, `basedOnKnown` | The stored value when the override was set, and whether it was recorded (a recorded stored null and "not recorded" differ). |
+
+The shape is checked when the table is created or changed, and the attribute is **fixed at create**. A table that breaks it is refused,
+naming the rule; a scenario route on a table that is not a scenario table is refused the same way:
+
+```json
+{"error":"Scenario table 'broken' has the column 'key' (String, primary key 2) (ADR 0079 D-9).","code":"SCENARIO_TABLE_INVALID","details":null,"requestId":null}
+{"error":"Table 'pnl' is not a scenario table (ADR 0079 D-9).","code":"SCENARIO_TABLE_INVALID","details":"Nothing was changed. Keep the scenario table's fixed columns as they are (others may be added), or create a new table.","requestId":"…"}
+```
+
+You do not write the rows by hand: the routes below write them with the right texts. A raw write is allowed — the table is an ordinary one — but its
+rows are **validated at commit** on every write path (the cell must exist and be overridable, the texts canonical), and **an override written
+without a `basedOn` is not tracked for staleness**. Listing scenarios is an ordinary read of the table:
+
+```json
+{"columns":["scenario","key","table","column","value","basedOn","basedOnKnown"],"data":[
+  ["low","low","plan","plan","plan"], ["s:Revenue\u001Fi:2026","s:Crane","s:Revenue\u001Fi:2026","s:Profit\u001Fi:2026","s:Pump"],
+  ["pnl","capex","pnl","pnl","capex"], ["value","value","value","value","value"],
+  ["900","90000","1500","700","130000"], ["1000","80000","1000","400","120000"], [true,true,true,true,true]],"rowCount":5, …}
+```
+
+### Set: record the draft, and what it was based on
+
+`PUT /api/databases/finance/scenarios/drafts/plan/overrides`, one or more `{ table, key, column, value }`. **You do not send `basedOn`**: the
+server reads each cell's stored value *as you* and records it, so the draft knows what it started from. Setting a cell again re-bases it.
+
+```json
+{ "overrides": [
+  { "table": "pnl",   "key": { "Field": "Revenue", "Period": 2026 }, "column": "value", "value": 1500.00 },
+  { "table": "pnl",   "key": { "Field": "Profit",  "Period": 2026 }, "column": "value", "value": 700.00 },
+  { "table": "capex", "key": { "Item": "Pump" },                      "column": "value", "value": 130000.00 } ] }
+```
+
+```json
+{"overrides":[
+  {"table":"pnl","key":{"Field":"Revenue","Period":2026},"column":"value","value":1500.00,"basedOn":1000.00,"formulaCell":false},
+  {"table":"pnl","key":{"Field":"Profit","Period":2026},"column":"value","value":700.00,"basedOn":400.00,"formulaCell":true},
+  {"table":"capex","key":{"Item":"Pump"},"column":"value","value":130000.00,"basedOn":120000.00,"formulaCell":false}],"token":"02eab762…435b"}
+```
+
+`Profit` is a formula cell: typing over it is allowed here as in an evaluation (`formulaCell: true`). One call is **one write** — when any override
+is refused (a row that does not exist, a value the column cannot hold, a cell twice), nothing is written and the answer is the evaluation's
+`400 FORMULA_OVERRIDE_INVALID`. Setting a cell **replaces its row whole**: a note column you added goes back to its default. A `basedOn` in the
+request is refused, because it would be a claim, not a reading:
+
+```json
+{"error":"Override 0 gives a 'basedOn': a scenario's basedOn is the stored value as you read it when the override is set, which the set records itself. Leave it out.","code":"INVALID_REQUEST","details":null,"requestId":null}
+```
+
+### Evaluate a scenario
+
+A set of the [evaluation](#what-if-evaluate-without-writing) names the scenario — and may add the edit not yet saved, which wins on the same cell.
+Several scenarios side by side are several sets:
+
+```json
+{ "sets": [
+  { "name": "low",  "scenarioTable": "drafts", "scenario": "low" },
+  { "name": "plan", "scenarioTable": "drafts", "scenario": "plan",
+    "overrides": [ { "table": "pnl", "key": { "Field": "Cost", "Period": 2026 }, "column": "value", "value": 640.00 } ] } ] }
+```
+
+The answer is the evaluation's, with three differences. The scenario's overrides are in `overrides` first, each marked **`fromScenario: true`**,
+and **`stale` follows the `basedOn` recorded when each was set** — here, after another writer changed the pump from 120 000 to 125 000, and after a
+row of the `low` case (the crane) was deleted:
+
+```json
+{"sets":[
+  {"name":"plan","position":"02eab762…","changed":[{"table":"pnl","key":{"Field":"Tax","Period":2026},"column":"value","stored":88.00,"value":154.00,"reason":null,"withheld":false,"explain":null}],
+   "overrides":[
+    {"table":"capex","key":{"Item":"Pump"},"column":"value","value":130000.00,"stored":125000.00,"stale":true,"formulaCell":false,"fromScenario":true},
+    {"table":"pnl","key":{"Field":"Profit","Period":2026},"column":"value","value":700.00,"stored":400.00,"stale":false,"formulaCell":true,"fromScenario":true},
+    {"table":"pnl","key":{"Field":"Revenue","Period":2026},"column":"value","value":1500.00,"stored":1000.00,"stale":false,"formulaCell":false,"fromScenario":true}]},
+  {"name":"low","position":"02eab762…","changed":[ … Profit 400 → 300, Tax 88 → 66 … ],
+   "overrides":[{"table":"pnl","key":{"Field":"Revenue","Period":2026},"column":"value","value":900.00,"stored":1000.00,"stale":false,"formulaCell":false,"fromScenario":true}],
+   "invalid":[{"table":"capex","key":"s:Crane","column":"value","reason":"no row of 'capex' has the key (Crane): an override names a cell that exists (a new row is a structural what-if)."}]}]}
+```
+
+- **`invalid`** lists a stored override that names no cell today — its table or column dropped, its row deleted, or a row you may not read — and the
+  rest of the scenario is evaluated. (A scenario outlives the model it was written against; an override of the *request* that names no cell
+  still refuses the call.) `invalid` and `fromScenario` are left out when empty or false, so a plain what-if's answer is unchanged.
+- **Naming half of the pair** — `scenarioTable` without `scenario` — is `400 FORMULA_OVERRIDE_INVALID`, as is a scenario table that does not exist or is
+  not one.
+- Everything else is the evaluation: the bounds (the scenario's overrides and the request's together count against the 1 000), the token, the
+  primary only, and `withheld`. Evaluating **writes nothing**, the scenario's rows included.
+
+### Keep: apply it as ordinary writes
+
+`POST /api/databases/finance/scenarios/drafts/plan/keep`, no body. Each of your overrides is applied as **your own** conditional update of its
+cell — *only if the cell still holds the value the override was set over* — and a kept override leaves the scenario. Typing over a formula is kept
+the way a spreadsheet does it: the **formula is removed** (the row becomes an input) in the same write, and the answer says so.
+
+> **Keep is not atomic.** There is no transaction. Each override is its own write, answered on its own; someone reading in between may see figures
+> computed from a partly kept scenario; and a Keep that fails midway leaves the overrides it already kept kept. **Keep again continues** — an
+> override whose cell already holds its value is `kept` with no write — and never writes a value twice. Read the answer: a `200` does not say
+> that everything was kept.
+
+The pump moved while the plan was a draft, so its override is stale. The answer, in the scenario's order:
+
+```json
+{"overrides":[
+  {"table":"capex","key":{"Item":"Pump"},"column":"value","value":130000.00,"outcome":"stale","basedOn":120000.00,"stored":125000.00,"written":false,
+   "reason":"the stored value of 'capex.value' moved since the override was set; nothing was written and the override stays in the scenario. Set it again to re-base it, or delete it."},
+  {"table":"pnl","key":{"Field":"Profit","Period":2026},"column":"value","value":700.00,"outcome":"kept","basedOn":400.00,"stored":400.00,"written":true,"formulaRemoved":true},
+  {"table":"pnl","key":{"Field":"Revenue","Period":2026},"column":"value","value":1500.00,"outcome":"kept","basedOn":1000.00,"stored":1000.00,"written":true}],
+ "invalid":[],"token":"02eab762…435b"}
+```
+
+| Outcome | What happened |
+|---|---|
+| **`kept`** | The cell holds the value and the override is gone from the scenario. `written: false` means it already held it. `formulaRemoved: true`: the row's formula was set null in the same write. |
+| **`stale`** | The stored value moved since the override was set. **Nothing was written; the override stays**, to be set again (which re-bases it on what is there now) or discarded. |
+| **`refused`** | Your write was refused — `code` says why: your `write` statements do not admit the row (`AUTH_ROW_DENIED`), a check of the table, a transform. Nothing written; the override stays. Also an override whose scenario row your `delete` statements would not let you remove: Keep writes nothing it could not then take out of the scenario. |
+| **`invalid`** (the second list) | The override names no cell today. Not written, left in the scenario. |
+
+In the model afterwards: Revenue is 1 500, Profit is 700 **and has no formula** (an input from now on; Tax computes from it, 154.00), and the
+pump is still 125 000 — the other writer's value was not written over. The scenario holds exactly what was not kept:
+
+```json
+{"columns":["scenario","key","table","column","value","basedOn","basedOnKnown"],"data":[["plan"],["s:Pump"],["capex"],["value"],["130000"],["120000"],[true]],"rowCount":1, …}
+```
+
+**Keep again** changes nothing it has already done: the stale pump is still stale and nothing is written (`"overrides":[{"…Pump…","outcome":"stale",…}]`).
+Set the pump again — it re-bases on 125 000 — and Keep: `outcome: "kept"`, `basedOn: 125000.00`, `written: true`, and the scenario is empty.
+The `low` case, kept afterwards, shows the other two answers: its revenue is `stale` (the plan kept 1 500 over the 1 000 it was based on) and the
+crane's row is gone, so that override is in `invalid` and stays.
+
+A few rules worth knowing:
+
+- **The order.** Keep writes the overrides of formula cells first, each before the cells it reads, then the input cells. The maintainer
+  recomputes between Keep's commits, so in any other order Keep's own write of an input would move a formula cell it still had to keep and make it
+  `stale` for good. In this order `stale` always means *someone else* moved the cell.
+- **Authority is yours.** The writes are your updates: your `write` statements decide which rows they may match and whether the new row passes; your
+  `delete` statements decide whether a kept override may leave the scenario. Nobody can keep what they could not write.
+- **The model may change under a Keep.** A table or column dropped meanwhile makes that override `invalid`; a scenario table dropped during Keep
+  stops it (the one whose write landed is `kept`, the rest `invalid`); a table changed between Keep's read and its write answers `stale`. Never
+  an error after a write.
+- A Keep that ends in a server failure after some writes landed answers like any failed write. The scenario table tells what was kept (those
+  overrides are gone): run **Keep again**.
+
+### Discard
+
+`DELETE /api/databases/finance/scenarios/drafts/low` deletes the scenario's rows — **that scenario's only**, and only those your `delete`
+statements admit — and answers how many: `{"rowsDeleted":1,"token":"…"}`. Discarding a scenario with no rows answers `rowsDeleted: 0`.
+
+### Private drafts and shared cases
+
+A scenario is **the rows of the table you may read**; the table's statements decide:
+
+- **A private draft:** add an `owner` column to the scenario table and give users `read`, `write` and `delete` statements whose row condition names
+  themselves — `{ "and": [ { "column": "owner", "op": "eq", "principal": "id" } ] }` (the same condition as [Build apps](build-apps.md#3-apply-it)
+  uses). Each user then sets, evaluates, discards and keeps only their own rows; another's draft is not in their scenario and never reported
+  — not even as `invalid`.
+- **A shared case:** a grant on the table (`read` for everyone who may look at "low" and "high", `write` and `delete` for those who maintain
+  them).
+- **Name private drafts apart.** The key of a row is `scenario, key, table, column`, so **two users' private drafts with the same scenario name share
+  each cell's row**: the second user's set of a cell the first holds is refused `403 AUTH_ROW_DENIED` — which also tells them that some draft of
+  that name holds the cell (the ordinary upsert's property: a write to a row you may not read says so). Give each user their own scenario
+  name — their id as a prefix — and the question does not arise.
+- **A value you could not have read is not shown.** The [evaluation's security rules](#security-an-override-is-a-probe) apply to a scenario
+  unchanged: an override on a row you may not read is a missing row, a cell that reads one is `withheld`, and a table you may not read is the
+  policy's `403`.
+
+### From the SDKs
+
+C# `client.Scenario("drafts", "plan")` and TypeScript `client.scenario("drafts", "plan")` give the scenario `set`, `evaluate`, `discard` and `keep`;
+the scenario's table is declared with `scenarios: true` in `createTable`. Neither SDK re-sends a scenario write after an outcome that proves
+nothing — a timeout, a plain 503: call it again, which for Keep is safe. See the [.NET](../clients/dotnet.md#stored-scenarios-bl-2063-next-train) and
+[TypeScript](../clients/typescript.md#stored-scenarios-bl-2063-next-train) client pages.
+
+---
+
 ## Live subscriptions
 
 (**ADR 0072, 0.14.0**) A formula table is subscribed to like any table, by its own columns:
@@ -561,13 +770,15 @@ a query a formula reads.
 | A reference's key | The full strict primary key. A declared unique key is not served (BL-1405). |
 | Token wait | `waitMs` default 250 ms, at most 30 000 ms |
 | A what-if evaluation (**BL-2063, next train**) | 16 sets a call, 1 000 overrides a set, 100 000 formula cells evaluated a call, a 10 s deadline (`FORMULA_EVALUATE_TOO_LARGE`) |
+| A stored scenario (**BL-2063, next train**) | 1 000 overrides (a set, an evaluation of it, a Keep — the rows you may read); scenario overrides count against no formula cap and wake nothing |
 
 There is no configuration key for any of this.
 
 **Not there, by decision:** a text formula syntax (`= Revenue - Cost`: the SDK builders write the JSON); history of values or formulas;
 column-level security (private formulas); a variant type (one type per driven column); ranges or aggregation across rows in a formula (a
 `SUM` is a [materialized query](materialized.md) whose result row a formula reads); a structural what-if (**BL-2063, next train**: an
-[evaluation](#what-if-evaluate-without-writing) answers changed *values*, not new rows, changed formulas or new columns); an
+[evaluation](#what-if-evaluate-without-writing) answers changed *values*, not new rows, changed formulas or new columns); an **atomic Keep**
+(**BL-2063, next train**: a [Keep](#keep-apply-it-as-ordinary-writes) is one write per override and **not atomic**; a transaction across tables is BL-1122); a scenario on a branch (a branch computes no formulas, BL-1436); an
 evaluation as of a past point; Excel compatibility or `A1` addressing; a
 grid or UI component; values computed per viewer.
 
@@ -623,5 +834,8 @@ grid or UI component; values computed per viewer.
 | `400 EXPR_CELLREF_NOT_ALLOWED` | A `cellRef` outside a formula | Move it into a formula |
 | `400 FORMULA_OVERRIDE_INVALID` (**BL-2063, next train**) | An override of a [what-if](#what-if-evaluate-without-writing) names an `Expression` column, a missing table, column or row (a row the caller may not read is a missing row), a partial key, a value the column cannot hold unchanged, or a cell twice | The message names the set and the override: fix or drop it and send the whole draft again |
 | `400 FORMULA_EVALUATE_TOO_LARGE` (**BL-2063, next train**) | A what-if past 16 sets, 1 000 overrides a set, 100 000 cells, or its 10 s deadline | Send fewer sets or overrides, or evaluate a smaller part of the model |
+| `400 SCENARIO_TABLE_INVALID` (**BL-2063, next train**) | A [scenario table](#the-scenario-table)'s columns break its fixed shape, or a scenario route names a table that is not one | The message names the rule; keep the seven columns as they are, or create a new table |
+| `403 AUTH_ROW_DENIED` on a scenario's set (**BL-2063, next train**) | A draft of the same name, by another user, holds that cell ([private drafts](#private-drafts-and-shared-cases)) | Give your draft its own name |
+| A Keep answers `stale`, `refused` or `invalid` for some overrides (**BL-2063, next train**) | Keep is **not atomic**: those overrides were not written and stay in the scenario | Read each answer; set a stale override again to re-base it, fix a refusal's cause, drop an invalid one, then **Keep again** |
 | A formula cell is null | It cannot be computed | `explain` it |
 | A formula cell keeps an old value | A check on the driven column refuses null as well as the new value | `explain` it; let the check admit null |
