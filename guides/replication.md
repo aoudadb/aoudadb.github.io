@@ -947,7 +947,8 @@ export AOUDA_REPLICASET__TIEBREAKER__LEASE__S3__REGION=eu-west-1
   recorded it. When a generation's object is missing for `ElectionTimeoutMs` — deleted, or its create lost — the next generation is created at
   the highest term either member holds, abstained (`TIEBREAKER_LEASE_GENERATION from=… to=… reason=absent`, then
   `TIEBREAKER_LEASE_RESEEDED generation=… term=…`): a deleted lease never lets a term be voted twice, and a delayed request lands on a key
-  nobody reads. Objects of older generations stay in the bucket: you may delete every `<key>.g<n>` below the current one.
+  nobody reads. Objects of older generations stay in the bucket: you may delete every `<key>.g<n>` below the current one, which each data member's
+  `GET /admin/replication/status` shows as `leaseGeneration` (**Replication-Build-2, next train**).
 - **At start** each member probes the store on `<key>.probe-<node id>`: a second create with `If-None-Match: *` and a write with an `If-Match`
   no object has must both be refused (412). A store that accepts either **refuses the start**: `TIEBREAKER_LEASE_REFUSED reason=no conditional
   write`. A store that does not answer does not refuse the start; the lease counts as down until it answers.
@@ -993,7 +994,8 @@ The runbook, on the survivor:
    writes its term on the survivor with the vote cleared, never lowers a term, and is refused while a server holds the directory. An
    arbiter's file that is **not seeded** — it had lost its directory and not yet heard every member again — is refused too: its term is no
    bound on the terms the old pair won before the loss, so follow the branch below.
-   For **the lease**, give `--from` the object of the set's **highest** generation, downloaded from the store (for example
+   For **the lease**, give `--from` the object of the set's **highest** generation (the higher `leaseGeneration` the two members' status
+   last showed, or the highest `<key>.g<n>` in the bucket), downloaded from the store (for example
    `aws s3 cp s3://aouda-ha/prod/orders-set.lease.g7 lease.g7`); its term is adopted the same way, and an object the build cannot read is
    refused by name (`TIEBREAKER_LEASE_REFUSED reason=…`). Then delete the lease's objects, so the old pair can never vote with it again.
 3. Reconfigure the survivor: `Members` the two data-bearing addresses (the old primary's stays named: it is the member that will be replaced),
