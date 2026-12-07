@@ -839,6 +839,88 @@ Expected result checks:
 - Warnings appear for replicated tables with zero subscribers.
 - Replication traffic counters reflect filtered frames.
 
+## The tie-breaker
+
+(**Replication-Build-2, next train**) A set has **D data-bearing members and at most one tie-breaker**: a voting member that holds no data.
+Every voter — a data member, the arbiter, and the lease when it is built — answers through one interface with one rule: one vote per term,
+recorded on disk before it is sent. The shapes, checked at start on every member (`SETTING_INVALID` at `Aouda:ReplicaSet:TieBreaker`
+otherwise):
+
+| Shape | Failover | What it cannot survive |
+|---|---|---|
+| One data member | none (a standalone, or a one-member set); a tie-breaker is refused | the member |
+| Two data members, no tie-breaker | **by hand**: the replica never promotes itself; the operator promotes it once the primary is stopped | — automatic failover is not offered |
+| Two data members **and a tie-breaker** | automatic: the survivor wins with the tie-breaker's vote | the tie-breaker lost together with one data member (see *A tie-breaker lost for good*) |
+| Three or more data members | automatic; a tie-breaker is refused when D is odd (it makes the voters even: the majority grows and no extra failure is tolerated) | a majority of the voters |
+
+A `w:majority` write is acknowledged by a majority of the **voters**, counted among the **data** members only: the tie-breaker never
+acknowledges a write, never holds one and never becomes primary.
+
+### The arbiter (form 1)
+
+An `aouda` server whose `ThisNode:Address` is the set's `Aouda:ReplicaSet:TieBreaker:Arbiter` — named identically on every member, and one of
+`Members`. It votes and sends heartbeats over the election port, keeps its election state (`replication/election.state`, 72 bytes) in its
+data directory, subscribes to no stream, serves none and never stands. Members configured with a different tie-breaker (or none) do not
+vote together (`REPLICA_SET_MISMATCH`).
+
+- **Configure it** like any member: the set's settings, its own `ThisNode:Address`, its certificate (minted with the others by
+  `aouda replication certs`) and listen address. It needs a few MB and no disk beyond its data directory.
+- **Run exactly one, on a host of its own.** Two processes answering as the arbiter — a clone, a copy of its data directory, a container
+  platform's rolling update that starts the new one before the old is gone — can grant two candidates the same term. Never start one from a
+  copy or a backup of an arbiter's directory. An arbiter that lost its directory is safe: it starts unseeded and votes again only after every
+  other member answered it. The Helm chart runs it as a one-replica `StatefulSet` on a small persistent volume, never a `Deployment`.
+- **It cannot survive** sharing a failure domain with a data member: losing that domain loses two of the three voters, and with them
+  automatic failover.
+
+### The Hub as the arbiter (form 2; contract only)
+
+The Hub (after 1.0) is the tie-breaker of the sets it manages **by running form 1**: one `aouda` arbiter process per set, never a
+re-implementation of the vote. Its contract:
+
+- **H-1** One arbiter process per set, with its own data directory; its address is a member of that set and its `TieBreaker:Arbiter`, with a
+  certificate for that address; the Hub's host is distinct from every data member's in each set.
+- **H-2** **At most one instance per set, anywhere, ever running at once.** A Hub that moves an arbiter stops the old process (or proves it is
+  gone) before it starts the new one, and moves its data directory with it or starts it empty. It never starts one from a copy or a backup of
+  an arbiter's directory.
+- **H-3** The Hub's own state (which sets it serves) never decides a vote; only the arbiter's election state does.
+
+It cannot survive the Hub down at the same time as one data member of a set, nor a split Hub that runs a set's arbiter twice. Aouda ships
+nothing Hub-specific: form 1 is the whole of its side.
+
+### A tie-breaker lost for good
+
+In a set of two data members and a tie-breaker, the primary and the tie-breaker lost **together** leave the survivor no automatic and no
+by-hand path: it cannot win alone, and a by-hand promote is not offered in a set with a tie-breaker. The recourse is to reconfigure the
+survivor to the two-member, by-hand shape. Two conditions make that safe, and both are needed:
+
+1. **The old primary and the old tie-breaker never run again under the old configuration** — power the old primary off, stop the arbiter
+   (or, for the lease, delete its object). While both can run, they can still elect each other.
+2. **The survivor's first by-hand term is above every term the old pair used.** The old pair may have won terms with the tie-breaker's vote
+   that the survivor never heard, and one of them may carry the term the survivor's promote would take: two writers of one term. The
+   tie-breaker's state holds its last term.
+
+The runbook, on the survivor:
+
+1. Make sure of condition 1. Stop the survivor (`aouda stop`).
+2. **If the arbiter's data directory can be read** (its disk, its volume, a copy made after it stopped): adopt its last term on the stopped
+   survivor —
+   ```bash
+   aouda replication adopt-term --data-dir /var/lib/aouda --from /mnt/old-arbiter/data
+   ```
+   It reads the arbiter's `replication/election.state` (a file of another version is refused by name, `FILE_FORMAT_REFUSED: kind=election-state …`),
+   writes its term on the survivor with the vote cleared, never lowers a term, and is refused while a server holds the directory.
+3. Reconfigure the survivor: `Members` the two data-bearing addresses (the old primary's stays named: it is the member that will be replaced),
+   no `TieBreaker`. Start it; it opens as a replica.
+4. Promote it by hand, naming the old primary down: `aouda cluster promote --down <old primary>`. Its term is above every term the old pair
+   used.
+5. Bring a new second member in on an **empty** data directory, under the two-member configuration (it bootstraps from the survivor). The old
+   primary's directory must never rejoin as it is.
+
+**If the arbiter's state cannot be read**, no term is known to be high enough. Promote by hand (steps 3–4) with no client writing, then make
+every replicated database a new root before any client writes: take a backup of the survivor and restore it on the survivor — in a set, a
+restore on the primary drops each database's old root and brings it back as a new one. Writes the old pair acknowledged that the survivor
+never held then read `TOKEN_EPOCH_SUPERSEDED` by their root, and the old primary can rejoin only on an empty data directory.
+
 ## 2.13 Operations and observability
 
 Monitor first:
