@@ -130,6 +130,20 @@ Exit `0`, `1` (undeclared principal or version, no root, a root that does not re
 
 Exit `0`, `77` (the credential was refused: the code, message and remedy are printed), `69` (unreachable or `5xx`), `1`, `64`. A body that is not the refusal payload is not echoed.
 
+## `cluster`
+
+(**Replication-Build-2, next train**) A replica set's operator actions over the admin API. Each takes `--server URL` (also `AOUDA_SERVER`
+/ `AOUDA_URL`), `--token TOKEN` (an operator's key; also `AOUDA_TOKEN`) and `--json` (the server's body, unchanged).
+
+| Command | What it does |
+|---|---|
+| `cluster promote [--down <address>]` | Make this member the primary ([`POST /admin/cluster/promote`](http-api.md#post-adminclusterpromote)). In a set of two data-bearing members with no tie-breaker: by hand when the other member does not answer and `--down` names it — **stop it, or cut it off from its clients, first**; an answer from it makes the promote an ordinary election instead. In any other set: an election started on this member, `--down` refused. Prints the term and each database's end and the primary's end it last heard. A member promoted by hand that restarts while the other is still down needs the promote again. |
+| `cluster step-down` | The planned switchover, on the primary ([`POST /admin/cluster/failover`](http-api.md#post-adminclusterfailover)): its writes stop, it waits (`ElectionTimeoutMs` at most) for a replica to hold its every database's end, then steps down and the replica is elected. `STEP_DOWN_REFUSED reason=replica behind`: the replica did not catch up in time, and the primary keeps its term. |
+| `cluster status` | This member's replication status (`GET /admin/replication/status`): role, term, primary, the write-majority line, each database. |
+
+Exit `0`, `1` (refused — `PROMOTE_REFUSED` / `STEP_DOWN_REFUSED` printed with its reason — or any other answer), `69` (unreachable or `5xx`),
+`77` (the credential was refused), `64`.
+
 ## `login --oidc`
 
 Exchanges an identity token for a session. `aouda login --oidc` is the only login.
