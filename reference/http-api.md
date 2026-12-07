@@ -6407,9 +6407,11 @@ lag are on the admin-only [`GET /admin/replication/status`](#get-adminreplicatio
 
 (**Replication-Build-2, next train**) **A member this node cannot vouch for is not a read candidate.** A member this node has heard
 nothing from since it started is `role: "Unknown"`, and one silent past `ElectionTimeoutMs` (measured on this node's clock) is
-`role: "Failed"`; neither is in `readCandidates` and neither is `primary`. A member never heard from used to read `"Standalone"` and be a
-read candidate, and a member silent for an hour stayed one, so a client could route reads to a node nobody could reach. A hidden or
-backup member (its heartbeat's role) is never a read candidate. `primary` is `null` when this node knows no live primary.
+`role: "Failed"`; neither is in `readCandidates` and neither is `primary`. A member heard only as a deposed primary (a primary of a term
+older than this node's, which says it is alive and nothing of its role) is `"Unknown"` too. A member never heard from used to read
+`"Standalone"` and be a read candidate, and a member silent for an hour stayed one, so a client could route reads to a node nobody could
+reach. A hidden or backup member (its heartbeat's role) is never a read candidate. `primary` is the member heard as the primary of this
+node's term, never a deposed one, and `null` when this node knows no live primary of its term.
 
 ---
 
