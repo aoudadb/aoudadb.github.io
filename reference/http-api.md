@@ -5320,6 +5320,7 @@ What a reader can rely on:
 | `aouda.replication.role_state` | gauge | `role` | `1` for this node's role, `0` for the others |
 | `aouda.replication.lag_bytes` | gauge | `database` | how far this node is behind the primary it hears; only on a node that is not `primary` or `standalone`; **no point when the primary's position is not known** (`S22`'s rule: unknown is not zero) |
 | `aouda.replication.connected_secondaries_count` | gauge | — | streams open; only on a primary |
+| `aouda.replication.election_handshakes_total` | counter | — | election-channel connections this node dialed since the start, its heartbeats' and its vote requests', each counted as its dial starts (a failed dial counts too); with one kept connection per peer it stays flat while the members stay up, so its rate is the handshakes per second a restart costs; `0` on a standalone (**Replication-Build-2, next train**) |
 | `aouda.scrubber.passes_total` | counter | `database` | passes completed since open |
 | `aouda.scrubber.checked_bytes_total` | counter | `database` | bytes whose checksum was checked, since open |
 | `aouda.scrubber.checked_frames_total` | counter | `database` | frames checked, since open |
