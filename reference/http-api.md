@@ -959,6 +959,8 @@ Auth errors use the shape of [the auth error envelope](#auth-error-envelope), wh
 | `MISDIRECTED_REQUEST` | 421 | Request sent to wrong server based on **role** (read preference). Distinct from `TOKEN_FETCH_PRIMARY`. |
 | `WRITE_NOT_ALLOWED` | 403 | Write operations not allowed on this server |
 | `NOT_PRIMARY` | 421 | Server is not the primary |
+| `PROMOTE_REFUSED` | 409 | An operator's promote changed nothing; `details.reason` says why (**Replication-Build-2, next train**; [promote](#post-adminclusterpromote)) |
+| `STEP_DOWN_REFUSED` | 409 | A switchover changed nothing: `not primary`, or `replica behind` with `details.databases` (**Replication-Build-2, next train**) |
 | `REPLICA_APPLY_STOPPED` | 503 | (**BL-945, next train**) This node's copy of the database is a replica whose apply is stopped: a frame of its log could not be applied, or its stream failed its integrity check twice at one position. Every read of the database is refused here — no answer is served from a state the node knows is behind a frame it cannot apply. The message names the database, the position and the cause; no `Retry-After`, and the SDKs do not retry it: read from the primary or another member. An operator removes the cause and restarts the node (the apply retries from its replay position), or bootstraps the database again. [`GET /admin/replication/status`](#get-adminreplicationstatus) shows the stop, and `/health` reports the node unhealthy. |
 | `REPLICATION_MODE_CHANGE_REFUSED` | 409 | (**Replication-Build-1, next train**) On a member of a replica set, a declaration would change an existing database's `replicationMode`. The message names the database and both modes. Drop it and create it again in the mode you want. |
 | `WRITE_CONCERN_TIMEOUT` | 504 | A write's concern was not achieved in its timeout. (**Replication-Build-1, next train**) Also a database's drop or create, or a restore, on a replica set's primary that a majority did not acknowledge in time: it is done on that member, and a failover before a majority holds it can undo it. Every data route waits for its concern — a row write, a named mutation, edges, vectors, a seed — and so does an operator's change to the access model, at its auth database's concern: a principal, role, OIDC trust, native client or signup setting written, a key or limited key minted, a credential revoked or deleted, an administrator ending a user's sessions or setting a user's password or MFA factor — and a holder's own revocation: a sign-out, one of the caller's sessions ended, the caller's own password changed (**Replication-Build-1, next train**); a sign-in flow's own records (a session begun or refreshed, the holder's own profile, an MFA step, a password-reset or invite token) are not waited for — and on the WebSocket write stream it is the `error` that ends the stream: the frame it names was written, and is not acknowledged. |
@@ -5942,8 +5944,8 @@ All endpoints are under `/admin/cluster/`.
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `POST` | `/admin/cluster/promote` | Promote this node to primary via election |
-| `POST` | `/admin/cluster/failover` | Step down this primary and trigger a new election |
+| `POST` | `/admin/cluster/promote` | Make this node the primary: by hand (`down`) in a two-data-member set, else an election started here |
+| `POST` | `/admin/cluster/failover` | The planned switchover: this primary hands over to a replica that holds its every end |
 | `GET` | `/admin/cluster/config` | Get the cluster configuration this node runs with |
 
 (**Replication-Build-2, next train**) **Membership is static.** A replica set is `Aouda:ReplicaSet` — its `Name`, its `Members` and the
@@ -5957,29 +5959,77 @@ A server started with `--join` or `--role` (`Aouda:Join`, `Aouda:Role`), or with
 
 #### `POST /admin/cluster/promote`
 
-Trigger an election to promote this node to primary.
-Only meaningful on a secondary node.
+(**Replication-Build-2, next train**) Make this node the primary. Answered once the outcome is known — before, it answered `200` "Election
+started" before anything was known, and in a two-member set with the other member down nothing happened. CLI: `aouda cluster promote
+[--down <address>]`.
 
-**Responses:**
+**Body** (optional): `{ "down": "<member address>" }` — the other member of a set of **two data-bearing members with no tie-breaker**, as
+`Aouda:ReplicaSet:Members` names it, **stopped or cut off from its clients**.
 
-| Status | Meaning |
-|--------|---------|
-| `200` | Election started |
-| `400` | Already primary, node is an arbiter, or node is not in a cluster |
+- **Two data-bearing members, no tie-breaker.** The node probes the other member. If it answers, the promote is an ordinary election with
+  both votes (an answer wins over `down`: a member that answers is not down), or `primary alive` if the other member is the primary — step
+  it down first. If it does not answer and `down` names it, the node promotes itself **by hand** in the smallest term above every term it
+  knows whose parity is its position among the two members (lower-cased, sorted): the two members' by-hand terms never collide, so
+  promotes on both sides of a partition take two terms and, healed, converge on the higher. Every write acknowledged at `w:majority` (both
+  members) is on the promoted node. Writes the old primary acknowledged at `w:1` and the new one never received read `TOKEN_EPOCH_SUPERSEDED`
+  — and a wrong `down` (the other member was alive and serving its clients) loses every `w:1` write it takes until it hears the new term.
+  A node that was promoted by hand and **restarts while the other member is still down needs the promote again**: it cannot tell "the other
+  is down" from "the other was promoted while I was down".
+- **Any other set** (three or more data-bearing members, or a tie-breaker): the promote is an election started on this node — a pre-vote
+  first, so a healthy primary is never deposed by it. `down` is refused (`no by-hand in this shape`).
+
+**Response (200):**
+
+```json
+{
+  "term": 7,
+  "databases": [
+    { "name": "orders", "end": 1203344, "primaryEndLastHeard": 1250210 },
+    { "name": "archive", "end": null, "primaryEndLastHeard": 88120 }
+  ],
+  "message": "This node is the primary of term 7. ..."
+}
+```
+
+`end` is this node's durable end of the database's log when it was promoted; `primaryEndLastHeard` the old primary's end it last heard
+(`null` when none) — the difference is a lower bound of the replication lag the promote gave up. A database with `"end": null` is one this
+node does not hold: **the old primary drops it when it rejoins** — copy what you need from it before you start it again.
+
+**Refusals:** `409 PROMOTE_REFUSED`, nothing changed, with `details.reason`:
+
+| `details.reason` | Meaning |
+|---|---|
+| `already primary` | This node is the primary |
+| `not eligible` | An arbiter, a hidden, backup or priority-0 member, or no member of a set |
+| `not seeded` | The node has not learned the set's term since it lost its election state |
+| `not recovered` | The node lost data and has not caught up to what it may have acknowledged; `details.database` names the database |
+| `bootstrapping` | A replicated database has no complete copy yet (`details.database`) |
+| `apply stopped` | A replicated database's apply is stopped (`details.database`; `REPLICA_APPLY_STOPPED`) |
+| `name collision` | Two databases of one name on two roots (`details.database`) |
+| `no by-hand in this shape` | `down` given outside two data-bearing members with no tie-breaker |
+| `primary alive` | `details.member` answered that a primary is alive: step it down first (`aouda cluster step-down`) |
+| `election lost` | The election (its pre-vote or its vote) was lost; `details.voterReason` / `voterReasonText` is the voter's reason |
+| `member not named` | The other member (`details.member`) did not answer and `down` did not name it — make sure it is stopped, then repeat with `down` |
+
+```json
+{ "error": "reason=member not named: 'db-b:5433' did not answer; ...", "code": "PROMOTE_REFUSED",
+  "details": { "reason": "member not named", "member": "db-b:5433", "term": 4 } }
+```
 
 ---
 
 #### `POST /admin/cluster/failover`
 
-Step down this primary and trigger a new election among remaining members.
-Only callable on the current primary.
+(**Replication-Build-2, next train**) The planned switchover, on the primary (CLI `aouda cluster step-down`): the primary stops taking writes
+(a write is refused `NOT_PRIMARY`), flags *stepping down* in its heartbeat and waits — at most `ElectionTimeoutMs` — until a replica has
+acknowledged its durable end on every replicated database; then it steps down and the replica is elected in the next term. Nothing
+acknowledged is lost, `w:1` included. Before, it stepped down at once and started an election on itself.
 
-**Responses:**
+**Response (200):** `{ "term": 4, "message": "This node stepped down from term 4; ..." }`
 
-| Status | Meaning |
-|--------|---------|
-| `200` | Primary stepped down, election triggered |
-| `400` | Node is not the current primary or not in a cluster |
+**Refusals:** `409 STEP_DOWN_REFUSED` with `details.reason`: `not primary`; `replica behind` — no replica acknowledged this node's end on
+`details.databases` in time: the node is the writer of its term again (or, if a higher term reached it meanwhile, a replica, and the set
+elects with both votes). Retry once the replica has caught up.
 
 ---
 

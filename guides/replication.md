@@ -839,6 +839,40 @@ Expected result checks:
 - Warnings appear for replicated tables with zero subscribers.
 - Replication traffic counters reflect filtered frames.
 
+### Scenario 5: Two data members — failover by hand, the switchover, restoring a set
+
+(**Replication-Build-2, next train**) A set of **two data-bearing members and no tie-breaker** never fails over by itself: an election needs
+both votes, so while one member is silent the other moves no term and logs, once per outage,
+`PRIMARY_UNREACHABLE set=<name> primary=<address> failover=by-hand: run 'aouda cluster promote --down <address>' on <self> once <address> is stopped`.
+The primary keeps taking writes while its replica is gone (a `w:majority` write waits for both members, and then does what
+`OnWriteConcernTimeout` says).
+
+**Failover by hand** (the primary is lost):
+1. Make sure the old primary is **stopped, or cut off from its clients**. A wrong `--down` — the old primary alive and serving clients —
+   loses every `w:1` write it takes until it hears the new term; no `w:majority` write is lost either way.
+2. On the replica: `aouda cluster promote --down <old primary's address>` (`POST /admin/cluster/promote` with `{"down"}`). If the old
+   primary answers after all, the promote is an ordinary election (or `PROMOTE_REFUSED reason=primary alive`: step it down first). The answer
+   names the new term and, per database, the replica's end and the old primary's end it last heard — the replication lag the promote gave
+   up. A database listed with `"end": null` is one the replica does not hold: **the old primary drops it when it rejoins**, so copy what you
+   need from it before you start it again.
+3. Move the clients to the new primary.
+4. Start the old primary: it adopts the new term, follows, and re-images a tail past the branch point (`EPOCH_TAIL_DISCARDED`); its
+   unreplicated `w:1` writes read `TOKEN_EPOCH_SUPERSEDED`.
+
+The two members' by-hand terms never collide (each takes a term of its own parity), so promotes on both sides of a partition give two
+terms, and the set converges on the higher when it heals. A member promoted by hand that **restarts while the other is still down needs
+the promote again**. A set with a tie-breaker, or with three or more data members, refuses `--down` (`no by-hand in this shape`): there the
+promote is an election started on the member, and failover is automatic.
+
+**The planned switchover** (maintenance on the primary): `aouda cluster step-down` on the primary (`POST /admin/cluster/failover`). It stops
+taking writes (`NOT_PRIMARY`), waits — at most `ElectionTimeoutMs` — for the replica to hold every database's end, steps down, and the replica
+is elected in the next term. Nothing acknowledged is lost, `w:1` included. `STEP_DOWN_REFUSED reason=replica behind` (naming the databases)
+when the replica did not catch up in time: the primary keeps its term; retry once it has.
+
+**Restoring a set** (a backup or a point-in-time recovery): run the restore **on the primary**. It replaces each replicated database with a
+new root and answers once a majority holds it; the other members follow the new root. On any other member a restore is refused
+(`503 READ_ONLY`).
+
 ## The tie-breaker
 
 (**Replication-Build-2, next train**) A set has **D data-bearing members and at most one tie-breaker**: a voting member that holds no data.
