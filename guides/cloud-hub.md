@@ -92,22 +92,34 @@ This gives fast startup with persistent-across-restarts behavior. For a fully ep
 | `--role` | `Aouda:Role` | `AOUDA_ROLE` — (**Replication-Build-2, next train**) removed, refused at start (`SETTING_REMOVED`) |
 | `--join` | `Aouda:Join` | `AOUDA_JOIN` — (**Replication-Build-2, next train**) removed, refused at start (`SETTING_REMOVED`) |
 
-### Cluster Bootstrap via CLI
+### Cluster bootstrap
 
-(**Replication-Build-2, next train**) **Membership is static**: `--join` and `--role` below are removed and refuse the start (`SETTING_REMOVED`). Configure
-`Aouda:ReplicaSet` (`Name`, `Members`, `ThisNode:Address`, `Tls`, `ListenAddress`, and `TieBreaker:Arbiter` for a witness) identically on
-every member instead; the [replication guide](replication.md) has the settings. Before this train:
+(**Replication-Build-2, next train**) **Membership is static**: `--join` and `--role` are removed and refuse the start (`SETTING_REMOVED`).
+A set is configured, identically on every member, in `Aouda:ReplicaSet` — `Name`, `Members`, and `TieBreaker:Arbiter` when one member is the
+set's arbiter — plus each node's own `ThisNode:Address`, `Tls` and `ListenAddress`; the [replication guide](replication.md) has the settings.
+A set is changed by changing that configuration on every member and restarting them. Two data members and an arbiter, as environment
+variables (one host each; the certificates from `aouda replication certs --member … --out <dir>`):
 
 ```bash
-# Start primary
-aouda start --data-dir ./node1 --bind 0.0.0.0:5000
+# On every member: the set, named the same way everywhere.
+export AOUDA_REPLICASET__NAME=orders-set
+export AOUDA_REPLICASET__MEMBERS__0=db-a.example.net:5433
+export AOUDA_REPLICASET__MEMBERS__1=db-b.example.net:5433
+export AOUDA_REPLICASET__MEMBERS__2=arbiter.example.net:5433
+export AOUDA_REPLICASET__TIEBREAKER__ARBITER=arbiter.example.net:5433
 
-# Join as secondary
-aouda start --data-dir ./node2 --bind 0.0.0.0:5001 --join 192.168.1.10:5000
-
-# Join as witness (arbiter)
-aouda start --data-dir ./node3 --bind 0.0.0.0:5002 --join 192.168.1.10:5000 --role witness
+# On each member: itself, its certificate, the listen address.
+export AOUDA_REPLICASET__THISNODE__ADDRESS=db-a.example.net:5433      # db-b… on the second, arbiter… on the arbiter
+export AOUDA_REPLICASET__LISTENADDRESS=0.0.0.0
+export AOUDA_REPLICASET__TLS__CERTFILE=/etc/aouda/tls/node.crt
+export AOUDA_REPLICASET__TLS__PRIVATEKEYFILE=/etc/aouda/tls/node.key
+export AOUDA_REPLICASET__TLS__CAFILE=/etc/aouda/tls/ca.crt
+aouda start --data-dir /var/lib/aouda --bind 0.0.0.0:5000
 ```
+
+The arbiter is an `aouda` server like the others: it votes and sends heartbeats, keeps its election state in its data directory, holds no data
+and never becomes primary. Run exactly one, on a host of its own (**Replication-Build-2, next train**; the
+[replication guide](replication.md#the-tie-breaker) says what each shape survives).
 
 ### 3.1 Aouda.Setup Installer
 
@@ -178,13 +190,13 @@ The compose file takes one declaration: an operator in a declaration file, `aoud
 
 ### Docker Compose — Cluster
 
-`docker-compose.cluster.yml` is an example of the topology the code supports, not a deployment to run: replication is not supported, so run one node. It lays out a 3-node cluster + witness + Studio:
+`docker-compose.cluster.yml` is an example of the topology the code supports, not a deployment to run: replication is not supported, so run one node. It lays out two data members, their arbiter (the witness) and Studio (**Replication-Build-2, next train**; before, three data members and a witness that was no member):
 
 ```bash
 docker compose -f docker-compose.cluster.yml up
 ```
 
-- Primary + 2 replicas + witness
+- Two data members (`aouda-primary`, `aouda-replica1`) and the witness `aouda-witness`, named set-wide by every member as the arbiter (`AOUDA_REPLICASET__TIEBREAKER__ARBITER`), with a volume of its own
 - Replication settings passed as environment variables
 - Studio pre-configured to connect to primary
 
@@ -240,7 +252,12 @@ witness:
   enabled: true
 ```
 
-Creates a separate Deployment (not StatefulSet — no persistent data) with dedicated ClusterIP Service. Configured with `AOUDA_REPLICASET__THISNODE__ARBITER=true`.
+(**Replication-Build-2, next train**) The witness is the set's arbiter: a one-replica **StatefulSet** with a small persistent volume
+(`witness.persistence.size`, default `1Gi`) for its election state, and a dedicated ClusterIP Service whose name is its member address. Every
+data pod names it as a member and as `AOUDA_REPLICASET__TIEBREAKER__ARBITER`. It is never a Deployment: a Deployment's rolling update starts the
+new pod before the old one is gone, and two arbiters answering as one member can grant two candidates the same term. The chart refuses
+`witness.enabled` unless `replicaCount` is even (2, 4, …), as every member would refuse that shape at start. Before this train: a Deployment on
+an `emptyDir`.
 
 ### Studio in Helm
 
@@ -270,7 +287,8 @@ Creates Studio Deployment + Service. Auto-configured `AOUDA_STUDIO_DEFAULT_SERVE
 | `image.repository` | `ghcr.io/aoudadb/aouda-server` | Server image |
 | `persistence.size` | `10Gi` | PVC size per node |
 | `resources.limits.memory` | `2Gi` | Memory limit |
-| `witness.enabled` | `false` | Enable witness node |
+| `witness.enabled` | `false` | Enable the witness (the set's arbiter; with an even `replicaCount`) |
+| `witness.persistence.size` | `1Gi` | The witness's PVC (**Replication-Build-2, next train**) |
 | `studio.enabled` | `false` | Enable Studio deployment |
 | `probes.readiness.failureThreshold` | `3` | Readiness probe tolerance |
 
@@ -383,7 +401,7 @@ Go-based controller-runtime operator that reconciles `AoudaCluster` CRD objects:
 - Creates/manages StatefulSet, headless Service, client Service
 - Owner references with `BlockOwnerDeletion` for garbage collection
 - Finalizer lifecycle for clean deletion
-- Witness Deployment management (add/remove on spec changes)
+- Witness management (add/remove on spec changes) — (**Replication-Build-2, next train**) the witness is the set's arbiter: one instance per set, never two at once, on a persistent volume (a one-replica `StatefulSet`, as the Helm chart runs it)
 - Standalone mode detection (1 node = no replication env vars)
 - Status phase transitions (Provisioning → Running)
 
