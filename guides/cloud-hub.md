@@ -401,7 +401,7 @@ Go-based controller-runtime operator that reconciles `AoudaCluster` CRD objects:
 - Creates/manages StatefulSet, headless Service, client Service
 - Owner references with `BlockOwnerDeletion` for garbage collection
 - Finalizer lifecycle for clean deletion
-- Witness Deployment management (add/remove on spec changes)
+- Witness management (add/remove on spec changes) — (**Replication-Build-2, next train**) the witness is the set's arbiter: one instance per set, never two at once, on a persistent volume (a one-replica `StatefulSet`, as the Helm chart runs it)
 - Standalone mode detection (1 node = no replication env vars)
 - Status phase transitions (Provisioning → Running)
 
