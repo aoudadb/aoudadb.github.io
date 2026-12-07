@@ -5849,6 +5849,7 @@ Get replication status: this node's own, and the replica set's members as this n
   "writeMajorityHeard": ["node-a:5433", "node-b:5433", "node-c:5433"],
   "writeMajorityNeeded": 2,
   "canAcceptWrites": true,
+  "leaseGeneration": null,
   "perDatabaseLag": {
     "app": {
       "walPosition": 1000,
@@ -5899,6 +5900,8 @@ Get replication status: this node's own, and the replica set's members as this n
 The top-level `lagBytes` is this node's, the largest of its databases; `0` on a primary and on a standalone server. (**Replication-Build-2, next train**) It is `null` on any other node that knows no position its term's primary named (it was `0`).
 
 (**BL-1442, next train**) `term` is this node's durable election term, the one counter a replica set fences with; it replaces `fencingToken`, which carried the same number. (**w:majority by membership, next train**) `writeMajority` is `"available"` on the primary of a replica set while it hears, within `ElectionTimeoutMs`, enough data-bearing members to achieve a `w:majority` write (`writeMajorityHeard`, itself first, against `writeMajorityNeeded`, ⌊N/2⌋ + 1), and `"unavailable"` while it does not; the primary logs `WRITE_MAJORITY_UNAVAILABLE set=<name> heard=<k> needed=<m>` and `WRITE_MAJORITY_AVAILABLE …` once per change, and the gauge `aouda.replication.write_majority_available_state` follows it. All three are `null` on any other node.
+
+(**Replication-Build-2, next train**) `leaseGeneration` is the lease generation this node uses when its set's tie-breaker is a lease in an S3-compatible store ([form 3](../guides/replication.md#the-lease-in-an-s3-compatible-store-form-3)): the lease object is `<key>.g<leaseGeneration>`, and you may delete every `<key>.g<n>` below it (below the lower of the two data members' values, when they differ). It is `0` while the node knows no generation yet (a set's first start), and `null` on a node whose set has no lease and on a standalone server.
 
 `perDatabaseLag` has one entry per database this node has a position for, and is this node's own view. `primaryPosition` is the
 primary's position as this node knows it — on a primary and on a standalone server its own (it was `0` there, or
