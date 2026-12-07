@@ -5857,48 +5857,59 @@ Get replication status: this node's own, and the replica set's members as this n
       "tokenCoveredPosition": 1000,
       "bulkLoadHold": null,
       "appliedPosition": null,
-      "applyStopped": null
+      "applyStopped": null,
+      "historyHead": { "term": 3, "start": 4096, "writer": "6751c41254264939819d677a00990190" }
     }
   },
   "members": [
     {
       "address": "node-a:5433",
+      "nodeId": "6751c41254264939819d677a00990190",
       "role": "Primary",
       "isSelf": true,
       "isHidden": false,
       "isReadCandidate": true,
-      "perDatabaseStatus": { "app": { "walPosition": 1000, "lagBytes": 0 } }
+      "recovering": false,
+      "perDatabaseStatus": { "app": { "walPosition": 1000, "lagBytes": 0, "acknowledgedPosition": null } }
     },
     {
       "address": "node-b:5433",
+      "nodeId": "0b3f6c1e2d4a4f8e9a7c5d3b1e0f2a4c",
       "role": "Secondary",
       "isSelf": false,
       "isHidden": false,
       "isReadCandidate": true,
-      "perDatabaseStatus": { "app": { "walPosition": 700, "lagBytes": 300 } }
+      "recovering": false,
+      "perDatabaseStatus": { "app": { "walPosition": 700, "lagBytes": 300, "acknowledgedPosition": 640 } }
     },
     {
       "address": "node-c:5433",
-      "role": "Secondary",
+      "nodeId": null,
+      "role": "Unknown",
       "isSelf": false,
       "isHidden": false,
-      "isReadCandidate": true,
-      "perDatabaseStatus": {
-        "app": { "walPosition": 1000, "lagBytes": 0 },
-        "archive": { "walPosition": 10, "lagBytes": null }
-      }
+      "isReadCandidate": false,
+      "recovering": null,
+      "perDatabaseStatus": {}
     }
   ]
 }
 ```
 
-The top-level `lagBytes` is this node's, the largest of its databases; `0` on a primary and on a standalone server.
+The top-level `lagBytes` is this node's, the largest of its databases; `0` on a primary and on a standalone server. (**Replication-Build-2, next train**) It is `null` on any other node that knows no position its term's primary named (it was `0`).
 
 (**BL-1442, next train**) `term` is this node's durable election term, the one counter a replica set fences with; it replaces `fencingToken`, which carried the same number. (**w:majority by membership, next train**) `writeMajority` is `"available"` on the primary of a replica set while it hears, within `ElectionTimeoutMs`, enough data-bearing members to achieve a `w:majority` write (`writeMajorityHeard`, itself first, against `writeMajorityNeeded`, ⌊N/2⌋ + 1), and `"unavailable"` while it does not; the primary logs `WRITE_MAJORITY_UNAVAILABLE set=<name> heard=<k> needed=<m>` and `WRITE_MAJORITY_AVAILABLE …` once per change, and the gauge `aouda.replication.write_majority_available_state` follows it. All three are `null` on any other node.
 
 `perDatabaseLag` has one entry per database this node has a position for, and is this node's own view. `primaryPosition` is the
 primary's position as this node knows it — on a primary and on a standalone server its own (it was `0` there, or
-a dead predecessor's after a failover) — and `0` when it is not known, with a `lagBytes` of `0`. (**Lead S18a, 0.6.0**) `tokenCoveredPosition` is the position a consistency token for that database is covered at here: on a replica its applied
+a dead predecessor's after a failover). (**Replication-Build-2, next train**) The positions a node learns from a primary belong to that primary's
+term: a node keeps one record of the primary's node id, its term and its ends, every role change clears it, and a dropped database leaves it.
+`primaryPosition` and `lagBytes` are **`null` when this node does not know the position its term's primary named** — before it has heard a
+primary, and after its term moved past its primary's (it voted in a failover) until the new primary is heard. They were `0`, which read as
+"no lag", and a promoted node's lag was measured against its predecessor's last heartbeat. Every replicated database open on the node is
+listed (a database used to enter only at its first write or applied frame after a start), and `historyHead` is its log's last epoch —
+`{ "term", "start", "writer" }`, the writer's node id, as the history's entry and the `EPOCH_OPENED` log line name it — or `null` when the
+log has no history yet. A sampler that collects every member's heads sees two writers of one term without reading a volume. (**Lead S18a, 0.6.0**) `tokenCoveredPosition` is the position a consistency token for that database is covered at here: on a replica its applied
 position, and never past an accepted bulk load that is not visible here yet — `bulkLoadHold` names the earliest such load (`position`
 is the head it was accepted at, which tokens stop at; `loadsHeld` counts every such load), `null` when there is none. A replica holds an
 accepted load from the accept in its log until it has catalogued the load or seen it aborted; the former hold on a load's closing frame
@@ -5934,7 +5945,9 @@ holds the node itself.
 | Member field | Meaning |
 |---|---|
 | `address`, `role`, `isSelf`, `isHidden`, `isReadCandidate` | as in the [topology](#get-adminreplicationtopology) |
-| `perDatabaseStatus` | database name → `{ "walPosition", "lagBytes" }`. `walPosition` is where the member is in that database's log; `lagBytes` is how many WAL bytes that is behind the primary, `0` for the primary itself. `lagBytes` is **`null` when this node does not know the primary's position** for the database, and a member this node has not heard from has an **empty** `perDatabaseStatus`: both are *unknown*, not *no lag*. Until this release an unknown lag was `0`, and so was every secondary's when the primary was asked and the asked node's own |
+| `nodeId` | (**Replication-Build-2, next train**) The member's node id, 32 lowercase hex — the one its election messages, its stream and its epochs' writer carry, and `GET /admin/node` answers. This node's own for itself; a member's from its last heartbeat (on the primary, from its stream connection when no heartbeat was heard); `null` when unknown |
+| `recovering` | (**Replication-Build-2, next train**) The member says it is recovering: it votes and stands for election only once every replicated database it holds has caught up to the point the set had when it joined or restarted. This node's own for itself, a member's from its last heartbeat; `null` when never heard |
+| `perDatabaseStatus` | database name → `{ "walPosition", "lagBytes", "acknowledgedPosition" }`. `walPosition` is where the member is in that database's log; `lagBytes` is how many WAL bytes that is behind the primary, `0` for the primary itself. `lagBytes` is **`null` when this node does not know the primary's position** for the database, and a member this node has not heard from has an **empty** `perDatabaseStatus`: both are *unknown*, not *no lag*. Until this release an unknown lag was `0`, and so was every secondary's when the primary was asked and the asked node's own (**Replication-Build-2, next train**) `acknowledgedPosition` is, on the primary, the end of that database the member acknowledged on its stream connection — the connection its certificate names, joined to the member by node id, never by a network endpoint — and `null` on any other node or before its first acknowledgement |
 
 ---
 
@@ -6260,7 +6273,7 @@ All endpoints are under `/admin/node`.
 
 ```json
 {
-  "nodeId": "MYMACHINE-12345",
+  "nodeId": "6751c41254264939819d677a00990190",
   "address": "localhost:5000",
   "role": "Standalone",
   "version": "0.1.0",
@@ -6284,6 +6297,10 @@ All endpoints are under `/admin/node`.
   }
 }
 ```
+
+(**Replication-Build-2, next train**) `nodeId` is the node id: 32 lowercase hex, kept in the data directory across restarts — the id a
+replica set's election and stream carry, every epoch's writer names and `GET /admin/replication/status` shows per member. It was
+`<machine>-<pid>`, new at every start.
 
 `disk` and `cpu` (**next train**). A figure the server cannot read is `null`, never `0`.
 
@@ -6387,6 +6404,14 @@ lag are on the admin-only [`GET /admin/replication/status`](#get-adminreplicatio
   "primary": "node1:5433"
 }
 ```
+
+(**Replication-Build-2, next train**) **A member this node cannot vouch for is not a read candidate.** A member this node has heard
+nothing from since it started is `role: "Unknown"`, and one silent past `ElectionTimeoutMs` (measured on this node's clock) is
+`role: "Failed"`; neither is in `readCandidates` and neither is `primary`. A member heard only as a deposed primary (a primary of a term
+older than this node's, which says it is alive and nothing of its role) is `"Unknown"` too. A member never heard from used to read
+`"Standalone"` and be a read candidate, and a member silent for an hour stayed one, so a client could route reads to a node nobody could
+reach. A hidden or backup member (its heartbeat's role) is never a read candidate. `primary` is the member heard as the primary of this
+node's term, never a deposed one, and `null` when this node knows no live primary of its term.
 
 ---
 

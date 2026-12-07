@@ -2047,14 +2047,19 @@ const topology = await client.admin.replication.topology();
 // Which secondary is behind, per database: ask the primary. The topology's members carry no lag.
 for (const member of status.members) {
   for (const [db, entry] of Object.entries(member.perDatabaseStatus)) {
-    console.log(member.address, db, entry.lagBytes ?? 'unknown');
+    console.log(member.address, member.nodeId ?? 'unknown', member.role, db, entry.lagBytes ?? 'unknown');
   }
 }
 ```
 
-`status().members` is the topology's member list with `perDatabaseStatus` and `subscriptions`; it needs `manage`
+`status().members` is the topology's member list with `nodeId`, `recovering` and `perDatabaseStatus`; it needs `manage`
 on the server. `lagBytes` is `null` when the server asked does not know the primary's position, and a member it has not heard from has an
-empty `perDatabaseStatus`: both are unknown, not "no lag". `topology().members` has neither field.
+empty `perDatabaseStatus`: both are unknown, not "no lag". `topology().members` has none of these fields.
+(**Replication-Build-2, next train**) A member is named by its `nodeId` (32 lowercase hex; `null` when unknown); on the primary each
+database's `acknowledgedPosition` is the end the member acknowledged on its stream. A member the server has heard nothing from since it
+started has `role: "Unknown"`, one silent past the election timeout `role: "Failed"`, and neither is a read candidate. The server's own
+`perDatabaseLag[db].primaryPosition` and `lagBytes`, and `status.lagBytes`, are `null` when it knows no position its term's primary named
+(they were `0`), and `perDatabaseLag[db].historyHead` is the database's last epoch, `{ term, start, writer }`.
 
 ### Cluster Management (P16)
 
