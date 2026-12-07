@@ -423,7 +423,9 @@ Key implementation anchors:
 | `Aouda:ReplicaSet:Name` | string | `""` | non-empty for cluster mode | appsettings/env | Empty/null means standalone |
 | `Aouda:ReplicaSet:Members` | string[] | `[]` | `host:port` entries | appsettings/env | Static membership list. Each member on its own host: two members on one host are refused, `SETTING_INVALID` (a certificate names a host; **BL-1546, next train**) |
 | `Aouda:ReplicaSet:ThisNode:ServerId` | Guid? | `null` | valid GUID | appsettings/env | Auto-generated if unset |
-| `Aouda:ReplicaSet:ThisNode:Address` | string? | `null` | `host:port` | appsettings/env | Should match member list entry |
+| `Aouda:ReplicaSet:ThisNode:Address` | string? | `null` | `host:port` | appsettings/env | Should match member list entry (**Replication-Build-2, next train**) Must be one of `Members`, written as `Members` writes it (case included): otherwise the start is refused, `SETTING_INVALID` at `Aouda:ReplicaSet:ThisNode:Address` |
+| `Aouda:ReplicaSet:TieBreaker:Lease:Uri` | string | none | `s3://<bucket>/<key>` | appsettings/env | (**Replication-Build-2, next train**) The set's tie-breaker is a lease object in an S3-compatible store ([form 3](#the-lease-in-an-s3-compatible-store-form-3)); identical on both data members; only with exactly two data-bearing members and no arbiter (`SETTING_INVALID` otherwise). The lease of generation `g` is the object `<key>.g<g>` |
+| `Aouda:ReplicaSet:TieBreaker:Lease:S3:{Region, ServiceUrl, ForcePathStyle, AccessKeyId, SecretAccessKey}` | object | none | as the archive's `S3` settings | appsettings/env | (**Replication-Build-2, next train**) The lease's store. `ServiceUrl` (a store that is not AWS S3) must be `https`: an `http` one is refused at start, `TIEBREAKER_LEASE_REFUSED reason=plaintext store`. The credentials are node-local, never shown; without them the SDK's chain (environment, instance role) is used |
 | `Aouda:ReplicaSet:ThisNode:Priority` | int | `5` | `0..100` | appsettings/env | Higher number is more preferred for primary election; `0` means never candidate |
 | `Aouda:ReplicaSet:ThisNode:Hidden` | bool | `false` | true/false | appsettings/env | Hidden cannot serve default reads |
 | `Aouda:ReplicaSet:ThisNode:Backup` | bool | `false` | true/false | appsettings/env | Backup role startup behavior |
@@ -876,7 +878,7 @@ new root and answers once a majority holds it; the other members follow the new 
 ## The tie-breaker
 
 (**Replication-Build-2, next train**) A set has **D data-bearing members and at most one tie-breaker**: a voting member that holds no data.
-Every voter — a data member, the arbiter, and the lease when it is built — answers through one interface with one rule: one vote per term,
+Every voter — a data member, the arbiter, and the lease — answers through one interface with one rule: one vote per term,
 recorded on disk before it is sent. The shapes, checked at start on every member (`SETTING_INVALID` at `Aouda:ReplicaSet:TieBreaker`
 otherwise):
 
@@ -921,6 +923,52 @@ re-implementation of the vote. Its contract:
 It cannot survive the Hub down at the same time as one data member of a set, nor a split Hub that runs a set's arbiter twice. Aouda ships
 nothing Hub-specific: form 1 is the whole of its side.
 
+### The lease in an S3-compatible store (form 3)
+
+(**Replication-Build-2, next train**) A single object in a bucket **is the third vote** of a set of two data members — no third machine. It
+holds the highest term the lease has voted or abstained in and the member it voted for; a vote is one **conditional write** (`If-Match` on the
+version just read), so of two members asking in one term at most one wins, whatever their timing. Nothing in it is a time: no clock decides a
+vote, and no member compares its clock with another's or the store's.
+
+```bash
+export AOUDA_REPLICASET__TIEBREAKER__LEASE__URI=s3://aouda-ha/prod/orders-set.lease
+export AOUDA_REPLICASET__TIEBREAKER__LEASE__S3__REGION=eu-west-1
+# a store that is not AWS S3: an https endpoint, path style
+# export AOUDA_REPLICASET__TIEBREAKER__LEASE__S3__SERVICEURL=https://s3.internal.example:9000
+# export AOUDA_REPLICASET__TIEBREAKER__LEASE__S3__FORCEPATHSTYLE=true
+```
+
+- **What it does.** The primary renews the object every `HeartbeatIntervalMs` (one conditional write); the other member reads it (one
+  read). A renewal that succeeded within `ElectionTimeoutMs` counts as hearing the tie-breaker, so a primary that loses its replica keeps
+  writing while it renews, and one that hears neither steps down. When the primary is gone its renewals stop: after `ElectionTimeoutMs` the
+  survivor's pre-vote and vote are granted by the lease and it becomes primary. A primary whose renewal finds a higher term steps down.
+- **Generations.** The lease of generation `g` lives at `<key>.g<g>`; each member keeps the generation it uses in its election state, and the
+  two learn each other's from every heartbeat. Generation `g` is created once, by one member (they take turns), after the other has
+  recorded it. When a generation's object is missing for `ElectionTimeoutMs` — deleted, or its create lost — the next generation is created at
+  the highest term either member holds, abstained (`TIEBREAKER_LEASE_GENERATION from=… to=… reason=absent`, then
+  `TIEBREAKER_LEASE_RESEEDED generation=… term=…`): a deleted lease never lets a term be voted twice, and a delayed request lands on a key
+  nobody reads. Objects of older generations stay in the bucket: you may delete every `<key>.g<n>` below the current one.
+- **At start** each member probes the store on `<key>.probe-<node id>`: a second create with `If-None-Match: *` and a write with an `If-Match`
+  no object has must both be refused (412). A store that accepts either **refuses the start**: `TIEBREAKER_LEASE_REFUSED reason=no conditional
+  write`. A store that does not answer does not refuse the start; the lease counts as down until it answers.
+- **One request per write.** Every lease write is sent once — SDK retries off, no connection reused — and a write whose answer was lost is
+  read back and decided from what is read, never sent again.
+- **Refusals** (`TIEBREAKER_LEASE_REFUSED reason=…`, the tie-breaker counts as down, the object is **never overwritten** — delete it, and the
+  next generation replaces it): `truncated`, `length mismatch`, `bad magic`, `version <v> expected 1`, `flags <hex>`, `checksum mismatch`,
+  `other set` (another set's object: its members, `Uri` or `ServiceUrl` differ), `generation`, and `term went back` (the object holds a lower
+  term than this member wrote: it was rolled back).
+- **What it assumes of the store**, and the probe checks only in part: (R-1) a conditional `PutObject` on one key is atomic — of two writes with
+  the same `If-Match` at most one succeeds; (R-2) a read returns the last successful write. **Tested:** the lab's store (LocalStack 4.4) — the
+  probe, the held-request cases (a create released after its object was used and deleted, a renewal held across a vote and across a delete)
+  and 1 000 rounds of two members racing one term, with writes cut off after the store applied them: never two winners. AWS S3 documents
+  both properties (strong read-after-write consistency, conditional writes) but was not tested by us; any other store is your assumption.
+- **Costs:** one conditional write by the primary and one read by the replica per `HeartbeatIntervalMs` — about 2.6 million requests a month
+  at the 2 s default — and a store round trip in each election; credentials on both data members.
+- **It cannot survive:** a store without R-1 / R-2; an object **rolled back** (bucket versioning restoring an old version) or written by
+  anything else holding the credentials; the store unreachable from the survivor when the primary dies (no automatic failover, and no
+  by-hand promote in a set with a tie-breaker — see below). Do not let a lifecycle rule expire the key (an expired generation is replaced, but
+  the tie-breaker is down until it is). Changing the `Uri` or the `ServiceUrl` makes it another set's lease: change it on both members.
+
 ### A tie-breaker lost for good
 
 In a set of two data members and a tie-breaker, the primary and the tie-breaker lost **together** leave the survivor no automatic and no
@@ -945,6 +993,9 @@ The runbook, on the survivor:
    writes its term on the survivor with the vote cleared, never lowers a term, and is refused while a server holds the directory. An
    arbiter's file that is **not seeded** — it had lost its directory and not yet heard every member again — is refused too: its term is no
    bound on the terms the old pair won before the loss, so follow the branch below.
+   For **the lease**, give `--from` the object of the set's **highest** generation, downloaded from the store (for example
+   `aws s3 cp s3://aouda-ha/prod/orders-set.lease.g7 lease.g7`); its term is adopted the same way, and an object the build cannot read is
+   refused by name (`TIEBREAKER_LEASE_REFUSED reason=…`). Then delete the lease's objects, so the old pair can never vote with it again.
 3. Reconfigure the survivor: `Members` the two data-bearing addresses (the old primary's stays named: it is the member that will be replaced),
    no `TieBreaker`. Start it; it opens as a replica.
 4. Promote it by hand, naming the old primary down: `aouda cluster promote --down <old primary>`. Its term is above every term the old pair
@@ -952,7 +1003,7 @@ The runbook, on the survivor:
 5. Bring a new second member in on an **empty** data directory, under the two-member configuration (it bootstraps from the survivor). The old
    primary's directory must never rejoin as it is.
 
-**If the arbiter's state cannot be read**, no term is known to be high enough. Promote by hand (steps 3–4) with no client writing, then make
+**If the tie-breaker's state cannot be read** (the arbiter's directory, or the lease's object), no term is known to be high enough. Promote by hand (steps 3–4) with no client writing, then make
 every replicated database a new root before any client writes: take a backup of the survivor and restore it on the survivor — in a set, a
 restore on the primary drops each database's old root and brings it back as a new one. Writes the old pair acknowledged that the survivor
 never held then read `TOKEN_EPOCH_SUPERSEDED` by their root, and the old primary can rejoin only on an empty data directory.
