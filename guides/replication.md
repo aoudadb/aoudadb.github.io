@@ -948,7 +948,8 @@ export AOUDA_REPLICASET__TIEBREAKER__LEASE__S3__REGION=eu-west-1
   the highest term either member holds, abstained (`TIEBREAKER_LEASE_GENERATION from=… to=… reason=absent`, then
   `TIEBREAKER_LEASE_RESEEDED generation=… term=…`): a deleted lease never lets a term be voted twice, and a delayed request lands on a key
   nobody reads. Objects of older generations stay in the bucket: you may delete every `<key>.g<n>` below the current one, which each data member's
-  `GET /admin/replication/status` shows as `leaseGeneration` (**Replication-Build-2, next train**).
+  `GET /admin/replication/status` shows as `leaseGeneration` (**Replication-Build-2, next train**). When the two members show different
+  generations, a generation round is under way or not yet heard by one of them: delete only below the lower of the two.
 - **At start** each member probes the store on `<key>.probe-<node id>`: a second create with `If-None-Match: *` and a write with an `If-Match`
   no object has must both be refused (412). A store that accepts either **refuses the start**: `TIEBREAKER_LEASE_REFUSED reason=no conditional
   write`. A store that does not answer does not refuse the start; the lease counts as down until it answers.
