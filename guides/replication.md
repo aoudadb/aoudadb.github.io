@@ -908,7 +908,9 @@ The runbook, on the survivor:
    aouda replication adopt-term --data-dir /var/lib/aouda --from /mnt/old-arbiter/data
    ```
    It reads the arbiter's `replication/election.state` (a file of another version is refused by name, `FILE_FORMAT_REFUSED: kind=election-state …`),
-   writes its term on the survivor with the vote cleared, never lowers a term, and is refused while a server holds the directory.
+   writes its term on the survivor with the vote cleared, never lowers a term, and is refused while a server holds the directory. An
+   arbiter's file that is **not seeded** — it had lost its directory and not yet heard every member again — is refused too: its term is no
+   bound on the terms the old pair won before the loss, so follow the branch below.
 3. Reconfigure the survivor: `Members` the two data-bearing addresses (the old primary's stays named: it is the member that will be replaced),
    no `TieBreaker`. Start it; it opens as a replica.
 4. Promote it by hand, naming the old primary down: `aouda cluster promote --down <old primary>`. Its term is above every term the old pair
