@@ -455,13 +455,15 @@ The **CLUSTER** section (**Nodes**, **Replication**, **AI Ops**) is shown on a n
 ### Cluster Topology Visualization
 
 **Nodes** shows a **Topology** diagram with one card per member, the primary first and witnesses last (a witness has a dashed border):
-- The role badge, **This node** and **Draining** badges, and the member's address
+- The role badge, the **This node** badge, and the member's address (**Replication-Build-2, next train**: the **Draining** badge is gone with drain; the tie-breaker is the card with the dashed border)
 - **Lag**, from the member's per-database lag in `GET /admin/replication/status` (`members`), the largest of its databases in bytes, with a count of the databases whose lag is unknown. Studio no longer takes lag from the topology, which carries none
 - **Hidden from reads** and **Not a read candidate**, from the topology
 
 A member the server has no WAL position for, or no primary position to measure against, shows **Lag: unknown** (it showed `0 B`). The status needs `manage` on `server` and the topology does not: when the status cannot be read the cards stay and say **Lag: not available**, where the page said "No members in topology". There are no connection lines between the cards, and no healthy / lagging / disconnected state: a lag of 1 MiB or more is shown amber and 10 MiB or more red.
 
 Below the diagram the **Cluster nodes** table lists each member's address, role, temperature profile, hidden, read candidate, drain state and an **Open** link. **Replication** adds the node's own **Status** (role, primary, whether it can accept writes, fencing token), **Replication placement** (read candidates and members), **Per-database lag** (WAL position, primary position, lag in bytes, this node's own) and **Coverage** (per-table replication subscriptions).
+
+(**Replication-Build-2, next train**) No longer: the temperature profile, the drain state, the fencing token and **Coverage** are gone with the surfaces they showed. The **Cluster nodes** table lists each member's address, role, whether it is this node, hidden, read candidate and an **Open** link. **Replication** shows the node's **Status** (role, term, primary, whether it accepts writes, its lag, and on a primary the write-majority line), **Operations** (promote, promote by hand, step down: [Cluster Operations](#cluster-operations)), **Members** (address, node id, role, recovering, read candidate, hidden; and the read candidates), **Databases on this node** (WAL position, primary position, lag, applied position, the last epoch — term, start and writer — and whether its apply runs) and the **Replica set configuration**, read-only — `Aouda:ReplicaSet` is changed by restarting the members ([Replication](replication.md#what-a-member-reports)).
 
 ### Node Detail View
 

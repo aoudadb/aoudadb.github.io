@@ -104,7 +104,7 @@ aouda start --data-dir /var/lib/aouda --bind 0.0.0.0:5000
 ```
 
 Each member on an empty data directory, or each on the directory it had as a member of this set — never two members on copies of one
-directory. A member starts **unseeded**: it votes and stands for election only once it has heard every other member's answer, so a member that lost its disk can never vote twice in one term. The set elects a primary within a few election
+directory. A member on a new or empty data directory starts **unseeded**: it votes and stands for election only once it has heard every other member's answer, so a member that lost its disk can never vote twice in one term. The set elects a primary within a few election
 timeouts of the last member's start (6–8 s in the gate at a 5 s timeout).
 
 ### Step 4: check it
@@ -118,7 +118,19 @@ prints this member's role, term, primary, the `w:majority` line and each databas
 members, their roles and the read candidates, without credentials.
 
 Then write to the primary and read from a replica. The examples on this page use a **table without a primary key** — the shape most of
-Aouda's tables have: append-heavy, read by partition and a time range, deleted by retention. In `aouda.json`:
+Aouda's tables have: append-heavy, read by partition and a time range, deleted by retention. The declaration (`aouda.json`) names the
+database and its schema file:
+
+```json
+{
+  "version": 1,
+  "databases": {
+    "market": { "kind": "data", "schema": "market.aouda.schema.json" }
+  }
+}
+```
+
+and the schema file, `market.aouda.schema.json` beside it, declares the table — no primary key, a partition and a time cluster column:
 
 ```json
 {
@@ -153,7 +165,8 @@ Content-Type: application/json
 ```
 
 The two rows are identical, and both are kept — on every member. The answer carries a consistency `token`; present it on a replica's read
-(`X-Aouda-Token`) and the replica answers only once it holds the write ([Freshness](freshness.md)):
+(`X-Aouda-Token`) and the replica answers once it holds the write — or, if it does not reach it within the read's wait, answers
+`TOKEN_FETCH_PRIMARY` and serves nothing older ([Freshness](freshness.md)):
 
 ```http
 POST https://db-b.example.net:5000/api/databases/market/query?readPreference=Secondary
@@ -161,7 +174,7 @@ X-Aouda-Token: <the insert's token>
 Content-Type: application/json
 
 { "database": "market", "table": "quotes", "select": ["ticker", "time", "bid", "ask"],
-  "where": { "column": "ticker", "op": "eq", "value": "ACME" } }
+  "where": { "and": [{ "column": "ticker", "op": "eq", "value": "ACME" }] } }
 ```
 
 Common setup mistakes, each refused at start or by the peers: `ThisNode:Address` not written as in `Members`; a certificate whose SAN is not
@@ -206,7 +219,7 @@ middle of its catch-up, met its row 10 / 10.
 A write's **write concern** says how many members hold it before it is acknowledged:
 
 - **`w:1`** (`one`, the default): durable on the primary. A failover can lose it — the new primary never had it. A lost `w:1` write's
-  token then reads `TOKEN_EPOCH_SUPERSEDED` on the new primary (every one of the 487 the gate lost and probed did), so a client can tell
+  token then reads `TOKEN_EPOCH_SUPERSEDED` on the new primary (every one of the 750 the gate lost and probed did), so a client can tell
   "lost in a failover" from "not yet replicated".
 - **`w:majority`**: durable in the logs of ⌊N/2⌋ + 1 of the set's voting members, counted among the data-bearing ones, the primary included
   — fixed by the configuration, never by which replicas happen to be connected. **No acknowledged `w:majority` write was lost in any run of
@@ -238,8 +251,8 @@ When the primary stops sending heartbeats for `ElectionTimeoutMs` (default 10 s)
 majority of the voters, and a voter grants it only when:
 
 - the voter has not voted in that term (one vote per term, on its disk before the answer);
-- the candidate's log **dominates** the voter's on every replicated database — the same root, and a last term and end at least the voter's —
-  so the winner holds every write a majority acknowledged;
+- the candidate's log **dominates** the voter's on every replicated database — it holds the same root, at a `(last term, end)` at least the
+  voter's, compared term first (a longer log of an older term is behind) — so the winner holds every write a majority acknowledged;
 - the voter is **seeded and recovered** itself (a member restarted, or on a new disk, catches up before it votes or stands);
 - the candidate's priority is not lower than the voter's own when the voter could stand and dominates it (`ThisNode:Priority`, 0–100,
   default 5; `0`, a hidden and a backup member never stand).
@@ -255,7 +268,7 @@ after its first contact with the new term.
 where the new primary's history branched — writes it took that never reached a majority — it discards that tail
 (`EPOCH_TAIL_DISCARDED`, logged) and installs an image of the database from a member that has the branch (`REPLICA_IMAGE_INSTALLED`).
 The discarded writes are `w:1` writes (or degraded ones) and read `TOKEN_EPOCH_SUPERSEDED`. In the gate a deposed primary re-imaged in
-4–10 runs of 10 depending on the drill; re-imaging did not change the failover time.
+2–10 runs of 10 depending on the drill (most often after a cut); re-imaging did not change the failover time.
 
 **How long it takes** — from the primary's kill to the first write the new primary acknowledged:
 
@@ -267,8 +280,10 @@ The discarded writes are `w:1` writes (or degraded ones) and read `TOKEN_EPOCH_S
 | **The defaults** (10 s / 2 s) | 3 | 13.4 s | 15.1 s |
 
 A shorter `ElectionTimeoutMs` fails over sooner and steps down sooner on a slow link; the gate's slow-link drill (+200 ms, 1 % loss on the
-primary) at 5 s / 1 s saw no election and no step-down. An election whose candidate must catch up first (a primary lost right after a
-database's drop) took 6.1–14.2 s.
+primary) at 5 s / 1 s saw no election and no step-down. An election whose candidate must catch up first took longer: a primary lost right
+after a database's drop, 6.1–14.2 s after the kill; a member that was cut off while the set wrote on and is the only one left that may
+stand, 4.6–12.1 s after the cut healed — its stale tail discarded and re-imaged from the member ahead of it first, also when it had fallen
+336 MB behind, past what that member's log still retained.
 
 ## Failover by hand, the switchover, restoring a set
 
@@ -524,23 +539,21 @@ The HA lab gate of Replication-Build-2 ran each drill under write load — `w:1`
 in every run beside the keyed ones — then compared every member's rows (keyless tables as multisets) and probed every write. 10 runs a
 row for the failover drills, 5 for the others, over mutual TLS, at a 5 s election timeout and a 1 s heartbeat.
 
-- **Safety, every row:** no acknowledged `w:majority` write lost and no term with two writers in any counted run (401 runs across the
-  gate's three rounds); every lost `w:1` write probed read `TOKEN_EPOCH_SUPERSEDED`.
-- **Met (23 of 25 rows):** steady state on every shape; kill, cut (both directions and asymmetric) and pause of the primary on three members
-  and on two members with an arbiter; a slow replica and a slow link (no false step-down); a replica killed; a restart storm; a wiped
+- **Safety, every row:** no acknowledged `w:majority` write lost and no term with two writers in any counted run (421 runs across the
+  gate's four rounds); every lost `w:1` write probed — 750 of them — read `TOKEN_EPOCH_SUPERSEDED`.
+- **Met (24 of 25 rows; the 25th is a recorded row):** steady state on every shape; kill, cut (both directions and asymmetric) and pause
+  of the primary on three members and on two members with an arbiter; a slow replica and a slow link (no false step-down); a replica killed; a restart storm; a wiped
   member and a wiped member while the set elects; by-hand failover (kill and partition) and promotes on both sides of a partition; the
   switchover on two and three members (a new primary 2.5–5.7 s after the answer); kill-primary with the lease and the lease's objects
   deleted, a store without conditional writes (refused at start), held and delayed lease requests; a tie-breaker lost for good; a bulk
   load, a catch-up, a full disk on a replica; a member without a certificate, with another member's certificate, with an expired one (both
-  ports); a database dropped, or dropped and created again, before a failover; open transactions and bulk loads cut by a failover; keyless,
-  `Recent`-keyed and edge tables across a failover.
+  ports); a database dropped, or dropped and created again, before a failover; open transactions and bulk loads cut by a failover; a
+  stale candidate — a member cut off while the set wrote on, then the only one left to stand with the member ahead of it — re-imaged and
+  elected within the failover bound plus its image's time (20 / 20, cuts of 20–68 s), and the deposed primary, back past the branch point,
+  re-imaged from that freshly imaged new primary 0.5–3.3 s after it asked (14 runs); keyless, `Recent`-keyed and edge tables across a
+  failover.
 - **Recorded:** re-images per failover, a replaced member's time without a vote, election handshakes during a storm (0.69–1.07 a second
-  over the set, nothing after it).
-- **Pending — G2-22, a stale candidate** (a member that fell behind the member ahead, then the primary lost): (**Replication-Build-2, next
-  train**) not met at this writing. Nothing acknowledged was lost in it, but in 1 run of 10 the old primary could not rejoin: a member
-  freshly opened from an image could not cut an image for another member while its tables stayed unflushed (`BOOTSTRAP_BUSY`). And after
-  a network cut of a minute or more a member's heartbeats may reach a peer only at the network's next retransmission, which delays an
-  election by up to the cut's length. Both are being fixed; this line will state the re-run's result.
+  over the set, nothing after it while the members hear each other).
 
 ## What is not in this train
 
