@@ -5944,9 +5944,12 @@ its log while its apply is stopped. The counter `aouda.replication.apply_stops_t
 (**Replication-Build-2, next train**) `logIntakeStopped` is `null` unless the database's **log intake** is stopped on this replica: its
 stream received bytes of the database — frames for its log, a bulk load's store files or an image — that the node's disk could not take
 because it is full. Nothing past `position` (the end of the node's log of the database) is appended or acknowledged, so the replica falls
-behind and counts toward no `w:majority` write; it keeps voting, and while its log is behind its peers' it cannot be elected. It is not a
-stopped apply (`applyStopped` stays `null`: the apply refused nothing) and needs no operator action beyond freeing space: the stream retries
-with a backoff (up to 30 s), and the field is `null` again once a write succeeds.
+behind and counts toward no `w:majority` write, and while its log is behind its peers' it cannot be elected (a vote it casts must be
+written to its own disk first, so a full disk can withhold its votes too). It is not a stopped apply (`applyStopped` stays `null`: the apply
+refused nothing) and needs no operator action beyond freeing space: the stream retries with a backoff (up to 30 s), and the field is `null`
+again once a write succeeds. A full disk can also **stop** the database's log (a failed sync, or a short write that could not be rolled
+back): such a log takes nothing until the database is reopened (a restart), so it is not shown here — `GET /health` names it
+(`failStoppedDatabases`), and the node logs `LOG_INTAKE_WITHDRAWN database=<db>` if a stop was shown before.
 
 ```json
 "logIntakeStopped": {
