@@ -447,12 +447,10 @@ The **CLUSTER** section (**Nodes**, **Replication**, **AI Ops**) is shown on a n
 
 | Operation | Where | Server API |
 |-----------|-------|------------|
-| Add node | **Nodes → Cluster operations**: *Replica set name*, *Role* (`secondary` or `witness`), *Primary address*, *This node address*, then **Add node**: this node joins that replica set | `POST /admin/cluster/join` |
-| Remove node | **Nodes → Cluster operations**: **Remove this node** leaves the cluster | `DELETE /admin/cluster/leave` |
-| Drain | **Nodes**, the **Drain** button on a member's row (off for a member already draining) | `POST /admin/cluster/drain/{addr}` |
-| Promote | **Replication → Status**: **Promote this node** asks for an election | `POST /admin/cluster/promote` |
-| Failover | **Replication → Status**: **Trigger failover** steps this primary down | `POST /admin/cluster/failover` |
-| Timing | **Replication → Cluster configuration**: *Heartbeat interval (ms)* and *Election timeout (ms)* are editable (**Save cluster timing**); the replica set name, the members and this node are not | `PATCH /admin/cluster/config` |
+| Add node, Remove node, Drain, Timing | (**Replication-Build-2, next train**) Removed: membership is static, a set is its configuration ([Replication](replication.md#membership-is-static)) | `POST /admin/cluster/join`, `DELETE /admin/cluster/leave`, `POST /admin/cluster/drain/{addr}` answer `404`; `PATCH /admin/cluster/config` `405` |
+| Promote | **Replication → Operations**: **Promote this node** starts an election on this node (**Replication-Build-2, next train**: the page answers once the outcome is known, or shows the refusal in words) | `POST /admin/cluster/promote` |
+| Promote by hand | (**Replication-Build-2, next train**) **Replication → Operations**: **Promote by hand…**, naming the member that is down — a set of two data members with no tie-breaker only | `POST /admin/cluster/promote` with `down` |
+| Step down | **Replication → Operations**: **Step down this node** — the planned switchover, on the primary (**Replication-Build-2, next train**; it was *Trigger failover*) | `POST /admin/cluster/failover` |
 
 ### Cluster Topology Visualization
 
