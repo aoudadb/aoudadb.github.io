@@ -913,7 +913,7 @@ table", since 0.9.0). The `error` names the column, its type and the clause: `AR
 | `RESULT_TOO_LARGE` | 400 | run | — | Only the whole-result read of a materialized query, and a frame export that is held, can reach it now |
 | `STATEMENT_TOO_LARGE` | 400 | run | `/group`, `/distinct` or `/orderBy`; none for another stage | A stage that alone exceeds what one request may hold. No `Retry-After` |
 | `MEMORY_BUDGET_EXCEEDED` | **503** + `Retry-After` | run | as `STATEMENT_TOO_LARGE` | Other work holds the memory; retry after `Retry-After` |
-| `MATERIALIZED_QUERY_RESULT_SCHEMA_STALE` | **409** | binding | the source's `table`; `—` on the result's own route | A materialized result that is being rebuilt to a new schema; retry |
+| `MATERIALIZED_QUERY_RESULT_SCHEMA_STALE` | **409** | binding | the source's `table`; `—` on the result's own route | A materialized result is being **rebuilt** to a new schema — a carried column of its source was dropped or retyped (a column added never reaches it). **Retry** once the rebuild has published; there is nothing to drop or re-create, and a process that stops first rebuilds it at the next open. Not a `Retry-After` |
 | `NAMED_QUERY_OPTIONAL_PREDICATE_INVALID` | 400 | validator, apply | the `ifParam` | An `ifParam` outside a named definition, or not in a conjunct position (under `or`, `not`, `conditional`, an `on`, a `select`) |
 | `NAMED_QUERY_PROJECTION_REQUIRED` | 400 | apply | `/…/spec` | A named definition with no `select` |
 | `NAMED_QUERY_UNCAPPED_LIMIT` | 400 | apply | `/…/spec/limit` | A definition with no `limit`, or a `limit` parameter with no `max` of 1 to 10 000 |
@@ -963,7 +963,7 @@ table", since 0.9.0). The `error` names the column, its type and the clause: `AR
 | `NAMED_MUTATION_NOT_FOUND` | 404 | Named-mutation name is unknown. On the **data-plane listener**, a caller who may not `execute` it also uses this code. On the admin listener that refusal is `403 AUTH_POLICY_DENIED`; no credential there is `401 AUTH_CREDENTIAL_MISSING`. A table `write` does not `execute` the artifact (**BL-1464, 0.16.0**). |
 | `NAMED_MUTATION_BIND_FAILED` | 400 | Named-mutation argument bind failed |
 | `NAMED_MUTATION_RETURNING_OVERFLOW` | 400 | `RETURNING` would exceed `MaxReturningRows`; the call fails closed (no `rowsTruncated`) |
-| `SNAPSHOT_TOO_LARGE` | 400 | Subscribe snapshot would exceed `MaxSnapshotRows` (default 100 000) |
+| `SNAPSHOT_TOO_LARGE` | 400 | Subscribe snapshot would exceed `MaxSnapshotRows` (default 100 000) — more member rows than that with no `limit` (the message names `limit` and `orderBy`), or a spec `limit` above it, refused before anything is read (**Query-3, next train**) |
 | `SNAPSHOT_OVERFLOW` | 400 | Change-event buffer overflowed while paging the snapshot; subscribe fails (not a mid-snapshot `gap`) |
 | `BULK_LOAD_TRANSFORM_INTENT_REQUIRED` | 400 | Bulk load into a table with derived columns, checks, or transforms without `applyTransforms` or `preTransformed` |
 | `BULK_LOAD_TRANSFORM_INTENT_CONFLICT` | 400 | Both transform-intent flags set |
@@ -1078,7 +1078,8 @@ Auth errors use the shape of [the auth error envelope](#auth-error-envelope), wh
 | `FORMULA_REFERENCE_NOT_READABLE` | 403 | (**ADR 0072, 0.14.0**) A formula reads a row its writer may not read (no read access to the table, a row outside the writer's row or partition conditions, or a row that does not exist and cannot be judged on its key); also a server write that set a formula with no caller to check. The message names the formula row and the reference, never whether the row exists; nothing was written. |
 | `FORMULA_VALUE_WRITE_REFUSED` | 409 | (**ADR 0072, 0.14.0**) A write sets the driven column of a row whose formula is set after the write (a formula row's value is computed), or gives a formula and a value in one row. The whole statement is refused, naming the row. Write the formula as null in the same write to make the row an input. |
 | `FORMULA_TABLE_REFERENCED` | 409 | (**ADR 0072, 0.14.0**) A DDL would break a formula's reference — drop or rename a table a formula reads, drop, rename or retype a column one reads, change such a table's primary key or loosen its uniqueness, change a formula table's key while it has formula cells, add an Expression column to a source table of a materialized query whose result a formula reads (any table on the query's chain, its upstream queries' sources included) — or change a driven column's type so a formula no longer fits. The message names the cells (through the table routes and `schema/apply`, where it is a failed entry). `TRUNCATE` is allowed. |
-| `COLUMN_RENAME_REFERENCED` | 409 | A column rename (`PATCH …/columns/{c}` with `newName`, Embedded's `AlterColumnAsync` / `RenameColumnAsync`, or a schema apply's or branch merge's rename, where it is the rename's failed entry) is refused while a definition stored outside the catalog reads the column: a materialized query that names it — or, when its result holds the whole source row, any column of its source —, a named query or named mutation that names it, or an access-policy statement whose `where` reads it or the new name. Nothing was changed (on the `PATCH` route, no other field of the request either). The message names each definition, a statement by its holder (role, principal, limited key's principal, the signup setting) and never by its `where` values. A rename does not rewrite these definitions: drop or redefine each, rename the column, then re-create them by the new name. |
+| `COLUMN_DROP_REFERENCED` | 409 | (**Query-3, next train**; unit S09g) A column drop (`DELETE …/columns/{c}`, Embedded's drop, or a schema apply's drop, where it is the drop's failed entry) is refused, **before anything changes**, because a **materialized query uses the column**: it is a key or the source's key, a filter predicate, a group key, an aggregate's input, a `first` / `last` order or tie column, a `pick`'s order or tie column or the window column — or the drop would leave a result with **no output column**. A column a result only **carries** is not refused: the drop removes it from the result's list and the result is rebuilt without it (`409 MATERIALIZED_QUERY_RESULT_SCHEMA_STALE` until it publishes). The message names each query and why (at most the first few, then *"and N more"*). Nothing was changed: drop or redefine each query named, then drop the column. |
+| `COLUMN_RENAME_REFERENCED` | 409 | A column rename (`PATCH …/columns/{c}` with `newName`, Embedded's `AlterColumnAsync` / `RenameColumnAsync`, or a schema apply's or branch merge's rename, where it is the rename's failed entry) is refused while a definition stored outside the catalog reads the column: a materialized query that names it (a query with no `select` is stored with its expanded column list, so it names each column it carries), a named query or named mutation that names it, or an access-policy statement whose `where` reads it or the new name. Nothing was changed (on the `PATCH` route, no other field of the request either). The message names each definition, a statement by its holder (role, principal, limited key's principal, the signup setting) and never by its `where` values. A rename does not rewrite these definitions: drop or redefine each, rename the column, then re-create them by the new name. |
 | `TABLE_RENAME_REFERENCED` | 409 | A table rename (`PATCH …/tables/{name}`, Embedded's `RenameTableAsync`) is refused while a definition stored outside the catalog names the table: a materialized query that reads it or whose result it is, a named query that reads it (as its table or a join's), a named mutation of it, or an access-policy statement whose resource is `<db>/table/<name>` (a wildcard resource does not count) — the table's name, or (**next train**) the new one. Nothing was changed. The message names each definition, a statement by its holder. A table rename rewrites other tables' `references` and transforms' `to`, not these definitions: drop or redefine each, rename the table, then re-create them by the new name. |
 | `DECLARED_IN_CONFIGURATION` | 409 | (**BL-1463, 0.16.0**) The call would change an object the declaration file declares — a declared database, the schema of a database that declares one, a declared principal, role, credential or `signup` setting. Nothing was changed; the message names the file and the JSON pointer. Change the declaration, then run `aouda reload`. See [One writer per declared object](#one-writer-per-declared-object) |
 | `MQ_NOT_READY` | 409 | Token-bearing read or subscribe against a materialized query that is not `Ready` (building, rebuilding, or error). Distinct from `TOKEN_*`: retry with backoff; do not discard the token. |
@@ -2412,7 +2413,7 @@ The same applies to `POST …/named-queries/{name}/query`; the named-query batch
 
 | Header | Content |
 |---|---|
-| `X-Aouda-Column-Types` | JSON array of the logical type names, the JSON body's `types` (e.g. `["Int64","Decimal(18,2)","Timestamp"]`) |
+| `X-Aouda-Column-Types` | JSON array of the logical type names, the JSON body's `types` (e.g. `["Int64","Decimal(18,2)","Timestamp"]`; a decimal is named `Decimal(p,s)` in full, **Query-3, next train**) |
 | `X-Aouda-Next-Cursor` | (**Query-3, next train**) The page's `nextCursor`, when the page can be continued: a frame has no JSON envelope to carry it. Absent on the last page |
 | `X-Aouda-Token` | The consistency token, as on every response |
 
@@ -2442,16 +2443,14 @@ a browser read `Retry-After` as `null` on every 429 / 503).
 | `Guid` | `String` (4) | The `D` form (`0f8fad5b-d9cb-469f-a165-70867728950e`) |
 | `Timestamp` | `Timestamp` (5) | 100-ns ticks since the Unix epoch, UTC. The JSON body carries ISO-8601 text in UTC |
 | `Date` | `Int64` (1) | Days since the Unix epoch. The JSON body carries `yyyy-MM-dd` text |
-| `Decimal` (`Decimal(p,s)`) | `ScaledDecimal` (8) | The unscaled value at the column's declared scale `s` |
+| An output typed `Decimal(p,s)` with **`p ≤ 18`** (a declared column; a `min`, `max`, `first`, `last` or `pick` of one) | `ScaledDecimal` (8) | `scale:u8` (`s`), then each unscaled value as an `i64`: the value is `v / 10^s` |
+| An output typed `Decimal(p,s)` with **`p > 18`**: a wide column, and **every computed decimal** — a `sum` and an arithmetic result are `Decimal(38,s)` (**Query-3, next train**) | `ScaledDecimal128` (10) | `scale:u8` (`s`), then each unscaled value as 16 bytes, an `i128` little-endian two's complement: the value is `v / 10^s` |
 | `Double[]`, `Float32[]`, `Int32[]`, `Int64[]`, `Byte[]`, `String[]` (**BL-035, 0.9.0**) | `Array` (9) | The array, with the column's own element kind; **elements are not widened** |
 | A column with no value of its own (e.g. a vector column, which a table query reads as null) | `Null` (0) | — |
 
-(**LoadSpeed S13, 0.4.0**) A decimal column always goes out as `ScaledDecimal` at its declared scale; the 128-bit
-`Decimal` kind (6) is retired and never sent. (A computed decimal column — a `select` expression — goes at its largest value's
-scale; one whose values no 64-bit integer holds at one scale goes as JSON.) Up to 0.3.x a decimal column's kind was chosen from the values it held, and
-an empty or all-null `Decimal(p,s)` column, or an undeclared `Decimal`, could come as kind 6.
+(**Query-3, next train**; ADR 0077 `D-3`, `D-4`) **A decimal goes out at its output's type, never by its values** (the answer's `types` and `X-Aouda-Column-Types` name it): kind 8 at the scale `s` for an output typed `Decimal(p ≤ 18, s)`, kind 10 at `s` for one typed `Decimal(p > 18, s)` — a wide column, and **every computed decimal**: a `sum` and every decimal arithmetic result is `Decimal(38,s)`, so kind 10 — and a table export writes a wide column as kind 10. A decimal answer never falls back to JSON. A frame reader must therefore read kind 10 (a reader that knows only kind 8 meets it for every `sum`). (**LoadSpeed S13, 0.4.0**) The 128-bit `System.Decimal` kind (6) is retired and never sent; up to 0.3.x a decimal column's kind was chosen from the values it held, and an empty or all-null `Decimal(p,s)` column, or an undeclared `Decimal`, could come as kind 6; up to this train a computed decimal went at its largest value's scale, or as JSON when no 64-bit integer held it.
 
-`X-Aouda-Column-Types` tells a reader how to narrow a cell back to its type: `Int32`, `UInt64`, `Float32`, `Date`, `Guid`, and a decimal as `Decimal(p,s)` (**Query-3, next train**). (**BL-035, 0.9.0**) It names an array column by its array type (`["Int64","Double[]","String[]"]`).
+`X-Aouda-Column-Types` tells a reader how to narrow a cell back to its type: `Int32`, `UInt64`, `Float32`, `Date`, `Guid`, and a decimal as `Decimal(p,s)` in full (**Query-3, next train**; the frame itself carries the scale only). A frame carries IEEE values for a non-finite float, and no text form: the JSON body's `"NaN"` strings and ISO text belong to JSON. (**BL-035, 0.9.0**) It names an array column by its array type (`["Int64","Double[]","String[]"]`).
 `GET /admin/capabilities` lists `queryColumnBatch: true`.
 
 #### Who reads which rows
@@ -2845,7 +2844,7 @@ With a deprecated name:
 | 400 | `NAMED_QUERY_ORDER_BY_INDEX` | `orderByIndex` out of range; `path` `/orderByIndex` |
 | 400 | `QUERY_CURSOR_INVALID` | `after` is not a cursor of this query, definition and caller, or has expired; `path` `/after` |
 | 400 | `PARTITION_FILTER_REQUIRED` | A source needs a partition filter the definition does not bind |
-| 409 | `MATERIALIZED_QUERY_RESULT_SCHEMA_STALE` | A materialized result the definition reads is being rebuilt to a new schema; retry. No `path` |
+| 409 | `MATERIALIZED_QUERY_RESULT_SCHEMA_STALE` | A materialized result the definition reads is being rebuilt to a new schema (a carried column of its source was dropped or retyped); **retry** once the rebuild has published. No `path` |
 | 429 | `IDENTITY_QUOTA_EXCEEDED` | Data-plane quota |
 
 <!-- golden: refuse-named-order-by-index -->
@@ -3079,7 +3078,7 @@ See [Insert rows](#post-apidatabasesdbtablesnamerows).
 
 **Request body:** `{ "args": { … } }`. For a `batchParam` definition, `args[batchParam]` is the rows as column arrays (`{columns, data, absent?}`, **Lead S12, 0.6.0**; it was an array of row objects, now refused `ROW_OBJECTS_UNSUPPORTED`); every other field is unchanged.
 
-**Success (200):** the same mutation result the corresponding ad-hoc insert/update/delete returns (`rowsInserted` / `rowsUpdated` / `rowsDeleted`, optional `rows` for `RETURNING`), plus optional `warnings` (`NAMED_MUTATION_DEPRECATED`). A batch insert's `rowsInserted` is the number of batch rows bound. `insert` and `upsert` return `rows` too when the definition declares `returning` — the rows written, an upsert's one per key as stored (**NativeClients, 0.4.0**; BL-639).
+**Success (200):** the same mutation result the corresponding ad-hoc insert/update/delete returns (`rowsInserted` / `rowsUpdated` / `rowsDeleted`, optional `rows` for `RETURNING`, in a read's value forms and with `Decimal(p,s)` types — [`returning`](#patch-apidatabasesdbtablesnamerows--extended-fields-p27)), plus optional `warnings` (`NAMED_MUTATION_DEPRECATED`). A batch insert's `rowsInserted` is the number of batch rows bound. `insert` and `upsert` return `rows` too when the definition declares `returning` — the rows written, an upsert's one per key as stored (**NativeClients, 0.4.0**; BL-639).
 (**Horizon, 0.5.0**) On a table with [retention](../guides/retention.md), `insert` and `upsert` results carry `expiredRows` —
 rows whose time lies below the table's horizon or is an explicit `null` — omitted when 0. Such a row is left out before it is logged,
 except an upsert row that replaces a key a read returns: it is logged and buffered, hidden by every read and dropped by the next
@@ -3287,9 +3286,9 @@ It needs read access to the table.
   "formula": { "type": "call", "fn": "round", "args": [ … ] },
   "references": [
     { "table": "pnl", "key": { "dept": "Online", "line": "Revenue", "year": 2028 }, "column": "amount",
-      "readable": true, "value": 0.00, "isFormulaCell": false, "error": null },
+      "readable": true, "value": "0.00", "isFormulaCell": false, "error": null },
     { "table": "pnl", "key": { "dept": "Online", "line": "EBIT", "year": 2028 }, "column": "amount",
-      "readable": true, "value": -830.00, "isFormulaCell": true, "error": null }
+      "readable": true, "value": "-830.00", "isFormulaCell": true, "error": null }
   ],
   "value": null,
   "reason": "division by zero.",
@@ -3307,10 +3306,12 @@ It needs read access to the table.
 | `kind` | `formula` (the row carries a formula), `input` (its formula is null: `value` is the stored input, `references` is empty) or `noRow`. |
 | `formula` | The row's formula as a JSON object; `null` for an input or no row. |
 | `references` | Each cell the formula reads: `table`, the **resolved** `key` (the shorthands filled in from the row), `column`; `readable`; and, when readable, its current `value`, `isFormulaCell` and `error` (why it could not be read, else `null`). |
-| `value` | The value the formula computes now, as the driven column holds it; `null` when it has none. |
+| `value` | The value the formula computes now, as the driven column holds it, in a `/query` answer's form (**Query-3, next train**); `null` when it has none. |
 | `reason` | Why there is no value — a division by zero, an overflow, a value the column cannot hold, a value a check refused (the one the last write met), a broken reference — or `null`. When any reference is not `readable` and there is a reason, it is `"withheld: the formula reads a row you may not read."` instead: the reason can print a value it read. |
-| `storedValue` | The value the row stores now. |
+| `storedValue` | The value the row stores now, in the same form. |
 | `readBy` | The formula cells that read this one. |
+
+(**Query-3, next train**) **Values are written by their column's type, as a `/query` answer writes them** ([Values in a JSON answer](#data-types)): `value`, `storedValue` and each reference's `value` — a `Decimal(18,2)` is its string at its scale (`"-830.00"`, it was a JSON number), a `Timestamp` ISO text, a `Date` `yyyy-MM-dd`, a NaN `"NaN"` (it answered `500 INTERNAL_ERROR`). The request's `key` takes a value as a `/query` filter does.
 
 **What the caller sees** is what it may read, by the same rule as a `/query` of each table: a row it may not read answers exactly as a key
 with no row (`kind: "noRow"`); a reference to a row it may not read keeps its `table`, `key` and `column` with `readable: false`, and its
@@ -3337,7 +3338,7 @@ Base path: `/api/databases/{db}/materialized-queries`
 | GET | `/{name}` | Read | Status for one query; `404` if missing. |
 | POST | `/` | Admin | Create a query. Body below. `204 No Content` on success. (**BL-884, 0.3.0**) A create whose first build is refused for capacity (memory, or a full WAL) still answers `204`: the definition is durable, the query exists **behind** (`current: false`) and is built once there is room. It used to answer `503` and leave the query in `Error`, so the retry was refused as "already exists". |
 | DELETE | `/{name}` | Admin | Drop query and storage; `204` on success. |
-| POST | `/{name}/query` | Read | Return the materialized rows as column arrays (see response; **Lead S12, 0.6.0**: they were row objects). (**BL-035, 0.9.0**) A result that carries an [array column](../guides/array-columns.md) adds **`columnTypes`** to the body, a map from each array column's name to its type (`{"Tenors":"Int32[]","Rates":"Double[]"}`); it is absent when the result has none, and the body has no `types`. (**BL-1402, 0.11.0**) It also names each `Timestamp` column (`"Timestamp"`, .NET ticks) and each `Date` column (`"Date"`, days since the Unix epoch), spelled as a snapshot's `column_types`, and is absent only when the result has none of the three kinds; every `latestPerKey` result carries its ordering `Timestamp`, so it is present on those. A body with no rows (a denied read, an unresolved source chain) names the result table's types as well. A client treats a column that is not named there as a scalar. |
+| POST | `/{name}/query` | Read | Return the materialized rows as column arrays (see response; **Lead S12, 0.6.0**: they were row objects). The body is `{ "columns", "data", "rowCount", "stats", "token", "columnTypes"? }`; it has no `types`. (**Query-3, next train**) **Every cell is in the form `/query` writes it** ([Values in a JSON answer](#data-types)): a decimal a string at its declared scale, a `Timestamp` ISO-8601 text in UTC with `Z`, a `Date` `yyyy-MM-dd`, a non-finite float `"NaN"` / `"Infinity"` / `"-Infinity"`. Until this train the body wrote ticks and day numbers, and a NaN in a result was `500 INTERNAL_ERROR`. **`columnTypes`** is a map from column name to type, spelled as a stream's `column_types` (**BL-035, 0.9.0**; **BL-1402, 0.11.0**): each [array column](../guides/array-columns.md) (`"Int32[]"`), each `Timestamp` (`"Timestamp"`) and `Date` (`"Date"`) column, each decimal column by its declared type (`"Decimal(18,4)"`) and, named by the value, a float column that holds a non-finite value (`"Double"`) and an `Int64` / `UInt64` column that holds a value past ±(2⁵³ − 1). It is absent when none of those applies; every `latestPerKey` result carries its ordering `Timestamp`, so it is present on those. A body with no rows (a denied read, an unresolved source chain) names the result table's types as well. A client treats a column that is not named there as another scalar. While the result is being rebuilt to a new schema the route answers `409 MATERIALIZED_QUERY_RESULT_SCHEMA_STALE` (retry). |
 | POST | `:refresh` | Admin | **Pooled refresh (BL-474)**: rebuild several queries, decoding each shared source table **once**. Select with `sourceTable` (optionally `staleOnly`) **or** `names` — exactly one of the two. Returns per-name outcomes; see below. |
 | POST | `/{name}:refresh` | Admin | Trigger a full rebuild of the MQ result table (shadow-build pattern). `await: true` waits up to the server window (`Aouda:MaterializedQueries:RefreshAwaitTimeout`, default 120s — see below): **200** `{ "status": "complete" }` when the wait finishes, **202** `{ "status": "scheduled" }` on timeout (refresh **keeps running**). `await: false` is fire-and-forget **202** `scheduled`. Result table is readable with stale data throughout. A **202 never cancels the rebuild**, regardless of why the wait ended. |
 
@@ -3365,6 +3366,8 @@ The shapes, and the kind each one derives:
 | `pick` with `n` above 1, or with no `by`, ordered by one column | TopNPerGroup | `mq-top-n-per-group` |
 
 A spec of another shape — a `join`, a `having`, a `distinct`, a page, an order, an aggregate of another name, or a group key of a `Decimal` column wider than 18 digits where it would be the result's key — is refused `400 QUERY_SHAPE_NOT_MAINTAINABLE`, `path` at the first member that is not maintainable. The spec's own refusals (an unknown column, a retired member, a type that does not fit) are answered at `/spec/…`. `204` on success, with no body.
+
+(**Query-3, next train**; ADR 0077 `D-4`) **A result's column types are the spec's output types.** A `sum` of a decimal is a `Decimal(38,s)` column, and so is its `_sum_x`; `min`, `max`, `first` and `last` keep the input's type; a float `sum` over a NaN holds NaN. A group key of a `Decimal(p > 18, s)` column is not maintainable in an Aggregate result or a `latestPerKey` / `firstPerKey` result that is not windowed (its result is keyed by its groups, and a wide value is never a key: `QUERY_SHAPE_NOT_MAINTAINABLE` at `/spec/group/by/<i>`); a `topNPerGroup`, a windowed per-key pick included, grouped by one is maintained (it is keyed by its source).
 
 <!-- golden: mq-latest-per-key -->
 ```json
@@ -3406,9 +3409,17 @@ The members of the earlier create body — `sourceTable`, `type`, `config`, `con
 }
 ```
 
-**The result's columns are fixed when the query is created.** A column added to the source later does not reach the result.
+**The result's columns are fixed when the query is created** (**Query-3, next train**; the maintainer's decision `Q3-Q4`). A `filter`, `latestPerKey`, `firstPerKey` or `topNPerGroup` written with no `select` carries every visible column of its source: the list is filled in at create, in the source's order, and stored with the query, so `GET` shows it as the expanded `select` and a declaration with no `select` is no change against it. What a later change of the source does to a result:
 
-**Reading the result.** The result is a table named as the query. Read it with `POST …/materialized-queries/{name}/query` (no body), or through [`POST …/query`](#post-apidatabasesdbquery) with `"from": { "table": "<the query's name>" }` and any `where`, `orderBy`, `limit` and `after` — a result is read with its own order, and paged when read. While a result is being rebuilt to follow a change of its source (a carried column dropped or retyped), **both reads answer `409 MATERIALIZED_QUERY_RESULT_SCHEMA_STALE`** (retry once the rebuild has published): on `POST …/query` its `path` is the source's `table` (`/from/table`, `/joins/0/source/table`); on the result's own route it carries no `path`.
+| Change of the source | The result |
+|---|---|
+| A column **added** | Never reaches the result: its list is fixed |
+| A carried column's **type** changed | The result follows: it is rebuilt to the new type and answers `409 MATERIALIZED_QUERY_RESULT_SCHEMA_STALE` until the rebuild publishes — retry |
+| A column the result **only carries** dropped | The result loses it: its list is rewritten without the column (so are the lists of results built on it) and it is rebuilt, `409 MATERIALIZED_QUERY_RESULT_SCHEMA_STALE` until it publishes |
+| A column the definition **uses** dropped | The drop is **refused**, `409 COLUMN_DROP_REFERENCED`, naming each query; nothing changes. A use is a key or the source's key, a filter predicate, a group key, an aggregate's input, a `first` / `last` order or tie column, a `pick`'s order or tie column, a window column; a drop that would leave the result no output column is refused too |
+| A column the definition **names** renamed | Refused, `409 COLUMN_RENAME_REFERENCED`, as before: a rename does not follow |
+
+**Reading the result.** The result is a table named as the query. Read it with `POST …/materialized-queries/{name}/query` (no body), or through [`POST …/query`](#post-apidatabasesdbquery) with `"from": { "table": "<the query's name>" }` and any `where`, `orderBy`, `limit` and `after` — a result is read with its own order, and paged when read. While a result is being rebuilt to follow a change of its source (a carried column dropped or retyped, above), **both reads answer `409 MATERIALIZED_QUERY_RESULT_SCHEMA_STALE`** (retry once the rebuild has published; a process that stops first rebuilds it at the next open): on `POST …/query` its `path` is the source's `table` (`/from/table`, `/joins/0/source/table`); on the result's own route it carries no `path`.
 
 <!-- golden: refuse-result-schema-stale -->
 ```json
@@ -4015,9 +4026,7 @@ which the server never served — it answers `401` without a database in the pat
 `Float64Array` (`Double[]`), `Float32Array`, `Int32Array`, `BigInt64Array` (`Int64[]`), `Uint8Array` (`Byte[]`) or `string[]` in a table
 interface and a named query's row, and a named mutation's argument takes `Float64Array | number[]`, `Float32Array | number[]`,
 `Int32Array | number[]`, `BigInt64Array | bigint[] | number[]`, `Uint8Array` or `string[]`. (**BL-1496, 0.15.0**) A row type is the union of
-what every path that reads or writes a row gives, so no read needs a cast it cannot make: a `Timestamp` column is `string | Date` (ISO text
-in a query result, a `Date` in a subscription row), a `Date` column `number | Date` (its day number in a query result), a decimal
-`string | number` (a number in a query result). A named query's argument keeps the one value it takes: `Date` for a `Timestamp` or a `Date` column.
+what every path that reads or writes a row gives, so no read needs a cast it cannot make: (**Query-3, next train**) every read gives a `Timestamp` as ISO text and a `Date` as `yyyy-MM-dd`, and a write takes the text or a `Date`, so a `Timestamp` or `Date` column is `string | Date`, and a decimal, which every read gives as its exact text, is `string`. A named query's argument keeps the one value it takes: `Date` for a `Timestamp` or a `Date` column.
 A column the table declares nullable is `T | null` in its interface (`c_Bool: boolean | null`): a read gives
 `null` for an unset nullable cell. An Expression column was already `Formula | null`; a key column is never nullable.
 
@@ -4268,11 +4277,11 @@ Create a new table. Its column names are unique without case: `Region` and `regi
 database's default (`declarative` unless the database names another), written into the table at create. A `declarative` table cannot be altered, renamed or dropped over HTTP until
 it is released with `PUT …/options`.
 
-A `Decimal` column carries `"precision"` and `"scale"` — `1 ≤ precision ≤ 18`, `0 ≤ scale ≤ precision` — to declare
-`Decimal(p,s)` (**ColumnarCore S13, 0.2.0**; see [Data types](#data-types)). (**LoadSpeed S13, 0.4.0; breaking**)
+A `Decimal` column carries `"precision"` and `"scale"` — `1 ≤ precision ≤ 38`, `0 ≤ scale ≤ min(precision, 18)` — to declare
+`Decimal(p,s)` (**ColumnarCore S13, 0.2.0**; precision above 18 **Query-3, next train**; see [Data types](#data-types)). (**LoadSpeed S13, 0.4.0; breaking**)
 Both are required: `"type": "Decimal"` without them is `400` — *A Decimal column declares its precision and scale
-(Decimal(p,s), 1 ≤ p ≤ 18, 0 ≤ s ≤ p); the undeclared 128-bit Decimal is retired.* — and a precision above 18 is `400`
-*Decimal precision above 18 is not supported (got N).* A `Decimal(p,s)` partition key is refused.
+(Decimal(p,s), 1 ≤ p ≤ 38, 0 ≤ s ≤ min(p, 18)); the undeclared Decimal is retired.* — a precision above 38 is `400`
+*Decimal precision above 38 is not supported (got N).* and a scale outside 0 – min(p, 18) is `400` *Decimal scale must be between 0 and 18 and at most the precision P (got S).* A `Decimal(p,s)` partition key is refused, and so is a primary-key, unique or cluster column of `Decimal(p > 18, s)` (**Query-3, next train**; *"Column 'x': a Decimal(p,s) column with p > 18 cannot be a primary-key, unique, cluster or partition column; use Decimal(18,s) or a String."*). A type is a name: `"Json"` and `"ZonedTimestamp"` are reserved and refused with their own messages, and `"7"` or `"Int32, Double"` is an unknown type ([Data types](#data-types)).
 
 (**ADR 0072, 0.14.0**) **An `Expression` column** holds a [formula](../guides/formulas.md) per row and names the column it drives:
 `{ "name": "formula", "type": "Expression", "drives": "amount" }`. It is nullable whether or not `isNullable` says so (a row with no formula
@@ -4487,7 +4496,7 @@ Add a column to a table.
 
 `"precision"` / `"scale"` beside `"type": "Decimal"` add a `Decimal(p,s)` column, as on create (**ColumnarCore S13,
 0.2.0**); (**LoadSpeed S13, 0.4.0**) they are required, and a `Decimal` without them is refused `400` as on create. A
-column cannot be changed to or from `Decimal(p,s)`, or to another precision or scale: add a new column and copy.
+column cannot be changed to or from `Decimal(p,s)`, or to another precision or scale (`Decimal(18,s)` to `Decimal(38,s)` included): add a new column and copy. A `Decimal(p > 18, s)` column is never a key: it is refused as on create.
 
 (**ADR 0072, 0.14.0**) `"type": "Expression"` with `"drives": "<column>"` adds an [Expression column](#post-apidatabasesdbtables), by the
 same rules as on create. No column becomes or stops being an Expression column, and an Expression column does not change what it drives:
@@ -4547,9 +4556,9 @@ the rows written since.
 A column a stored definition reads is not renamed: `newName` is refused
 `409 COLUMN_RENAME_REFERENCED`, before any other field of the request is applied, while
 
-- a **materialized query** over the table names the column — its filter, `selectColumns`, group-by, an aggregate's input or order, the
-  order or tie-break of a `latestPerKey` / `firstPerKey` / `topNPerGroup` — or its result holds the **whole source row** (a `filter`,
-  `latestPerKey`, `firstPerKey` or `topNPerGroup` without `selectColumns`), which refuses a rename of any column of its source;
+- a **materialized query** over the table names the column — its `where`, its `select`, its `group`, an aggregate's input or order, the
+  order or tie-break of a `pick`, its window. A query written with no `select` is stored with its list of columns (**Query-3, next train**),
+  so it names each column it carries, and a column added after the query was created is renamed freely;
 - a **named query** that reads the table (as its table or a join's) or a **named mutation** of the table names the column;
 - an **access-policy statement** whose `where` reads the column — or reads the **new name** — and whose
   resource reaches the table (`*`, `<db>/*`, `<db>/table/<name or *>`, or a query or mutation of the database) — a role's, a
@@ -4622,6 +4631,8 @@ column remains (`204`). A partition-key column stays `400 PARTITION_KEY_FIXED`, 
 table's stored partitions keyed by a column it no longer had). Drop and re-create the table to change its key. A column that a statement's
 `where` names may be dropped (`manage` on the database): the statement then admits no row of the table, and `aouda plan` warns
 (`STATEMENT_COLUMN_UNKNOWN`).
+
+(**Query-3, next train**) **A column a materialized query uses is not dropped**: `409 COLUMN_DROP_REFERENCED`, the message naming each query and why, and nothing changed. A column a result only carries **is** dropped, and the result loses it: its column list is rewritten without the column (so are the lists of results built on it) and it is rebuilt, answering `409 MATERIALIZED_QUERY_RESULT_SCHEMA_STALE` until the rebuild publishes. See [the result's columns](#create-body-a-query-spec).
 
 **Response:** `204 No Content`
 
@@ -4816,10 +4827,10 @@ insert exactly as the same rows sent as JSON would: the same values, defaults, g
 frame carries values, not JSON text, so where the text matters the server reads the frame's rows as JSON: a number sent
 into a `String` column is stored as its JSON text (`2.50`, not a culture's `2,50`), whatever the server's culture.
 (**LoadSpeed S13, 0.4.0**) A frame's decimal column has one scale, its largest, so such a number is stored at that
-scale: `3` sent beside `2.50` is stored as `3.00`. A client
+scale in a `Decimal(p,s)` column: `3` sent beside `2.50` is stored as `3.00`. (**Query-3, next train**; the maintainer's decision `Q3-Q6`) **A scaled decimal frame column (kind 8 or 10) stored into a `String` column is the value's shortest text**: `1.50` is stored `1.5`, `3` beside `2.50` is stored `"3"` and `"2.5"`, and `1.2345` beside `1.5000` is `"1.2345"` and `"1.5"` — the frame column's scale (up to this train `1.5000`) does not show in the text. A client
 that writes its own frames should send a number whose JSON text uses an exponent (`1E+17`) as JSON instead: the frame
-cannot say which text it had. A JSON body keeps each number's text as sent: `3` beside `2.50` is
-stored `"3"` there (see [values](#column-arrays-the-write-body)).
+cannot say which text it had. **A JSON body keeps each number's text as sent**, trailing zeros included: `3` beside `2.50` is
+stored `"3"` and `"2.50"` there (see [values](#column-arrays-the-write-body)).
 
 - (**BL-035, 0.9.0**) **An array column's frame column (kind 9) must carry the column's own element kind**: nothing is widened
   (an `Int32` run for a `Double[]` column, or an array column sent to a scalar column, is `400 INVALID_REQUEST` naming the column —
@@ -5088,6 +5099,22 @@ A `conditional`'s `when` compares a `Timestamp` or `Date` column as a time, as t
 }
 ```
 
+(**Query-3, next train**) **`returning` is a read, in a read's forms.** `rows` is a columnar body whose cells are written as a `/query` answer writes them ([Values in a JSON answer](#data-types)): a decimal a string at its declared scale, a `Timestamp` ISO-8601 text in UTC with `Z`, a `Date` `yyyy-MM-dd`, a non-finite float `"NaN"` / `"Infinity"` / `"-Infinity"`; and `types` names a decimal by its declared type, `Decimal(p,s)` (it named a bare `Decimal`, and wrote ticks, day numbers and JSON numbers). The same holds for the `rows` of a named mutation's `returning`.
+
+<!-- no golden: the answer form of returning (shop orders 104, as subscribe-named reads it) -->
+```json
+{
+  "rowsUpdated": 1,
+  "executionMs": 6,
+  "rows": {
+    "columns": ["id", "amount", "placedAt"],
+    "types":   ["Int64", "Decimal(18,2)", "Timestamp"],
+    "data":    [[104], ["210.00"], ["2026-11-29T23:59:00Z"]],
+    "rowCount": 1
+  }
+}
+```
+
 **Additional errors for extended fields:**
 
 | Code | Status | When |
@@ -5142,7 +5169,7 @@ The following optional fields extend the standard delete request:
 | `rowsDeleted` | number | Number of rows deleted in this call |
 | `hasMore` | boolean | `true` when `limit` was set and more matching rows remain |
 | `executionMs` | number | Server-side execution time |
-| `rows` | columnar? | Pre-delete values when `returning` was specified; null otherwise |
+| `rows` | columnar? | Pre-delete values when `returning` was specified, in a read's value forms and with `Decimal(p,s)` types (above); null otherwise |
 
 ---
 
@@ -5184,7 +5211,7 @@ none — and on a replica-set member it waits for its write concern at that comm
 insert's); it never waited.
 
 (**Horizon, 0.5.0**) A truncate retires the table's segments instead of writing a deletion mask over every row, so the disk
-is freed at once; it is still one log record and atomic for readers. Subscribers are sent nothing — no `change` and no notice.
+is freed at once; it is still one log record and atomic for readers. (**Query-3, next train**; BL-1066) Subscribers receive **one [`truncated`](#truncated) notice**, inside the truncate's commit: each drops every row it holds and goes on. No `change` is sent per row. A subscriber of a materialized result whose **source** was truncated hears nothing: the result is rebuilt, and they see the rebuild's changes. Up to this train a truncate notified nobody and a subscriber kept showing rows that were gone.
 
 **Errors:**
 
@@ -7235,7 +7262,7 @@ lag are on the admin-only [`GET /admin/replication/status`](#get-adminreplicatio
 
 | Type | Description |
 |------|-------------|
-| `Bool` | Boolean (true/false) |
+| `Bool` | Boolean (true/false). Named `Boolean` in an answer's `types` |
 | `Byte` | 8-bit unsigned integer |
 | `Int16` | 16-bit signed integer |
 | `Int32` | 32-bit signed integer |
@@ -7245,11 +7272,11 @@ lag are on the admin-only [`GET /admin/replication/status`](#get-adminreplicatio
 | `UInt64` | 64-bit unsigned integer |
 | `Float32` | 32-bit floating point |
 | `Double` | 64-bit floating point |
-| `Decimal` with `precision` / `scale` | `Decimal(p,s)`, 1 ≤ p ≤ 18, 0 ≤ s ≤ p: a 64-bit integer scaled by 10^s (**ColumnarCore S13, 0.2.0**). Declared with `"precision"` and `"scale"` beside `"type": "Decimal"` in create-table / add-column bodies and schema documents; reported with the same two fields in column details. Where a type is a name alone (a computed output's `type`, `cast`'s target) it is spelled `"Decimal(18,6)"`. Values are written and read as decimal numbers with exactly `s` places; more places or more than `p − s` integer digits is a `400`; `sum` is an exact `Decimal(18,s)`; `avg` returns a `Double`. See the [schema guide](../guides/schema.md#decimalps-a-decimal-stored-as-a-scaled-integer-columnarcore-s13-020) |
+| `Decimal` with `precision` / `scale` | `Decimal(p,s)`, **1 ≤ p ≤ 38, 0 ≤ s ≤ min(p, 18)** (**ColumnarCore S13, 0.2.0**; precision above 18 **Query-3, next train**, ADR 0077 `D-2`). Declared with `"precision"` and `"scale"` beside `"type": "Decimal"` in create-table / add-column bodies and schema documents; reported with the same two fields in column details. Where a type is a name alone (a computed output's `type`, `cast`'s target, an insert's `shape`) it is spelled `"Decimal(18,6)"`. **Storage follows the precision:** `p ≤ 18` is a 64-bit integer scaled by 10^s (8 bytes a value); `19 ≤ p ≤ 38` is a 128-bit scaled integer (16 bytes a value in the write buffer, the WAL, snapshots and hot segments; a cold page narrows to 64 bits when its values fit). A value is written as a JSON number with at most `s` places and at most `p − s` integer digits; more of either is `400`. In an answer a decimal is a **string** at its scale (below). A decimal `sum` is an exact `Decimal(38,s)` and every decimal arithmetic result is `Decimal(38,s′)`; `avg` returns a `Double`. **A decimal is never a partition key, and a `Decimal(p,s)` with `p > 18` is never a primary-key, unique, cluster or partition column**: it is refused `400 INVALID_REQUEST` with *"Column 'x': a Decimal(p,s) column with p > 18 cannot be a primary-key, unique, cluster or partition column; use Decimal(18,s) or a String."* A column cannot be changed to or from a decimal, to another precision or scale, or from `Decimal(18,s)` to `Decimal(38,s)`: add a new column and copy. A precision above 38 is *"Decimal precision above 38 is not supported (got N)."*, a precision below 1 *"Decimal precision must be between 1 and 38 (got N)."*, and a scale outside the range *"Decimal scale must be between 0 and 18 and at most the precision P (got S)."*, each `400 INVALID_REQUEST`. See the [schema guide](../guides/schema.md#decimalps-a-decimal-stored-as-a-scaled-integer-columnarcore-s13-020) |
 | ~~`Decimal`~~ (undeclared) | (**LoadSpeed S13, 0.4.0; breaking**) Retired: the 128-bit `System.Decimal` of any scale. `"type": "Decimal"` without `precision` and `scale` is refused `400`, plain `"Decimal"` as a type name is refused, and a data directory holding a column of it (type 13) is refused at open, naming the column — export it with the build that wrote it |
 | `String` | UTF-8 string |
-| `Timestamp` | UTC instant; text with no offset is UTC (see note below) |
-| `Date` | A calendar day (days since the Unix epoch). The day written is the day stored: an offset or a `Z` on the text is not applied (**BL-1225, 0.9.0**) |
+| `Timestamp` | UTC instant; text with no offset is UTC (see note below). On a JSON read: ISO-8601 text in UTC with `Z` |
+| `Date` | A calendar day (days since the Unix epoch). The day written is the day stored: an offset or a `Z` on the text is not applied (**BL-1225, 0.9.0**). On a JSON read: `yyyy-MM-dd` text |
 | `Guid` | UUID/GUID |
 | `Double[]` (**BL-035, 0.9.0**) | An [array column](../guides/array-columns.md): one whole array of finite 64-bit floats per row. JSON: an array of numbers; C# `double[]`, TypeScript `Float64Array` |
 | `Float32[]` (**BL-035, 0.9.0**) | One array of finite 32-bit floats per row. JSON: an array of numbers (written as the value widened to `double`); `float[]`, `Float32Array` |
@@ -7258,6 +7285,24 @@ lag are on the admin-only [`GET /admin/replication/status`](#get-adminreplicatio
 | `Byte[]` (**BL-035, 0.9.0**) | One byte string per row. JSON: **one base64 string**, not an array of numbers; `byte[]`, `Uint8Array` |
 | `String[]` (**BL-035, 0.9.0**) | One array of strings per row (an element is never null, and must be valid Unicode). JSON: an array of strings; `string[]`, `string[]` |
 | `Expression` with `drives` (**ADR 0072, 0.14.0**) | A [formula](../guides/formulas.md) per row, driving another column of the same table; stored as the formula's text. JSON: the formula's object (`null` for an input row); in a column-batch frame, its canonical text. The SDKs write a `Formula` and read either form (`Formula.FromValue` / `Formula.fromValue`). See [create table](#post-apidatabasesdbtables) |
+| ~~`Json`~~, ~~`ZonedTimestamp`~~ (**Query-3, next train**; ADR 0077 `D-8`, `D-9`) | **Reserved, not built.** Declaring either, on any path (create table, add column, a schema document, the declaration file, the embedded engine, a computed output, a `cast`), is refused with its own message and a column of it is never created. `Json`: *"Type 'Json' is reserved and not yet built (ADR 0077 D-8): store JSON text in a String column; a list of numbers or strings is an array type — Double[], Float32[], Int32[], Int64[], Byte[] or String[]."* `ZonedTimestamp`: *"Type 'ZonedTimestamp' is reserved and not yet built (ADR 0077 D-9): store the instant in a Timestamp column and the IANA zone in a String column."* The two names are matched without case and with surrounding white space trimmed (`"json"` is told it is reserved, not unknown). On the HTTP create and add-column routes the refusal is `400 INVALID_REQUEST` and the message begins *"Column 'c': …"*; in a query spec a `cast` to either is `400 QUERY_EXPR_TYPE` at the type's path. A data directory that holds a column of either (a newer build wrote it) is refused at open, naming the type |
+
+**A type is named, and only named** (**Query-3, next train**; ADR 0077 `D-11`). A column's `type` is the type's **name** — `"Int32"`, `"Double[]"`, `"Decimal"` with `precision` and `scale` — matched without regard to case (the array names exactly: `"Double[]"`). A type given as a number (`"7"`, which used to create a `Timestamp` column) or as a list (`"Int32, Double"`, which used to create a `Byte` one) is refused as an unknown type on every path that took one: create table and add column (`400 INVALID_REQUEST`, *"Invalid data type '7'. Valid types: …"*), a column-type change, a materialized query's computed output and a column-rewrite job's `fromType` / `toType`. A name the server has no type for is refused the same way.
+
+**Values in a JSON answer** (**Query-3, next train**; ADR 0076 appendix §2.5, `A-22`, `A-23`; ADR 0077 `D-5`). Every JSON body that carries values of a column — a `/query` answer, a named execute and each batch slot, a materialized query's read body, every `returning` body, the formula `explain` route, a subscription's `snapshot` and `change` rows (both wire modes) — writes a type in one form:
+
+| Type | JSON value in an answer |
+|---|---|
+| `Byte`, `Int16`, `Int32`, `UInt16`, `UInt32` | A JSON integer |
+| `Int64`, `UInt64` | A JSON integer, written in full. A plain `JSON.parse` rounds one past ±(2⁵³ − 1): a stream message names such a column in `column_types` (below), and a reader that can reads the integer from its text. Column-batch frames carry the 64 bits exactly |
+| `Float32`, `Double` | A JSON number when finite; **`"NaN"`, `"Infinity"` or `"-Infinity"`** (JSON strings) when not. MessagePack carries the same strings; column-batch frames carry IEEE values. An array element is never non-finite |
+| `Decimal(p,s)` | A **string** with exactly `s` places and no exponent: `"187.5000"`, `"-0.000100"`. Exact at both widths in every JSON reader. A request writes a number; a query's literal or parameter also takes a string of the same grammar |
+| `Timestamp` | ISO-8601 text **in UTC with `Z`**, with as many fraction digits as the value needs, at most seven (exact to the 100-ns tick): `"2026-11-30T15:30:00Z"`, `"2026-11-30T15:30:00.1234567Z"` |
+| `Date` | `yyyy-MM-dd` |
+| `Bool`, `String`, `Guid` | `true` / `false`; a string; the canonical string |
+| array types, `Expression` | As in the table above |
+
+Before this train a `Timestamp` was a JSON number of .NET ticks, a `Date` a number of days since the Unix epoch and a decimal a JSON number, and a non-finite float was `500 INTERNAL_ERROR`. A client built for those forms reads the new ones as text: use the SDKs of this train (the [compatibility matrix](../clients/compatibility.md)). A column the schema declares `String` is text, whatever it holds. The type of every output is in the answer: a columnar answer's `types` (`Decimal(p,s)` in full), the `X-Aouda-Column-Types` header, the materialized-query body's `columnTypes` and a stream message's `column_types`.
 
 (**BL-035, 0.9.0**) The six array names are matched exactly (`"double[]"`, `"Double []"`, `"Double[][]"`, `"DoubleArray"` and the
 type's number are refused). An array value holds at most **65,536 elements** and **1,048,576 bytes of elements** (so a `Byte[]` is at
@@ -7269,7 +7314,9 @@ column and copy the values."*); a `schema apply` that asks for it answers `200` 
 
 ### Timestamp semantics
 
-`Timestamp` values are **UTC instants** stored as **Int64** (.NET UTC ticks). Insert payloads may use ISO-8601 strings or numeric forms accepted by the server; **text with no offset is read as UTC, never in the time zone of the server or the client, and a time of day with no date (`"10:30"`) is refused (BL-1225, 0.9.0)**; **the original timezone offset is not stored** and is **not** round-tripped on read (unlike SQL Server `datetimeoffset`). Clients should expect results in **UTC**. **On a JSON read a `Timestamp` is a number, not text** (**IR quote report, 0.10.0**): .NET ticks — 100 ns units since `0001-01-01T00:00:00Z`, always UTC — in a `/query` columnar `data` array, a subscription `snapshot` page or `change` row, a materialized query's body and a named query's rows alike (`639298350326250000` is `2026-11-09T15:30:32.625Z`; subtract `621355968000000000` for Unix ticks, divide by `10000` for Unix milliseconds). A column the schema declares `String` is text, whatever it holds, so two feeds can differ in shape because their tables differ in column type, not because the server formats them differently. The type is named, so no client has to guess: a columnar response's `types`, the `X-Aouda-Column-Types` header, and a subscription `snapshot`'s `column_types` (`{"DateTime":"Timestamp"}`) all say `Timestamp`. The `@aouda/client` TypeScript SDK reads such a subscription column as a `Date`. A `Date` column is named the same way (`"Date"`, **BL-1391, 0.11.0**; its value is a number of days since the Unix epoch, unchanged on the wire), so a client can tell a day from an `Int32`; `Aouda.Client` then hands a UTC `DateTime` at midnight and `@aouda/client` a JavaScript `Date` at 00:00:00 UTC of that day in a subscription (a query result's `Date` column stays the day number in TypeScript). For full detail and CLR mapping notes, see [Timestamp Type](./timestamp.md) (corrected: it said Unix milliseconds — **BL-808, 0.3.0**). An **upsert** — `"op": "upsert"` on a named mutation, or an upsert on the write stream — accepts exactly the `Timestamp` and `Date` values an insert does, and refuses the ones an insert refuses (a boolean, a fractional number); a table's `culture` applies to a `Date` string on upsert as it does on insert (**BL-643, 0.1.38**).
+`Timestamp` values are **UTC instants** stored as **Int64** (.NET UTC ticks). Insert payloads may use ISO-8601 strings or numeric forms accepted by the server; **text with no offset is read as UTC, never in the time zone of the server or the client, and a time of day with no date (`"10:30"`) is refused (BL-1225, 0.9.0)**; **the original timezone offset is not stored** and is **not** round-tripped on read (unlike SQL Server `datetimeoffset`). Clients should expect results in **UTC**.
+
+**On a JSON read a `Timestamp` is ISO-8601 text in UTC with `Z`, and a `Date` is `yyyy-MM-dd` text** (**Query-3, next train**; `A-22`). The text carries as many fraction digits as the value needs, at most seven, so it is exact to the 100-ns tick: `"2026-11-09T15:30:32.625Z"`, `"2026-11-09"`. That holds in a `/query` columnar `data` array, a subscription `snapshot` page or `change` row, a materialized query's body, a `returning` body and a named query's rows alike, and a request takes the same text. Up to this train a `Timestamp` was a number: .NET ticks, 100 ns units since `0001-01-01T00:00:00Z` (`639298350326250000` is `2026-11-09T15:30:32.625Z`), and a `Date` a number of days since the Unix epoch; a client that read the number must read the text. A **column-batch frame** keeps its own kinds: a `Timestamp` is kind 5, 100-ns ticks since the **Unix** epoch, and a `Date` an `Int64` count of days ([the frame table](#column-batch-frame-response)). A column the schema declares `String` is text, whatever it holds, so two feeds can differ in shape because their tables differ in column type, not because the server formats them differently. The type is named, so no client has to guess: a columnar response's `types`, the `X-Aouda-Column-Types` header, and a subscription `snapshot`'s `column_types` (`{"DateTime":"Timestamp"}`) all say `Timestamp`, and `"Date"` for a day. The SDKs read the text: `Aouda.Client` hands a UTC `DateTime` (a `Timestamp`) and a `DateOnly` (a `Date`); `@aouda/client` keeps the text by default and gives a JavaScript `Date` or a `Temporal` value when its `dates` option asks ([TypeScript client](../clients/typescript.md)). For full detail and CLR mapping notes, see [Timestamp Type](./timestamp.md) (corrected: it said Unix milliseconds — **BL-808, 0.3.0**). An **upsert** — `"op": "upsert"` on a named mutation, or an upsert on the write stream — accepts exactly the `Timestamp` and `Date` values an insert does, and refuses the ones an insert refuses (a boolean, a fractional number); a table's `culture` applies to a `Date` string on upsert as it does on insert (**BL-643, 0.1.38**).
 
 ---
 
@@ -7308,13 +7355,13 @@ wss://{host}/api/databases/{db}/ws   (TLS)
 
 The database name is in the **path**. The `auth` message still includes `database` and it must match the path (same rule as HTTP v2).
 
-On the **data-plane** listener this upgrade is allowed; ad-hoc table `subscribe` (no `"name"`) returns `NAMED_QUERY_SUBSCRIBE_REQUIRED`. Write-stream messages return `DATA_PLANE_WRITE_STREAM`.
+On the **data-plane** listener this upgrade is allowed; a table `subscribe` (a `spec`, no `"name"`) returns `NAMED_QUERY_SUBSCRIBE_REQUIRED`. Write-stream messages return `DATA_PLANE_WRITE_STREAM`.
 
 ### Connection and Wire Modes
 
 Upon connecting, the client **must** immediately send an `auth` message. All non-auth messages sent before authentication completes are rejected.
 
-Messages default to JSON encoding. MessagePack binary encoding can be negotiated by setting `"wire_mode": "msgpack"` in the `auth` message. The server echoes the accepted mode in `auth_ok`. Once negotiated, all messages in both directions use the agreed wire mode.
+Messages default to JSON encoding. MessagePack binary encoding can be negotiated by setting `"wire_mode": "msgpack"` in the `auth` message. The server echoes the accepted mode in `auth_ok`. Once negotiated, all messages in both directions use the agreed wire mode. (**Query-3, next train**) **MessagePack carries the JSON forms of a value**: a message is the same document in either mode, so a decimal is a string at its scale, a `Timestamp` and a `Date` are text, and a non-finite float is `"NaN"`, `"Infinity"` or `"-Infinity"` ([Values in a JSON answer](#data-types)); only the encoding of the document differs.
 
 **Serialization:** All field names on the wire are `snake_case` (e.g., `wire_mode`, `resume_from`, `stream_open`).
 
@@ -7331,15 +7378,14 @@ Every message is a JSON object (or MessagePack map) with a top-level `"type"` fi
 
 **A client message is read strictly.** The server answers a client message it cannot read with an `error`
 frame carrying the message's own `id` when the text has one: a member the message does not take — at any depth, a `conflate` object
-included — is `REQUEST_MEMBER_UNKNOWN`, and a member given twice, in a `filter` too, is `REQUEST_MEMBER_DUPLICATE`, each naming the
+or a `spec` included — is `REQUEST_MEMBER_UNKNOWN`, and a member given twice, in a `spec` too, is `REQUEST_MEMBER_DUPLICATE`, each naming the
 member and its path. Nothing of the message is done: a `subscribe` refused this way delivers nothing. `UNKNOWN_MESSAGE_TYPE` is only for
 a `type` the server has no message of; a known type whose body does not read is `INVALID_MESSAGE`, naming the type. A first `auth` that
 does not read is answered `auth_error` with the same codes, not *First message must be auth*. On a long-poll `…/send` the refusal is the
 send's `400`, `{ "code", "message" }`. The retired second credential member is no member of `auth` or `re_auth` any more:
 `REQUEST_MEMBER_UNKNOWN`, its value never shown. Up to 0.17 an unknown member was dropped — `{"type": "subscribe", "filtre": …}`
 subscribed to **every row** — and a known type that did not read was answered *Unknown message type* with no `id`. Server messages
-stay lenient on the client side: an older SDK still reads a newer server's frames. An unknown member of a `filter` itself keeps
-`INVALID_SUBSCRIPTION_FILTER` (the shorthand form makes every name a column).
+stay lenient on the client side: an older SDK still reads a newer server's frames.
 
 **A client message has a bound, and its memory is asked for before it is read.** The first message — the
 `auth` — may be at most **64 KiB**; every message after authentication at most `Aouda:WebSocket:MaxMessageBytes` (default
@@ -7395,27 +7441,85 @@ A second credential field is `400 INVALID_REQUEST`. To act as another principal,
 
 #### `subscribe`
 
-Subscribe to a table stream **or** to a named query (unique name). The server pages a consistent snapshot (`snapshot` pages sharing one `version`, then `snapshot_complete`), then streams `change` messages.
+Subscribe to a table **or** to a named query (unique name). The server pages a consistent snapshot (`snapshot` pages sharing one `version`, then `snapshot_complete`), then streams `change` messages.
 
 Until `snapshot_complete` arrives, the client **must not** treat accumulated snapshot rows as the full match.
 
-The data-plane requires `"name"` (`NAMED_QUERY_SUBSCRIBE_REQUIRED`). The subscription pin is the bound `Where` + `Select`, not an identity string.
+(**Query-3, next train; breaking**) **A table subscription carries a query spec.** `spec` is the same document `POST …/query` takes ([the query spec](#post-apidatabasesdbquery)), held to the **`Live`** restriction below. The members `target` and `filter`, and `cross_partition_access` beside a `spec`, are gone: each is refused `QUERY_FORM_RETIRED` ([below](#subscribe-retired-members)).
+
+**What a table subscription is.** A row **belongs** to the subscription when the caller's own rule for the table, `spec.from.filter` and `spec.where` all hold. That is **one membership predicate**: it decides the snapshot, every live `change` and the replay of a resume, by the same evaluator a query uses, so a row's membership is the same in each; a comparison with a null is unknown, and an unknown row is not a member (use `isNull`). The spec is read and bound by the query spec's own reader and binder, so its refusals — and its limits — are a query's, each answered as an `error` message whose `path` is the pointer into the subscribe message (`/spec/where/args/0/col`).
+
+- `select` shapes the **snapshot's columns and every change's `row` and `prev`**: columns, renames (`as`) and row-local expressions (`upper(name)`, `amount * 2`). Without a `select` the subscription carries every column of the table in its order. A delete's `key` is the deleted row's primary key, as the table has it, not a projection.
+- `orderBy` and `limit` shape the **snapshot only**: `orderBy` orders the snapshot's rows and `limit` keeps the first N of them. The live events are not limited: every later change of a member row is delivered. With no `limit` the snapshot is every member row, up to `MaxSnapshotRows` (default 100 000, `Aouda:WebSocket:MaxSnapshotRows`); more is `SNAPSHOT_TOO_LARGE` (the message names `limit` and `orderBy`), and a `limit` above `MaxSnapshotRows` is `SNAPSHOT_TOO_LARGE` before anything is read.
+- `spec.database` must be the connection's database (`INVALID_REQUEST` at `/spec/database`). `spec.from.crossPartitionAccess` waives the `PARTITION_FILTER_REQUIRED` guard for the snapshot of a subscription with no partition filter on a partitioned table; it waives that guard only: the snapshot and every live event are what the credential's access grants allow, no more. It is not honoured on the data-plane listener, where the guard decides.
+- **The `Live` restriction.** A standing subscription cannot hold the stages below; each is refused `QUERY_STAGE_NOT_SUBSCRIBABLE` at the stage's pointer in the message (`/spec/group`), the message naming the stage. The same list is checked for a named query's stored definition (`path` `/name`). It is generated from the server's own list ([Restrictions per surface](#restrictions-per-surface)):
+
+| Stage | Why |
+|---|---|
+| `joins` | a per-event join would be a second live evaluator (BL-170) |
+| `group`, `having` | aggregates are a materialized query's: subscribe to its result instead |
+| `distinct` | a distinct row set is a materialized query's |
+| `offset` (non-zero), `after` | the snapshot is the matching set (up to its `limit`); a subscription does not page |
+| `now()` | read once per query, so a standing subscription cannot keep it current |
+
+The data-plane requires `"name"` (`NAMED_QUERY_SUBSCRIBE_REQUIRED`). The subscription pin is the bound spec, not an identity string.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `type` | string | Yes | Always `"subscribe"` |
 | `id` | string | Yes | Client-assigned subscription ID, scoped to the connection. Re-sending it on the same connection **replaces** that subscription — see below. |
-| `target` | string | Conditional | Table name. Required for ad-hoc subscribe (admin listener). On the data-plane, omit or match the named query's table when `name` is set. |
-| `name` | string? | Conditional | Named-query unique name. **Required on the data-plane listener.** |
-| `args` | object? | No | Bind arguments for `name` subscribe. Same shape as HTTP execute `args`. |
-| `filter` | object? | No | Ad-hoc `WhereClause`, or the shorthand `{"column": {"op": value}}`. The operators are `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `in`, `nin` and `like`, on the column types the query path accepts them for (no ordering on `Bool` or `Guid`; `like` on `String`). `in` / `nin` take a non-empty array of non-null members of the column's type (**BL-1226, 0.9.0**; up to 0.8.0 they were refused `INVALID_SUBSCRIPTION_FILTER`). The snapshot and the live events select the same rows, a nullable column included: a null never matches `ne`, `nin`, `lt` or `lte` (`eq null` and `ne null` test for null), as in a query. To state that for live events the server adds an `IS NOT NULL` beside each such condition, and an `or` list needs a copy of itself per alternative, so the cost is bounded (**BL-1226, 0.9.0**): one `or` list may hold at most 6 conditions with `ne`, `nin`, `lt` or `lte`, the rewrite may add at most 256 groups and 2048 conditions to one filter, and it may not nest groups past the depth limit of 5. A filter over a bound is refused `INVALID_SUBSCRIPTION_FILTER` before a snapshot. Fold several `ne` on one column that mean "none of these" into one `nin` (`ne` conditions in an `and` list cost one `IS NOT NULL` per column, which no honest filter reaches the bound with), or split the subscription. Up to 0.8.0 a live event with a null matched those four while the snapshot held none, and a `Bool` column's `eq`, `ne`, `in` and `nin` never matched a live event. The user-filter rewrite is unchanged. The same null rule now holds for an row conditions predicate and for a named query's bound clause on the live path, without that rewrite (**BL-1251, 0.9.0**). **Illegal** together with `name` (`NAMED_QUERY_SUBSCRIBE_FILTER`). Read as strictly as a query's `where`: an object with an `and`, `or` or `groups` member is the structured form and may hold nothing else — a shorthand column beside them (`{"v": {"gte": 3}, "and": […]}`) or a member a condition does not have is refused `INVALID_SUBSCRIPTION_FILTER` naming it — and a filter with no condition (`{}`, `{"and": []}`, `{"groups": [{}]}`) is refused too: omit `filter` to subscribe to every row. Up to 0.16.0 the member was dropped (the shorthand half of a mixed filter was lost) and `{}` subscribed to every row. |
-| `resume_from` | number? | No | Resume from this **change-event sequence** version. Three outcomes (unchanged): at-current / buffer replay / expired → **fresh complete snapshot**. Feed `gap.last_seq` here after a `gap`. **Not** the consistency token. A resume only with `resume_stream`: without it the subscribe is a fresh one. |
+| `spec` | object? | Conditional | (**Query-3, next train**) A table subscription: a query spec under the `Live` restriction (above). **One of `spec` or `name` is required**: a `subscribe` with neither is `INVALID_REQUEST`, *"A subscribe names what it subscribes to: 'spec' (a table) or 'name' (a named query)."*, `path` `""`. **Illegal** together with `name` (`NAMED_QUERY_SUBSCRIBE_FILTER`, `path` `/spec`). |
+| `name` | string? | Conditional | Named-query unique name. **Required on the data-plane listener.** A named mutation is `NAMED_QUERY_SUBSCRIBE_MUTATION` (`path` `/name`) to a caller who may execute it, `NAMED_QUERY_NOT_FOUND` to anyone else. |
+| `args` | object? | No | Bind arguments for `name` subscribe. Same shape as HTTP execute `args`; an argument's refusal is the spec binder's, at `/args/<name>`. |
+| `orderByIndex` | number? | No | A named subscribe's choice among the definition's `orderByChoices`, as on HTTP execute. Out of range, or a definition with no choices: `NAMED_QUERY_ORDER_BY_INDEX`. |
+| `resume_from` | number? | No | Resume from this **change-event sequence** version. Three outcomes (unchanged): at-current / buffer replay / expired → **fresh complete snapshot**. Feed `gap.last_seq` here after a `gap`. **Not** the consistency token. A resume only with `resume_stream`: without it the subscribe is a fresh one. **Never feed it the `version` of a notice that ended the subscription** ([Notices](#subscription-notices)). |
 | `resume_stream` | string? | No | The `stream` of the last `snapshot_complete` this subscription received — the change stream `resume_from` is a number of. When it is not the stream the database's engine has now (the engine was replaced, or reopened by a restart or after a crash), the answer is a **fresh complete snapshot**, never an error. Ignored without `resume_from`. Opaque: compare it for equality only. |
 | `at_least` | string? | No | Consistency-token pin: snapshot at at least this token. Optional `wait_ms` / `on_exceeded` (same values as HTTP). Omitted `at_least` leaves `resume_from` byte-for-byte today's path. |
 | `wait_ms` | number? | No | Subscribe freshness wait (with `at_least`). |
 | `on_exceeded` | string? | No | `wait` \| `fetchPrimary` \| `fail`. |
 | `conflate` | object? | No | Opt-in keyed conflation. Omitted = every visible event. See below. |
-| `cross_partition_access` | boolean? | No | Waives the `PARTITION_FILTER_REQUIRED` guard for the snapshot of a subscription with no partition filter on a partitioned table (and a named query's count); a named-query subscribe whose definition binds no partition key needs it too. Omitted when `false`. It waives that guard only: the snapshot and every live event are what the credential's access grants allow, no more. Not accepted on the data-plane listener, where the guard decides. The long-poll transport takes it on the same `subscribe` message sent to `…/stream/longpoll/{sessionId}/send` (**BL-1227, 0.9.0**). |
+| `cross_partition_access` | boolean? | No | **A named subscribe only.** Waives the `PARTITION_FILTER_REQUIRED` guard for the snapshot of a named subscription (and its count) whose definition binds no partition key on a partitioned table. Omitted when `false`. It waives that guard only: the snapshot and every live event are what the credential's access grants allow, no more. Not accepted on the data-plane listener, where the guard decides. The long-poll transport takes it on the same `subscribe` message sent to `…/stream/longpoll/{sessionId}/send` (**BL-1227, 0.9.0**). Beside a `spec` it is `QUERY_FORM_RETIRED`: set `spec.from.crossPartitionAccess`. |
+
+<a id="subscribe-retired-members"></a>
+
+**Retired members** (**Query-3, next train**). A `subscribe` that still carries `target` or `filter`, or `cross_partition_access` beside a `spec`, is answered with an `error` message `QUERY_FORM_RETIRED` naming the member, its replacement and protocol 4, `path` at the member (`/target`, `/filter`, `/cross_partition_access`). Nothing is subscribed and an existing subscription of that `id` is untouched. `NAMED_QUERY_SUBSCRIBE_UNSUPPORTED`, `NAMED_QUERY_SUBSCRIBE_TARGET`, `NAMED_QUERY_SERVER_TIME_NOT_SUBSCRIBABLE` and `INVALID_SUBSCRIPTION_FILTER` are gone: a stage a subscription cannot hold is `QUERY_STAGE_NOT_SUBSCRIBABLE`, and a filter's refusals are the query spec binder's codes (`COLUMN_NOT_FOUND`, `QUERY_EXPR_TYPE`, `QUERY_NULL_COMPARISON`, …) at their `/spec/where/…` pointers.
+
+<!-- golden: refuse-form-retired-subscribe-target (the message) -->
+```json
+{ "type": "subscribe", "id": "s9", "target": "orders" }
+```
+
+<!-- golden: refuse-form-retired-subscribe-target (its answer) -->
+```json
+{
+  "type": "error",
+  "id": "s9",
+  "code": "QUERY_FORM_RETIRED",
+  "message": "'target' belongs to the subscribe shape retired in protocol 4; send 'spec' (ADR 0076).",
+  "path": "/target"
+}
+```
+
+<!-- golden: refuse-form-retired-subscribe-waiver (the message) -->
+```json
+{
+  "type": "subscribe",
+  "id": "s11",
+  "spec": { "database": "shop", "from": { "table": "events" } },
+  "cross_partition_access": true
+}
+```
+
+<!-- golden: refuse-form-retired-subscribe-waiver (its answer) -->
+```json
+{
+  "type": "error",
+  "id": "s11",
+  "code": "QUERY_FORM_RETIRED",
+  "message": "'cross_partition_access' with 'spec' belongs to the subscribe shape retired in protocol 4; set spec.from.crossPartitionAccess (ADR 0076).",
+  "path": "/cross_partition_access"
+}
+```
 
 **`conflate`:**
 
@@ -7425,41 +7529,77 @@ The data-plane requires `"name"` (`NAMED_QUERY_SUBSCRIBE_REQUIRED`). The subscri
 | `interval_ms` | number | Yes | Flush interval in milliseconds. Valid range 1…60_000. |
 | `collapse_inserts` | bool | No | When true, matching in-scope inserts are held latest-wins per key. Default `false` (omitted on the wire). Delivered `op` stays `"insert"`. |
 
-(**BL-035, 0.9.0**) A `filter` or a `conflate.key` that names an [array column](../guides/array-columns.md) is refused with an `error` message, code `ARRAY_COLUMN_UNSUPPORTED` (*"… an array column cannot be used in a subscription filter …"*, *"… cannot be a conflation key (conflate.key) …"*); the subscription is not created. Selecting one is fine.
+(**BL-035, 0.9.0**) A spec that reads an [array column](../guides/array-columns.md) in `where`, `from.filter` or a stage is refused `ARRAY_COLUMN_UNSUPPORTED` (the query spec binder's message, `path` at the column's `/spec/…` pointer), and a `conflate.key` that names one is refused with the same code (*"… cannot be a conflation key (conflate.key) …"*); the subscription is not created. Selecting one is fine.
 
-Default `conflate` holds only **value `update` events** where the row was visible both before and after. `insert`, `delete`, enter-scope, and leave-scope **flush** any pending update for that key and are delivered immediately. Therefore on an **insert-only** (append-only) stream default `conflate` reduces the event rate by zero and `values_skipped` never appears. That subscribe still registers; `snapshot_complete` includes a `CONFLATE_NOOP` warning when the conflate key is not the table PK. Set `collapse_inserts: true` to collapse matching inserts. A `latestPerKey` MQ result table (PK = group key) conflates via `prev` on `update` without the flag. Conflated `change` messages set `values_skipped` (count of dropped intermediate value events, including collapsed inserts). That marker is **intentional loss** and is not a `gap`. See [browser-tier read limits](../guides/browser-tier-read-limits.md#conflate-is-a-no-op-on-insert-only-streams).
+Default `conflate` holds only **value `update` events** where the row was visible both before and after. `insert`, `delete`, enter-scope, and leave-scope **flush** any pending update for that key and are delivered immediately. Therefore on an **insert-only** (append-only) stream default `conflate` reduces the event rate by zero and `values_skipped` never appears. That subscribe still registers; `snapshot_complete` includes a `CONFLATE_NOOP` warning when the conflate key is not the table PK. Set `collapse_inserts: true` to collapse matching inserts. A `latestPerKey` MQ result table (PK = group key) conflates via `prev` on `update` without the flag. Conflated `change` messages set `values_skipped` (count of dropped intermediate value events, including collapsed inserts). That marker is **intentional loss** and is not a `gap`. A [notice](#subscription-notices) is **never conflated away**: the conflater sends everything it holds for the subscription first, then the notice. See [browser-tier read limits](../guides/browser-tier-read-limits.md#conflate-is-a-no-op-on-insert-only-streams).
 
-**Ad-hoc example (admin listener):**
+**Table example** — a spec under `Live`: the paid orders, their `id` and `amount`, the two largest in the snapshot:
+
+<!-- golden: subscribe-table -->
 ```json
 {
   "type": "subscribe",
-  "id": "sub-orders-1",
-  "target": "orders",
-  "filter": {
-    "and": [{"column": "status", "op": "eq", "value": "active"}]
+  "id": "s1",
+  "spec": {
+    "database": "shop",
+    "from": { "table": "orders" },
+    "where": {
+      "type": "call", "fn": "eq",
+      "args": [ { "type": "colRef", "col": "status" }, { "type": "literal", "value": "paid" } ]
+    },
+    "select": [
+      { "expr": { "type": "colRef", "col": "id" } },
+      { "expr": { "type": "colRef", "col": "amount" } }
+    ],
+    "orderBy": [ { "expr": { "type": "colRef", "col": "amount" }, "descending": true } ],
+    "limit": 2
   }
 }
 ```
 
-**Named-query example (required on the data-plane):**
+Its answer is the two rows of the snapshot in the `select`'s columns — a decimal is a string at its scale ([Values](#data-types)) — and `snapshot_complete`:
+
+<!-- golden: subscribe-table (a message as sent: the golden leaves out version, column_types and stream) -->
+```json
+{ "type": "snapshot", "id": "s1", "columns": ["id", "amount"], "data": [[104, 101], ["200.00", "120.00"]], "version": 100040, "column_types": { "amount": "Decimal(18,2)" } }
+```
+
+<!-- golden: subscribe-table (a message as sent: the golden leaves out version and stream) -->
+```json
+{ "type": "snapshot_complete", "id": "s1", "row_count": 2, "version": 100040, "stream": "7d0c3f5e9a2b4c61b8e0f1a2d3c4b5a6" }
+```
+
+**Named-query example (required on the data-plane).** The definition is `Live`; its `select`, `orderBy` and capped `limit` shape the snapshot, its outputs (computed ones included) project every change:
+
+<!-- golden: subscribe-named (with a conflate member) -->
 ```json
 {
   "type": "subscribe",
-  "id": "sub-quotes-1",
-  "name": "equity.quoteByTicker",
-  "args": { "ticker": "AAPL" },
-  "conflate": { "key": ["ticker"], "interval_ms": 100 }
+  "id": "s2",
+  "name": "ordersByCustomer",
+  "args": { "cid": 3 },
+  "conflate": { "key": ["id"], "interval_ms": 100 }
 }
 ```
 
 (**ADR 0072, 0.14.0**) **A formula table** is subscribed to like any table, filtered on its own columns:
 
+<!-- golden: subscribe-table (the form; the page's own table and filter) -->
 ```json
 {
   "type": "subscribe",
   "id": "retail-2026",
-  "target": "pnl",
-  "filter": { "and": [ {"column": "dept", "op": "eq", "value": "Retail"}, {"column": "year", "op": "eq", "value": 2026} ] }
+  "spec": {
+    "database": "finance",
+    "from": { "table": "pnl" },
+    "where": {
+      "type": "call", "fn": "and",
+      "args": [
+        { "type": "call", "fn": "eq", "args": [ { "type": "colRef", "col": "dept" }, { "type": "literal", "value": "Retail" } ] },
+        { "type": "call", "fn": "eq", "args": [ { "type": "colRef", "col": "year" }, { "type": "literal", "value": 2026 } ] }
+      ]
+    }
+  }
 }
 ```
 
@@ -7469,7 +7609,55 @@ change's `row` and `prev` (a map in MessagePack); (**BL-1495, 0.15.0**) a snapsh
 names a `Timestamp`, so a typed client can read the object as a formula — and so does a change's. `at_least`, `wait_ms` and `on_exceeded` are judged by the
 formula maintainer's progress, as on a read. See [Formulas](../guides/formulas.md#live-subscriptions).
 
-**Server responds with:** one or more `snapshot` pages (same `version`), then `snapshot_complete`, then `change` messages. Over `MaxSnapshotRows` (default 100 000) the subscribe fails with `SNAPSHOT_TOO_LARGE`. Overflow during paging fails with `SNAPSHOT_OVERFLOW` (not a `gap`).
+**Refusals** are `error` messages with the subscription's `id`, and — for a spec's own refusals — a `path` into the subscribe message ([`error`](#error)). A stage the `Live` restriction names:
+
+<!-- golden: refuse-not-subscribable-group -->
+```json
+{
+  "type": "error",
+  "id": "s3",
+  "code": "QUERY_STAGE_NOT_SUBSCRIBABLE",
+  "message": "A subscription cannot maintain 'group'; subscribe to a materialized query instead.",
+  "path": "/spec/group"
+}
+```
+
+`now()` anywhere in the spec is the same code at its pointer (`/spec/where/args/1`; golden `refuse-not-subscribable-now`). A `spec` beside a `name`, and a subscribe to a named mutation:
+
+<!-- golden: refuse-named-subscribe-filter -->
+```json
+{
+  "type": "error",
+  "id": "s5",
+  "code": "NAMED_QUERY_SUBSCRIBE_FILTER",
+  "message": "A named subscription takes no spec: send name and args only.",
+  "path": "/spec"
+}
+```
+
+<!-- golden: refuse-named-subscribe-mutation -->
+```json
+{
+  "type": "error",
+  "id": "s6",
+  "code": "NAMED_QUERY_SUBSCRIBE_MUTATION",
+  "message": "'cancelOrder' is a named mutation; only a named query can be subscribed to.",
+  "path": "/name"
+}
+```
+
+<!-- golden: refuse-subscribe-no-target -->
+```json
+{
+  "type": "error",
+  "id": "s10",
+  "code": "INVALID_REQUEST",
+  "message": "A subscribe names what it subscribes to: 'spec' (a table) or 'name' (a named query).",
+  "path": ""
+}
+```
+
+**Server responds with:** one or more `snapshot` pages (same `version`), then `snapshot_complete`, then `change` messages. Over `MaxSnapshotRows` the subscribe fails with `SNAPSHOT_TOO_LARGE` (above). Overflow during paging fails with `SNAPSHOT_OVERFLOW` (not a `gap`).
 
 **Limits:** per-connection 32 subscriptions, per-identity 128, the same cap for every principal (**BL-1464, 0.16.0**; the numbers are **BL-1383, 0.11.0**). There is no larger cap for one kind of credential. Exceed → `SUBSCRIPTION_LIMIT_EXCEEDED`. A re-sent `id` replaces and never trips the cap. The limits that apply to the connection (`limits`: `max_subscriptions_per_connection`, `max_subscriptions_per_identity`, `max_connections_per_identity`, `subscribe_burst`, `subscribe_refill_per_second`) and the server's `protocol` (`version`, `capabilities`) arrive in `auth_ok` (**BL-1383, 0.11.0**). A subscribe is also bounded per identity by a token bucket: over it, `SUBSCRIBE_RATE_EXCEEDED` with `retry_after_ms`.
 
@@ -7481,7 +7669,7 @@ global, and it is not a resource the client has to garbage-collect.
   `snapshot` / `snapshot_complete`. This is the intended way to re-state a subscription after a
   `gap`, and it is harmless if the client sends one redundantly.
 - The replace happens **after** every other check on the `subscribe` passes. A `subscribe` refused
-  for any other reason — unknown `name`, `NAMED_QUERY_SUBSCRIBE_UNSUPPORTED`, `PERMISSION_REVOKED`,
+  for any other reason — unknown `name`, `QUERY_STAGE_NOT_SUBSCRIBABLE`, `PERMISSION_REVOKED`,
   a freshness shortfall — leaves the existing subscription of that `id` untouched and delivering.
   A client can therefore retry a `subscribe` without first proving it will succeed.
 - Servers **before** BL-638 refused the second `subscribe` with `DUPLICATE_SUBSCRIPTION_ID`
@@ -7491,6 +7679,7 @@ global, and it is not a resource the client has to garbage-collect.
 - After a **reconnect** the `id` is free again, because the previous connection's registrations
   died with it. Reuse the same `id` on the new socket with `resume_from`; there is no need to mint
   a fresh one, and nothing to clean up on the server.
+- (**Query-3, next train**) A [notice](#subscription-notices) that **ends** the subscription (`ended: true`) has already unregistered it: the `id` is free before the client subscribes again, and the new subscribe cannot meet the subscription caps for its own sake.
 - `unsubscribe` frees the `id` on that connection immediately and answers `unsubscribed`;
   unsubscribing an `id` the connection does not hold answers `SUBSCRIPTION_NOT_FOUND`.
 
@@ -7733,6 +7922,8 @@ General error, optionally scoped to a subscription or stream ID.
 | `id` | string? | Subscription or stream ID this error is scoped to. Null for connection-level errors. |
 | `code` | string | Error code (see Error Codes section). |
 | `message` | string | Human-readable error description. |
+| `path` | string? | (**Query-3, next train**) A JSON pointer (RFC 6901) into the **`subscribe` message** of the member at fault: `/spec/group`, `/spec/where/args/1`, `/spec/database`; `/name` for a named subscribe whose stored definition is not `Live` (the message names the stage); `/target`, `/filter` for a retired member. `""` for a message that names nothing to subscribe to. Omitted when the refusal is not a member's. The same field the HTTP error envelope carries ([Error Response Format](#error-response-format)) |
+| `errors` | array? | A write stream's per-row rejections (`index`, `code`, `message`), as on `stream_ack`. Not a spec's refusals: a stream message carries one refusal at a time |
 
 **Example:**
 ```json
@@ -7741,6 +7932,19 @@ General error, optionally scoped to a subscription or stream ID.
   "id": "sub-orders-1",
   "code": "TABLE_NOT_FOUND",
   "message": "Table 'orders' does not exist"
+}
+```
+
+A refusal of the subscribe's spec carries `path`:
+
+<!-- golden: refuse-not-subscribable-now -->
+```json
+{
+  "type": "error",
+  "id": "s4",
+  "code": "QUERY_STAGE_NOT_SUBSCRIBABLE",
+  "message": "now() is read once per query, so a subscription cannot keep it current.",
+  "path": "/spec/where/args/1"
 }
 ```
 
@@ -7764,24 +7968,27 @@ One page of a subscription's current data. Pages share one pinned `version`. Mor
 |---|---|---|
 | `type` | string | Always `"snapshot"` |
 | `id` | string | Subscription ID this snapshot belongs to. |
-| `columns` | string[] | (**Lead S12, 0.6.0**) The page's column names. |
-| `data` | array[] | (**Lead S12, 0.6.0**) The page's rows as column arrays: one array per column, one value per row. May be empty (a page of no rows may also name no columns). |
+| `columns` | string[] | (**Lead S12, 0.6.0**) The page's column names: the spec's `select` outputs, or every column of the table. |
+| `data` | array[] | (**Lead S12, 0.6.0**) The page's rows as column arrays: one array per column, one value per row, **each value in its type's JSON form** ([Values in a JSON answer](#data-types): a decimal a string at its scale, a `Timestamp` ISO text in UTC, a `Date` `yyyy-MM-dd`, a non-finite float `"NaN"` / `"Infinity"` / `"-Infinity"`) — in MessagePack too. May be empty (a page of no rows may also name no columns). |
 | `version` | number | Pinned snapshot **change-event** version. Store this; pass as `resume_from` on reconnect, with `snapshot_complete.stream` as `resume_stream`. |
 | `token` | string? | Consistency token of the snapshot cut (same string on every page and `snapshot_complete`). |
-| `column_types` | object? | (**BL-035, 0.9.0**) A map from column name to type name (`{"Rates":"Double[]"}`) for each [array column](../guides/array-columns.md) of the snapshot, the same on every page (a page with no rows may name array columns it does not hold). (**IR quote report, 0.10.0**) It also names each `Timestamp` column, as `"Timestamp"` (`{"DateTime":"Timestamp"}`): the cells are .NET ticks, see [Timestamp semantics](#timestamp-semantics). (**BL-1391, 0.11.0**) And each `Date` column, as `"Date"` (`{"day":"Date"}`): the cells are a number of days since the Unix epoch. On **every** page, an empty snapshot's and a subscriber denied by an embargo included. **Omitted when the snapshot has none of them.** A column named with an array type holds an array of that type; a column named `Timestamp` holds ticks; a column named `Date` holds days; a column that is not named holds another scalar. (**BL-1495, 0.15.0**) And each `Expression` column, as `"Expression"` (`{"formula":"Expression"}`): the cell is the formula's JSON object, on every page, a denied subscriber's empty page included. A `change` names them too, for the columns its `row`, `prev` or `key` carries; read each message by its own `column_types` (up to 0.17.1 a change named array columns only, and a client kept the snapshot's names). `Aouda.Client` and `@aouda/client` convert it (a `Date` becomes a UTC `DateTime` at midnight in C#, a JavaScript `Date` at 00:00:00 UTC in TypeScript; see [Timestamp semantics](#timestamp-semantics)). |
+| `column_types` | object? | A map from column name to type name for every column whose values' form does not say its type. **Always named:** each `Timestamp` (`"Timestamp"`: ISO text), each `Date` (`"Date"`: `yyyy-MM-dd`), each decimal by its declared type (`"Decimal(18,2)"`: a string at the scale `s`), each [array column](../guides/array-columns.md) (`"Double[]"`: **BL-035, 0.9.0**) and each `Expression` column (`"Expression"`: the formula's JSON object, **BL-1495, 0.15.0**). **Named by the value** (**Query-3, next train**), because the writer does not always know a column's type: a float column (`Double` / `Float32`) **only when the message carries a non-finite value** (its cell is then the string `"NaN"`, `"Infinity"` or `"-Infinity"`, which a reader takes as a float because the column says so), and an `Int64` / `UInt64` column **only when the message carries a value past ±(2⁵³ − 1)** (its cell is the integer in full, which a plain `JSON.parse` would round: a reader that can takes it from the value's source text, a C# reader as `long` / `ulong`). The same on every page that names a column (a page with no rows may name columns it does not hold), on an empty snapshot and on a subscriber denied by an embargo. **Omitted when the message has none of these**: a column that is not named holds another scalar — a `Bool`, `String`, `Guid`, an integer within ±(2⁵³ − 1) or a finite float. A `change` names the same for the columns its `row`, `prev` or `key` carries; read each message by its own `column_types`. MessagePack carries the same names. `Aouda.Client` reads a `Timestamp` as a UTC `DateTime`, a `Date` as a `DateOnly` and a decimal as a `decimal` (precision up to 28) or a `Decimal128`; `@aouda/client` keeps the text by default and reads a decimal exactly ([Timestamp semantics](#timestamp-semantics)). |
 
-**Example:**
+**Example** (a named subscription's snapshot: a decimal and a `Timestamp` column, both named):
+
+<!-- golden: subscribe-named (a message as sent: the golden leaves out version and column_types) -->
 ```json
 {
   "type": "snapshot",
-  "id": "sub-orders-1",
-  "columns": ["id", "status", "total"],
+  "id": "s2",
+  "columns": ["id", "amount", "placedAt"],
   "data": [
-    [1, 2],
-    ["active", "active"],
-    [150.00, 99.99]
+    [107, 104],
+    ["33.25", "200.00"],
+    ["2026-12-01T06:00:00Z", "2026-11-29T23:59:00Z"]
   ],
-  "version": 100040
+  "version": 100040,
+  "column_types": { "amount": "Decimal(18,2)", "placedAt": "Timestamp" }
 }
 ```
 
@@ -7801,17 +8008,18 @@ Marks the end of the paged snapshot. Clients must not treat accumulated `snapsho
 | `version` | number | Same pinned version as every preceding `snapshot` page |
 | `row_count` | number | Total rows delivered across all snapshot pages |
 | `total_matches` | number? | Present when the named query declared `count: true` — total matching rows, ignoring limit/offset |
-| `warnings` | object[]? | Optional (e.g. `NAMED_QUERY_DEPRECATED` on hash subscribe; `CONFLATE_NOOP` when default `conflate` cannot collapse inserts) |
+| `warnings` | object[]? | Optional (e.g. `NAMED_QUERY_DEPRECATED` on a deprecated named query; `CONFLATE_NOOP` when default `conflate` cannot collapse inserts) |
 | `token` | string? | Same C-1 string as every preceding snapshot page |
-| `horizon` | string? | (**Horizon, 0.5.0**) The subscribed table's horizon, ISO-8601 UTC with seven fractional digits (`"2026-10-11T12:34:00.0000000Z"`), when it has one — a windowed materialized query's result or a table with retention. It is read after the snapshot, so for a moment the snapshot can hold a row below it; a `horizon` message then follows. Apply it to the snapshot as to a notice: drop every row whose `horizon_column` lies below it or is null. Omitted for any other table. A windowed result's snapshot (and a named-query subscribe's `total_matches`) is its **stored** part: nothing below the horizon is computed for a subscription. |
+| `horizon` | string? | (**Horizon, 0.5.0**) The subscribed table's horizon, when it has one — a windowed materialized query's result or a table with retention. (**Query-3, next train**) It is written as the rows carry the column: a `Timestamp` as ISO-8601 text in UTC with `Z` and the shortest fraction (`"2026-10-11T12:34:00Z"`; it was seven fractional digits), a `Date` as `yyyy-MM-dd`, the first day at or after the cutoff. It is read after the snapshot, so for a moment the snapshot can hold a row below it; a `horizon` message then follows. Apply it to the snapshot as to a notice: drop every row whose `horizon_column` lies below it or is null. Omitted for any other table. A windowed result's snapshot (and a named-query subscribe's `total_matches`) is its **stored** part: nothing below the horizon is computed for a subscription. |
 | `horizon_column` | string? | (**Horizon, 0.5.0**) The column `horizon` applies to; present with it. |
-| `horizon_column_type` | string? | (**Horizon, 0.5.0**) `"date"` when `horizon_column` is a `Date` column — its row values are day numbers (days since the Unix epoch), not Unix milliseconds. Omitted for a `Timestamp`. |
+| `horizon_column_type` | string? | (**Horizon, 0.5.0**) `"date"` when `horizon_column` is a `Date` column — its row values are `yyyy-MM-dd` text, and `horizon` is a day in that form (**Query-3, next train**; it was a day number, days since the Unix epoch). Omitted for a `Timestamp`. |
 | `stream` | string | The change stream `version` and every later change's `version` are numbers of: 32 hex characters, made at each open of the database's engine, never persisted. Send it back as `resume_stream` with `resume_from`. A version is comparable only within one stream: a fresh snapshot of another stream has lower numbers — do not drop it for them. |
 
+<!-- golden: subscribe-table (a message as sent: the golden leaves out version and stream) -->
 ```json
 {
   "type": "snapshot_complete",
-  "id": "sub-orders-1",
+  "id": "s1",
   "version": 100040,
   "row_count": 2,
   "stream": "7d0c3f5e9a2b4c61b8e0f1a2d3c4b5a6",
@@ -7825,7 +8033,7 @@ Marks the end of the paged snapshot. Clients must not treat accumulated `snapsho
 
 Server-emitted per-subscription overflow signal. The sequence number is **per-database**, so the client cannot infer a gap from `seq > last + 1`. On the first drop after a clean period the server emits exactly one `gap` on the affected subscription and unregisters it. Other subscriptions on the same connection are unaffected.
 
-Feed `last_seq` to a new `subscribe` as `resume_from`, with the subscription's `resume_stream` (existing three-outcome path). This is **unintentional** loss. Distinguish from `change.values_skipped` (intentional conflation).
+Feed `last_seq` to a new `subscribe` as `resume_from`, with the subscription's `resume_stream` (existing three-outcome path). This is **unintentional** loss. Distinguish from `change.values_skipped` (intentional conflation). A `gap` is a resume's; a notice that sets `ended` is not ([Notices](#subscription-notices)).
 
 | Field | Type | Description |
 |---|---|---|
@@ -7847,54 +8055,145 @@ Feed `last_seq` to a new `subscribe` as `resume_from`, with the subscription's `
 
 #### `change`
 
-Incremental row change on an active subscription. Sent whenever a row matching the subscription filter is inserted, updated, or deleted. Named-query subscriptions project `row` / `prev` to the definition's `select`.
+Incremental row change on an active subscription. Sent whenever a row that **belongs to the subscription** — the membership predicate of its spec ([`subscribe`](#subscribe)) — is inserted, updated, or deleted; an update that moves a row into or out of the membership is delivered as an `update`. `row` and `prev` are projected to the spec's `select` (a named-query subscription's, to the definition's `select`, computed outputs included), each value in its type's JSON form ([Values in a JSON answer](#data-types)).
 
 | Field | Type | Description |
 |---|---|---|
 | `type` | string | Always `"change"` |
 | `id` | string | Subscription ID this change belongs to. |
 | `op` | string | Operation: `"insert"`, `"update"`, or `"delete"`. |
-| `row` | object? | New row values. Present for `"insert"` and `"update"`. Null for `"delete"`. |
+| `row` | object? | New row values, by output name. Present for `"insert"` and `"update"`. Null for `"delete"`. |
 | `prev` | object? | Previous row values before update. Present for `"update"` only. |
-| `key` | object? | Primary key of the affected row. Present for `"delete"`. |
+| `key` | object? | Primary key of the affected row, as the table has it (not a projection). Present for `"delete"`. |
 | `version` | number | Per-database sequence version of this change. Do not infer gaps from holes. |
 | `values_skipped` | number? | Present on conflated value updates: count of intermediate updates dropped. **Not** a `gap`. |
 | `token` | string? | C-1 token of **this event's** WAL position. Hand to HTTP `?at_least=` to be sure the read sees this change. |
-| `column_types` | object? | (**BL-035, 0.9.0**) As on `snapshot`: the array columns `row` / `prev` carry, name to type name; omitted when there is none. And its `Timestamp`, `Date` and `Expression` columns that `row`, `prev` or `key` carries, as a snapshot page names them. |
+| `column_types` | object? | As on `snapshot`, for the columns `row`, `prev` or `key` carries: its `Timestamp`, `Date`, `Decimal(p,s)`, array and `Expression` columns, and a float or 64-bit integer column whose value needs the name (above); omitted when there is none. An embargoed subscription's held update that is released as a delete names its key's typed columns too. |
 
-**Example — insert:**
+**Example — insert** (a change of `subscribe-table`'s subscription: `id` and `amount`):
+<!-- no golden: an insert of subscribe-table's subscription (the golden holds its snapshot only) -->
 ```json
 {
   "type": "change",
-  "id": "sub-orders-1",
+  "id": "s1",
   "op": "insert",
-  "row": {"id": 3, "status": "active", "total": 200.00},
-  "version": 100041
+  "row": {"id": 108, "amount": "75.00"},
+  "version": 100041,
+  "column_types": {"amount": "Decimal(18,2)"}
 }
 ```
 
 **Example — update:**
+<!-- no golden: an update of subscribe-table's subscription (the golden holds its snapshot only) -->
 ```json
 {
   "type": "change",
-  "id": "sub-orders-1",
+  "id": "s1",
   "op": "update",
-  "row":  {"id": 1, "status": "shipped", "total": 150.00},
-  "prev": {"id": 1, "status": "active",  "total": 150.00},
-  "version": 100042
+  "row":  {"id": 104, "amount": "210.00"},
+  "prev": {"id": 104, "amount": "200.00"},
+  "version": 100042,
+  "column_types": {"amount": "Decimal(18,2)"}
 }
 ```
 
 **Example — delete:**
+<!-- no golden: a delete of subscribe-table's subscription (the golden holds its snapshot only) -->
 ```json
 {
   "type": "change",
-  "id": "sub-orders-1",
+  "id": "s1",
   "op": "delete",
-  "key": {"id": 2},
+  "key": {"id": 102},
   "version": 100043
 }
 ```
+
+---
+
+<a id="subscription-notices"></a>
+
+#### Notices: `truncated`, `loaded`, `horizon`, `range_delete`
+
+(**Query-3, next train**; ADR 0020 `CS-1`–`CS-5`) A **notice** is a change event that names **no row**: the table's rows changed in a way one `change` per row would not say, or would say at a cost no stream bears. There are four. `horizon` and `range_delete` (**Horizon, 0.5.0**) say that rows below a time are gone; `truncated` says that every row is; `loaded` says that a bulk load committed rows. They share one set of rules:
+
+| Rule | What it means |
+|---|---|
+| **Sequenced** | A notice takes the next change-event sequence of the database and goes through the table's resume buffer. Its `version` is that sequence; a client resumes from it as from a `change` — **except an `ended` notice's** (below). A notice whose `version` is not above the subscriber's snapshot sequence is never sent to it: the snapshot already reflects it. |
+| **Tokened** | `token` is the consistency token of the log head when the notice is published, at or past the commit that made it: a read at it sees what the notice announces. Omitted when the server cannot encode one. |
+| **Past the filter, not past the deny** | A notice goes to every subscription of the table whose caller is not denied the table, whatever its spec's `where`, `from.filter`, row rule or a named query's bound `where`: it names no row, so there is nothing to filter and nothing to leak but the fact. It therefore carries **nothing computed from rows** — no count, no value, no key — only what the statement, the horizon or the job named (a column, a time, a job id). |
+| **Replayed** | A resume replays it in order. An embargo release delivers it. |
+| **Never conflated away** | A conflated subscription sends what it holds for the subscription first, so a held update is never delivered after the notice that removed its row. |
+| **Never to maintenance** | A materialized query's maintenance never sees a notice. A `truncated` or `loaded` of a materialized result's **source** sends no notice to the result's subscribers: the result is rebuilt, and they see the rebuild's `change` events. |
+
+**The order against a token** (a subscriber holds a snapshot at token `T₀`):
+
+| Event | Position in the stream | A read at its `token` sees | On a resume from an earlier `version` |
+|---|---|---|---|
+| `change` | its commit's | the change | replayed |
+| `range_delete` | inside its statement's commit, so a row inserted after it arrives after it | the rows below the cutoff gone | replayed |
+| `horizon` | after the horizon's publish | the rows below the horizon gone | replayed |
+| `truncated` | inside the truncate's commit, under the table's commit lock | an empty table (plus what committed after it) | replayed; applied in place |
+| `loaded` | after the job's commit point, before the commit call returns | the loaded rows | replayed, and ends the subscription |
+
+**`ended`: whether the subscription survives the notice.** Every notice has `ended` (a boolean, written only when `true`). A notice is applied **in place** when the rows the client holds can be corrected by the notice's own rule: the subscription's rows are one source's rows, filtered, with the notice's column among them **under its own name**. Otherwise the notice says `"ended": true`:
+
+- **The server has unregistered the subscription** before sending it (as after a `gap`), after the conflater sent what it held. No further message comes for that `id`. Its place under the per-connection and per-identity caps is free before the client asks again.
+- **The client discards every row it holds and subscribes again without `resume_from`**: a fresh snapshot. **An ended notice's `version` is not a resume point.** A client that resumed from it would be served the buffer's events after it and never the rows the notice announced (for `loaded`, the whole load), and the server cannot tell such a resume from a legitimate one: the rule is the client's. After a `gap` a client resumes; after `ended` it must not. Both SDKs subscribe again themselves, fresh, and hand the application the notice followed by the new snapshot.
+- A resume that **replays** an ended notice sends it and stops: nothing after it is replayed.
+
+`ended` is `true` for every **`loaded`**, and for a **`horizon`** or **`range_delete`** of a subscription whose projection does not hold the notice's column under its own name — the `select` leaves the column out, renames it (`ts` selected as `t`), or computes an output that carries its name (`dateTrunc('day', ts)` as `ts`: its value is not the column's), and a named subscription's `select` is read the same way. It is also `true` for any notice on a subscription of more than one source or with a stage over rows outside the held set (`group`, `having`, `distinct`), which `Live` does not admit today. **`truncated`** needs no column and is applied in place for every subscription of one source. `limit` and `orderBy` never set `ended`: they shape the snapshot, and a held row stays correct under a notice whether or not the snapshot was capped.
+
+**A notice's time** (`horizon`, `range_delete`, `snapshot_complete`'s `horizon`) is written as the rows carry the column: a `Timestamp` as ISO-8601 text in UTC with `Z` and the shortest fraction, at most seven places (`"2026-10-01T00:30:00.123Z"`; it was always seven, `"2026-10-01T00:30:00.1230000Z"`), a `Date` as `yyyy-MM-dd` — **the first day at or after the cutoff**, so "a held row's day is below the text" is exactly "its midnight is below the cutoff". `column_type: "date"` names a `Date` column, as before.
+
+**An embargoed subscription's notice** goes through its embargo hold ([Embargo](../auth/authorization.md#embargo)): a `truncated` drops every held change and is sent; a held change a `horizon` or `range_delete` covers is never released after it; the notice's time is at most the subscriber's cutoff (`now − embargoSeconds` plus one tick, for a `Date` column the first day at or after it). A hold that releases nothing sends none — except a notice that **ends** the subscription, which is sent with its time clamped to the earliest instant (the hold has released no row and must show no time), and nothing held is released after it.
+
+A client that does not know a notice type ignores it ([Type Discriminator](#type-discriminator)) and keeps rows the server no longer returns until it subscribes again. See [Real-time Streaming — Horizons and range deletes](../guides/real-time.md#horizons-and-range-deletes).
+
+---
+
+#### `truncated`
+
+(**Query-3, next train**; ADR 0020 `CS-3`, BL-1066) One per committed `TRUNCATE` of the subscribed table, in the table's change stream **inside the truncate's commit**: between the last change committed before it and the first committed after. A truncate that aborts sends nothing; an edge table's truncate sends it too. The client **drops every row it holds** for the subscription and goes on: its horizon floor is unchanged, and every `change` with a larger `version` is applied as usual — an insert committed after the truncate arrives after the notice and stays. A notice of the rules above; **applied in place** unless `ended`.
+
+| Field | Type | Description |
+|---|---|---|
+| `type` | string | Always `"truncated"` |
+| `id` | string | Subscription ID |
+| `table` | string | The table that was truncated: the subscription's source |
+| `version` | number | Change-event sequence of the notice; resume from it as from a `change` |
+| `token` | string? | Consistency token of the notice, when the server can encode one: a read at it sees the table empty (plus what committed after the truncate) |
+| `ended` | boolean? | `true` when the subscription was unregistered with this message (above); omitted when false |
+
+```json
+{ "type": "truncated", "id": "s1", "table": "orders", "version": 100046, "token": "01a1b2c3d4e5f60708090a0b0c0d0e0f10111213" }
+```
+
+---
+
+#### `loaded`
+
+(**Query-3, next train**; ADR 0020 `CS-4`, BL-1160) A bulk-load job committed rows into the subscribed table. **No `change` is sent for them**: the subscription has **ended**. The server unregistered it after this message; the client discards its rows and **subscribes again without `resume_from`** — a fresh snapshot, read after the load is visible. One `loaded` per job **and table it wrote rows into** (a job that loaded three tables sends one on each; a table it wrote no row into gets none), sent to every subscriber the table's policy does not deny and replayed on a resume. An aborted job sends nothing; an idempotent retry answered from the job's record commits nothing and sends nothing.
+
+It is **published first thing past the job's commit point — before the write-concern wait** and before the commit call returns. A load whose write-concern barrier then times out (its `:commit` answers `writeConcernTimedOut: true`) has already published it: its rows are committed and visible, and its subscribers are told. A write the caller makes after `:commit` returns arrives after the notice.
+
+| Field | Type | Description |
+|---|---|---|
+| `type` | string | Always `"loaded"` |
+| `id` | string | Subscription ID |
+| `table` | string | The table the job wrote |
+| `job` | string | The bulk-load job id as the [bulk-load API](#bulk-load-api) spells it (`jobId`): an identifier only |
+| `version` | number | Change-event sequence of the notice. **Not a resume point**: the subscription ended |
+| `token` | string? | Consistency token of the notice, when the server can encode one: at or past the job's closing frame, so a read at it sees the loaded rows |
+| `ended` | boolean | Always `true` |
+
+It carries **no row count**: a notice reaches every subscriber not denied the table, whatever its row rule, so a count of the job's rows would tell a subscriber whose rule shows it one tenant how many rows every tenant loaded. The new snapshot gives each subscriber its own.
+
+```json
+{ "type": "loaded", "id": "s1", "table": "orders", "job": "6f1c0a9d2e3b4c5d8e7f1a2b3c4d5e6f", "version": 100047, "token": "01a1b2c3d4e5f60708090a0b0c0d0e0f10111213", "ended": true }
+```
+
+**The cost**, stated: every subscriber of a loaded table subscribes again after a job. The snapshots are bounded by `MaxSnapshotRows` and the read governor and are paged, and the per-identity subscribe rate (`SUBSCRIBE_RATE_EXCEEDED`, which both SDKs retry after) spreads a burst.
 
 ---
 
@@ -7903,20 +8202,21 @@ Incremental row change on an active subscription. Sent whenever a row matching t
 (**Horizon, 0.5.0**) The subscribed table's horizon rose — a windowed materialized query's result, or a table with retention
 (the server's clock advanced, or a `DELETE` before a time expired rows early). Every row whose `column` lies below `horizon`, or is
 null there, is gone: drop what you hold below it and keep no later row below it. No `change` is sent for those rows. One per published
-advance.
+advance. A notice of the rules above.
 
 | Field | Type | Description |
 |---|---|---|
 | `type` | string | Always `"horizon"` |
 | `id` | string | Subscription ID |
 | `column` | string | The column the horizon applies to (a windowed result's window column; a table's first cluster column) |
-| `horizon` | string | The new horizon, ISO-8601 UTC, seven fractional digits |
-| `version` | number | Change-event sequence of the notice; resume from it as from a `change` |
+| `horizon` | string | The new horizon in the column's row form (**Query-3, next train**): a `Timestamp` as ISO-8601 UTC text with `Z` and the shortest fraction (`"2026-10-09T00:01:00Z"`), a `Date` as `yyyy-MM-dd`, the first day at or after the cutoff |
+| `version` | number | Change-event sequence of the notice; resume from it as from a `change` (not an `ended` one's) |
 | `token` | string? | Consistency token of the notice, when the server can encode one |
-| `column_type` | string? | `"date"` when `column` is a `Date` column (its row values are day numbers); omitted for a `Timestamp` |
+| `column_type` | string? | `"date"` when `column` is a `Date` column (its row values are `yyyy-MM-dd` text); omitted for a `Timestamp` |
+| `ended` | boolean? | (**Query-3, next train**) `true` when the subscription's projection does not hold `column` under its own name, so the client cannot apply the notice to its rows: the subscription was unregistered after this message — discard the rows and subscribe again. Omitted when false |
 
 ```json
-{ "type": "horizon", "id": "sub-candles", "column": "Minute", "horizon": "2026-10-09T00:01:00.0000000Z", "version": 100057 }
+{ "type": "horizon", "id": "sub-candles", "column": "Minute", "horizon": "2026-10-09T00:01:00Z", "version": 100057 }
 ```
 
 ---
@@ -7926,31 +8226,24 @@ advance.
 (**Horizon, 0.5.0**) On a table **without** retention, one `DELETE` whose whole predicate was `column lt X` (`before` = `X`) or
 `column lte X` (`before` = the successor of `X` at the column's resolution) deleted every row whose `column` lay below `before`, at
 this point of the stream. Drop what you hold below it; a row with a null time was not deleted. No horizon is installed: rows that
-arrive after this message are live whatever their time. No per-row `change` is sent.
+arrive after this message are live whatever their time. No per-row `change` is sent. A notice of the rules above.
 
 | Field | Type | Description |
 |---|---|---|
 | `type` | string | Always `"range_delete"` |
 | `id` | string | Subscription ID |
 | `column` | string | The time column the statement compared |
-| `before` | string | The exclusive cutoff, ISO-8601 UTC, seven fractional digits |
+| `before` | string | The exclusive cutoff in the column's row form (**Query-3, next train**): a `Timestamp` as ISO-8601 UTC text with `Z` and the shortest fraction, a `Date` as `yyyy-MM-dd`, the first day at or after the cutoff |
 | `version` | number | Change-event sequence of the notice |
 | `token` | string? | Consistency token of the notice, when the server can encode one |
-| `column_type` | string? | `"date"` when `column` is a `Date` column (its row values are day numbers); omitted for a `Timestamp` |
+| `column_type` | string? | `"date"` when `column` is a `Date` column (its row values are `yyyy-MM-dd` text); omitted for a `Timestamp` |
+| `ended` | boolean? | (**Query-3, next train**) As on `horizon`. Omitted when false |
 
 ```json
-{ "type": "range_delete", "id": "sub-trades", "column": "Ts", "before": "2026-07-01T00:00:00.0000000Z", "version": 100060 }
+{ "type": "range_delete", "id": "sub-trades", "column": "Ts", "before": "2026-07-01T00:00:00Z", "version": 100060 }
 ```
 
-**Both notices** are ordered in the table's change stream (a `range_delete` is emitted inside the statement's commit, so a row
-inserted after it arrives after it), kept by the resume buffer and replayed on `resume_from`. They go to every subscriber of the table
-that is not denied it: a notice names no row, so `filter`, a named query's bound `where` and row conditions do not apply. A conflated
-subscription sends what it holds first. An embargoed subscription's notice goes through its embargo hold:
-a held change the notice covers is never released after it, the notice's time (`horizon` / `before`) is at most the subscriber's
-cutoff — `now − embargoSeconds` plus one tick, for a `Date` column the next day at midnight UTC — and a subscription whose embargo
-releases nothing gets none. A client that does not know these types ignores them ([Type Discriminator](#type-discriminator))
-and keeps rows the server no longer returns until it subscribes again. See
-[Real-time Streaming — Horizons and range deletes](../guides/real-time.md#horizons-and-range-deletes).
+(**Horizon, 0.5.0**) A `range_delete` is emitted inside the statement's commit, so a row inserted after it arrives after it.
 
 ---
 
@@ -8063,8 +8356,17 @@ Client                                  Server
   ◄─── snapshot (id="sub1") ─────────── (current rows)
   ◄─── change   (id="sub1", op=insert)  (as rows change)
   ◄─── change   (id="sub1", op=update)
+  ◄─── truncated (id="sub1")            (a notice: drop every row, go on)
   ──── unsubscribe (id="sub1") ────────►
   ◄─── unsubscribed (id="sub1") ────────
+```
+
+(**Query-3, next train**) A notice with `"ended": true` (always `loaded`) ends the subscription from the server's side: no `unsubscribed` follows, the `id` is free, and the client discards its rows and sends `subscribe` again without `resume_from` ([Notices](#subscription-notices)):
+
+```
+  ◄─── loaded (id="sub1", ended=true)   (the server unregistered "sub1")
+  ──── subscribe (id="sub1", spec=…) ──► (no resume_from: a fresh snapshot)
+  ◄─── snapshot (id="sub1") …
 ```
 
 **Write stream lifecycle:**
@@ -8313,7 +8615,7 @@ first.
 #### A body that commits its job (**Lead S21b, 0.6.0**)
 
 A column-batch body may end the job's rows and commit the job in one request: its **end frame carries `commit`**, an object of the
-[`:commit`](#post-jobidcommit) options — `waitForDeferredWork`, `writeConcern`, `writeConcernTimeoutMs`, `mqWaitMs`, each optional
+[`:commit`](#post-jobidcommit) options — `waitForDeferredWork`, `writeConcern`, `writeConcernTimeoutMs` (not read: BL-2096), `mqWaitMs`, each optional
 (`{}` takes every default):
 
 ```json
@@ -8385,11 +8687,12 @@ kind 1  := end    body := length:u32 payload:utf8-json[length]   (at most 1 MiB)
 column  := nameLen:u16 name:utf8 kind:u8 flags:u8 [nulls:bitmap] [absent:bitmap] values
 flags   := bit 0: a null bitmap follows · bit 1: an absent bitmap follows · bit 2: an Int64 column's values are unsigned (BL-1775)
 bitmap  := ceil(rowCount / 8) bytes, bit i = row i (least significant bit first)
-kind    := 0 Null (no values) · 1 Int64 · 2 Double · 3 Bool · 4 String · 5 Timestamp · 8 ScaledDecimal · 9 Array   (6: retired, refused)
+kind    := 0 Null (no values) · 1 Int64 · 2 Double · 3 Bool · 4 String · 5 Timestamp · 8 ScaledDecimal · 9 Array · 10 ScaledDecimal128   (6: retired, refused; 7: never on the wire)
 values  := Int64, Timestamp : rowCount × i64   (Timestamp: 100-ns ticks since 1970-01-01T00:00:00Z)
          | Double          : rowCount × f64
          | Bool            : bitmap
          | ScaledDecimal   : scale:u8 (≤ 18), then rowCount × i64 — each value v / 10^scale (ColumnarCore S13)
+         | ScaledDecimal128: scale:u8 (≤ 18), then rowCount × i128 (16 bytes, little-endian two's complement) — each value v / 10^scale (Query-3 S11)
          | String          : dictCount:u32, then dictCount × (len:u32 utf8), then rowCount × u32 codes
          | Array           : elementKind:u8  offsets:(rowCount + 1) × u32  elements        (BL-035, 0.9.0)
 ```
@@ -8474,7 +8777,7 @@ S:  09 00      06   00000000 02000000 02000000   00000000 01000000 02000000   78
   (LoadSpeed S13); send a decimal as ScaledDecimal (kind 8).` Send decimals as `ScaledDecimal`: 64-bit
   unscaled integers and one scale per column.
 
-**A frame loads the same values as the JSON column-array body of the same rows** (the NDJSON body, until **Lead S12, 0.6.0**). Decimals travel as the `ScaledDecimal` kind — what a `Decimal(p,s)` column stores (**ColumnarCore S13, 0.2.0**). (**LoadSpeed S13, 0.4.0**) It is the only decimal kind: up to 0.3.x a decimal could also travel as the 16-byte `Decimal` kind (6), which the C# SDK sent for a .NET `decimal`. Both SDKs send a decimal column that fits 64 bits at its largest scale as `ScaledDecimal`, and the C# SDK, like the server's JSON reader, reads a JSON fraction's text straight into that kind at the scale it is written with; a column that does not fit goes as JSON (NDJSON before **Lead S12**). A frame carries **one scale per decimal column**, its largest: a value at a smaller scale is scaled up exactly, and a value with more places than the target column's scale is refused, as in JSON. A number a frame sends into a `String` column is stored at that scale (`2.50` stays `2.50`; `3` beside `2.50` becomes `3.00`). A caller building a `ColumnBatch` can add a scaled column directly (`ColumnBatchBuilder.SetScaledDecimal`). The C# SDK sends frames to a server that advertises them and NDJSON otherwise; the TypeScript SDK does the same from its next release (earlier releases send NDJSON). (**Lead S12, 0.6.0**) Both SDKs of this train send what a frame cannot carry as a JSON column-array body instead of NDJSON (`@aouda/client` from **Lead S14**); an older client's NDJSON is refused by this server. The C# SDK gives every number the kind its JSON text would take on the server (an integral number is an integer, a fractional one a decimal, one past decimal's range a double), sends a `DateTime` that is not UTC and every `DateTimeOffset` as its JSON text, and sends a row as JSON (NDJSON before **Lead S12**) rather than put in a frame a value the frame would change (an integer past 2^53 in a column that has become double) (**BatchFirst S03, 0.1.40** — before, a double loaded into a decimal column rounded to 15 digits, a `float` was widened, and a timestamp loaded into a text column took the server's culture format). The TypeScript SDK's frame writer follows the same rule: a JavaScript number goes as the kind its JSON text takes (an integer as an integer, a fraction as a decimal, digit for digit), and a batch holding one it cannot write that way (exponent notation, an integer only an unsigned 64-bit value holds) goes as NDJSON — from **Lead S14, 0.6.0**, as a JSON column-array body, since a server of **Lead S12** onwards refuses NDJSON (**BL-704, 0.2.0** — before, a fraction went as a double, which a decimal column could store differently).
+**A frame loads the same values as the JSON column-array body of the same rows** (the NDJSON body, until **Lead S12, 0.6.0**). Decimals travel as the `ScaledDecimal` kind (8) — what a `Decimal(p ≤ 18, s)` column stores (**ColumnarCore S13, 0.2.0**) — or, (**Query-3, next train**; ADR 0077 `D-3`) for a `Decimal(p > 18, s)` column, as `ScaledDecimal128` (kind 10: `scale:u8`, then 16 bytes a row, little-endian two's complement). (**LoadSpeed S13, 0.4.0**) These are the only decimal kinds: up to 0.3.x a decimal could also travel as the 16-byte `Decimal` kind (6), which the C# SDK sent for a .NET `decimal`. **A `Decimal(p > 18, s)` column takes kinds 1 (an integer), 4 (a string of digits), 8 and 10**; kind 8 and 10 values are rescaled exactly — a value with more places than the column's scale, or more integer digits than its precision allows, is refused as in JSON. Both SDKs send a decimal column that fits 64 bits at its largest scale as `ScaledDecimal`, and the C# SDK, like the server's JSON reader, reads a JSON fraction's text straight into that kind at the scale it is written with. (**Query-3, next train**) A column one of whose values does not fit goes as `ScaledDecimal128` (kind 10), every row widened exactly — never as a double (`Aouda.Client`'s writer; `@aouda/client`'s `column.decimal` picks kind 8 or 10 the same way); only a value whose scale would take the column past 38 digits goes as JSON (before this train, every column that did not fit 64 bits went as JSON; NDJSON before **Lead S12**). A frame carries **one scale per decimal column**, its largest: a value at a smaller scale is scaled up exactly, and a value with more places than the target column's scale is refused, as in JSON. A scaled decimal a frame sends into a `String` column is stored as its shortest text, as a JSON column array's number is stored as written (**Query-3, next train**: `1.50` is `"1.5"` from a frame and `"1.50"` from JSON; up to this train a frame gave the frame column's scale, `"1.50"`, and `3` beside `2.50` became `"3.00"`). A caller building a `ColumnBatch` can add a scaled column directly (`ColumnBatchBuilder.SetScaledDecimal`). The C# SDK sends frames to a server that advertises them and NDJSON otherwise; the TypeScript SDK does the same from its next release (earlier releases send NDJSON). (**Lead S12, 0.6.0**) Both SDKs of this train send what a frame cannot carry as a JSON column-array body instead of NDJSON (`@aouda/client` from **Lead S14**); an older client's NDJSON is refused by this server. The C# SDK gives every number the kind its JSON text would take on the server (an integral number is an integer, a fractional one a decimal, one past decimal's range a double), sends a `DateTime` that is not UTC and every `DateTimeOffset` as its JSON text, and sends a row as JSON (NDJSON before **Lead S12**) rather than put in a frame a value the frame would change (an integer past 2^53 in a column that has become double) (**BatchFirst S03, 0.1.40** — before, a double loaded into a decimal column rounded to 15 digits, a `float` was widened, and a timestamp loaded into a text column took the server's culture format). The TypeScript SDK's frame writer follows the same rule: a JavaScript number goes as the kind its JSON text takes (an integer as an integer, a fraction as a decimal, digit for digit), and a batch holding one it cannot write that way (exponent notation, an integer only an unsigned 64-bit value holds) goes as NDJSON — from **Lead S14, 0.6.0**, as a JSON column-array body, since a server of **Lead S12** onwards refuses NDJSON (**BL-704, 0.2.0** — before, a fraction went as a double, which a decimal column could store differently).
 
 **JSON column arrays** are the body for curl and for any client without the frame (**Lead S12, 0.6.0**; NDJSON was, until
 this train). The server decodes them straight into a column batch, as it does a frame. A column whose rows mix integers and
@@ -8551,7 +8854,11 @@ Content-Type: application/json
 
 ### `POST {jobId}:commit`
 
-Commit the session. The beginning principal only: another is `403 AUTH_POLICY_DENIED` with remedy `none` and nothing is committed (**BL-1278, BL-1170, 0.9.0**). All sealed segments become queryable. (**Lead S21b, 0.6.0**) A job whose last body is column-batch frames
+Commit the session. The beginning principal only: another is `403 AUTH_POLICY_DENIED` with remedy `none` and nothing is committed (**BL-1278, BL-1170, 0.9.0**). All sealed segments become queryable.
+
+(**Query-3, next train**; ADR 0020 `CS-4`) **A commit ends the subscriptions of the tables it wrote.** For each table the job wrote rows into, every subscription of the table (a caller the table's policy denies hears nothing) receives one [`loaded`](#loaded) notice `{ type, id, table, job, version, token, ended: true }` and is unregistered; the client subscribes again, without `resume_from`, and its new snapshot is read after the load is visible. No `change` is sent for a loaded row. A job that wrote three tables sends one notice on each; a table it wrote no row into sends none; an aborted job sends nothing. The notice is **published first thing past the commit point — before the write-concern wait**, the commit's other work and the call's return: a load whose write-concern barrier then times out (`writeConcernTimedOut: true`) has already told its subscribers, and the idempotent retry of a committed job, answered from its record, sends nothing more. The notice carries no row count. See [Notices](#subscription-notices).
+
+(**Lead S21b, 0.6.0**) A job whose last body is column-batch frames
 can [commit in that body's end frame](#a-body-that-commits-its-job-lead-s21b-060) instead, with the same options and the same
 answer; `:commit` is for a job whose last rows went as JSON, a resumed job whose bodies the server already holds, or an empty job.
 A job begun with `afterJobId` is refused here too, `409 BULK_LOAD_PREDECESSOR_NOT_COMMITTED`, if the job it follows did not commit.
@@ -8595,7 +8902,7 @@ the server stops before the job's commit point, or its commit fails, nothing of 
 | `nextSequence` | number? | No | — | (**Lead S21a, 0.6.0**) The frames this client sent (the number after its last). When given, the commit is refused `409 BULK_LOAD_CURSOR_MISMATCH` — nothing committed, the job still open — unless the job applied exactly these; `details` name the job's `nextSequence`. Omitted: the job commits what it applied. Both SDKs send it (`@aouda/client` from **Lead S22, 0.6.0**). |
 | `waitForDeferredWork` | bool | No | `false` | If `true`, the response is held until all post-processing (PK index rebuild, CSC mirror, RaBitQ encodings) completes. |
 | `writeConcern` | string? | No | the table's, else the database's | Replication barrier. Allowed: `"acknowledged"`, `"majority"`, `"all"`. (**BL-1167, next train**) `majority` / `all` on a database at durability `os` is refused `400 WRITE_CONCERN_UNSUPPORTED_FOR_DURABILITY` before anything is committed. (**BL-1724, next train**) A load's write concern is an ordinary write's: resolved from this member, else the table's, else the database's, and waited for at the end of the job's closing frame by the server's one write-concern wait, bounded by the table's or database's `writeConcernTimeoutMs`. A server that is in no replica set waits for nothing and answers `writeConcernAchieved: "one"`, `writeConcernTimedOut: false`. Until the train nothing waited: a `majority` / `all` load on a `Replicate` database was answered `writeConcernTimedOut: true` at once, and on a `DoNotReplicate` one as achieved. (Replication itself is not supported yet — [Replication](../guides/replication.md).) |
-| `writeConcernTimeoutMs` | number? | No | — | Not read: the wait is bounded by the table's or database's `writeConcernTimeoutMs`, as an ordinary write's is. On timeout, `:commit` still answers `200 OK` with `writeConcernTimedOut: true` and `writeConcernAchieved: "one"`: the load is committed and durable on this node. |
+| `writeConcernTimeoutMs` | number? | No | — | **Not read** (**BL-2096**, open): the member is accepted and has no effect. The wait is the table's `writeConcernTimeoutMs`, else the database's (default 5 000 ms), as an ordinary write's is; a client that sends `200` waits that timeout, not 200 ms, and one that relies on a longer wait is not given it. On timeout, `:commit` still answers `200 OK` with `writeConcernTimedOut: true` and `writeConcernAchieved: "one"`: the load is committed and durable on this node. |
 | `mqWaitMs` | number? | No | `0` (**LoadSpeed M.2, 0.4.0**; `30000` in 0.3.0) | (**WorkloadCore S09, 0.3.0**) How long `:commit` waits, after the load is durable and its table locks are released, for every materialized query the load's rows reach to be current for the load. `0` = do not wait. `0`–`600000`; outside that, `400 BULK_LOAD_INVALID_OPTIONS`, checked before anything is committed. The answer is `mqStatus` below. |
 | `wait` | string? | No | `"visible"` | (**Lead S30, 0.6.0**) `"visible"`: answered once the job is committed. `"accepted"`: answered once the job is accepted, before its commit point — not durable yet (see above). Any other value is refused `400 BULK_LOAD_INVALID_OPTIONS`. Also taken by a body's end frame that commits its job. |
 

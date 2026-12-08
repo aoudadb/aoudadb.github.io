@@ -973,11 +973,25 @@ describe the behaviour before that. A security member of the 0.14 access model i
 | `default` | `default` | `string` | None | Invariant string literal default for the column type. Does not rewrite already-written pages when changed. |
 | `description` | `description` | `string` | None | Human-readable column description (metadata only). |
 | `derived` | `derived` | object | None | Write-time compute: a `ScalarExprNode` **or** `{ "identity": "subject" }` (P43). An operand the written row omits reads as that column's configured default — the value the row is stored with (up to 0.17.1 it read null: `v + x` over an omitted `x DEFAULT 5` stored null, and a NOT NULL derived column refused the write). Identity columns may be PK / partition key / unique. They cannot be named-mutation `values` / `set` targets. User JWT omit stamps; user JWT supply → `TRANSFORM_DERIVED_READONLY`; service omit → `IDENTITY_STAMP_REQUIRED`. |
-| `precision` | `precision` | `int` | None | With `scale`, on `"type": "Decimal"` only: declares `Decimal(p,s)`, stored as a scaled 64-bit integer (1–18). See below (**ColumnarCore S13, 0.2.0**). (**LoadSpeed S13, 0.4.0**) Required on every `Decimal` column. |
-| `scale` | `scale` | `int` | None | Digits after the decimal point of a `Decimal(p,s)` column (0–`precision`). |
+| `precision` | `precision` | `int` | None | With `scale`, on `"type": "Decimal"` only: declares `Decimal(p,s)`: **1–38** digits, stored as a scaled 64-bit integer up to 18 and a 128-bit one above (**Query-3, next train**; it was 1–18). See below (**ColumnarCore S13, 0.2.0**). (**LoadSpeed S13, 0.4.0**) Required on every `Decimal` column. |
+| `scale` | `scale` | `int` | None | Digits after the decimal point of a `Decimal(p,s)` column: 0 to the smaller of `precision` and 18 (**Query-3, next train**). |
 | `drives` | `drives` | `string` | None | (**ADR 0072, 0.14.0**) On `"type": "Expression"` only: the column of the same table this formula column drives. See [Formulas](formulas.md#the-column). |
 
 Valid `type` values: `Int32`, `Int64`, `Int16`, `UInt16`, `UInt32`, `UInt64`, `Bool`, `Byte`, `Float32`, `Double`, `Decimal`, `String`, `Timestamp`, `Date`, `Guid`.
+
+(**Query-3, next train**) A type is spelled by its **name** and nothing else: `"Int32"`, and on `POST …/tables` and `POST …/columns`
+also `"int32"` (a name matches without regard to case; an array type is spelled exactly). A number (`"7"`) or a list
+(`"Int32, Double"`) is refused as an unknown type; it used to create a `Timestamp` or a `Byte` column. **Two names are reserved** and
+refused on every path that declares a type (a schema document, `POST …/tables`, `POST …/columns`, a type change, the declaration file,
+a materialized query's computed output, a `cast`), in any case:
+
+| Name | Refused with | Use instead |
+|---|---|---|
+| `Json` | *Type 'Json' is reserved and not yet built (ADR 0077 D-8): store JSON text in a String column; a list of numbers or strings is an array type — Double[], Float32[], Int32[], Int64[], Byte[] or String[].* | a `String` column for the text, or an [array type](array-columns.md) for a list |
+| `ZonedTimestamp` | *Type 'ZonedTimestamp' is reserved and not yet built (ADR 0077 D-9): store the instant in a Timestamp column and the IANA zone in a String column.* | a `Timestamp` column for the instant and a `String` column for the zone (`"Europe/Copenhagen"`) |
+
+In a schema document the refusal names the column: *Column 'c' of table 't': Type 'Json' is reserved …*. A `Timestamp` is always an
+instant; both names are held for later releases and no column of them can exist now.
 
 (**ADR 0072, 0.14.0**) And `Expression`, a [formula column](formulas.md#the-column), which names the column it drives in `drives`
 and must say `"nullable": true`: `"formula": { "type": "Expression", "nullable": true, "drives": "value" }`. A document that leaves out
@@ -991,15 +1005,25 @@ nullable (the rows that were there read null; `schema apply` refuses a non-nulla
 
 #### `Decimal(p,s)`: a decimal stored as a scaled integer (**ColumnarCore S13, 0.2.0**)
 
-A `Decimal` column declares `precision` (total digits, 1–18) and `scale` (digits after the point, 0–`precision`):
+A `Decimal` column declares `precision` (total digits, 1–38; **Query-3, next train**, it was 1–18) and `scale` (digits after the point, 0 to the smaller of `precision` and 18):
 
 ```json
 "Price": { "type": "Decimal", "precision": 18, "scale": 2 }
 ```
 
-A declared decimal is stored, logged, compared, aggregated and encoded as a **64-bit integer scaled by 10^scale**
+A declared decimal of up to 18 digits is stored, logged, compared, aggregated and encoded as a **64-bit integer scaled by 10^scale**
 (`123.45` is stored as `12345`) — as ClickHouse's and DuckDB's `Decimal(18,2)` are. It is 8 bytes instead of 16, its
 pages encode like an `Int64`, and filters, sorts, keys, `min` / `max` / `sum` run as integer operations.
+
+(**Query-3, next train**) **A decimal of 19 to 38 digits** (`Decimal(38,4)` holds a notional of up to 34 integer digits) is the same
+type with a **128-bit** scaled integer: the declared precision picks the width, and a client never has to. It costs 16 bytes a value in
+memory (see [Sizing](sizing.md#wide-decimals)), its pages narrow to the 64-bit form when every value of a vector fits it, and it
+filters, sorts, groups and aggregates exactly like the 64-bit one, with values compared by value across scales (`1.5` equals `1.50`).
+A wide decimal is not a key: it cannot be a **primary-key, unique, cluster or partition** column, an array element, or the source
+or target of a type change, and a column of it declared in one of those roles is refused *Column 'x': a Decimal(p,s) column with p > 18
+cannot be a primary-key, unique, cluster or partition column; use Decimal(18,s) or a String.* A `group.by`, `distinct`, `orderBy`,
+join key or paging cursor of a wide decimal in a **query** is fine; a [materialized query](materialized.md) that would key its own
+result by one is refused (`QUERY_SHAPE_NOT_MAINTAINABLE`).
 
 **`Decimal(p,s)` is the only decimal type** (**LoadSpeed S13, 0.4.0; breaking**). Up to 0.3.x a `Decimal` column
 could leave out `precision` and `scale` and was then a 128-bit `System.Decimal` with any scale per value; that type is
@@ -1007,8 +1031,10 @@ retired:
 
 - `"type": "Decimal"` without `precision` and `scale` — in a schema document, `POST …/tables` or
   `POST …/tables/{t}/columns` — is refused with `400`: *A Decimal column declares its precision and scale (Decimal(p,s),
-  1 ≤ p ≤ 18, 0 ≤ s ≤ p); the undeclared 128-bit Decimal is retired.* A precision above 18 is refused: *Decimal precision
-  above 18 is not supported (got N).* A value that needs more than 18 digits belongs in a `Double` or a `String` column.
+  1 ≤ p ≤ 38, 0 ≤ s ≤ min(p, 18)); the undeclared Decimal is retired.* A precision above 38 is refused: *Decimal precision
+  above 38 is not supported (got N).* (**Query-3, next train**; the limit was 18. A value that needs more than 38 digits belongs in a
+  `Double` or a `String` column.) A precision below 1 is *Decimal precision must be between 1 and 38 (got N).*, and a scale outside 0 to
+  `min(precision, 18)` is *Decimal scale must be between 0 and 18 and at most the precision P (got N).*
 - Where a type is named by a string alone, with no `precision` / `scale` beside it — a materialized query's computed
   output `type` and `cast(x, …)`'s target type — spell it `"Decimal(p,s)"`, e.g. `"Decimal(18,6)"`. Plain `"Decimal"`
   there is refused the same way.
@@ -1028,13 +1054,15 @@ retired:
 | More decimal places than `scale` | refused (`400`), except trailing zeros: `1.50` into scale 1 is `1.5` |
 | More than `p − s` integer digits | refused (`400`) |
 | Derived columns / computed outputs | computed as decimals, then rounded half away from zero to the scale |
-| Reading | a decimal with exactly `scale` places (`10.50`, not `10.5`); type reported `Decimal` with `precision` / `scale` |
-| Filters | exact: `> 10.555` on scale 2 is `> 10.55`, `= 10.555` matches nothing |
-| `sum`, `min`, `max`, `first`, `last` | `Decimal(18,s)`, exact; a sum of 18 digits or more (an absolute value of 10^18 or more, scaled) is an error — *A Decimal sum does not fit Decimal(18,s).* — never a wrap, the same in a query and a materialized query (**LoadSpeed S13, 0.4.0**: a query's sum was bounded by `Int64` instead) |
-| `avg` | `Double` (the sum ÷ 10^scale ÷ count) |
+| Reading | a decimal with exactly `scale` places (`10.50`, not `10.5`). (**Query-3, next train**) In a JSON answer it is a **string** at its scale, `"10.50"`, never a number, and an answer's `types` names it `Decimal(p,s)` (`Decimal(18,2)`); a column's details report `Decimal` with `precision` / `scale` |
+| Filters | exact: `> 10.555` on scale 2 is `> 10.55`, `= 10.555` matches nothing. Values are compared by value across both widths and every scale (`1.5` equals `1.50`). A literal in a request is a JSON number or a string of the same digits (**Query-3, next train**) |
+| `sum` | (**Query-3, next train**) **`Decimal(38,s)`** whatever the column's precision, exact in any order. A total of 38 digits or more (an absolute value of 10^38 or more, scaled) is `400 QUERY_AGGREGATE_OVERFLOW` naming the aggregate, never a wrap. In a materialized query the `sum` result column is the same `Decimal(38,s)` and is checked at every fold: *A Decimal sum does not fit Decimal(38,s).* A running total that passes 10^38 on its way back to a smaller answer is refused there and answered by a query. Before this train it answered the source column's `Decimal(18,s)`, bounded at 10^18 (LoadSpeed S13, 0.4.0) |
+| `min`, `max`, `first`, `last`, `pick`, `percentileDisc` | the column's own type `Decimal(p,s)`, exact |
+| `avg`, `stddev`, `median`, `percentile` | `Double` (an exact average is `sum` over `count`, with a `cast` to a `Decimal(p,s)`) |
+| `countDistinct` | `Int64`, by value |
 
-A column cannot be changed to or from `Decimal(p,s)`, nor to another precision or scale, in place: add a new column and
-copy. A `Decimal(p,s)` column cannot be a partition key. Schema export writes the declaration back, so an exported
+A column cannot be changed to or from `Decimal(p,s)`, nor to another precision or scale (not `Decimal(18,s)` to `Decimal(38,s)` either),
+in place: add a new column and copy. A `Decimal(p,s)` column cannot be a partition key. Schema export writes the declaration back, so an exported
 schema diffs to nothing.
 
 **Expressions over decimals are exact** (**LoadSpeed S13, 0.4.0**) — in a derived column, a materialized query's
@@ -1043,8 +1071,8 @@ computed output, a `SET` expression and a query's computed `select` item:
 | Expression | Result |
 |---|---|
 | `a + b`, `a - b` | at the larger of the two scales |
-| `a * b` | at the sum of the scales; above 18 places, rounded half away from zero to 18 |
-| `a / b` | at scale max(6, scale of `a`, scale of `b`), rounded half away from zero |
+| `a * b` | at the sum of the scales; above 18 places, rounded half away from zero to 18. `Decimal(18,4) × Int64` is `Decimal(38,4)`, the product never loses a digit |
+| `a / b` | at scale max(6, scale of `a`, scale of `b`), rounded half away from zero (at most 18) |
 | A fractional literal | keeps the scale it is written with: `0.005` is scale 3 |
 | `round(x, n)` | scale `n` |
 | `roundTo(x, step)` | the larger of the two scales |
@@ -1055,8 +1083,12 @@ computed output, a `SET` expression and a query's computed `select` item:
 | `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `and`, `or`, `not` | (**ADR 0072, 0.14.0**) Bool |
 | `if(c, a, b)` | (**ADR 0072, 0.14.0**) the type of `a` and `b` when they agree; otherwise no type is inferred |
 
-A result past 18 digits is an error, never a wrapped value and never a silent `Double`. A computed value stored in a
-`Decimal(p,s)` column is then rounded half away from zero to that column's scale (table above).
+(**Query-3, next train**) **Every computed decimal is `Decimal(38, s′)`**, `s′` the scale in the table, whatever the precisions of its
+operands, so a client never predicts a width: the answer's `types` says `Decimal(38,4)`, and the value is a string at that scale. (A
+bare column and a `cast` to `Decimal(p,s)` keep their own `p`.) It is computed exactly and rounded once, half away from zero, to `s′`.
+A result of 38 digits or more (`|value × 10^s′| ≥ 10^38`) is an error, never a wrapped value and never a silent `Double`: **null** in a
+query (an error in a row is null), `400 EXPRESSION_OVERFLOW` in a write's `SET`, derived column or formula. A computed value stored in a
+`Decimal(p,s)` column is then rounded half away from zero to that column's scale, or refused if it does not fit its `p` (table above).
 
 **Common mistake:** Using `"Integer"`, `"Long"`, `"Float"`, or `"DateTime"` as type names — these are not valid. Use `Int32`, `Int64`, `Float32`, and `Timestamp` respectively.
 

@@ -663,13 +663,106 @@ Two sequential single executes under a concurrent writer **may disagree**. The b
 
 ## Subscribe by name
 
-On the data-plane, WebSocket `subscribe` **requires** `"name"` (and optional `args`). A subscribe that carries a query `spec` instead of a name is `NAMED_QUERY_SUBSCRIBE_REQUIRED`. (**Query-3, next train**) A subscribe that carries both a `name` and a `spec` is `NAMED_QUERY_SUBSCRIBE_FILTER`. The members of the subscribe message and the stream that follows it are in [Real-time streaming](real-time.md); this page is about what a *definition* must hold to be subscribed.
+On the data-plane, WebSocket `subscribe` **requires** `"name"` (and optional `args`): a subscribe with a `spec` instead of a name, or with neither, is `NAMED_QUERY_SUBSCRIBE_REQUIRED` there. The members of the subscribe message and the stream that follows it are in [Real-time streaming](real-time.md); this section is about what a *definition* must hold to be subscribed and what the subscriber gets of it.
 
-The server conjoins the named query's own `where` with the `where` of the caller's `execute` statements into one effective predicate at subscribe time and **pins** that hash for the connection. Redeploying the alias does not change an in-flight subscription. A permission-version bump re-keys the fan-out bucket; revoked rows stop within one event.
+### The message and the answer
 
-Live `change` `row` / `prev` contain only the declared projection.
+(**Query-3, next train**) A named subscription is the `subscribe` message with `name` and `args` and **no `spec`**: the definition is the spec. Its members:
 
-Use the SDK — gap resume, reconnect, `re_auth`, snapshot paging, and conflation stay on the existing transport:
+| Member | Meaning |
+|---|---|
+| `type`, `id` | `"subscribe"`, and the client's id for the subscription (echoed on every message it gets) |
+| `name`, `args` | The definition's name and its arguments, bound as an execute binds them (a refused argument is the binder's code — `NAMED_QUERY_BIND_FAILED`, `NAMED_QUERY_PARAM_REQUIRED`, … — at `/args/<name>`) |
+| `orderByIndex` | 0-based index into the definition's `orderByChoices`, as in execute; it shapes the snapshot's order |
+| `conflate` | `{key?, interval_ms, collapse_inserts?}`: opt-in keyed conflation ([below](#conflation)) |
+| `cross_partition_access` | The caller's waiver of the partition-filter guard, **admin listener only**; the data-plane listener ignores it ([browser-tier read limits](browser-tier-read-limits.md#crosspartitionaccess-on-the-data-plane-listener)) |
+| `at_least`, `wait_ms`, `on_exceeded` | Freshness, as for a table subscription |
+| `resume_from`, `resume_stream` | A resume point; see [Real-time streaming](real-time.md) |
+
+<!-- golden: subscribe-named (setup named-apply) -->
+```json
+{
+  "type": "subscribe",
+  "id": "s2",
+  "name": "ordersByCustomer",
+  "args": { "cid": 3 }
+}
+```
+
+The answer is a `snapshot` of the definition's rows — its `select`, in its `orderBy` (or the chosen `orderByChoices` entry), cut at its `limit`, with an **unbound `limit` parameter being its declared `max`** (here `pageSize`'s 2) — and a `snapshot_complete`. A `snapshot` carries `columns` and `data` (one array per column) in the answer's value forms: a decimal is a string at its scale, a `Timestamp` is ISO text in UTC.
+
+<!-- golden: subscribe-named, the answer (snapshot_complete's version, token and stream omitted) -->
+```json
+[
+  {
+    "type": "snapshot",
+    "id": "s2",
+    "columns": ["id", "amount", "placedAt"],
+    "data": [
+      [107, 104],
+      ["33.25", "200.00"],
+      ["2026-12-01T06:00:00Z", "2026-11-29T23:59:00Z"]
+    ]
+  },
+  { "type": "snapshot_complete", "id": "s2", "row_count": 2 }
+]
+```
+
+`snapshot_complete` also carries, when they apply:
+
+- **`total_matches`** — the number of rows the bound spec matches before its page, when the definition declared `count: true` (it ignores `limit`; the same number `totalMatches` is on HTTP). A definition with no `count` omits it.
+- **`warnings`** — for example `NAMED_QUERY_DEPRECATED` for a deprecated name (the subscribe still succeeds; the SDKs raise their named-artifact warning sink once), and `CONFLATE_NOOP` (below).
+
+After the snapshot, a `change` message follows each insert, update or delete of a row the subscription holds. **A `change`'s `row` and `prev` hold only the definition's declared `select`**, and a definition whose `select` computes an expression (`upper(name)`, `amount * 2`) subscribes: the computed value is delivered on **every** change, evaluated for that change's row.
+
+The server conjoins the definition's own `where` with the `where` of the caller's `execute` statements into one membership predicate at subscribe time, and every `change`, a resume's replay included, is judged by it. A change to the definition, applied while a subscription is open, does not change that subscription. A permission-version bump re-keys the fan-out bucket; revoked rows stop within one event.
+
+### What a definition must be to subscribe (`Live`)
+
+(**Query-3, next train**) A definition is held to the [`Live` restriction](browser-tier-read-limits.md#generated-from-the-validators), the same list a table subscription's `spec` is: `joins`, `group`, `having`, `distinct`, a non-zero `offset` (a fixed one or a bound one), `after` and `now()` are refused **`QUERY_STAGE_NOT_SUBSCRIBABLE` at `/name`**, naming the stage. HTTP execute of those still works; only the live path is restricted. For an aggregate, subscribe to a [materialized query](materialized.md#subscribing-to-a-result) and name it in a definition or a table subscription instead.
+
+Other refusals of a subscribe by name, each a stream `error` message with a code and a `path`:
+
+| Message | Code, `path` | Golden |
+|---|---|---|
+| `name` and `spec` together | `NAMED_QUERY_SUBSCRIBE_FILTER` at `/spec` — a named subscription takes no spec: send `name` and `args` only | `refuse-named-subscribe-filter` |
+| `name` of a named **mutation** | `NAMED_QUERY_SUBSCRIBE_MUTATION` at `/name` | `refuse-named-subscribe-mutation` |
+| neither `name` nor `spec` (admin listener) | `INVALID_REQUEST` at `""` | `refuse-subscribe-no-target` |
+| `target` (the retired table member) | `QUERY_FORM_RETIRED` at `/target`, naming `spec` | `refuse-form-retired-subscribe-target` |
+
+<!-- golden: refuse-named-subscribe-filter -->
+```json
+{
+  "type": "error",
+  "id": "s5",
+  "code": "NAMED_QUERY_SUBSCRIBE_FILTER",
+  "message": "A named subscription takes no spec: send name and args only.",
+  "path": "/spec"
+}
+```
+
+The codes `NAMED_QUERY_SUBSCRIBE_UNSUPPORTED`, `NAMED_QUERY_SUBSCRIBE_TARGET` and `NAMED_QUERY_SERVER_TIME_NOT_SUBSCRIBABLE` are gone: the first is `QUERY_STAGE_NOT_SUBSCRIBABLE`, the second `QUERY_FORM_RETIRED` or `INVALID_REQUEST`, the third `QUERY_STAGE_NOT_SUBSCRIBABLE` (stage `now()`).
+
+### Conflation
+
+`conflate` is opt-in: with none, every event is delivered. `key` names the columns that identify a row (default: the table's primary key, **required** when it has none; an [array column](array-columns.md) is `ARRAY_COLUMN_UNSUPPORTED`), `interval_ms` is the flush interval (1 to 60 000), and `collapse_inserts: true` holds matching inserts latest-wins per key (the delivered `op` stays `"insert"`).
+
+`conflate` holds only a value `update` visible before **and** after. On an insert-only tick table it does **not** reduce the event rate: set `"collapse_inserts": true` in the conflate object, or point at a latest-per-key materialized query, whose result table updates in place (its changes are `update`s with `prev`). `snapshot_complete.warnings` carries `CONFLATE_NOOP` when the conflate key is not the table's primary key. See [browser-tier read limits](browser-tier-read-limits.md#conflate-is-a-no-op-on-insert-only-streams).
+
+<!-- subscribe-named with the conflate member (ConflateOptions: key, interval_ms, collapse_inserts) -->
+```json
+{
+  "type": "subscribe",
+  "id": "lp",
+  "name": "quotes.lastPrice",
+  "args": { "tickers": ["AAPL"], "source": "nasdaq" },
+  "conflate": { "key": ["ticker"], "interval_ms": 100, "collapse_inserts": true }
+}
+```
+
+### From the SDKs
+
+Both clients expose this directly: you do not hand-roll the frames. `namedQueries.subscribe` returns the **same** subscription object as a table subscribe, so snapshot paging, `gap` to `resume_from`, reconnect, `re_auth`, and `SLOW_CONSUMER` recovery are the paths you already have. Every resend carries the same `name` and `args`; the notices a table subscription gets (`truncated`, `loaded`, `ended`) are the same, and on `ended` the SDK subscribes again with a fresh snapshot ([Real-time streaming](real-time.md)).
 
 ```typescript
 const sub = client.namedQueries.subscribe<ByTickerRow>(
@@ -677,8 +770,10 @@ const sub = client.namedQueries.subscribe<ByTickerRow>(
   { ticker: "AAPL" },
   {
     conflate: { key: ["ticker"], interval_ms: 100 },
-    onSnapshot: (rows) => { /* current match */ },
-    onChange: (evt) => { /* insert | update | delete */ },
+    orderByIndex: 0,                                   // an orderByChoices entry, if the definition declares them
+    onSnapshot: (rows, version) => grid.reset(rows, version),
+    onChange: (event) => grid.apply(event),            // event.op: insert | update | delete
+    onError: (error) => console.error(error),
   }
 );
 // later
@@ -697,68 +792,12 @@ await foreach (var evt in client.NamedQueries.SubscribeAsync(
 }
 ```
 
-Endpoint: `wss://{host}/api/databases/{db}/ws`. Snapshot paging, `snapshot_complete`, `gap`, and `re_auth` are in the [HTTP API WebSocket section](../reference/http-api.md#websocket-streaming-protocol) and [Real-time streaming](real-time.md). The wire envelope is unchanged if you must send frames yourself:
-
-```json
-{
-  "type": "subscribe",
-  "id": "sub-1",
-  "name": "equity.quoteByTicker",
-  "args": { "ticker": "AAPL" },
-  "conflate": { "key": ["ticker"], "interval_ms": 100 }
-}
-```
-
-`conflate` holds only a value `update` visible before **and** after. On an insert-only tick table it does **not** reduce the event rate — set `"collapse_inserts": true` in the conflate object to hold latest-wins inserts, or point at a `latestPerKey` MQ instead. See [browser-tier read limits](browser-tier-read-limits.md#conflate-is-a-no-op-on-insert-only-streams).
-
-```json
-{ "type": "subscribe", "id": "lp", "name": "quotes.lastPrice",
-  "args": { "tickers": ["AAPL"], "source": "nasdaq" },
-  "conflate": { "collapse_inserts": true } }
-```
-
-The server conjoins the named query's own `where` with the `where` of the caller's `execute` statements into one effective predicate at subscribe time and **pins** the bound `Where` + `Select` for the connection. Editing the named query does not change an in-flight subscription. A permission-version bump re-keys the fan-out bucket; revoked rows stop within one event.
-
-Live `change` `row` / `prev` contain only the declared projection.
-
 Endpoint: `wss://{host}/api/databases/{db}/ws`. Snapshot paging, `snapshot_complete`, `gap`, and `re_auth` are in the [HTTP API WebSocket section](../reference/http-api.md#websocket-streaming-protocol) and [Real-time streaming](real-time.md).
-
-### From the SDKs
-
-Both clients expose this directly — you do not hand-roll the frames. `namedQueries.subscribe` returns the **same** subscription object as table subscribe, so snapshot paging, `gap` → `resume_from`, reconnect, `re_auth`, and `SLOW_CONSUMER` recovery are the paths you already have. Every resend carries the same `name` + `args`.
-
-```typescript
-const sub = client.namedQueries.subscribe(
-  "equity.quoteByTicker",
-  { ticker: "AAPL" },
-  {
-    conflate: { key: ["ticker"], interval_ms: 100 },
-    onSnapshot: (rows, version) => grid.reset(rows, version),
-    onChange: (event) => grid.apply(event),
-    onError: (error) => console.error(error),
-  }
-);
-
-await sub.unsubscribe();
-```
-
-```csharp
-await foreach (var evt in client.NamedQueries.SubscribeAsync(
-    "equity.quoteByTicker",
-    new Dictionary<string, object?> { ["ticker"] = "AAPL" },
-    new SubscribeOptions { Conflate = new ConflateOptions(["ticker"], TimeSpan.FromMilliseconds(100)) },
-    ct))
-{
-    // snapshot pages, then snapshot_complete, then change events
-}
-```
 
 Notes that bite:
 
-- **Send no query with a name.** The predicate is the definition plus your `args`; there is no client-side filter on a named subscription (`NAMED_QUERY_SUBSCRIBE_FILTER`). A `client.query(t)…subscribe(…)` sends its own `spec` and works on the **admin** listener only — it is refused on the data-plane.
+- **Send no query with a name.** The predicate is the definition plus your `args`; there is no client-side filter on a named subscription (`NAMED_QUERY_SUBSCRIBE_FILTER`). A `client.query(t)…subscribe(…)` sends its own `spec` and works on the **admin** listener only: it is refused on the data-plane.
 - An empty or whitespace name throws before anything is sent.
-- A deprecated name still subscribes. It adds `NAMED_QUERY_DEPRECATED` to `snapshot_complete.warnings`, which raises the named-artifact warning sink **once** and still delivers the snapshot.
-- (**Query-3, next train**) A definition must be `Live` to subscribe: the [`Live` list](browser-tier-read-limits.md#generated-from-the-validators) refuses `joins`, a `group` or `having`, `distinct`, a non-zero offset, and `now()`, with `QUERY_STAGE_NOT_SUBSCRIBABLE` at `/name`, naming the stage. HTTP execute of those still works — only the live path is restricted. A definition whose `select` computes an expression subscribes, and the computed value arrives on every change. A named mutation's name is `NAMED_QUERY_SUBSCRIBE_MUTATION`.
 - `conflate` on an insert-only stream is a no-op (see above).
 
 ---
@@ -1051,6 +1090,8 @@ There is no catalog field, header, or option that runs a named query as someone 
 | Batch HTTP 200 with a slot `code` | Per-element failure | Handle positional errors; do not retry the whole envelope unless you mean to |
 | `NAMED_QUERY_DEPRECATED` warning | Name sunset pending | Log it; migrate callers to the replacement name before `sunsetAt` |
 | `NAMED_QUERY_SUBSCRIBE_REQUIRED` | Data-plane subscribe without `"name"` | Call `subscribe(name, args)` |
+| `NAMED_QUERY_SUBSCRIBE_FILTER` at `/spec` (**Query-3, next train**) | A subscribe carrying both `name` and `spec` | Send `name` and `args` only, or subscribe to the table with a `spec` on the admin listener |
+| `NAMED_QUERY_SUBSCRIBE_MUTATION` at `/name` (**Query-3, next train**) | The name is a named mutation | Only a named query subscribes; call a mutation with execute |
 | `QUERY_STAGE_NOT_SUBSCRIBABLE` on a subscribe by name | The definition holds a stage a standing result cannot (`joins`, `group`, `distinct`, a non-zero offset, `now()`) | Subscribe to a simpler definition, or execute this one on an interval ([`Live`](browser-tier-read-limits.md#generated-from-the-validators)) |
 | Data-plane `POST /query` 404 | Listener allowlist | Use named-query execute, or connect the backend to the **admin** listener |
 | Column rename `409 COLUMN_RENAME_REFERENCED` naming `named query '…'` / `named mutation '…'` ** | A named query reading the table (as its table or a join's) or a named mutation of it names the column; a rename does not rewrite the definition, so every later call would fail `COLUMN_NOT_FOUND` | Drop the definition (or re-apply it without the column), rename, then deploy it again by the new name |

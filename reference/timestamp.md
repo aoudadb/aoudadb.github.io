@@ -14,6 +14,11 @@ SDKs.
 > the engine's behaviour, and that ADR does not exist: a `Timestamp` is, and has always been, **.NET UTC ticks** — as the
 > [HTTP API reference](./http-api.md) says. There is no `timestampUnit` column property.
 
+> **Ticks are storage, not an answer (Query-3, next train).** The engine stores a `Timestamp` as ticks and a column-batch frame
+> carries ticks, but **a JSON answer, a subscription's rows and a result's `data` write a `Timestamp` as ISO-8601 text in UTC**
+> and a `Date` as `yyyy-MM-dd`: see [In an answer](#in-an-answer-query-3-next-train) below. A tick number and a day number are
+> no longer a JSON form of a value read from the server.
+
 ---
 
 ## Canonical storage: .NET ticks (UTC)
@@ -45,7 +50,7 @@ and stores the **UTC instant**. **Only the instant in time is persisted.** (Text
 - **What is not preserved:** the offset, or which local representation was used at insert. That differs from SQL Server
   `datetimeoffset`, which stores the offset as part of the type.
 - **What callers get back:** UTC values — `DateTime` with `DateTimeKind.Utc` in the C# SDK, an ISO-8601 UTC string in the
-  TypeScript SDK's rows. To
+  TypeScript SDK's rows (**Query-3, next train**: the text the server sent, see [In an answer](#in-an-answer-query-3-next-train)). To
   show another zone, convert at display time, or store a separate column (an IANA zone id, or the literal entered) when the
   original offset matters.
 
@@ -81,8 +86,9 @@ as the day before.
   instant**: `new Date(2026, 2, 1)` — local midnight — east of UTC is the previous day's `…23:00:00.000Z` and is stored as the previous day. Send the
   string `"2026-03-01"` for a `Date` column from TypeScript.
 - **Reading back.** A `Timestamp` is returned as UTC (`DateTimeKind.Utc`). To show it in the client's zone call `.ToLocalTime()`; printing
-  `.Date` of the UTC value shows the previous day for a local midnight east of UTC. A `Date` is returned as midnight UTC of its day,
-  and its `.Date` is the day.
+  `.Date` of the UTC value shows the previous day for a local midnight east of UTC. (**Query-3, next train**) A `Date` is read as a
+  `DateOnly` in C#, and as the text `yyyy-MM-dd` in TypeScript; a typed row's `DateTime` property takes the day's midnight UTC, whose
+  `.Date` is the day. It was a midnight-UTC `DateTime` in an untyped row.
 - **A column-type change from `Timestamp` to `Date`** stores the **UTC** day of each instant: an instant has no day without a zone, and
   UTC is the stored one.
 - **A time of day alone is refused** (`"10:30"`, `"10:30:15 PM"`, `"10:30+01:00"`): a parser stamps it with today's date, so what was stored depended on
@@ -106,16 +112,55 @@ as the day before.
 - **Insert / upsert:** an ISO-8601 string (`"2026-06-23T14:00:00Z"`, with an offset, or without one — which is **UTC**,
   see [time zones](#which-instant-which-day-time-zones-bl-1225-090)) or an `Int64` **ticks**
   number. Both are accepted; a string is converted to UTC ticks before storage. A boolean or a fractional number is refused.
-- **Filter value:** an ISO-8601 string or an `Int64` ticks number, read exactly as on insert (`QueryTranslator.NormalizeFilterValue`
-  handles both): `where ts eq "2026-03-01T00:00:00"` is `2026-03-01T00:00:00Z`.
-- **JSON result:** the `Int64` ticks value. The SDKs convert it: a UTC `DateTime` in C# (`ClientColumnarResult.Data`,
-  `GetRow`, `Rows`, `ToObjects<T>`), an ISO-8601 UTC string in the TypeScript SDK's rows; the TypeScript SDK's
-  `toColumnar().data` keeps the ticks (see [TypeScript](../clients/typescript.md)).
+- **A value in a query spec** (**Query-3, next train**): a `literal` or a `param` beside a `Timestamp` column is ISO-8601 text, read
+  exactly as on insert (an offset-less one is UTC); beside a `Date` column it is `yyyy-MM-dd`. A number is typed `Int64` (ADR 0076
+  `D-4`: only text takes the type of a `Timestamp` or `Date` operand), not a tick count, so write the text:
+  `{"type": "literal", "value": "2026-03-01T00:00:00"}` is `2026-03-01T00:00:00Z`.
 - **Column-batch frames:** a `Timestamp` column is 100-ns ticks counted from the **Unix epoch** (`1970-01-01T00:00:00Z`) —
-  the JSON value minus `621355968000000000`. Both SDKs read it into the same values as from JSON. See
+  the stored value minus `621355968000000000`. Both SDKs read it into the same values as from JSON. See
   [HTTP API — column kinds](http-api.md#post-apidatabasesdbquery).
-- **GROUP BY a time bucket** (`minute` … `year`): the key is the bucket's start, a `Timestamp` — ticks on the wire like any
-  other.
+- **A time bucket** (`dateTrunc`, `dateBin`): the value is the bucket's start, a `Timestamp` like any other, so text in a JSON answer.
+
+### In an answer (**Query-3, next train**)
+
+A `Timestamp` in a JSON answer (a `/query` page, a named query's, a batch slot's, a materialized query's, a
+subscription's `snapshot` and `change` rows) is **ISO-8601 text in UTC with a trailing `Z`**, the fraction **as long as the value
+needs and at most seven places**, so it is exact to the 100-ns tick. A `Date` is `yyyy-MM-dd`. The answer's `types` names them
+`Timestamp` and `Date`. From the `select-expressions-and-dates` golden (`dateTrunc`, `dateBin` and `dateAdd` of a `Timestamp` column):
+
+<!-- golden: select-expressions-and-dates -->
+```json
+{
+  "columns": ["id", "week", "dow", "bin6h", "ageDays", "net", "size", "nextMonth", "idText"],
+  "types": ["Int64", "Timestamp", "Int32", "Timestamp", "Int64", "Decimal(38,2)", "String", "Timestamp", "String"],
+  "data": [
+    [101, 102, 103],
+    ["2026-11-23T00:00:00Z", "2026-11-30T00:00:00Z", "2026-11-09T00:00:00Z"],
+    [2, 1, 2],
+    ["2026-11-24T06:00:00Z", "2026-11-30T12:00:00Z", "2026-11-10T06:00:00Z"],
+    [6, 0, 20],
+    ["120.00", "75.50", "40.00"],
+    ["big", "small", "small"],
+    ["2026-12-24T09:00:00Z", "2026-12-30T15:30:00Z", "2026-12-10T08:00:00Z"],
+    ["101", "102", "103"]
+  ],
+  "rowCount": 3
+}
+```
+
+A value with a sub-second part writes it without trailing zeros: `"2026-11-30T15:30:00.1234567Z"`, `"2026-11-30T15:30:00.5Z"`, and a whole
+second has no fraction at all. The text is never in a local zone and never carries an offset.
+
+| Reader | A `Timestamp` | A `Date` |
+|---|---|---|
+| C# (`Aouda.Client`, `Aouda.Embedded`) | `DateTime` with `Kind = Utc`, exact to the tick | `DateOnly` |
+| TypeScript (`@aouda/client`) | the ISO text **as sent**, every place kept (a JS `Date` holds milliseconds, so turning it into one is the application's choice); `ResultColumn.exact()` gives the ticks as a `bigint` | the `yyyy-MM-dd` text |
+| HTTP, any other client | the text | the text |
+
+(**Query-3, next train**, maintainer decision `Q3-Q5`) `@aouda/client` keeps text by default and gains a `dates` option, `'text'`
+(the default), `'date'` or `'temporal'`, which applies alike to a read, a column-batch frame and a subscription. A
+client written for the earlier forms, a tick count for a `Timestamp` and a day count for a `Date`, reads text now: both SDKs refuse a
+number in a `Timestamp` or `Date` cell, naming the column, rather than guess a unit.
 
 ---
 
@@ -149,6 +194,7 @@ clock (full tick precision, one reading per write request) and refuses any calle
 ## References
 
 - [HTTP API reference](./http-api.md) — the wire forms of every type.
+- [Query-spec values](./http-api.md#data-types) — the value forms in an answer (ADR 0076 wire appendix §2.5).
 - `src/Aouda.Engine.Core/Schema/Types.cs` — `DataType.Timestamp` (`Int64` = .NET `DateTime.Ticks`, UTC).
 - `src/Aouda.Engine.Core/Util/TimestampConversion.cs` — the shared conversion helpers.
 - `src/Aouda.Engine.Core/Util/DateConversion.cs` — the same for a `Date` (the day on the value, **BL-1225**).

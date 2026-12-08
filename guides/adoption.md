@@ -120,7 +120,7 @@ The wire protocol and the client SDKs are not at the same level of coverage. Pla
 | Named-query batch (cap 32) | ✅ | ✅ `client.namedQueries.batch([{ name, args }])` | ✅ `client.NamedQueries.BatchAsync([…])` |
 | Named-mutation execute by name | ✅ | ✅ `client.namedMutations.execute(name, args)` | ✅ `client.NamedMutations.ExecuteAsync(name, args)` |
 | Optional Args/Row types | ✅ `GET …/schema/typescript` | ✅ `npx @aouda/client generate` | ✅ `aouda generate csharp` |
-| Table subscribe (admin listener) | ✅ | ✅ `client.table(t).subscribe({…})` | ✅ `SubscribeAsync(…)` |
+| Table subscribe (admin listener) | ✅ a `subscribe` with a `spec` (**Query-3, next train**) | ✅ `client.query(t)…subscribe({…})` | ✅ `SubscribeAsync(spec)` |
 | Snapshot paging + `snapshot_complete` | ✅ | ✅ handled in the transport | ✅ |
 | `gap` → automatic `resume_from` | ✅ | ✅ handled in the transport | ✅ |
 | `re_auth` on token refresh | ✅ | ✅ handled in the transport | ✅ |
@@ -137,7 +137,7 @@ Two caveats that still shape a plan:
 
 ### Subscribing on the data-plane
 
-`subscribe` on the data-plane **requires** a `name`; sending `target` + `filter` returns `NAMED_QUERY_SUBSCRIBE_REQUIRED`. Both SDKs expose this directly, returning the same subscription object as table subscribe — so snapshot paging, `gap` → `resume_from`, reconnect, `re_auth`, and `SLOW_CONSUMER` recovery are the transport paths you already have, and every resend carries the same `name` + `args`.
+`subscribe` on the data-plane **requires** a `name`; sending a query `spec` instead of one returns `NAMED_QUERY_SUBSCRIBE_REQUIRED` (**Query-3, next train**; it was a `target` and a `filter`, which are now `QUERY_FORM_RETIRED`). Both SDKs expose this directly, returning the same subscription object as table subscribe — so snapshot paging, `gap` → `resume_from`, reconnect, `re_auth`, and `SLOW_CONSUMER` recovery are the transport paths you already have, and every resend carries the same `name` + `args`.
 
 ```typescript
 // Watchlist — table emits value updates (upsert), conflate works:
@@ -185,7 +185,7 @@ A relay typically holds **one** Aouda subscription per data partition and fans i
 
 The server tells a connecting client its limits in `auth_ok` (`limits`) (**BL-1383, 0.11.0**). The connection and rate defaults here are provisional.
 
-The design consequence is concrete: **make subscriptions collection-shaped, not item-shaped.** A named query that takes a list parameter (`{ "column": "ticker", "op": "in", "param": "tickers" }`, constrained with `maxItems`) lets one subscription cover a whole watchlist or grid. A named query that takes a single id, subscribed once per row with a different id each time, is a distinct subscription per row and hits 32 on a dashboard with that many rows; SDK sharing does not help there, because the arguments differ. (Per-key merging of such subscriptions is not built.)
+The design consequence is concrete: **make subscriptions collection-shaped, not item-shaped.** A named query that takes a list parameter (`{"type": "call", "fn": "in", "args": [{"type": "colRef", "col": "ticker"}, {"type": "param", "name": "tickers"}]}`, constrained with `maxItems`) lets one subscription cover a whole watchlist or grid. A named query that takes a single id, subscribed once per row with a different id each time, is a distinct subscription per row and hits 32 on a dashboard with that many rows; SDK sharing does not help there, because the arguments differ. (Per-key merging of such subscriptions is not built.)
 
 Then use `conflate` with a key **on a table that actually emits value updates**. Latest-wins on updates, per key, per interval — and `values_skipped` tells the client it happened. Conflation never collapses an insert, a delete, or a row leaving the caller's visibility scope. On an **insert-only** tick stream it therefore reduces the event rate by zero; last-price belongs on a `latestPerKey` MQ, not on `quotes` plus `conflate`. See [browser-tier read limits](browser-tier-read-limits.md#conflate-is-a-no-op-on-insert-only-streams).
 
@@ -244,8 +244,8 @@ Hand this to whoever (or whatever) is writing the plan.
 
 | Symptom | Cause | Action |
 |---|---|---|
-| `NAMED_QUERY_SUBSCRIBE_REQUIRED` on the data-plane | You called `client.table(t).subscribe(…)`, which sends `target` | Use `client.namedQueries.subscribe(name, args)` — [subscribing](#subscribing-on-the-data-plane) |
-| `NAMED_QUERY_SUBSCRIBE_UNSUPPORTED` | The definition has `joins`, `selectExpr`, `distinct`, or an offset | Only the live path is restricted; HTTP execute still works. Split the view or poll it |
+| `NAMED_QUERY_SUBSCRIBE_REQUIRED` on the data-plane | You sent a query `spec` (a table subscribe, `client.query(t)…subscribe()`); the data-plane takes a `name` | Use `client.namedQueries.subscribe(name, args)` — [subscribing](#subscribing-on-the-data-plane) |
+| `QUERY_STAGE_NOT_SUBSCRIBABLE` at `/name` (**Query-3, next train**) | The definition's `spec` has `joins`, a `group` or `having`, `distinct`, a non-zero offset or `now()`: the stages a standing result cannot keep | Only the live path is restricted; HTTP execute still works. Split the view or poll it |
 | Every MQ disappeared after a `schema apply` | `materializedQueries` present but incomplete — the map is desired state | `schema export` first; omit the map entirely to leave MQs unmanaged |
 | `SCHEMA_EXPR_UNKNOWN_FUNCTION` on apply | Unknown `call` `fn`, wrong arity, or non-literal `cast` type | Names are lowercase and the list is closed — [`call` functions](insert-transforms.md#call--string-and-rounding-functions) |
 | `SUBSCRIPTION_LIMIT_EXCEEDED` after deleting a relay | Item-shaped subscriptions × N browsers | Make the named query take a list parameter; one subscription per view, not one per row |
@@ -264,7 +264,7 @@ Hand this to whoever (or whatever) is writing the plan.
 
 - `aouda plan` and `policy explain` in the npm CLI — they are in the C# `aouda` tool.
 - Runtime MQ create/list in either client; declaring them in `aouda.schema.json` covers provisioning.
-- Live subscribe to a named query that uses `joins`, `selectExpr`, `distinct`, or an offset.
+- Live subscribe to a named query that uses `joins`, a `group` or `having`, `distinct`, a non-zero offset or `now()` (`QUERY_STAGE_NOT_SUBSCRIBABLE`).
 - Timestamp truncation as a derived `call`, and `cast` to `Timestamp` / `Date` / `Guid` / `Bool`.
 - OAuth 2.0 authorization code + PKCE, and token introspection.
 - Bare internet exposure with no edge.

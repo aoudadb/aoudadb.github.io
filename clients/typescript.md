@@ -724,6 +724,66 @@ A spec the server will not run is an `AoudaApiError` (an `AoudaValidationError` 
 validator found several, `error.errors` lists each as `{ code, error, path }`. **Reserved members** (a subquery source, a window, an
 `asof` join, a `with` or `union`) have no builder method; a body that names one is refused `QUERY_FEATURE_RESERVED`.
 
+### Values in an answer (**Query-3, next train; breaking**) {#values-in-an-answer}
+
+A value has **one form per type, on every way it reaches you**: a page of `execute()` or `pages()` (a JSON body or [column-batch frames](#query-responses-are-column-batch-frames-columnarread-s16-030)),
+`toColumnar()`, a named execute, a batch slot, a materialized-query read, a `returning` row, and a subscription's `snapshot` and `change` rows (the JSON
+and the MessagePack wire modes alike). The client reads each value from what the server wrote, by the type in the answer's `types` (or a stream message's
+`column_types`), and keeps it exact. The server's side of it: [HTTP API: Data Types](../reference/http-api.md#data-types).
+
+| Type | The value you get | Exact because |
+|---|---|---|
+| `Decimal(p,s)` | a `string` with **exactly `s` places** and no exponent: `"187.5000"`, `"-0.000100"`; up to 38 digits | never a `number`, which would round it; `ResultColumn.exact()` gives `{ unscaled, scale }` |
+| `Timestamp` | the **ISO 8601 text in UTC, as sent**, up to seven fraction places: `"2026-11-30T15:30:00Z"`, `"2026-11-30T15:30:00.1234567Z"` | the text keeps every 100-ns tick; a JavaScript `Date` holds milliseconds, so turning it into one is your choice (the [`dates` option](#dates-option)) |
+| `Date` | the text `"yyyy-MM-dd"` | no time zone to shift it |
+| `Int64`, `UInt64` | a `number` up to 2^53 − 1 in magnitude, a **`bigint`** past it | the client reads the integer from the source text of the JSON, never through a `double` |
+| `Float32`, `Double` | a `number`; the strings `"NaN"`, `"Infinity"` and `"-Infinity"` are `NaN`, `Infinity` and `-Infinity` | JSON has no such numbers, so the server writes the three strings, and only in a float column |
+| `Guid`, `String` | a `string` | |
+| `Boolean` | a `boolean` | |
+| an array type (`Double[]` …) | a typed array ([Array columns](#array-columns)) | |
+| `Expression` | a `Formula` ([Formula tables](#13a-formula-tables-adr-0072-0140)) | |
+
+A cell that is **not its type's form** throws an `AoudaError` that names the column and the row (`Column 'at', row 3: a Timestamp is its text…`): a number in a
+`Decimal(p,s)` column, a decimal with the wrong number of places, a tick count in a `Timestamp` column, a day number in a `Date` column, any other string in a
+float column (the same three strings in a `String` column stay strings). The bare type name `Decimal` is refused too: the server names a decimal
+`Decimal(p,s)`, always. In a subscription the error ends the subscription and names the column. A server that has not taken Query-3 writes decimals as numbers and
+a `Timestamp` as ticks, so this client refuses its answers by that name rather than guess.
+
+`ResultColumn` (a frame answer's `result.typedColumns[i]`; see [Query responses are column-batch frames](#query-responses-are-column-batch-frames-columnarread-s16-030)) reads one
+cell three ways. `get(row)` is the value in the table above, as a row holds it. `raw(row)` is the cell as the JSON body's `data` carries it (text for a
+decimal, a `Timestamp` and a `Date`; `"NaN"` for a non-finite float). `exact(row)` is the value itself, where a type has one:
+
+| Type | `exact(row)` |
+|---|---|
+| `Int64`, `UInt64` | the same as `get`: a `number` up to ±(2^53 − 1), a `bigint` past it |
+| `Timestamp` | the .NET tick count (100 ns since 0001-01-01 UTC) as a `bigint` |
+| `Decimal(p,s)` | `{ unscaled: bigint, scale: number }` (an `ExactDecimal`): the value is `unscaled / 10^scale` |
+| every other type | `raw(row)` |
+
+`ResultColumn.scale` is a decimal column's scale (`undefined` for any other type). `ResultColumn.values` holds the column's typed array: a `Float64Array` for the integer types,
+`Date` (days since 1970-01-01) and floats, a `BigInt64Array` of ticks since 1970 for a `Timestamp`, and a `bigint[]` of unscaled integers for a decimal of any precision.
+`scaledToNumber` is gone: there is no number form of a decimal. `toColumnar().data` holds the answer's cells as the server wrote them (text for a decimal, a `Timestamp`
+and a `Date`, a non-finite float as its string, a `bigint` for a 64-bit integer past 2^53 − 1); the rows are the values in the table.
+
+#### Dates as objects — the `dates` option (**Query-3, next train**) {#dates-option}
+
+Text is the default, on purpose: it is lossless (an Aouda `Timestamp` has 100-ns precision, a `Date` object keeps milliseconds), it has no calendar-date shift
+across time zones, and it is unchanged when an application publishes a feed it consumed. For an application that expects objects, the client option `dates` converts
+on request, **alike for reads, frames and streams**:
+
+```typescript
+const client = new AoudaClient({ serverUrl: 'http://localhost:5000', database: 'mydb', dates: 'date' });
+```
+
+| `dates` | A `Timestamp` | A `Date` |
+|---|---|---|
+| `'text'` (the default) | the ISO text, as above | `"yyyy-MM-dd"` |
+| `'date'` | a JavaScript `Date`; the places past the third (the milliseconds) are dropped | a JavaScript `Date` at **00:00:00 UTC** of the day: read it with `getUTCFullYear()` / `getUTCMonth()` / `getUTCDate()`, because it shows as the day before west of UTC in the local-time getters |
+| `'temporal'` | a `Temporal.Instant`, exact to the 100 ns | a `Temporal.PlainDate`, with no time zone |
+
+`'temporal'` needs a runtime that has the `Temporal` global: without it the client refuses at construction with an `AoudaError` that says to use a runtime that has it or to install a
+polyfill (`@js-temporal/polyfill`) and assign it to `globalThis.Temporal`. The client takes no dependency on one.
+
 ### Named queries: execute, page and batch
 
 (**Query-3, next train**) A named query is a query spec with holes, declared in the schema document
@@ -1335,11 +1395,13 @@ A `Date` goes as its JSON text (`toJSON()`), as the JSON body carries it, and a 
 (**Lead S15, 0.6.0**; it was refused, as `JSON.stringify` refuses it). A number goes in the frame as the kind its JSON text takes on the server — an integer as an integer, a
 fraction as a decimal, digit for digit (**BL-704, 0.2.0**) — so the inserted rows are the same either way. A
 decimal column whose every value in the batch fits 64 bits at the column's largest scale goes as the frame's
-`ScaledDecimal` kind — what a server `Decimal(p,s)` column stores (**ColumnarCore S13, 0.2.0**; a server
+`ScaledDecimal` kind (8) — what a server `Decimal(p ≤ 18, s)` column stores (**ColumnarCore S13, 0.2.0**; a server
 from an earlier train refuses that kind with a `400`, so pair this client with a server of the same train). (**LoadSpeed
-S13, 0.4.0**) It is the only decimal kind the client writes: a batch whose decimals do not fit that way goes as JSON,
-where it was sent as the 16-byte `Decimal` kind, which the server now refuses. A frame carries one scale per decimal
-column, so a number sent into a `String` column is stored at the column's largest scale (`3` beside `2.50` is `3.00`). See [HTTP API insert](../reference/http-api.md#post-apidatabasesdbtablesnamerows).
+S13, 0.4.0**) A batch of row objects whose decimals do not fit that way goes as JSON, where it was sent as the 16-byte `Decimal` kind (6), which the server refuses.
+(**Query-3, next train**) A [`ColumnBatch`](#column-batches-lead-s14-060) decimal column that holds a value of more than 64 bits goes as the `ScaledDecimal128` kind (10: 16 bytes a row, up to 38 digits, scale 0–18,
+what a `Decimal(p > 18, s)` column stores), and a decimal sent as JSON column arrays (before frames are advertised, a bulk load's JSON plan, a named mutation's batch argument) is its string at the scale
+once it is past 64 bits, read exactly. A frame carries one scale per decimal column, and a decimal cell stored into a **`String`** column is the value's **shortest text** (`2.50` is stored `2.5`, `3` beside `2.50` is `3` and `2.5`); a number in a JSON
+column array stores as it was written. See [HTTP API insert](../reference/http-api.md#post-apidatabasesdbtablesnamerows).
 
 **A write is re-sent only when the server provably did not apply it** (**Lead S14, 0.6.0**): under a `retryPolicy`, an
 insert is sent again only after one of two failures — a **capacity refusal** (`503 MEMORY_BUDGET_EXCEEDED` /
@@ -1443,7 +1505,7 @@ const batch = ColumnBatch.of(
   column.string('sym', ['AAPL', 'MSFT', null]),                  // null = a null cell
   column.double('px', new Float64Array([187.5, 410.25, 0.5])),
   column.timestamp('ts', [new Date(), new Date(), new Date()]),  // or epoch ms; column.timestampTicks for 100-ns ticks
-  column.decimal('price', ['187.50', 410.25, undefined], 4),     // undefined = absent: insert and bulkLoad apply the default
+  column.decimal('price', ['187.50', 410.25, undefined], 4),     // string | number | bigint; undefined = absent: insert and bulkLoad apply the default
   column.bool('open', new Uint8Array([1, 0, 1])),
 ).validate();
 
@@ -1460,10 +1522,12 @@ await client.table('trades').insert(batch);       // one insert; frames once the
 | `column.string(name, values)` | strings | String (a dictionary of the values each frame's rows use) |
 | `column.dictionary(name, dictionary, codes)` | the distinct values and one `Uint32Array` code per row (Arrow / Parquet dictionaries) | String |
 | `column.timestamp(name, values)` / `column.timestampTicks(name, ticks)` | `Date`s or epoch ms / `BigInt64Array` of 100-ns ticks since the Unix epoch | Timestamp |
-| `column.decimal(name, values, scale)` / `column.scaledDecimal(name, unscaled, scale)` | numbers or decimal text at one scale / `BigInt64Array` of unscaled values | ScaledDecimal (a server `Decimal(p,s)`) |
+| `column.decimal(name, values, scale)` | `string`, `number` or `bigint` values at one scale (a number by the text `JSON.stringify` gives it; a `bigint` is a whole number: `3n` at scale 6 is `3.000000`) | ScaledDecimal (kind 8), or **ScaledDecimal128 (kind 10)** when a value needs more than 64 bits (**Query-3, next train**) |
+| `column.scaledDecimal(name, unscaled, scale)` | `BigInt64Array` of unscaled values, each `v / 10^scale` | ScaledDecimal (kind 8; a server `Decimal(p ≤ 18, s)`) |
+| `column.scaledDecimal128(name, unscaled, scale)` (**Query-3, next train**) | `bigint[]` of unscaled values, each `v / 10^scale`, up to 38 digits, scale 0–18 | ScaledDecimal128 (kind 10; a server `Decimal(p > 18, s)`) |
 | `column.nulls(name, length)` | — | Null |
 
-A typed array is kept as it is, not copied: do not change it until the call that sends it has returned. A plain array may
+A decimal value with more places than the scale, or of more than 38 digits, is a `RangeError` naming the column and the row, never rounded. A typed array is kept as it is, not copied: do not change it until the call that sends it has returned. A plain array may
 hold `null` (a null cell) and `undefined` (an **absent** cell — not given, so a generated id or the column's default applies;
 a bulk load applies it too); a typed array takes `{ nulls, absent }` bitmaps. **Call `validate()` while building
 batches**: it throws, naming the column and row, for everything the server's frame reader would refuse — a name given twice,
@@ -1558,7 +1622,7 @@ arrays, a `Byte[]` as base64 text and `Int64[]` elements past 2^53 rounded. Use 
   one carries the commit in its end frame, so a job is `:begin` and its `:append`s — no `:commit` round trip. `:commit` is sent
   only for a job whose last rows went as JSON column arrays (a value no frame carries) or that has no rows, and names the frames
   sent (`nextSequence`). `writeConcern`, `writeConcernTimeoutMs`, `mqWaitMs` and `waitForDeferredWork` go where they always did,
-  as far as you can see.
+  as far as you can see. **`writeConcernTimeoutMs` has no effect today** (BL-2096): the server never reads `:commit`'s member, so a load waits the **table's or the database's** write-concern timeout (the database's default is 5 seconds) whatever you ask.
 - **A failed `:append` is sent again, safely** (**Lead S22, 0.6.0**; until then it was yours). On a lost connection, a timeout,
   a `503` or a capacity refusal the SDK asks the server where the job is — a `:begin` with the job's idempotency key, which also
   stops a stale request still reading the cut body — and sends the same body again: the server skips the frames it already holds,
@@ -1921,6 +1985,11 @@ mutation, or an access-policy statement names the table or reads the column (a s
 `where` reads). The message names each definition and nothing was
 changed; it is not retried. Drop or redefine them, rename, then re-create them by the new name. See
 [the HTTP API](../reference/http-api.md) (`COLUMN_RENAME_REFERENCED`). Before, the same `409` was a plain `AoudaApiError`.
+
+**A refused drop of a column** (**Query-3, next train**): `dropColumn` rejects with an `AoudaConflictError` coded `COLUMN_DROP_REFERENCED` (409) when a materialized query uses
+the column: its key, a filter, a group key, an aggregate's input, an order or tie column, or a window column. The message names each query and nothing was changed; it is not
+retried, and the drop is refused again until the query is dropped or redefined. A column a result only carries is dropped from the result instead. Before, the same `409` was a
+plain `AoudaApiError` (its `code` was there already).
 
 **Residency and sealing** (**StudioControl S03, next train**): `updatePolicy` sends every member that is set — `hotOnlyBackstop`,
 `memoryFilter`, `memoryRowCap`, `targetMemoryBytes` (before, the call dropped these four although the server took them) and the new
@@ -2304,23 +2373,29 @@ await client.branches.delete('feature-x');
 
 `subscribe()` is synchronous (no `await`). It returns a `Subscription` that is also an `AsyncIterable`. Unsubscribe with `await subscription.unsubscribe()`.
 
-The subscription delivers two event types via `onChange`:
+(**Query-3, next train; breaking**) A subscription is a **query spec under the `Live` restriction**, or a named query's name and arguments. It
+delivers a `snapshot` event, then `change` events, and the notices (`horizon`, `range_delete`, `truncated`, `loaded`; see
+[the notices](#subscription-notices)). The `onChange` callback receives the changes:
+
 - `op: "insert"` — a row was inserted; `row` contains the new row.
 - `op: "update"` — a row was updated; `row` is the new row, `prev` is the previous row.
 - `op: "delete"` — a row was deleted; `key` contains the deleted primary key.
+- `op: "upsert"` — a row was written by an upsert (a write that inserts or replaces); `row` is the row.
 
 An `onSnapshot` callback receives the initial consistent snapshot of existing rows when the subscription first connects:
 `onSnapshot(rows, version, totalMatches, snapshot)`. `snapshot` is the whole snapshot event — `horizon`, `horizonColumn`, `horizonColumnType` and `token`
 as the async iterator's snapshot event carries them; a callback of two or three parameters is unchanged.
 
-**Dates and timestamps in a subscription** (**BL-1391, 0.11.0**). A snapshot page names a `Timestamp` or `Date` column in
-`column_types`, and the SDK hands a JavaScript `Date` for both, in the snapshot and in every later change's `row` and `prev` — by the
-names each message carries (a change names them too, and the SDK keeps nothing from a snapshot for later
-changes, so a resumed change is typed and a column made again as a number is a number). A `Timestamp` arrives on the wire as .NET ticks (UTC) and becomes its instant, rounded to the millisecond.
-A `Date` arrives as whole days since 1970-01-01 and becomes a `Date` at **00:00:00 UTC** of that day: read it with `getUTCFullYear()` /
-`getUTCMonth()` / `getUTCDate()` or `toISOString().slice(0, 10)`, never the local-time getters. **Breaking for a caller that read the
-day number itself.** A change event's own `key` payload (a delete) stays the wire value. Query results are different: there a `Date`
-column is still the day number.
+**Dates and timestamps in a subscription** (**Query-3, next train; breaking**). A subscription's rows have the forms of a query's
+([Values in an answer](#values-in-an-answer)), in the snapshot and in every change's `row`, `prev` and `key`: a `Timestamp` is its ISO 8601
+text in UTC (`"2026-11-30T15:30:00.1234567Z"`, up to seven places), a `Date` is `"yyyy-MM-dd"`, a decimal is a string at its scale, a
+non-finite float is `NaN` / `±Infinity`, and an `Int64` / `UInt64` past 2^53 − 1 is a `bigint`. **A subscription no longer hands a JavaScript `Date`,
+and the .NET tick numbers and day numbers are gone**: a `Timestamp` or `Date` cell that is a number ends the subscription with an error that
+names the column (`Subscription message malformed: Column 'at', row 0: a Timestamp is its text…`). The types come from the names each message
+carries in `column_types` (a snapshot page names `Timestamp`, `Date`, `Decimal(p,s)` and array columns; a message names `Int64` / `UInt64`
+only when a value in it is past ±(2^53 − 1), and a float column only when a value in it is not finite). A change names them too, and the SDK keeps
+nothing from a snapshot for later changes, so a resumed change is typed. The [`dates` option](#dates-option)
+turns the text into a `Date` or a `Temporal` object for a subscription as for a query.
 (**Lead S14, 0.6.0**) The server sends a snapshot's pages as column arrays; the SDK gives you rows, as before. A snapshot
 whose pages carry fewer rows than the server counted (`snapshot_complete`'s `row_count`) is an error (`onError`, and the
 subscription ends) — never a snapshot with rows missing.
@@ -2453,18 +2528,21 @@ A windowed materialized query's result and a table with [retention](../guides/re
 row, and a delete before a time on any other table removes a range in one statement. The subscription tells you with two more events
 in the `SubscriptionEvent` union:
 
-- `SubscriptionHorizonEvent` — `type: "horizon"`, `column`, `horizon` (ISO-8601 UTC), `version`, `token?`, `columnType?`: the table's horizon rose.
+- `SubscriptionHorizonEvent` — `type: "horizon"`, `column`, `horizon` (ISO-8601 UTC), `version`, `token?`, `columnType?`, `ended?` (see [`ended`](#subscription-notices)): the table's horizon rose.
   Drop every held row whose `column` is below `horizon` or null, and keep no later row below it.
-- `SubscriptionRangeDeleteEvent` — `type: "range_delete"`, `column`, `before`, `version`, `token?`, `columnType?`: rows below `before` were deleted
+- `SubscriptionRangeDeleteEvent` — `type: "range_delete"`, `column`, `before`, `version`, `token?`, `columnType?`, `ended?`: rows below `before` were deleted
   (a null time was not). Rows that arrive later are live whatever their time.
 
 The snapshot event (`SubscriptionSnapshotEvent`) of such a table carries `horizon` and `horizonColumn`; a windowed result's snapshot
 holds only its stored rows, at or after the horizon. The `subscribe` options (and a named-query subscribe's) take `onHorizon(event)`
 and `onRangeDelete(event)`; the async iterator yields the same events. Two helpers, exported from `@aouda/client`, do the dropping:
 `applyNotice(rows, event)` returns the rows a notice (or a snapshot's horizon) keeps, and `noticeRemoves(row, event)` answers for one
-row. They compare times exactly, in .NET ticks — rows carry a `Timestamp` as ticks on the JSON wire, the notices carry ISO strings.
-On a `Date` column a row carries its day number (days since the Unix epoch); the notice says so (`columnType: "date"`, and
-`horizonColumnType: "date"` on the snapshot event), and the helpers read a whole number there as days.
+row. A notice's time has the form the rows have the column in (**Query-3, next train**): ISO 8601 text in UTC for a `Timestamp`, and for a
+`Date` column the `yyyy-MM-dd` text of the first day at or after the cutoff, so a held row is dropped when its day is strictly below it; the notice
+says it is a `Date` (`columnType: "date"`, and `horizonColumnType: "date"` on the snapshot event). The helpers compare times exactly, in .NET ticks,
+and read what a row or a notice can hold: ISO text (any offset; none is UTC), `yyyy-MM-dd` text, a JavaScript `Date` (the [`dates`](#dates-option)
+option's) and a `bigint` of .NET ticks (what `ResultColumn.exact()` gives for a `Timestamp`). **A `number` is no time**: a day number or a tick
+count read as a double was a guess, and the server sends none, so a `number` removes nothing.
 
 ```typescript
 import { applyNotice } from '@aouda/client';
@@ -2483,8 +2561,57 @@ follows): apply it to the snapshot event too — `applyNotice(rows, snapshotEven
 the fourth argument of `onSnapshot` is that event (before it the callback received no horizon, and a
 callback-only client dropped those rows at the next `horizon` event instead).
 
-A client older than this ignores both messages, so its rows include ones the server no longer returns until it subscribes again. A
-`TRUNCATE` sends no notice. The wire contract: [Real-time Streaming — Horizons and range deletes](../guides/real-time.md#horizons-and-range-deletes).
+A client older than this ignores both messages, so its rows include ones the server no longer returns until it subscribes again. The wire
+contract: [Real-time Streaming — Horizons and range deletes](../guides/real-time.md#horizons-and-range-deletes).
+
+#### `truncated`, `loaded` and the notices that end a subscription (**Query-3, next train**) {#subscription-notices}
+
+A TRUNCATE and a bulk load used to send no notice, so a subscriber kept showing rows that were gone and never saw the loaded ones. Two more events
+join `horizon` and `range_delete` in the `SubscriptionEvent` union (ADR 0020 `CS-3`, `CS-4`). Like them they name no row, are sequenced and
+tokened like a change, are replayed by a resume, and reach every subscription of the table whose policy does not deny it, whatever its row rule:
+
+- `SubscriptionTruncatedEvent` — `type: "truncated"`, `table`, `version`, `token?`, `ended?`: a TRUNCATE committed. **Drop every row you hold**;
+  the subscription goes on, and a change with a larger `version` applies as usual (a row inserted after the truncate stays). `applyNotice(rows, event)`
+  returns `[]`. The options take `onTruncated(event)`.
+- `SubscriptionLoadedEvent` — `type: "loaded"`, `table`, `job` (the bulk load's job id), `version`, `token?`, `ended: true`: a bulk-load job committed rows
+  into the table. No change event is sent for them, and the notice carries no row count: the subscription **ends**, and a new `snapshot` holds the
+  loaded rows. One `loaded` per table the job wrote. The options take `onLoaded(event)`.
+
+**What `ended` means.** A notice with `ended: true` says the server could not leave the subscription open: it has **unregistered** it before sending the
+notice, and no more messages come for it. `loaded` is always ended. `horizon` and `range_delete` are ended when the held rows cannot be corrected by the
+notice's own rule: when the `select` does not carry the notice's column under its own name (a column renamed with `as`, a computed output that is
+called by the column's name, or a projection without it; a named subscription by its definition's `select`). `truncated` needs no column and is applied
+in place. **The SDK subscribes
+again by itself, with the same subscription id and no resume point**: an ended notice's `version` is not one (a resume from it would be served the
+changes after it and never the rows the notice announced), so it is not in `subscription.lastVersion` or `subscription.resumePoint`. Your consumer
+sees the notice event first, and the next event is a new `snapshot`: when you see `ended: true`, discard the rows you hold. A consumer that unsubscribes
+from its notice callback is not subscribed again. The shared subscriptions drop their held rows and make a late joiner wait for the new snapshot.
+
+```typescript
+import { applyNotice } from '@aouda/client';
+
+let rows: Trade[] = [];
+const sub = client.query('trades').subscribe({
+  onSnapshot: (snapshot, _version, _total, event) => { rows = applyNotice(snapshot, event); },   // replaces what you held
+  onChange: (event) => { /* insert / update / delete, as before */ },
+  onHorizon: (event) => { rows = event.ended ? [] : applyNotice(rows, event); },
+  onRangeDelete: (event) => { rows = event.ended ? [] : applyNotice(rows, event); },
+  onTruncated: (event) => { rows = []; },   // in place, or ended: a new snapshot follows
+  onLoaded: () => { rows = []; },           // always ended: a new snapshot follows
+});
+
+// the async iterator yields the same events, in the stream's order
+for await (const event of sub) {
+  if (event.type === 'snapshot') rows = applyNotice(event.rows, event);
+  else if (event.type === 'truncated' || event.type === 'loaded') rows = [];
+  else if (event.type === 'horizon' || event.type === 'range_delete') rows = event.ended ? [] : applyNotice(rows, event);
+  else applyChange(rows, event);
+}
+```
+
+A stream's `error` message carries the `path` of the spec member at fault (a JSON pointer, for example `QUERY_STAGE_NOT_SUBSCRIBABLE` at `/spec/group`); it is
+`AoudaSubscriptionServerError.path`. The wire contract of every notice:
+[Real-time Streaming](../guides/real-time.md) and [HTTP API: WebSocket Streaming Protocol](../reference/http-api.md#websocket-streaming-protocol).
 
 #### Embargoed tables (**BL-418, 0.9.0**)
 
@@ -3175,7 +3302,9 @@ const status = await client.materializedQueries.status('filter');
 // Query results (returns all rows; options reserved for future use)
 const results = await client.materializedQueries.query('filter');
 // results.columns / results.data: the column arrays the server sends (Lead S14, 0.6.0); results.rowCount
-// results.rows: Record<string, unknown>[] — the same cells as objects
+// results.data: the cells as the body carries them (a decimal's string, a Timestamp's text, "NaN" as a string)
+// results.rows: Record<string, unknown>[] — the cells as objects, each read by its column's type (see below)
+// results.columnTypes: the columns whose type a value does not say (Decimal(p,s), Timestamp, Date, Expression, arrays, a wide Int64, a non-finite float)
 // results.stats: { rowsScanned, rowsReturned, executionMs }; results.token
 
 // Drop
@@ -3198,6 +3327,16 @@ const finished = await client.materializedQueries.refreshAndWait('filter', {
 });
 // Throws if the query reaches state 3 (Error), or if timeoutMs elapses.
 ```
+
+(**Query-3, next train; breaking**) **A result's rows are read by the body's `columnTypes`**, as a `/query` answer's are by its `types`: `results.rows` hold
+the forms of [Values in an answer](#values-in-an-answer) — a `Decimal(p,s)` its string at `s` places, a `Timestamp` and a `Date` their text, `"NaN"` and
+`"±Infinity"` as `NaN` and `±Infinity`, an `Int64` / `UInt64` past 2^53 − 1 an exact `bigint`, an array column a typed array, an `Expression` column a `Formula` — and
+`results.data` is the body as sent. A cell that is not its column's form (a tick-number `Timestamp`, a decimal at another scale, a decimal as a number) throws an
+`AoudaError` naming the column and the row. `results.columnTypes` names `Timestamp`, `Date`, `Expression`, `Decimal(p,s)` and the array columns, and, when a value needs it,
+`Int64` / `UInt64` and a non-finite `Double` / `Float32`. `client.query('filter')` reads the same result through `/query`, which answers with `types`. A result's column
+list is fixed when the query is created: a source column added later never reaches it, a type change of a carried column is followed (the result is rebuilt; a read answers
+`409 MATERIALIZED_QUERY_RESULT_SCHEMA_STALE` until the rebuild publishes, so read again), and a drop of a column the query uses is refused with `COLUMN_DROP_REFERENCED`
+(see [Table Operations](#table-operations)).
 
 A result is read with `materializedQueries.query(name)`, or through the query builder with the result's name as the source,
 `client.query('filter')`.
@@ -3346,7 +3485,8 @@ try {
   column too (it used to keep the names its snapshot gave, so a subscription that `resumeFrom` resumed, with no
   snapshot, gave the JSON object): each message is read by its own names. An integer literal past 2^53 is exact in both. `formula.equals(other)` compares two by
   structure, property order aside (`1` and `1.0` are one number in JavaScript); `formula.toString()` is its JSON text.
-- **The driven column is an ordinary typed column** (a `Decimal` is a `number` in a query read). A formula whose value cannot be computed
+- **The driven column is an ordinary typed column** (**Query-3, next train; breaking**: a `Decimal(p,s)` is a **`string`** at its scale in a read, `"480.00"` for a `Decimal(18,2)`, never a
+  `number` — [Values in an answer](#values-in-an-answer) — and so is a decimal in an `explain` answer, handed on as the server sent it: `"0.00"`, `"-830.00"`). You still write a number or a decimal text. A formula whose value cannot be computed
   leaves the cell `null`, not `0`; `client.table(name).explain(key, column)` returns a `FormulaExplanation` — the row's `kind` and `formula`,
   each reference's resolved key and current value, the `value` computed now or the `reason` it has none, the `storedValue` and the cells
   that read this one (`readBy`) — showing only what the caller may read. A division is typed `Decimal` with scale 6: `fx.round(x, 2)` it to
@@ -3381,12 +3521,15 @@ const columnar = await client.query('events')
 
 // columnar.columns: ['timestamp', 'value']
 // columnar.types: ['Timestamp', 'Double']   ← exact wire type names (capitalized)
-// columnar.data: [[...ticks as numbers], [...values]]
+// columnar.data: [['2026-11-30T15:30:00Z', ...], [...values]]   ← each cell as the server wrote it
 // columnar.rowCount: 10000
 // columnar.stats: { rowsScanned, rowsReturned, segmentsAccessed, executionMs }
 ```
 
-`columnar.types` contains the server-declared Aouda type names (`'Int64'`, `'String'`, `'Timestamp'`, `'Double'`, etc.). Timestamp values arrive as Int64 .NET ticks — use `coerceColumnarValue(value, typeName)` (exported from `@aouda/client`) to convert them to ISO 8601 strings if needed.
+`columnar.types` contains the server-declared Aouda type names (`'Int64'`, `'String'`, `'Timestamp'`, `'Double'`, `'Decimal(18,2)'`, etc.), and `columnar.data` the cells as the server wrote them
+(**Query-3, next train; breaking**): a `Timestamp` as its ISO 8601 text in UTC, a `Date` as `yyyy-MM-dd`, a decimal as a string at its scale, a non-finite float as `"NaN"`, `"Infinity"` or `"-Infinity"`, and a 64-bit
+integer past 2^53 − 1 as a `bigint`. The ticks of a `Timestamp` are no longer in it. `coerceColumnarValue(value, typeName)` (exported from `@aouda/client`) is the reader a row's
+cell goes through: it gives the value of [Values in an answer](#values-in-an-answer) and throws an `AoudaError` for a cell that is not its type's form. `columnarToRows` does it for a whole answer.
 
 ### Query responses are column-batch frames (**ColumnarRead S16, 0.3.0**)
 
@@ -3401,40 +3544,35 @@ included — or with a frame out of sequence throws `AoudaResponseError`, never 
 response started writes the error in the end frame; the client drops the frames before it and throws the `AoudaApiError` that
 error's code gets as a JSON body (an `INTERNAL_ERROR` is an `AoudaServerError`). `stats.rowsScanned` of a streamed read is the rows
 the server read. This client needs a server that speaks `ACB2`; an `ACB1` frame body (an older server) throws, naming the version. The values are the same either
-way: integers, `Date` (days since 1970-01-01), decimals and `UInt64` as numbers, `Guid` as a string, and a `Timestamp`
-row value as an ISO 8601 string. `toColumnar().data` keeps the JSON body's .NET ticks. (**LoadSpeed S13, 0.4.0**) A
-decimal column arrives as `ScaledDecimal` at the column's scale and is read as a number as before; a frame carrying the
-retired 128-bit `Decimal` kind (6) throws.
+way (**Query-3, next train; breaking**): the rows hold the values of [Values in an answer](#values-in-an-answer), whichever body carried them — a decimal a string at its scale, a `Timestamp` the ISO text
+to the tick, a `Date` `yyyy-MM-dd`, a non-finite float `NaN` / `±Infinity`, a 64-bit integer past 2^53 − 1 a `bigint`, `Guid` a string. (**LoadSpeed S13, 0.4.0**) A
+decimal column of precision 18 or less arrives as the `ScaledDecimal` kind (8) at the column's scale; (**Query-3, next train**) a `Decimal(p > 18, s)` column and every computed decimal (a `sum`,
+an arithmetic result: `Decimal(38,s)`) arrive as `ScaledDecimal128` (kind 10: `scale:u8`, then 16 bytes a row, little-endian two's complement), read to the same text. A frame
+carrying the retired 128-bit `Decimal` kind (6) or a kind this client does not know throws, naming the number.
 
 From frames, the columns are held as typed arrays (`result.typedColumns`) and `result.rows` are **views** over them
 rather than one object per row. Property access, `Object.keys`, spread, `JSON.stringify`, assignment and `delete` behave
 as on a plain object. A view cannot be structured-cloned: pass `{ ...row }` to `structuredClone`, `postMessage` or
 IndexedDB.
 
-**An `Int64` past 2^53** (**Lead S15, 0.6.0**). A row holds every integer as a JavaScript number, so a value above
-9,007,199,254,740,991 (or below its negative) is rounded, as `JSON.parse` rounds it — and a filter on the rounded value names a
-different key. From frames, the exact value is kept: `result.typedColumns[i].exact(r)` gives an `Int64` or `UInt64` cell outside
-that range as a `bigint` (any other cell as `raw(r)` gives it), and a `bigint` in a request — a `where` or `update` value, a named
+**An `Int64` past 2^53** (**Lead S15, 0.6.0**; **Query-3, next train**). A JavaScript number holds integers exactly up to 9,007,199,254,740,991 (2^53 − 1); a value past it (or below its
+negative) rounded as `JSON.parse` rounds it, and a filter on the rounded value names a different key. Now an `Int64` / `UInt64` cell outside that range is an exact **`bigint`**, from a
+frame (`get(r)`, `exact(r)`, the row) and from a JSON body alike: the client reads the integer from the body's source text, never through a `double`, so a JSON `rows`, `raw`, `get` and
+`toColumnar().data` give the `bigint` too (only a frame's `values` array holds the rounded numbers: read a cell with `get` or `exact`). A subscription names such a column `Int64` /
+`UInt64` in `column_types` when a message holds a value past the range, and reads it exactly (in MessagePack mode too). A `bigint` in a request — a `where` or `update` value, a named
 query's argument, an inserted value — is sent as its digits:
 
 ```typescript
 const result = await client.query('events').limit(100).execute();
-const id = result.typedColumns?.find((c) => c.name === 'id');
-const key = id?.exact(0) ?? result.rows[0].id;         // 9007199254740993n, not 9007199254740992
+const key = result.rows[0].id;                         // 9007199254740993n, not 9007199254740992
 await client.table('events').delete(fx.eq(fx.col('id'), fx.lit(key)));
 ```
 
-A result read as JSON (an older server) has no `typedColumns`, so its keys past 2^53 cannot be recovered.
-
-A `Timestamp` read through JSON could come back one millisecond early, because a JavaScript number cannot hold its
-.NET ticks exactly. It now reads as the millisecond the ticks round to, on both paths.
-
-`result.typedColumns[i].exact(r)` of a `Timestamp` column read from frames is a `bigint`: the stored
-.NET ticks, to the tick (a tick is 100 ns), where the cell itself is the millisecond. For an instant after 1970 the millisecond it
+A `Timestamp` is its text, which keeps every tick, so there is no rounding to a millisecond to guard against any more. `result.typedColumns[i].exact(r)` of a `Timestamp` column read from frames is a `bigint`: the
+.NET ticks, to the tick (a tick is 100 ns since 0001-01-01). For an instant after 1970 the millisecond it
 falls in is `new Date(Number((ticks - 621355968000000000n) / 10000n))` (divide the `bigint`: a tick count since 1970 of any date after 1998 is past 2^53, and
 `Number(…)` of it before dividing can land a millisecond late). The ticks themselves are what to keep when a key must name the row
-exactly (a `Timestamp` primary key with sub-millisecond ticks, which the millisecond cell cannot). A result read as JSON has no
-`typedColumns`, so no exact `Timestamp`.
+exactly. A result read as JSON has no `typedColumns`, so no `exact()`; its text names the instant to the tick all the same.
 
 ---
 
@@ -3456,3 +3594,4 @@ exactly (a `Timestamp` primary key with sub-millisecond ticks, which the millise
 | P16 G.1–G.4 | MCP cluster tools + docs | `createAoudaClusterMcpToolSet()` |
 | BL-126b (0.1.6) | `DiffSummary.columnsAltered` field; `UpdateColumnAutoIncrement` schema change type surfaced in diffs | `diff.summary.columnsAltered` |
 | Query-3 (next train) | One composable query spec: `client.query(...)`, `fx`, `agg`, `source`, `on`, paging by cursor, expression writes, `materializedQueries.create(name, spec)` | `build()`, `execute()`, `pages()`, `subscribe()` |
+| Query-3 values and notices (next train) | An answer's values exactly as the server writes them on every transport (decimals as strings, `Timestamp` / `Date` as text, `bigint` past 2^53, non-finite floats), `Decimal(38)` frames (kind 10), the `dates` option, and the `truncated`, `loaded` and `ended` notices | `ResultColumn.exact()`, `column.scaledDecimal128`, `onTruncated`, `onLoaded`, `AoudaSubscriptionServerError.path` |

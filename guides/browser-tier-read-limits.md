@@ -235,7 +235,7 @@ Golden `select-expressions-and-dates` shows `types` for a mix of these; it repor
 **Instead:**
 
 - Set `collapse_inserts: true` on the same `conflate` object. Matching inserts are held latest-wins per declared key; delivered `op` stays `"insert"`; `values_skipped` counts collapsed inserts. Transitions still flush.
-- Or declare a `latestPerKey` materialized query (no imperative HTTP create), and subscribe to a named query over that result table. Upserts carry `prev`, so a pinned-predicate subscribe conflates without `collapse_inserts`.
+- Or declare a `latestPerKey` materialized query (no imperative HTTP create), and subscribe to a named query over that result table. A latest-per-key result updates a key in place, so its changes are `update`s that carry `prev`, and a pinned-predicate subscribe conflates them without `collapse_inserts`.
 
 Do not point a 10 Hz last-price grid at an insert-only table plus default `conflate` and expect throttling.
 
@@ -274,7 +274,7 @@ These are true on the current train (P40 S01–S09, and the query spec of **Quer
 | "1–25 of 412" | `"count": true` on the definition → `totalMatches` on HTTP (omitted when false) and `total_matches` on `snapshot_complete`. Unbounded count fails apply (`NAMED_QUERY_COUNT_UNBOUNDED`). `POST …/query/count` is retired (`404 QUERY_FORM_RETIRED`) |
 | Optional facets in one definition | An `ifParam` node around each optional conjunct (`D-34`; **Query-3, next train**). An omitted argument skips the predicate. An `ifParam` stands only as a conjunct, and over a parameter not declared `"required": true` ([rule](#optional-predicates-ifparam)) |
 | Bounded sort choice | Declare `orderByChoices` in the definition; pass `orderByIndex` (0-based) in execute or subscribe (`D-35`). `orderBy` takes an expression, but only the definition writes it ([ordering by an expression](#ordering-by-an-expression)). |
-| Insert-only stream conflation | `"conflate": { "collapse_inserts": true }` on the subscribe message (`D-32`). Without this flag, default conflate is a no-op on insert-only ticks. |
+| Insert-only stream conflation | `"conflate": { "interval_ms": 100, "collapse_inserts": true }` on the subscribe message (`D-32`; `interval_ms` is required, 1 to 60 000). Without this flag, default conflate is a no-op on insert-only ticks. |
 | Server-side ranking | A computed `select` output of an aggregate MQ's spec — physically stored in the result table, orderable as a first-class column (`D-36`; **Query-3, next train**). The `derived` alternative works on base tables. |
 
 ---

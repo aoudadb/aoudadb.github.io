@@ -342,12 +342,23 @@ write you just made. The full contract is in the [HTTP reference](../reference/h
 
 ## Live subscriptions
 
-(**ADR 0072, 0.14.0**) A formula table is subscribed to like any table, by its own columns:
+(**ADR 0072, 0.14.0**) A formula table is subscribed to like any table, by its own columns. (**Query-3, next train**) The subscribe carries
+a query `spec` under the `Live` restriction, and the membership predicate is its `where`:
 
+<!-- the `subscribe-table` golden's shape, on this page's table -->
 ```json
-{ "type": "subscribe", "id": "retail-2026", "target": "pnl",
-  "filter": { "and": [ { "column": "dept", "op": "eq", "value": "Retail" },
-                       { "column": "year", "op": "eq", "value": 2026 } ] } }
+{ "type": "subscribe", "id": "retail-2026",
+  "spec": {
+    "database": "finance",
+    "from": { "table": "pnl" },
+    "where": {
+      "type": "call", "fn": "and",
+      "args": [
+        { "type": "call", "fn": "eq", "args": [ { "type": "colRef", "col": "dept" }, { "type": "literal", "value": "Retail" } ] },
+        { "type": "call", "fn": "eq", "args": [ { "type": "colRef", "col": "year" }, { "type": "literal", "value": 2026 } ] }
+      ]
+    }
+  } }
 ```
 
 - After an input edit the subscription receives the input's change, then **each formula row that changed, once**, at its final value. A
