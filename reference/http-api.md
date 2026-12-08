@@ -5860,6 +5860,7 @@ Get replication status: this node's own, and the replica set's members as this n
       "bulkLoadHold": null,
       "appliedPosition": null,
       "applyStopped": null,
+      "logIntakeStopped": null,
       "historyHead": { "term": 3, "start": 4096, "writer": "6751c41254264939819d677a00990190" }
     }
   },
@@ -5939,6 +5940,26 @@ this node; then it says where and why, and the node refuses the database's reads
 stop is not a frame's (`stream-frame-corrupt`: the stream failed its integrity check twice at that position, which stops the database's
 log as well); `retainedWalBytes` is the log the database keeps from its replay position — where a restart of the node replays from — to its end. The replica keeps appending and acknowledging
 its log while its apply is stopped. The counter `aouda.replication.apply_stops_total` counts stops since the start.
+
+(**Replication-Build-2, next train**) `logIntakeStopped` is `null` unless the database's **log intake** is stopped on this replica: its
+stream received bytes of the database — frames for its log, a bulk load's store files or an image — that the node's disk could not take
+because it is full. Nothing past `position` (the end of the node's log of the database) is appended or acknowledged, so the replica falls
+behind and counts toward no `w:majority` write; it keeps voting, and while its log is behind its peers' it cannot be elected. It is not a
+stopped apply (`applyStopped` stays `null`: the apply refused nothing) and needs no operator action beyond freeing space: the stream retries
+with a backoff (up to 30 s), and the field is `null` again once a write succeeds.
+
+```json
+"logIntakeStopped": {
+  "reason": "disk-full",
+  "position": 974,
+  "detail": "The disk holding the WAL is full: the request was not applied. Free space and retry.",
+  "sinceUtc": "2026-12-08T00:54:31.5120000Z"
+}
+```
+
+`reason` is `disk-full`; `sinceUtc` is the first failure of this stop. The node logs `LOG_INTAKE_STOPPED database=<db> reason=disk-full
+position=<p>` when the stop begins and `LOG_INTAKE_RESUMED database=<db>` when it ends. Only the member whose disk is full reports it — ask
+that member's status; the primary's `members` show it as a member whose `walPosition` does not move.
 
 (**Replication-Build-1, next train**) A member has no `subscriptions` any more: replication is chosen per database (its `replicationMode`), never per table or per replica, and `GET /admin/replication/coverage` is gone (`404`).
 
