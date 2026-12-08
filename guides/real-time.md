@@ -877,7 +877,8 @@ names the column.
 - **`@aouda/client`** (**Query-3, next train**): a `Timestamp` and a `Date` are kept as **text** by default; a decimal is a string; a
   non-finite float is `NaN` or `±Infinity`; an `Int64` or `UInt64` outside ±(2⁵³ − 1) is a `bigint` (when the message names the column, in both
   wire modes). An option, `dates: 'text' | 'date' | 'temporal'`, chooses the representation of a `Timestamp` and a `Date` alike for reads, frames
-  and subscriptions. The helpers `applyNotice` and `noticeRemoves` compare times exactly.
+  and subscriptions. The helpers `applyNotice` and `noticeRemoves` compare times exactly (a `Date` at its millisecond: a row the server keeps
+  is never removed because a `Date` rounded its time down).
 
 Details per SDK: [C#](../clients/dotnet.md), [TypeScript](../clients/typescript.md). The forms of a query's answer are the HTTP API's
 [Timestamp semantics](../reference/http-api.md#timestamp-semantics).

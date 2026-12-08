@@ -784,6 +784,19 @@ const client = new AoudaClient({ serverUrl: 'http://localhost:5000', database: '
 `'temporal'` needs a runtime that has the `Temporal` global: without it the client refuses at construction with an `AoudaError` that says to use a runtime that has it or to install a
 polyfill (`@js-temporal/polyfill`) and assign it to `globalThis.Temporal`. The client takes no dependency on one.
 
+What the option covers, and what it leaves as the wire has it:
+
+- **It converts** the rows of a read, a frame, a `returning` list (update and delete, and a named mutation's), a named query's rows, and a
+  **materialized query's `rows`**; a subscription's snapshot, and a change's `row`, `prev` and `key`, on both wire modes.
+- **It leaves the wire's form** in `ResultColumn.raw()` (the text) and `exact()` (the ticks of a `Timestamp`), in `toColumnar().data`, and in a
+  materialized answer's `data`: read these for a value to compare or store exactly. A notice's cutoff (`horizon`, `before`) stays **text** in every mode.
+- **One mode per client.** The option is read when the client is built; a program that wants two forms builds two clients, each with its own
+  streaming connection.
+- **A value read in any mode writes back**: a `Temporal.Instant` is written to the tick, a `Date` within its millisecond, a `Temporal.PlainDate` as
+  its day. That holds for an insert's body, a frame written to the server, an expression literal (`fx.lit`) and the arguments of a named subscribe, on both wire modes.
+- **A limit of `'date'`: a shared subscription's keys.** A key column of `Timestamp` type is held by its millisecond, so two keys that differ only
+  past the third place read as one key and the entry stops holding rows. For a key with 100-ns precision use `'temporal'` or `'text'`.
+
 ### Named queries: execute, page and batch
 
 (**Query-3, next train**) A named query is a query spec with holes, declared in the schema document
@@ -2487,8 +2500,9 @@ later too; one whose `where` names the partition column, only the partitions it 
 #### Named queries and the flag
 
 A named query that binds no partition key on a partitioned table is refused `PARTITION_FILTER_REQUIRED` too, on `execute()`,
-`batch()` and `subscribe()`. Each takes the flag **per call**, as a sibling of the arguments (**BL-1227, 0.9.0**). A definition
-cannot set it, and there is no batch-wide switch: each batch item carries its own.
+`batch()` and `subscribe()`. Each takes the flag **per call**, as a sibling of the arguments (**BL-1227, 0.9.0**), and there is no batch-wide
+switch: each batch item carries its own. (**Query-3, next train**) The definition's author may set it on a source of the definition, as a
+standing waiver (`from.crossPartitionAccess`): it counts on both listeners, where the call's flag counts on the admin one only.
 
 ```typescript
 import type {
@@ -2541,7 +2555,10 @@ row. A notice's time has the form the rows have the column in (**Query-3, next t
 `Date` column the `yyyy-MM-dd` text of the first day at or after the cutoff, so a held row is dropped when its day is strictly below it; the notice
 says it is a `Date` (`columnType: "date"`, and `horizonColumnType: "date"` on the snapshot event). The helpers compare times exactly, in .NET ticks,
 and read what a row or a notice can hold: ISO text (any offset; none is UTC), `yyyy-MM-dd` text, a JavaScript `Date` (the [`dates`](#dates-option)
-option's) and a `bigint` of .NET ticks (what `ResultColumn.exact()` gives for a `Timestamp`). **A `number` is no time**: a day number or a tick
+option's `'date'`), a `Temporal.Instant` or `Temporal.PlainDate` (its `'temporal'`; an `Instant` compares to the tick) and a `bigint` of .NET ticks
+(what `ResultColumn.exact()` gives for a `Timestamp`). **A `Date` is compared at its millisecond**: it cannot hold the places past the third, so the
+cutoff is floored to the millisecond for it, and a row the server keeps (its time equal to or above the cutoff) is never removed because the `Date`
+rounded its time down; a row less than a millisecond below the cutoff stays until a later notice. **A `number` is no time**: a day number or a tick
 count read as a double was a guess, and the server sends none, so a `number` removes nothing.
 
 ```typescript
