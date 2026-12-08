@@ -795,9 +795,9 @@ What the option covers, and what it leaves as the wire has it:
 - **A value read in any mode writes back**: a `Temporal.Instant` is written to the tick, a `Date` within its millisecond, a `Temporal.PlainDate` as
   its day. That holds for an insert's body, a frame written to the server, an expression literal (`fx.lit`) and the arguments of a named subscribe
   (on both wire modes, JSON and MessagePack).
-- **A limit of `'date'`: a shared subscription's keys.** The rows a client keeps for a later subscriber of the same query are held by their
-  primary key, and a key column of `Timestamp` type is a `Date` there: two keys that differ only past the third place read as one key, so the
-  client cannot keep that subscription's rows exactly. For a key with 100-ns precision use `'temporal'` or `'text'`.
+- **A shared subscription's keys are held exactly in every mode** (**Query-3, next train**). The rows a client keeps for a later subscriber of
+  the same query are identified by the text the server sent, so two `Timestamp` keys 100 ns apart are two rows even with `dates: 'date'`; a
+  later subscriber is handed them as `Date`s, which read as the same millisecond.
 
 ### Named queries: execute, page and batch
 
@@ -1773,7 +1773,7 @@ await client.table('users').update(fx.eq(fx.col('id'), fx.lit(123)), { active: f
 (**Query-3, next train; breaking**) **A write names its rows with an expression.** `update(where, values, options?)` takes the rows as an
 expression of type Bool over the table's own columns (a column reference names no source) and acts on **every** row it selects. A
 `where` that is not an expression throws a `TypeError` naming the call, sending nothing; the server refuses the retired where-clause object
-`QUERY_FORM_RETIRED`. `values` are the columns to set; an operator object such as `{ $inc: 1 }` is an expression. The options are `returning`
+`QUERY_FORM_RETIRED`. `values` are the columns to set; an operator object such as `{ $inc: 1 }` is an expression (**Query-3, next train**; on a decimal column `{ $inc: "0.25" }` adds exactly that decimal, as [the HTTP reference](../reference/http-api.md#expression-node-format) says of a literal in a write's arithmetic). The options are `returning`
 and `shape`. A table handle has no fluent read, so there is no `limit` or `offset` to carry into an update: name the rows in the expression.
 
 What each call carries (the .NET client's rule is the same):
@@ -2116,7 +2116,48 @@ seeded.tables.orders; // { insertedCount, skippedCount }
 (StudioControl S01; before, both were the union). `client.branches.diff(name)` answers the same `SchemaDiffResult` for a branch against
 its parent.
 
-#### Named queries, named mutations and materialized queries in a schema document
+#### Numbers in a schema document are exact
+
+(**Query-3, next train**) A schema document holds numbers a JavaScript `number` cannot: a named query's `where` literal, a named mutation's
+`set`, a materialized query's spec, a check's `value`, a parameter's `min` and `max`. `JSON.parse` rounds them (`9007199254740993` reads as
+`9007199254740992`), so a document exported and applied back with only its `version` changed was another schema. `schema.export()` and
+`parseSchemaDocument(text)` read every number exactly, and `schema.diff`, `apply` and `seed` write each back as it was read:
+
+| A number in the document | Reads as | Writes back as |
+|---|---|---|
+| an integer within ±(2⁵³ − 1), `1.5`, `0.1`, `1e3` | the `number` `JSON.parse` gives | the same token |
+| an integer past ±(2⁵³ − 1) | a `bigint` | its digits |
+| a fraction or an exponent no double holds (`12345678901234567890.123456`, `0.1234567890123456789`, `1e999`) | an `ExactJsonNumber` | its `text` |
+
+`ExactJsonNumber` is a class exported from `@aouda/client`. Its `text` is the number as the server stored it (the JSON token, never rounded);
+`valueOf()`, `Number(x)` and `toJSON()` give the nearest double, and `toString()` returns the `text`. It is not a string, because a string is
+another JSON type on `apply`.
+
+```typescript
+import { parseSchemaDocument, ExactJsonNumber } from '@aouda/client';
+
+const doc = parseSchemaDocument(text);            // the document held as text: a paste-in box, a file the application read
+const exported = await client.schema.export();    // the same reader
+const c = (exported as any).namedQueries.big.params.n.max;
+if (typeof c === 'bigint') console.log(c);        // 9007199254740993n
+else if (c instanceof ExactJsonNumber) console.log(c.text);   // "12345678901234567890.123456"
+await client.schema.apply(exported);              // each number goes back as it was read
+```
+
+- **`parseSchemaDocument(text)`** is the exact reader for a document the application holds as text (a schema document or a seed document, what
+  `schema.seed` takes); it throws `SyntaxError` where `JSON.parse` would. Use it instead of `JSON.parse` for any text that will be applied.
+- **A caller that serialises the document itself** must write each number by its digits or its `text`: `JSON.stringify` throws on a `bigint`
+  and writes an `ExactJsonNumber` as its nearest double. Send the document through the client (`apply`, `diff`, `seed`) or the CLI, which write
+  it exactly.
+- **What a caller that reads an exported literal sees:** a literal beyond a double is a `bigint` or an `ExactJsonNumber` where it was a rounded
+  `number`; `NamedQueryParamConstraint.min` and `.max` are `number | bigint | ExactJsonNumber`, and `NamedQueryFreshness.maxLagBytes` is
+  `number | bigint`. Code that read them as a `number` must handle the other forms.
+- **MessagePack mode** (`streaming: { wireMode: 'msgpack' }`). A subscription's filter literal or a named call's argument built from such a
+  document goes out as the **string** of the number's `text` (`"12345678901234567890.123456"`): MessagePack has no decimal, and a decimal
+  travels as a string on every transport. The server reads that string beside a **decimal** operand as the same exact number the JSON token
+  is (`12.50` and `"12.50"` against a `Decimal(18,2)` column), and a `bigint` stays MessagePack's integer. Beside a `Double`, `Float32` or
+  integer operand, or with nothing to type it, the server reads a string as a string, where the JSON token is a number (a comparison of it
+  with a number is `QUERY_EXPR_TYPE`): pass a plain `number` or a `bigint` there. Before, such a number reached the server as a map `{ "text": "…" }`.
 
 (**Query-3, next train; breaking**) A schema document declares a named query, a named mutation or a materialized query on a **query spec**.
 `SchemaDocument.namedQueries.<name>` is a `NamedQueryDefinition`: `spec` (a `NamedSpec`: the members of a query with no `database`, no
@@ -2345,6 +2386,12 @@ npx @aouda/client schema seed --server http://localhost:5000 --database mydb --f
 (**Lead S12, 0.6.0**) The seed file's tables hold their rows as column arrays —
 `{ "tables": { "orders": { "columns": ["id", "status"], "data": [[1, 2], ["open", "paid"]] } } }`; a table given as `"rows"` is
 refused `400 ROW_OBJECTS_UNSUPPORTED` ([HTTP reference](../reference/http-api.md#schema-seed)).
+
+(**Query-3, next train**) The schema commands read a schema file, an environment overlay (`aouda.schema.<env>.json`) and a seed file with every
+number exact, as [`parseSchemaDocument`](#numbers-in-a-schema-document-are-exact) does, and send each as written: a number past a double's
+precision is not rounded on the way to the server. So the round trip `schema export --output f.json` → `schema apply --file f.json` (and
+`diff`, `validate`, `seed`) applies the numbers the server stored. A file that is not JSON is refused with the same message as before, and
+so is a long number where an object belongs (a whole file, an overlay's `settings`, `tables`, `policy`, `retention` or `durability`).
 
 ---
 
