@@ -42,8 +42,8 @@ X-Aouda-Protocol-Version: 4
 
 | The request names | Server behavior |
 |---|---|
-| Nothing (no header) | Served. `curl`, probes, a browser's OIDC redirect and a replica join name none. The `aouda` CLI and the installer name `3`: against a server of another version a command prints the server's refusal and exits `1`. |
-| `3` exactly | Served. |
+| Nothing (no header) | Served. `curl`, probes, a browser's OIDC redirect and a replica join name none. The `aouda` CLI and the installer name `4`: against a server of another version a command prints the server's refusal and exits `1`. |
+| `4` exactly | Served. |
 | Anything else — another number (`1`, `2`, `3`), an empty value, `+4`, `04`, `4.0`, text, two values (`4, 4`) or two header lines | `400 Bad Request`, code `PROTOCOL_VERSION_UNSUPPORTED`, no `Retry-After`: no retry can succeed. |
 
 The refusal is checked on every route (data, auth, admin, long poll, `/health`, `/ready`, an unknown path) on both listeners, before
@@ -762,7 +762,7 @@ All errors return a JSON body with this structure:
 }
 ```
 
-(**Query-3, next train**) A refusal of a [query spec](#post-apidatabasesdbquery), of a write's `where` or `orderBy`, and of a materialized-query create adds two members. Both are absent from every other refusal.
+(**Query-3, next train**) A refusal of a [query spec](#post-apidatabasesdbquery), of a write's `where` or `orderBy`, and of a materialized-query create adds two members. A named execute's or a batch's refusal carries `path` too (into its own body: `/args/<name>`, `/queries/1/args/<name>`), as does a refused `schema/apply` of a named query (`/schema/namedQueries/<name>/…`); a refusal of no member has neither.
 
 | Member | Meaning |
 |---|---|
@@ -858,12 +858,12 @@ field of another version, a response's field echoed back — now gets `400 REQUE
 | `ROW_OBJECTS_UNSUPPORTED` | 400 / 415 | (**Lead S12, 0.6.0**) A write body carries row objects (`rows`, or a named mutation's batch argument given as an array of objects), which no surface reads any more: `POST …/rows`, a branch insert, a named mutation's `batchParam`, the schema seed and `aouda.seed.json`, and a WebSocket `stream_rows` (as its `error` code). A bulk-load `:append` sent as NDJSON (`application/x-ndjson`) is refused the same way with `415`. Send [column arrays](#column-arrays-the-write-body) — `columns`, `data` and, for a cell that is not given, `absent` — or upgrade the client library. Nothing was written |
 | `MISSING_TABLE` | 400 | Table name is missing from request |
 | `MISSING_DATABASE` | 400 | Database name is missing or empty in request (v2: set the `database` field in the request body) |
-| `INVALID_OPERATOR` | 400 | (**Query-3, next train**) Invalid comparison operator in a **policy, check or transform** `where` clause (a condition's `op`) — the one place the `where`-clause form is kept. It is no longer a query code: an operator in a query or a write is a `call.fn`, and an unknown one is `SCHEMA_EXPR_UNKNOWN_FUNCTION` |
+| `INVALID_OPERATOR` | 400 | (**Query-3, next train**) No route answers it any more. An operator in a query or a write is a `call.fn`, and an unknown one is `SCHEMA_EXPR_UNKNOWN_FUNCTION`; an unknown `op` in a **policy, check or transform** condition (the one place the `where`-clause form is kept) is refused when the policy or the schema is applied, by that apply's own validation |
 | `INVALID_COLUMN` | 400 | Invalid column name or reference |
 | `INVALID_VALUE` | 400 | Invalid value type or format |
 | `FRAME_VERSION_UNSUPPORTED` | 415 | (**Lead S09, 0.6.0**) A column-batch body of a version this server no longer reads: an `ACB1` frame, or the retired media type `application/vnd.aouda.column-batch`. The message names the version found and the one expected (`ACB2`, `application/vnd.aouda.column-batch-v2`). Upgrade the client; nothing of the request was applied |
-| `RESULT_TOO_LARGE` | 400 | (**release blockers, 0.3.0**) A result exceeds `Aouda:Query:MaxResultRows` (default 1 000 000). (**Query-3, next train**) Only the whole-result read `POST …/materialized-queries/{name}/query` can reach it now: a query spec answers a page, bounded by `limit` and by `offset + limit` (`QUERY_LIMIT_OUT_OF_RANGE`), and a whole table is read with [`POST …/tables/{name}/export`](#post-apidatabasesdbtablesnameexport). The message names the row count, the ceiling and its key. No `Retry-After`: the same read is refused the same way. Read the result through `POST …/query` with `limit` and `after`, or have the operator raise the setting. It was `503 MEMORY_BUDGET_EXCEEDED` with a `Retry-After` a retry could not honour |
-| `STATEMENT_TOO_LARGE` | 400 | The statement **alone** needs more memory than the read path may ever hold on this database — its transient budget (`T15`, a fraction of the database's governed share), the ceiling a read has when no other work is running. A `DELETE` or `UPDATE` (on `…/rows`, in a `rows/batch` — as its first operation — or as a named mutation) whose matched rows, or a read (`/query`, a named query, a branch query, `POST …/materialized-queries/{name}/query`, a subscription's snapshot) whose held result, cannot fit it. **No `Retry-After`: the same statement is refused the same way on an idle server.** (**Query-3, next train**) On a query spec the refusal's `path` names the stage that was refused (`/group`, `/joins/0`). Nothing was applied. The message names the bytes the statement needs and the ceiling; `details` says what to do: narrow the statement (a tighter `where`, a `limit`, a `DELETE` in pieces) or have the operator raise the database's share. On a WebSocket it is the `error` frame's `code`, its message ending with that remedy instead of "retry after N s"; in a column-batch frame response it is the error end frame's `code` with `status` 400; an auth endpoint (sign-in, sign-up, refresh, MFA) answers it `400` in the auth error payload, `error: STATEMENT_TOO_LARGE`. Before, it was `503 MEMORY_BUDGET_EXCEEDED` with a `Retry-After`, every time, and a client that honoured it (both SDKs do) retried to its own bound. A statement that fits alone and was refused because other work held the memory is still `MEMORY_BUDGET_EXCEEDED`. Also a **request** whose own estimated bytes exceed the most the server may give any one request — the memory room, the database's (or the server's, when smaller) memory budget less the reserve it holds for small writes and auth: an insert or upsert on any route (`…/rows`, a named mutation, a branch insert, `schema/seed`, `stream_rows`; a column body is estimated at 256 bytes a row), a request body's decode (below), a bulk load's `:append` frame or JSON body and its `:begin`, and a password hash on a server whose room is under 64 MiB. It is refused **at once**, no `Retry-After`; the message names the bytes the request needs and that room (*"Memory refused in database 'shop': this request needs an estimated 70,720,256 bytes and the most any one request may take is 70,464,308 (…), so retrying cannot succeed."*), and `details` is the remedy for a write: send fewer rows in one request (a bulk load's: smaller frames, or several JSON bodies), or have the operator raise the database's memory share or the server's memory budget. A read that meets the same bound is told to narrow its statement; a bulk load's `:begin` (its 8 MiB opening grant) and a `:refresh` (its rebuild's memory floor) are told the operator's settings, since the client cannot send them in pieces. Before, such a request waited 10 s and was refused `503 MEMORY_BUDGET_EXCEEDED` with a `Retry-After`, on an idle server, every time; a JSON `:append` body was `413 INVALID_REQUEST` |
+| `RESULT_TOO_LARGE` | 400 | (**release blockers, 0.3.0**) A result exceeds `Aouda:Query:MaxResultRows` (default 1 000 000). (**Query-3, next train**) Only the whole-result read `POST …/materialized-queries/{name}/query`, and a frame export that is held rather than streamed (below), can reach it now: a query spec answers a page, bounded by `limit` and by `offset + limit` (`QUERY_LIMIT_OUT_OF_RANGE`), and a whole table is read with [`POST …/tables/{name}/export`](#post-apidatabasesdbtablesnameexport). The message names the row count, the ceiling and its key. No `Retry-After`: the same read is refused the same way. Read the result through `POST …/query` with `limit` and `after`, or have the operator raise the setting. It was `503 MEMORY_BUDGET_EXCEEDED` with a `Retry-After` a retry could not honour |
+| `STATEMENT_TOO_LARGE` | 400 | The statement **alone** needs more memory than the read path may ever hold on this database — its transient budget (`T15`, a fraction of the database's governed share), the ceiling a read has when no other work is running. A `DELETE` or `UPDATE` (on `…/rows`, in a `rows/batch` — as its first operation — or as a named mutation) whose matched rows, or a read (`/query`, a named query, a branch query, `POST …/materialized-queries/{name}/query`, a subscription's snapshot) whose held result, cannot fit it. **No `Retry-After`: the same statement is refused the same way on an idle server.** (**Query-3, next train**) On a query spec the refusal's `path` names the stage that was refused when it has a member of its own (`/group`, `/distinct`, `/orderBy`); a join's build, a page and the other stages carry none. Nothing was applied. The message names the bytes the statement needs and the ceiling; `details` says what to do: narrow the statement (a tighter `where`, a `limit`, a `DELETE` in pieces) or have the operator raise the database's share. On a WebSocket it is the `error` frame's `code`, its message ending with that remedy instead of "retry after N s"; in a column-batch frame response it is the error end frame's `code` with `status` 400; an auth endpoint (sign-in, sign-up, refresh, MFA) answers it `400` in the auth error payload, `error: STATEMENT_TOO_LARGE`. Before, it was `503 MEMORY_BUDGET_EXCEEDED` with a `Retry-After`, every time, and a client that honoured it (both SDKs do) retried to its own bound. A statement that fits alone and was refused because other work held the memory is still `MEMORY_BUDGET_EXCEEDED`. Also a **request** whose own estimated bytes exceed the most the server may give any one request — the memory room, the database's (or the server's, when smaller) memory budget less the reserve it holds for small writes and auth: an insert or upsert on any route (`…/rows`, a named mutation, a branch insert, `schema/seed`, `stream_rows`; a column body is estimated at 256 bytes a row), a request body's decode (below), a bulk load's `:append` frame or JSON body and its `:begin`, and a password hash on a server whose room is under 64 MiB. It is refused **at once**, no `Retry-After`; the message names the bytes the request needs and that room (*"Memory refused in database 'shop': this request needs an estimated 70,720,256 bytes and the most any one request may take is 70,464,308 (…), so retrying cannot succeed."*), and `details` is the remedy for a write: send fewer rows in one request (a bulk load's: smaller frames, or several JSON bodies), or have the operator raise the database's memory share or the server's memory budget. A read that meets the same bound is told to narrow its statement; a bulk load's `:begin` (its 8 MiB opening grant) and a `:refresh` (its rebuild's memory floor) are told the operator's settings, since the client cannot send them in pieces. Before, such a request waited 10 s and was refused `503 MEMORY_BUDGET_EXCEEDED` with a `Retry-After`, on an idle server, every time; a JSON `:append` body was `413 INVALID_REQUEST` |
 | `ARRAY_COLUMN_UNSUPPORTED` | 400 | (**BL-035, 0.9.0**) An [array column](../guides/array-columns.md) is used where it cannot be: in a primary key, `unique`, `references`, partition or cluster column, `autoIncrement`, a `default` given as text, `derived`, a check, a transform predicate, the permission column or a `memoryFilter`; in a query's `where` (a null test included), `orderBy`, `group.by`, an aggregate's argument (`count(col)` included), `distinct`, a `select` expression's input, a join key or a `pick` key; in a `setExpr`, a named mutation's `where` or `orderBy`, or a `min` / `max` / `maxLength` / `enum` constraint on a parameter it is written from; in an row conditions rule (on `/query` and a join side, a named query, `POST …/materialized-queries/{name}/query`, at subscribe, and on an update or delete: `PATCH` / `DELETE …/rows`, `POST …/rows/batch`, a named mutation's `update` or `delete` — an insert checked against such a rule is denied with `403`); in a `DELETE …/rows` or `rows/batch` delete's `orderBy`; in a subscription's `where` or `conflate.key` (an `error` message with this code); in a bulk-load route or tee under `applyTransforms` that copies it into a column of another type or a scalar into it; or as an edge table's source, destination or label column: an array **property**
 of an edge table is accepted at create and at `POST …/tables/{name}/columns` — it was refused, with the clause "a column of an edge
 table", since 0.9.0). The `error` names the column, its type and the clause: `ARRAY_COLUMN_UNSUPPORTED: column 'Samples.D' is Double[]; an array column cannot be used in a where (an array column can only be selected — ADR 0067 D-5).` In a named query or materialized definition applied with `schema apply`, the entry is `Failed` and its reason starts with the code, instead of a `400`. A bad **value** (a non-finite or null element, an over-limit array) is not this code: it is the surface's own invalid-value code, `NAMED_QUERY_BIND_FAILED`, `NAMED_MUTATION_BIND_FAILED` or `INVALID_REQUEST` |
@@ -881,7 +881,7 @@ table", since 0.9.0). The `error` names the column, its type and the clause: `AR
 | `INVALID_REQUEST` | 400; a realtime `error` | reader, route | the member; `/database` when it is not the route's | Not JSON, a missing `from`, a member of the wrong JSON type, a value outside an enum (`joins[].type: "outer"`), an alias that is not an identifier, the body's `database` that is not the path's |
 | `QUERY_SOURCE_ALIAS_DUPLICATE` | 400 | validator | the second `as` | Two sources with one alias (compared ignoring case) |
 | `QUERY_SOURCE_NOT_IN_SCOPE` | 400 | validator | the `colRef`'s `source` | A `source` that names no alias in scope (a write's `where` names no source at all) |
-| `QUERY_COLUMN_AMBIGUOUS` | 400 | validator | the `colRef` | An unqualified column that more than one source has; write `source` |
+| `QUERY_COLUMN_AMBIGUOUS` | 400 | binding | the `colRef` | An unqualified column that more than one source has; write `source` |
 | `QUERY_COLUMN_NOT_GROUPED` | 400 | validator | the `colRef` | A `colRef` after a `group` that is not one of its outputs; an `orderBy` key under `distinct` that is not an output |
 | `QUERY_OUTPUT_NAME_REQUIRED` | 400 | validator | the item | A `select` item or an aggregate that needs an `as` (anything but a bare `colRef`) |
 | `QUERY_OUTPUT_NAME_DUPLICATE` | 400 | validator | the second name | Two outputs with one name, ignoring case |
@@ -910,9 +910,9 @@ table", since 0.9.0). The `error` names the column, its type and the clause: `AR
 | `PARTITION_FILTER_REQUIRED` | 400 | binding | the source | A partitioned source with no partition filter and no `crossPartitionAccess` |
 | `QUERY_AGGREGATE_OVERFLOW` | 400 | run | the aggregate | An exact `sum` outside its type |
 | `QUERY_SPILL_LIMIT_EXCEEDED` | 400 | run | the join | A query's spill files passed `Aouda:Query:MaxSpillBytes` |
-| `RESULT_TOO_LARGE` | 400 | run | — | Only the whole-result read of a materialized query can reach it now |
-| `STATEMENT_TOO_LARGE` | 400 | run | the stage | A stage that alone exceeds what one request may hold. No `Retry-After` |
-| `MEMORY_BUDGET_EXCEEDED` | **503** + `Retry-After` | run | the stage | Other work holds the memory; retry after `Retry-After` |
+| `RESULT_TOO_LARGE` | 400 | run | — | Only the whole-result read of a materialized query, and a frame export that is held, can reach it now |
+| `STATEMENT_TOO_LARGE` | 400 | run | `/group`, `/distinct` or `/orderBy`; none for another stage | A stage that alone exceeds what one request may hold. No `Retry-After` |
+| `MEMORY_BUDGET_EXCEEDED` | **503** + `Retry-After` | run | as `STATEMENT_TOO_LARGE` | Other work holds the memory; retry after `Retry-After` |
 | `MATERIALIZED_QUERY_RESULT_SCHEMA_STALE` | **409** | binding | the source's `table`; `—` on the result's own route | A materialized result is being **rebuilt** to a new schema — a carried column of its source was dropped or retyped (a column added never reaches it). **Retry** once the rebuild has published; there is nothing to drop or re-create, and a process that stops first rebuilds it at the next open. Not a `Retry-After` |
 | `NAMED_QUERY_OPTIONAL_PREDICATE_INVALID` | 400 | validator, apply | the `ifParam` | An `ifParam` outside a named definition, or not in a conjunct position (under `or`, `not`, `conditional`, an `on`, a `select`) |
 | `NAMED_QUERY_PROJECTION_REQUIRED` | 400 | apply | `/…/spec` | A named definition with no `select` |
@@ -2485,7 +2485,7 @@ A page is bounded by `limit`, so a spec's answer never reaches `RESULT_TOO_LARGE
 - **`400 STATEMENT_TOO_LARGE`** — the stage alone is more than the most one request may hold on an idle server. No `Retry-After`: the same query is refused the same way. Narrow it (a tighter `where`, a smaller `limit`, fewer groups).
 - **`503 MEMORY_BUDGET_EXCEEDED`** with **`Retry-After`** — other work holds the memory now, and a retry can succeed. Ask again after `Retry-After`, as both SDKs do.
 
-Both carry `path` at the stage that was refused (`/group`, `/joins/0`). A group over every row of a table, while other work holds the memory:
+Both carry `path` at the stage that was refused when it is `group`, `distinct` or `orderBy` (`/group`); a join's build, a page and the admission door carry none. A group over every row of a table, while other work holds the memory:
 
 <!-- golden: refuse-memory-budget -->
 ```json
@@ -2502,7 +2502,7 @@ Both carry `path` at the stage that was refused (`/group`, `/joins/0`). A group 
 
 | Surface | Retired member | Replacement |
 |---------|----------------|-------------|
-| `POST …/query`, the branch query, a materialized query's `spec` | top-level `table` | `from.table` |
+| `POST …/query`, the branch query, a table subscription's `spec`, a materialized query's `spec` | top-level `table` | `from.table` |
 | | `selectExpr`; a `select` item that is a string | `select[i] = { "expr", "as" }` |
 | | top-level `aggregates` and `groupBy` (`func`, `column`, `alias`, `bucket`) | `group.aggregates`, `group.by`, `dateTrunc` |
 | | `perKey` | `group.pick` |
@@ -2905,7 +2905,7 @@ Each element may also carry **`crossPartitionAccess`** (boolean, camelCase, omit
 }
 ```
 
-A refused slot, beside an answered one:
+A refused slot:
 
 ```json
 {
@@ -2941,13 +2941,13 @@ Content-Type: application/json
 Over cap (33 names):
 
 ```json
-{ "code": "NAMED_QUERY_BATCH_TOO_LARGE", "error": "Named query batch exceeds 32 elements." }
+{ "code": "NAMED_QUERY_BATCH_TOO_LARGE", "error": "Named query batch exceeds 32 elements.", "path": "/queries" }
 ```
 
 A named-mutation name in `queries`:
 
 ```json
-{ "code": "NAMED_QUERY_BATCH_MUTATION", "error": "Named query batch must not include a named-mutation name." }
+{ "code": "NAMED_QUERY_BATCH_MUTATION", "error": "Named query batch must not include a named mutation.", "path": "/queries/1/name" }
 ```
 
 (**BL-1417, 0.12.0**) The route needs a credential and nothing else (`anonymous` cannot run a batch, whatever it may `execute` one at a time); each slot is authorised separately, and a slot the caller may not execute (no `execute` statement for its name) is that slot's `NAMED_QUERY_NOT_FOUND` on both listeners, the same as an unknown name. A caller who may execute none gets HTTP 200 with every slot masked, not a 403. An unsigned data-plane caller keeps the **request-level 404** `NAMED_QUERY_NOT_FOUND`, and the admin listener keeps 401 for it. (**BL-1417 review, 0.13.0**) When no slot is admitted the response is `{ "results": [ …NAMED_QUERY_NOT_FOUND slots… ], "token": "" }`; a slot naming a mutation is `NAMED_QUERY_BATCH_MUTATION` only for a caller that may execute that mutation, and an unknown slot for anyone else.
@@ -3234,7 +3234,7 @@ The body is empty (`{}`); the answer is structural.
 }
 ```
 
-The caller is authorized for `read` on that table of the **parent** (a branch is not a resource of its own), then the rows are filtered as a `/query` of the same table: the row condition, and the embargo cutoff on a base table. A table that requires a partition-key filter, and whose row condition does not supply one, is `400 PARTITION_FILTER_REQUIRED` unless the source sets `crossPartitionAccess` (`from.crossPartitionAccess`), as on `/query`. A branch table whose partition key, or whether a key filter is required, differs from the live table's is `403 AUTH_POLICY_DENIED` with remedy `none`, and nothing is scanned: a guard turned on after the branch was cut is refused rather than full-scanned. A materialized result the live database has dropped or replaced is refused the same way. An unknown branch is `404 NOT_FOUND`, an unknown table `404 TABLE_NOT_FOUND` at `/from/table`. A caller who may not read the table is refused before the branch is opened.
+The caller is authorized for `read` on that table of the **parent** (a branch is not a resource of its own), then the rows are filtered as a `/query` of the same table: the row condition, and the embargo cutoff on a base table. A table that requires a partition-key filter is `400 PARTITION_FILTER_REQUIRED` unless the spec's own `where` (or the source's `filter`) has `eq` / `in` on every partition-key column, or the source sets `crossPartitionAccess` (`from.crossPartitionAccess`), as on `/query`: the row condition scopes the rows and does not count. A branch table whose partition key, or whether a key filter is required, differs from the live table's is `403 AUTH_POLICY_DENIED` with remedy `none`, and nothing is scanned: a guard turned on after the branch was cut is refused rather than full-scanned. A materialized result the live database has dropped or replaced is refused the same way. An unknown branch is `404 NOT_FOUND`, an unknown table `404 TABLE_NOT_FOUND` at `/from/table`. A caller who may not read the table is refused before the branch is opened.
 
 A branch's first query or insert moves the buffered rows its create copied into the branch's segments. If that copy cannot be read
 (a damaged file), both routes answer `500 EXACT_RESTORE_REFUSED` and keep the files; the remedy is to delete the branch and create it
@@ -5234,8 +5234,8 @@ retry from the failed operation. What each answer means for what was applied:
   refusal of operation 0 (`403 AUTH_ROW_DENIED`): nothing was applied. Those checks run before the first operation
   commits. (**BL-1303, 0.9.0**)
   So does the check of every operation against the table's schema: a `set` value its column refuses
-  (`"many"` into an `Int32`, 40000 into an `Int16`) or a `null` for a column that is not nullable, and a delete's `orderBy` column the
-  table does not have are `400 INVALID_REQUEST` *Operation[i] …*, nothing applied; a delete's `orderBy` array column is
+  (`"many"` into an `Int32`, 40000 into an `Int16`) or a `null` for a column that is not nullable is `400 INVALID_REQUEST` *Operation[i] …*, nothing applied; a delete's `orderBy`
+  column the table does not have is `400 COLUMN_NOT_FOUND` at `/operations/<i>/orderBy/<j>/expr/col` (**Query-3, next train**), nothing applied; a delete's `orderBy` array column is
   `400 ARRAY_COLUMN_UNSUPPORTED`, nothing applied. An update's `set` column the table does not have follows the table's
   `schemaEvolution` (**BL-1179, next train**): on an `inferred` or `open` table it is added (typed by its value; a batch has no
   `shape`) and the operations apply; on a `declarative` table the batch is `409 SCHEMA_EVOLUTION_FORBIDDEN`, nothing applied, the message

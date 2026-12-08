@@ -465,7 +465,8 @@ sources with two aliases, which is how a dimension is joined in two roles. (**Qu
 
 ## Groups, aggregates and `having`
 
-`group.by` lists the keys, each `{expr, as?}`, and `group.aggregates` the aggregates, each `{fn, arg?, as}`; `as` is
+`group.by` lists the keys, each `{expr, as?}`, and `group.aggregates` the aggregates, each `{fn, arg?, as, orderBy?, fraction?}`
+(`orderBy` for `first` / `last` only, which need it; `fraction` for `percentile` / `percentileDisc` only); `as` is
 required, there is no derived name. The answer is the keys, then the aggregates, in the order written. A `having` is a
 predicate over those outputs, and with no `select` the answer is the outputs as they are:
 

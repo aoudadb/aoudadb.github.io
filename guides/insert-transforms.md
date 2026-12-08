@@ -209,7 +209,7 @@ Rules worth knowing before you design around it:
   or decimals and a `Double` beside a floating operand. A result the target column cannot hold (`u - 10` into a `UInt32`) is refused as
   `INVALID_REQUEST`.
 - `cast` accepts only `Int32`, `Int64`, `Int16`, `Byte`, `UInt16`, `UInt32`, `UInt64`, `Double`, `Float32`, `Decimal(p,s)` (e.g. `"Decimal(18,6)"`, `p` up to 38 (**Query-3, next train**); **LoadSpeed S13, 0.4.0** — plain `"Decimal"` is refused), `String`. **`Timestamp`, `Date`, `Guid`, `Bool`, and vector types are not castable.** Float→integer casts truncate toward zero, and a finite value outside the target range is an error rather than a silent wrap.
-- There is **no timestamp truncation function**. Bucketing a timestamp to a day or an hour is a partition-key function (`TruncateToDay` and friends) or a materialized-query `group.by` term (`dateTrunc`), not a derived column.
+- Bucketing a timestamp is `dateTrunc` (`{"fn": "dateTrunc", "args": [{"type": "literal", "value": "day"}, <a Timestamp>]}`) or `dateBin`, in a derived column as in a query; `datePart`, `dateAdd` and `dateDiff` are there too (**Query-2**). A partition key's own bucketing is its partition-key function (`TruncateToDay` and friends).
 - Unknown `fn`, wrong arity, or a non-literal `cast` type fails **schema apply** with `SCHEMA_EXPR_UNKNOWN_FUNCTION` — not at insert time. The same validation runs on the expressions of `namedQueries[].spec` (**Query-3, next train**) and on `namedMutations[].setExpr`.
 
 This is deliberately not a general expression language. It covers normalization — the tidying an ingest hop does — so that hop can be deleted. It does not cover lookups, I/O, or cross-row state; those are still [a service's job](division-of-responsibility.md). (**ADR 0072, 0.14.0**) A [formula](formulas.md) — the value of an `Expression` column — is the one place an expression may read another row (`cellRef`, by full primary key); insert-time transforms stay row-local, and a formula is never written through a transform.
@@ -499,7 +499,6 @@ await client.table("VendorTick").insertMany([
 - Loops, branch trees, or calls out of process (embedded functions / Tier 3).
 - Transforms that fire on bulk load without an explicit intent flag (deliberately loud).
 - Mixing named mutations into a transform graph.
-- Timestamp truncation as a derived `call` — use a partition-key function or a materialized-query `group.by` term.
 - `cast` to `Timestamp`, `Date`, `Guid`, `Bool`, or a vector type.
 - A built-in dead-letter queue. Quarantine is a table plus a catch-all `route`.
 

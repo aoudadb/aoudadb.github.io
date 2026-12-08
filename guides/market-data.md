@@ -591,7 +591,7 @@ and [Sizing](sizing.md#mq-result-residency).
 ] }
 ```
 
-`ifParam` is TRUE when the caller leaves its param unbound, so the conjunct disappears; if the arg is supplied, its `then` applies. It stands only as a conjunct (a whole `where`, or an argument of `and`): under `or` or `not` it would widen or flip the predicate when unbound, and is refused `NAMED_QUERY_OPTIONAL_PREDICATE_INVALID`, as it is outside a named query's definition. Those params must declare `"required": false`: an `ifParam` over a required param is refused the same way. A required param with no `ifParam` still throws `NAMED_QUERY_PARAM_REQUIRED` when the caller omits it. A conjunct under `ifParam` never counts as partition-key coverage for `count: true`.
+`ifParam` is TRUE when the caller leaves its param unbound, so the conjunct disappears; if the arg is supplied, its `then` applies. It stands only as a conjunct (a whole `where`, or an argument of `and`): under `or` or `not` it would widen or flip the predicate when unbound, and is refused `NAMED_QUERY_OPTIONAL_PREDICATE_INVALID`, as it is outside a named query's definition. Those params must not declare `"required": true` (one that does not declare it is optional): an `ifParam` over a required param is refused the same way. A required param with no `ifParam` still throws `NAMED_QUERY_PARAM_REQUIRED` when the caller omits it. A conjunct under `ifParam` never counts as partition-key coverage for `count: true`.
 
 **Execute with no filter (all listings, page 0):**
 
@@ -654,7 +654,7 @@ The default sort is `changePct` descending. A caller can pick an alternative sor
 
 ### Pattern 1 — one attribute value (single ticker per user)
 
-Each user's principal carries an attribute (for example `ticker: ["AAPL"]`), and the `execute` statement's `where` binds the partition key to it, with the condition `{ "column": "ticker", "op": "eq", "principal": "attributes.ticker" }`. The condition is added to the query, and it satisfies the partition filter. Ideal for apps where each end user watches one symbol.
+Each user's principal carries an attribute (for example `ticker: ["AAPL"]`), and the `execute` statement's `where` binds the partition key to it, with the condition `{ "column": "ticker", "op": "eq", "principal": "attributes.ticker" }`. The condition is added to the query and scopes its rows. (**Query-3, next train**) It does not satisfy the partition filter: the definition's own `where` binds the partition key to a parameter (`quotes.watchlist`'s `in`), and the statement pins that parameter's rows to the caller. Ideal for apps where each end user watches one symbol.
 
 See [Row conditions](../auth/authorization.md#row-conditions).
 

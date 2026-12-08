@@ -814,13 +814,50 @@ var result = await client.QueryAsync(
 
 ### HTTP
 
-Put the computed columns in `select`, beside the physical ones:
+Put the computed columns in `select`, beside the physical ones (`POST /api/databases/shop/query`):
 
-@@REQ select-expressions-and-dates cut-select-expr2@@
+<!-- golden: select-expressions-and-dates (cut down to the page's columns) -->
+```json
+{
+  "database": "shop",
+  "from": {"table": "orders"},
+  "where": {"type": "call", "fn": "lte", "args": [{"type": "colRef", "col": "id"}, {"type": "literal", "value": 103}]},
+  "select": [
+    {"expr": {"type": "colRef", "col": "id"}},
+    {
+      "expr": {
+        "type": "arithmetic",
+        "op": "-",
+        "left": {"type": "colRef", "col": "amount"},
+        "right": {"type": "coalesce", "args": [{"type": "colRef", "col": "discount"}, {"type": "literal", "value": 0}]}
+      },
+      "as": "net"
+    },
+    {
+      "expr": {
+        "type": "conditional",
+        "when": {"type": "call", "fn": "gt", "args": [{"type": "colRef", "col": "amount"}, {"type": "literal", "value": 100}]},
+        "then": {"type": "literal", "value": "big"},
+        "else": {"type": "literal", "value": "small"}
+      },
+      "as": "size"
+    }
+  ],
+  "orderBy": [{"expr": {"type": "colRef", "col": "id"}}]
+}
+```
 
 **Response** (columnar format):
 
-@@ANS select-expressions-and-dates cut-select-expr2@@
+<!-- golden: select-expressions-and-dates (cut down to the page's columns) -->
+```json
+{
+  "columns": ["id", "net", "size"],
+  "types": ["Int64", "Decimal(38,2)", "String"],
+  "data": [[101, 102, 103], ["120.00", "75.50", "40.00"], ["big", "small", "small"]],
+  "rowCount": 3
+}
+```
 
 `amount` is a `Decimal(18,2)` column and `discount` a nullable one: `amount - coalesce(discount, 0)` is a `Decimal(38,2)`, computed
 exactly and answered as a string with its two places. A decimal times a decimal has the sum of their scales

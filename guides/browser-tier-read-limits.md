@@ -108,7 +108,7 @@ Hand-written rationale is in the sections after this block. Do not edit the tabl
 
 A subscription refuses what the `Live` table lists, with `QUERY_STAGE_NOT_SUBSCRIBABLE`. (**Query-3, next train**) The code names the stage in its `path` (`/spec/<stage>`, or `/name` for a named subscription whose stored definition is not `Live`). A subscription whose `conflate.key` names an [array column](array-columns.md) is refused with `ARRAY_COLUMN_UNSUPPORTED` (a named query that filters on one is already refused at `schema apply`). HTTP execute of the same name still works: the `Live` restriction is about a standing result, not about the query.
 
-`POST /api/databases/{db}/query` is **not** on the allowlist. On the data-plane it is **404**. `POST /api/databases/{db}/query/count` is retired on every listener (`404 QUERY_FORM_RETIRED`); a count of matches on a paged list is the named query's `count: true` and its `totalMatches` (see below). (**Query-3, next train**)
+`POST /api/databases/{db}/query` is **not** on the allowlist. On the data-plane it is **404**. `POST /api/databases/{db}/query/count` is retired: on the data-plane it is the allowlist's empty `404`, on the admin listener `404 QUERY_FORM_RETIRED`; a count of matches on a paged list is the named query's `count: true` and its `totalMatches` (see below). (**Query-3, next train**)
 
 The restrictions of a named query's *definition* are in [Named queries](named-queries.md#what-a-definition-may-hold) and in the [HTTP API](../reference/http-api.md#named-queries).
 
@@ -128,7 +128,7 @@ Pinned by `PartitionFilterRuleTests` (engine, per operator, including the watchl
 
 **Why.** The guard is an access gate, not a pruner. Segment discovery is not partition-pruned, so a prefix on a row scan is `crossPartitionAccess` by another name.
 
-**Instead of a prefix on a row query:** enumerate the free key with a key-only DISTINCT, then pass it as an `in` parameter; or an `execute` statement whose `where` lists the caller's values (`"op": "in", "principal": "attributes.<name>"`); or an MQ keyed the other way.
+**Instead of a prefix on a row query:** pass the free key's values as an `in` parameter (a list the client already holds, or one read from an MQ keyed the other way); or give the definition its own `from.crossPartitionAccess`, its author's standing waiver. (**Query-3, next train**) A key-only DISTINCT is held to the same rule (above), and an `execute` statement's `where` scopes the caller's rows but does not satisfy the guard: only the definition's own `where` does.
 
 ---
 
@@ -138,7 +138,7 @@ Pinned by `PartitionFilterRuleTests` (engine, per operator, including the watchl
 
 **Why.** The flag is a **cost guard**, not a confidentiality boundary: it waives the partition-filter guard and nothing else, so it never changes which rows a credential sees. It is unreachable from the browser by design.
 
-**Instead:** bind the partition key in the named query's `where`, or in the `where` of the caller's `execute` statement (the server adds it: `principal.id` or an attribute's values); an aggregate / latest-per-key MQ over the universe, with a named query over its result; or `in` covering every partition key.
+**Instead:** bind the partition key in the named query's own `where` (a parameter the caller's `execute` statement then pins to `principal.id` or an attribute's values; the statement alone scopes rows and does not satisfy the guard, **Query-3, next train**); the definition's own `from.crossPartitionAccess`; an aggregate / latest-per-key MQ over the universe, with a named query over its result; or `in` covering every partition key.
 
 Admin analytics still set `from.crossPartitionAccess` in the spec (`Source.Table(...).WithCrossPartitionAccess()` in C#) or `crossPartitionAccess: true` on a named call, on the **admin** listener. That is not a browser-tier recipe.
 

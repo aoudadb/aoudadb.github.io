@@ -232,7 +232,7 @@ A server that predates this release ignores the field on a subscribe or a named-
   guard only — the rows are still the credential's grants."
 - *Data-plane listener:* "crossPartitionAccess is not accepted on the data-plane listener (the browser tier, ADR 0009)." followed by the
   remedy that works there: bind the partition key in the named query's own where clause, or "give the caller's role a statement on table
-  '<table>' whose where binds the partition key to an attribute or principal.id". For a named query that is its `execute` statement.
+  '<table>' whose where binds the partition key to an attribute or principal.id". (**Query-3, next train**) That second remedy no longer satisfies the guard: a statement's `where` scopes the caller's rows and does not count; only the definition's own `where` does ([Option A](#the-per-user-feed)).
 
 ### Live subscriptions on a partitioned table
 
@@ -340,7 +340,7 @@ same on an unpartitioned table. An attribute's values are values *within the pri
 not a claim about the table's physical layout. That is what lets a "user belongs to many rooms" app keep
 attribute-based authorization while dropping partitioning it does not have the volume to justify.
 
-Without one of these three, the definition can never execute for a user-token caller. That is worth stating plainly, because the runtime error suggests a flag. On the admin listener a named query takes the flag **per call** (`crossPartitionAccess` on the call or batch item, `cross_partition_access` on its subscribe) and a table subscribe takes it on its spec's source (`spec.from.crossPartitionAccess`), and the error names whichever applies (**BL-1227, 0.9.0**; see [the flag](#the-crosspartitionaccess-flag-a-cost-waiver-never-a-grant)). A browser-tier caller cannot use it: the data-plane listener ignores it, so those three options are the only ways to a runnable definition there.
+Without one of these three, the definition can never execute for a user-token caller. That is worth stating plainly, because the runtime error suggests a flag. On the admin listener a named query takes the flag **per call** (`crossPartitionAccess` on the call or batch item, `cross_partition_access` on its subscribe) and a table subscribe takes it on its spec's source (`spec.from.crossPartitionAccess`; **Query-3, next train**), and the error names whichever applies (**BL-1227, 0.9.0**; see [the flag](#the-crosspartitionaccess-flag-a-cost-waiver-never-a-grant)). A browser-tier caller cannot use it: the data-plane listener ignores it, so those three options are the only ways to a runnable definition there.
 
 #### Which one you want
 
@@ -450,7 +450,7 @@ the reason, unless the scan was an explicit, intentional cross-partition read (s
   - Per-db memory coordination and server memory view.
   - Per-db monitoring/health surfaces from P6.
 - Access interaction:
-  - A statement's `where` on a partition column scopes reads and writes, prunes partitions, and satisfies the partition-filter guard (**BL-1464, 0.16.0**).
+  - A statement's `where` on a partition column scopes reads and writes and prunes partitions (**BL-1464, 0.16.0**). (**Query-3, next train**) It no longer satisfies the partition-filter guard: the guard reads only the query's own predicates ([Option A](#the-per-user-feed)).
   - A table has no security options of its own (`SCHEMA_UNKNOWN_MEMBER` in a schema document).
   - Audit logging of every use of an unconditional statement on a restricted table (`unconditional_access`); there is no cross-partition rate limiter.
 

@@ -867,7 +867,7 @@ member, what replaces it and protocol 4; the `@aouda/client` of this train and t
 `on(left, right)` pairs, **all of which must match**; `crossJoin` takes none. `left` is an expression over the sources before the join and
 `right` an expression over the joined source (the other way round is `QUERY_JOIN_KEY_SIDE`).
 
-An ad hoc query joins at most **8** sources; a named query, 3. The joins associate in the order written. After a join the default
+An ad hoc query has at most **8** joins; a named query, 3. The joins associate in the order written. After a join the default
 projection names a column `<alias>.<column>` (`<table>.<column>` when the source has no alias); give `select` to name the outputs.
 
 ### Inner Join
@@ -2109,7 +2109,7 @@ its parent.
 `orderByChoices` (lists of `OrderItem`), `freshness`, `version`, `deprecatedAt` and `sunsetAt`. The holes in a spec are `param` nodes and
 `ifParam` nodes (a predicate that holds when its parameter is unbound); a definition's `limit` and `offset` are `{ "type": "param", … }` nodes,
 and a `limit` parameter declares the `max` that caps it. The server's clock is `now()`, shifted with `dateAdd`. A named query's spec must
-select its outputs and cap its `limit`, and may join at most 3 sources (the `Named` restriction:
+select its outputs and cap its `limit`, and may have at most 3 joins (the `Named` restriction:
 [`NAMED_QUERY_*` codes](../reference/http-api.md#post-apidatabasesdbquery)). The `schema` member of the golden `named-apply`'s apply body, which `client.schema.apply(…)` takes as its document:
 
 <!-- golden: named-apply -->
@@ -3341,7 +3341,7 @@ list is fixed when the query is created: a source column added later never reach
 A result is read with `materializedQueries.query(name)`, or through the query builder with the result's name as the source,
 `client.query('filter')`.
 
-**Windows** (**Horizon, 0.5.0**): `create` takes `window: { keep, column? }` (`MaterializedQueryWindow`) as its third argument, for an aggregate with
+**Windows** (**Horizon, 0.5.0**): `create`'s third argument, its options, takes `window: { keep, column? }` (`MaterializedQueryWindow`), for an aggregate with
 a time bucket or a top-N per group grouped by a time column; the result stores only its groups within `keep` of the server's clock, and
 a read of an older range is computed from the source. `status()` reports `window` and `horizon` (ISO-8601 UTC). A window over a table
 with retention is refused. See [Materialized Queries](../guides/materialized.md).
