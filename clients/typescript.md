@@ -2577,7 +2577,7 @@ tokened like a change, are replayed by a resume, and reach every subscription of
   into the table. No change event is sent for them, and the notice carries no row count: the subscription **ends**, and a new `snapshot` holds the
   loaded rows. One `loaded` per table the job wrote. The options take `onLoaded(event)`.
 
-**What `ended` means.** A notice with `ended: true` says the server could not leave the subscription open: it has **unregistered** it after sending the
+**What `ended` means.** A notice with `ended: true` says the server could not leave the subscription open: it has **unregistered** it before sending the
 notice, and no more messages come for it. `loaded` is always ended. `horizon` and `range_delete` are ended when the held rows cannot be corrected by the
 notice's own rule: when the `select` does not carry the notice's column under its own name (a column renamed with `as`, a computed output that is
 called by the column's name, or a projection without it; a named subscription by its definition's `select`). `truncated` needs no column and is applied

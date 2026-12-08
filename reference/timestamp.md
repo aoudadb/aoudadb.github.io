@@ -123,7 +123,7 @@ as the day before.
 
 ### In an answer (**Query-3, next train**)
 
-A `Timestamp` in a JSON answer (a `/query` page, a named query's, a batch slot's, a materialized query's, an export as JSON, a
+A `Timestamp` in a JSON answer (a `/query` page, a named query's, a batch slot's, a materialized query's, a
 subscription's `snapshot` and `change` rows) is **ISO-8601 text in UTC with a trailing `Z`**, the fraction **as long as the value
 needs and at most seven places**, so it is exact to the 100-ns tick. A `Date` is `yyyy-MM-dd`. The answer's `types` names them
 `Timestamp` and `Date`. From the `select-expressions-and-dates` golden (`dateTrunc`, `dateBin` and `dateAdd` of a `Timestamp` column):

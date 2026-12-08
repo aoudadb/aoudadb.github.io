@@ -432,7 +432,7 @@ A cell that is **not its type's form** (a tick number in a `Timestamp` column, a
 `Decimal128` (namespace `Aouda.Protocol`) is an exact decimal of up to 38 digits: `Unscaled` (an `Int128`) × 10^−`Scale`, with a scale of 0–18. It compares by value across scales (`1.0` equals
 `1.00`), and its `ToString()` writes exactly `Scale` places, which is also what it writes into JSON (`System.Text.Json` serializes it as that string). **Narrowing is exact or it throws**:
 `(decimal)value` and a `Decimal128` read into a `decimal` property by `QueryAsync<T>` or `ToObjects<T>` convert only when `System.Decimal` holds the value (at most 2^96 − 1 as an unscaled integer, trailing
-zero places dropped); otherwise an `OverflowException` that names the column. It never rounds. `TryToDecimal(out decimal)` is the version that does not throw. Map a wide column to a `Decimal128` property.
+zero places dropped); otherwise an `OverflowException` (naming the column when a property read it). It never rounds. `TryToDecimal(out decimal)` is the version that does not throw. Map a wide column to a `Decimal128` property.
 
 ```csharp
 public sealed record DayVwap(string Sector, DateTime Day, Decimal128 Vwap);   // golden: join-aggregate-vwap — a Decimal(38,6)
@@ -1127,7 +1127,7 @@ carry `Table`, and a `loaded` one the bulk load's `Job` id. A notice is sequence
 - **`loaded`**: a bulk-load job committed rows into `Table` (one notice per table the job wrote). No change event is sent for the rows, and the notice carries no row count: the subscription **ends**
   (`Ended` is always `true`), and the new snapshot holds the loaded rows.
 - **`Ended`**: the server could not leave the subscription open (`loaded` always; `horizon` and `range_delete` when the subscription's `select` does not carry the notice's column under its own name;
-  `truncated` is applied in place). It unregistered the subscription after the notice. **The SDK subscribes again on its own, fresh** — no `resume_from`, no stream: an ended
+  `truncated` is applied in place). It unregistered the subscription before it sent the notice. **The SDK subscribes again on its own, fresh** — no `resume_from`, no stream: an ended
   notice's `Version` is not a point to resume from, and a reconnect before the new snapshot resumes from nothing. Your enumerator yields the notice first, and the next event is the new
   `snapshot`: discard every row you hold when you see `Ended`. The shared subscriptions drop their snapshot (a joiner waits for the fresh one) and empty their held rows on a `truncated`.
 - **`evt.Removes(row)`** says whether a held row is gone: true for every row on a `truncated` notice and on any notice that `Ended` the subscription; for a `horizon` or `range_delete` that did not end

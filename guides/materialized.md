@@ -775,7 +775,7 @@ and the cases below are what is provable:
 | Result | Answers | When |
 |---|---|---|
 | **Filter** | any single-source spec — rows, a `group` of aggregates, a `pick` — with its `select` expressions, `orderBy` and page | the result's filter is a conjunction of comparisons of a column with a literal (`eq`, `ne`, `gt`, `gte`, `lt`, `lte`, no `ignoreCase`, no `null`), the question's predicate contains **every one of them** as a top-level `and` term (so every row the question can see is in the result), the result holds every column the question reads at the source's type, and the source has a primary key. A result whose filter has an `or`, a `not`, a `like` or a function is not routed to. A filter term on a `String` column counts only as an equality, and none on a decimal, `Float32` or `UInt64` column counts at all: the router declines those. Since Query-3 S10 the result's filter and a query evaluate a predicate alike, so these declines are a precaution, not a difference |
-| **Aggregate** | a `group`, or aggregates with none, whose keys are the result's keys or **coarser time buckets of them** (minute → hour → day → week / month → year; month → year) — keys the question leaves out are **rolled up** | `count(*)`, `count(col)` (when the result counts that column), `sum` of an integer or a `Decimal(p,s)` column (`p` up to 18; the result keeps the sum as `Decimal(38,s)`, the type a query's `sum` answers, so it is routed; a wider `p` is not) that is not nullable (a maintained sum reads 0 where the table's `sum` is null once a group's last value goes), `min` / `max` of an integer, `Decimal(p,s)` (`p` up to 18), `Date`, `Timestamp` or floating-point column (a `min` of a floating-point column is declined: a result takes `NaN` as its least value) — read from the result's maintained state; a predicate only on plain group keys, or `t >= c` / `t < c` on the bucketed time column with `c` a literal on a bucket boundary. Not `first` / `last`, `avg`, `countDistinct`, the spread and order statistics, a `sum` of a floating-point column (its last bits depend on the order it was added in), or a `min` / `max` of a `String` (a result orders strings by culture, a query by code point) |
+| **Aggregate** | a `group`, or aggregates with none, whose keys are the result's keys or **coarser time buckets of them** (minute → hour → day → week / month → year; month → year) — keys the question leaves out are **rolled up** | `count(*)`, `count(col)` (when the result counts that column), `sum` of an integer or a `Decimal(p,s)` column (`p` up to 18; the result keeps the sum as `Decimal(38,s)`, the type a query's `sum` answers, so it is routed; a wider `p` is not) that is not nullable (a maintained sum reads 0 where the table's `sum` is null once a group's last value goes), `min` / `max` of an integer, `Decimal(p,s)` (`p` up to 18), `Date`, `Timestamp` or floating-point column (**Query-3 S13**: a result's `min` / `max` ignore a `NaN`, as a query's do) — read from the result's maintained state; a predicate only on plain group keys, or `t >= c` / `t < c` on the bucketed time column with `c` a literal on a bucket boundary. Not `first` / `last`, `avg`, `countDistinct`, the spread and order statistics, a `sum` of a floating-point column (its last bits depend on the order it was added in), or a `min` / `max` of a `String` (a result orders strings by culture, a query by code point) |
 | **LatestPerKey / FirstPerKey** | a `group.pick` of **one** row per key (a `LatestPerKey` answers a descending order, a `FirstPerKey` an ascending one) with the same keys (bare columns) and order column | the predicate only on the keys (filtering anything else does not commute with "the latest row per key"), the source has a primary key the result breaks ties by, and the order column and every column of the source key are of a type the result orders as a query does: an integer, `Timestamp`, `Date`, floating-point or `Decimal(p,s)` (`p` up to 18) — not a `String`. (**Query-3 S10**) A floating-point order (`NaN` above every number) and a source key with a nullable part (a null sorts as the largest) are routed: the result orders them as the query does |
 | **TopNPerGroup** | — | never routed; read it by name |
 
@@ -833,7 +833,7 @@ fixed when the query is created ([2.1.3](#defining-a-materialized-query)), so th
 | A column the definition **names** is renamed | **Refused**: `409 COLUMN_RENAME_REFERENCED`, naming the query (below) |
 
 A type change and a carried-only drop leave the result **schema-stale** while it is rebuilt to the new columns: a read of
-it through `POST …/query` (at the pointer of its source, `/from/table` or `/joins/<i>/source/table`) or through `POST …/materialized-queries/{name}/query` — and a `subscribe` to it — is
+it through `POST …/query` (at the pointer of its source, `/from/table` or `/joins/<i>/source/table`) or through `POST …/materialized-queries/{name}/query` — and a `subscribe` to it, as an `error` message at `/spec/from/table` — is
 `409 MATERIALIZED_QUERY_RESULT_SCHEMA_STALE` — *the materialized result 'name' is being rebuilt to a new schema; retry when it is current* — and
 reading again once the rebuild has published answers. If the process stops meanwhile, the result is rebuilt when the database next opens. Retry such a read. A result the change does not reach (it neither carries nor derives from the column) is not rebuilt.
 
@@ -1221,8 +1221,8 @@ The aggregates themselves:
 | `avg` | any `p` | `Double` |
 
 A **floating-point `sum`** that meets a `NaN` is `NaN`, as a query's is, and stays `NaN` until the row that held it is deleted (the group is then rebuilt); `min` and
-`max` ignore a `NaN`. A group key that is a **`Decimal(p,s)` with `p` over 18** cannot be maintained by an **Aggregate**, **LatestPerKey** or **FirstPerKey**
-result: such a result is keyed by its groups, and a decimal of more than 18 digits is never a persisted key ([`schema.md`](schema.md)). The create is
+`max` ignore a `NaN`. A group key that is a **`Decimal(p,s)` with `p` over 18** cannot be maintained by an **Aggregate** result or a **LatestPerKey** / **FirstPerKey** result that is not windowed
+(a windowed one is keyed by its source): such a result is keyed by its groups, and a decimal of more than 18 digits is never a persisted key ([`schema.md`](schema.md)). The create is
 `400 QUERY_SHAPE_NOT_MAINTAINABLE` at `/spec/group/by/<i>`. Group by a `Decimal(18,s)` or a `String`, or use a top-N result with `n` above 1, which is keyed by its source and
 carries a wide group as payload.
 
@@ -1414,7 +1414,7 @@ horizon computed from the source ([2.11e](#reads-below-the-horizon)).
 #### Subscribing to a result {#subscribing-to-a-result}
 
 (**Query-3, next train**) A result is a table, so it is subscribed with the table `subscribe` message: a **`spec`** whose `from.table` is the
-query's name. `target` and `filter` are retired (`400 QUERY_FORM_RETIRED`, golden `refuse-form-retired-subscribe-target`).
+query's name. `target` and `filter` are retired (an `error` message with code `QUERY_FORM_RETIRED`, golden `refuse-form-retired-subscribe-target`).
 
 <!-- golden: subscribe-table (the message, with from.table the result's name and no where / select / orderBy) -->
 ```json

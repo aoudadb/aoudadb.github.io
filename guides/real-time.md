@@ -767,7 +767,7 @@ change to a row you hold is dropped when the notice covers your copy too, or bec
 the row. The notice's time is never inside the embargo window: when it is later than your cutoff — `now − embargoSeconds` plus one
 tick at the send (for a `Date` column, the next day at midnight UTC) — it is sent with the cutoff instead. Every row you were given
 lies below the cutoff, so you drop exactly the rows the statement's time would have dropped. A subscription whose embargo releases
-nothing (a table with no row time) gets no `horizon` or `range_delete` notice. Up to 0.16.0 the notice was sent at once with the statement's time, and a held row
+nothing (a table with no row time) gets no notice that leaves it open (no `truncated`, `horizon` or `range_delete`); one that ends it is sent, with its time at the earliest instant. Up to 0.16.0 the notice was sent at once with the statement's time, and a held row
 it covered could arrive after it — a row the server no longer had.
 
 (**Query-3, next train**) The other notices go through the hold too. A `truncated` notice drops every change the hold still holds for the
@@ -856,7 +856,7 @@ subscription releases as a delete.
 
 ```json
 { "type": "change", "id": "sub-orders", "op": "insert",
-  "row": { "id": 108, "amount": "75.50", "placedAt": "2026-12-01T06:00:00.5Z" }, "prev": null, "key": null, "version": 458,
+  "row": { "id": 108, "amount": "75.50", "placedAt": "2026-12-01T06:00:00.5Z" }, "version": 458,
   "column_types": { "amount": "Decimal(18,2)", "placedAt": "Timestamp" } }
 ```
 
@@ -1435,7 +1435,7 @@ Suggested tuning sequence:
 | `QUERY_FORM_RETIRED` at `/target`, `/filter` or `/cross_partition_access` | An old-shape `subscribe` | Send `spec`: the filter's conditions become `where` (and `from.filter`), the waiver is `spec.from.crossPartitionAccess` ([2.5](#what-an-old-client-gets)) |
 | `INVALID_REQUEST` at `/spec/database` | The spec's `database` is not the connection's | Send the connection's database; the SDKs fill it |
 | `SNAPSHOT_TOO_LARGE` on a subscribe | More than `MaxSnapshotRows` rows are members, or the spec's `limit` is above it | Narrow `where`, or give the spec a `limit` |
-| A subscription ended with `ended: true` and the same messages arrive again after the client resumed | The client resumed from the ended notice's `version` | Subscribe again with no `resume_from`; an ended notice's `version` is no resume point ([Notices](#ended-the-server-ended-the-subscription)) |
+| After an `ended: true` notice the client resumed, and either the loaded or truncated rows never arrive or the subscription ends again at once | It resumed from the ended notice's `version` (the buffer's events after it, never the rows the notice announced) or from an earlier one (the notice is replayed and ends it again) | Subscribe again with no `resume_from`; an ended notice's `version` is no resume point ([Notices](#ended-the-server-ended-the-subscription)) |
 | `SUBSCRIBE_RATE_EXCEEDED` for many clients right after a bulk load | Every subscriber of the loaded table subscribes again | Retry after `retry_after_ms`; the SDKs do |
 | A `Timestamp` or `Date` arrives as text, a decimal as a string | Protocol 4's value forms | Read them as text; see [Values in a subscription](#values-in-a-subscription) |
 | `SUBSCRIPTION_DATABASE_REPLACED` | The database was restored, unquarantined, dropped and created, or replaced by a replica's checkpoint | Subscribe again with no `resume_from`; the SDKs do it. See [When the database is replaced](#when-the-database-is-replaced) |

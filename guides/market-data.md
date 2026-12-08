@@ -370,7 +370,7 @@ Response includes `totalMatches` (from `count: true`), `columns`, `types`, `rowC
 { "type": "snapshot_complete", "id": "wl", "row_count": 6, "total_matches": 6 }
 ```
 
-A `change` carries `op` (`insert`, `update`, `delete`), a `row` (and, for an update, a `prev`) holding the same columns, and `column_types` where a column's values do not say their type (a `Timestamp`). A `Timestamp` arrives as text in every case. `@aouda/client` keeps a `Timestamp` and a `Date` as text by default and takes a `dates` option (`'text'`, `'date'` or `'temporal'`) for reads, frames and streams alike (**Query-3, next train**).
+A `change` carries `op` (`insert`, `update`, `delete`), a `row` (and, for an update, a `prev`) holding the same columns, and `column_types` where a column's values do not say their type (`bid` and `ask`, decimals, and the `Timestamp`). A `Timestamp` arrives as text in every case. `@aouda/client` keeps a `Timestamp` and a `Date` as text by default and takes a `dates` option (`'text'`, `'date'` or `'temporal'`) for reads, frames and streams alike (**Query-3, next train**).
 
 {: .note }
 A prefix of the composite partition key is not sufficient. `ticker in ["AAPL"]` alone — without `source eq "nasdaq"` — is refused on the data-plane with a partition-filter error. Both columns must be covered. See [browser-tier read limits — partition filter rule](browser-tier-read-limits.md#partition-filter-rule).

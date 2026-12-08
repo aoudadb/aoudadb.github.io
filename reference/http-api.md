@@ -3367,7 +3367,7 @@ The shapes, and the kind each one derives:
 
 A spec of another shape — a `join`, a `having`, a `distinct`, a page, an order, an aggregate of another name, or a group key of a `Decimal` column wider than 18 digits where it would be the result's key — is refused `400 QUERY_SHAPE_NOT_MAINTAINABLE`, `path` at the first member that is not maintainable. The spec's own refusals (an unknown column, a retired member, a type that does not fit) are answered at `/spec/…`. `204` on success, with no body.
 
-(**Query-3, next train**; ADR 0077 `D-4`) **A result's column types are the spec's output types.** A `sum` of a decimal is a `Decimal(38,s)` column, and so is its `_sum_x`; `min`, `max`, `first` and `last` keep the input's type; a float `sum` over a NaN holds NaN. A group key of a `Decimal(p > 18, s)` column is not maintainable in an Aggregate, a `latestPerKey` or a `firstPerKey` result (its result is keyed by its groups, and a wide value is never a key: `QUERY_SHAPE_NOT_MAINTAINABLE` at `/spec/group/by/<i>`); a `topNPerGroup` grouped by one is maintained.
+(**Query-3, next train**; ADR 0077 `D-4`) **A result's column types are the spec's output types.** A `sum` of a decimal is a `Decimal(38,s)` column, and so is its `_sum_x`; `min`, `max`, `first` and `last` keep the input's type; a float `sum` over a NaN holds NaN. A group key of a `Decimal(p > 18, s)` column is not maintainable in an Aggregate result or a `latestPerKey` / `firstPerKey` result that is not windowed (its result is keyed by its groups, and a wide value is never a key: `QUERY_SHAPE_NOT_MAINTAINABLE` at `/spec/group/by/<i>`); a `topNPerGroup`, a windowed per-key pick included, grouped by one is maintained (it is keyed by its source).
 
 <!-- golden: mq-latest-per-key -->
 ```json
@@ -4280,7 +4280,7 @@ it is released with `PUT …/options`.
 A `Decimal` column carries `"precision"` and `"scale"` — `1 ≤ precision ≤ 38`, `0 ≤ scale ≤ min(precision, 18)` — to declare
 `Decimal(p,s)` (**ColumnarCore S13, 0.2.0**; precision above 18 **Query-3, next train**; see [Data types](#data-types)). (**LoadSpeed S13, 0.4.0; breaking**)
 Both are required: `"type": "Decimal"` without them is `400` — *A Decimal column declares its precision and scale
-(Decimal(p,s), 1 ≤ p ≤ 38, 0 ≤ s ≤ min(p, 18)); the undeclared 128-bit Decimal is retired.* — a precision above 38 is `400`
+(Decimal(p,s), 1 ≤ p ≤ 38, 0 ≤ s ≤ min(p, 18)); the undeclared Decimal is retired.* — a precision above 38 is `400`
 *Decimal precision above 38 is not supported (got N).* and a scale outside 0 – min(p, 18) is `400` *Decimal scale must be between 0 and 18 and at most the precision P (got S).* A `Decimal(p,s)` partition key is refused, and so is a primary-key, unique or cluster column of `Decimal(p > 18, s)` (**Query-3, next train**; *"Column 'x': a Decimal(p,s) column with p > 18 cannot be a primary-key, unique, cluster or partition column; use Decimal(18,s) or a String."*). A type is a name: `"Json"` and `"ZonedTimestamp"` are reserved and refused with their own messages, and `"7"` or `"Int32, Double"` is an unknown type ([Data types](#data-types)).
 
 (**ADR 0072, 0.14.0**) **An `Expression` column** holds a [formula](../guides/formulas.md) per row and names the column it drives:
@@ -7469,7 +7469,7 @@ The data-plane requires `"name"` (`NAMED_QUERY_SUBSCRIBE_REQUIRED`). The subscri
 | `type` | string | Yes | Always `"subscribe"` |
 | `id` | string | Yes | Client-assigned subscription ID, scoped to the connection. Re-sending it on the same connection **replaces** that subscription — see below. |
 | `spec` | object? | Conditional | (**Query-3, next train**) A table subscription: a query spec under the `Live` restriction (above). **One of `spec` or `name` is required**: a `subscribe` with neither is `INVALID_REQUEST`, *"A subscribe names what it subscribes to: 'spec' (a table) or 'name' (a named query)."*, `path` `""`. **Illegal** together with `name` (`NAMED_QUERY_SUBSCRIBE_FILTER`, `path` `/spec`). |
-| `name` | string? | Conditional | Named-query unique name. **Required on the data-plane listener.** A named mutation is `NAMED_QUERY_SUBSCRIBE_MUTATION` (`path` `/name`). |
+| `name` | string? | Conditional | Named-query unique name. **Required on the data-plane listener.** A named mutation is `NAMED_QUERY_SUBSCRIBE_MUTATION` (`path` `/name`) to a caller who may execute it, `NAMED_QUERY_NOT_FOUND` to anyone else. |
 | `args` | object? | No | Bind arguments for `name` subscribe. Same shape as HTTP execute `args`; an argument's refusal is the spec binder's, at `/args/<name>`. |
 | `orderByIndex` | number? | No | A named subscribe's choice among the definition's `orderByChoices`, as on HTTP execute. Out of range, or a definition with no choices: `NAMED_QUERY_ORDER_BY_INDEX`. |
 | `resume_from` | number? | No | Resume from this **change-event sequence** version. Three outcomes (unchanged): at-current / buffer replay / expired → **fresh complete snapshot**. Feed `gap.last_seq` here after a `gap`. **Not** the consistency token. A resume only with `resume_stream`: without it the subscribe is a fresh one. **Never feed it the `version` of a notice that ended the subscription** ([Notices](#subscription-notices)). |
@@ -7529,7 +7529,7 @@ The data-plane requires `"name"` (`NAMED_QUERY_SUBSCRIBE_REQUIRED`). The subscri
 | `interval_ms` | number | Yes | Flush interval in milliseconds. Valid range 1…60_000. |
 | `collapse_inserts` | bool | No | When true, matching in-scope inserts are held latest-wins per key. Default `false` (omitted on the wire). Delivered `op` stays `"insert"`. |
 
-(**BL-035, 0.9.0**) A spec that reads an [array column](../guides/array-columns.md) in `where`, `from.filter` or a stage is refused `ARRAY_COLUMN_UNSUPPORTED` (the query spec reader's message, `path` at the column's `/spec/…` pointer), and a `conflate.key` that names one is refused with the same code (*"… cannot be a conflation key (conflate.key) …"*); the subscription is not created. Selecting one is fine.
+(**BL-035, 0.9.0**) A spec that reads an [array column](../guides/array-columns.md) in `where`, `from.filter` or a stage is refused `ARRAY_COLUMN_UNSUPPORTED` (the query spec binder's message, `path` at the column's `/spec/…` pointer), and a `conflate.key` that names one is refused with the same code (*"… cannot be a conflation key (conflate.key) …"*); the subscription is not created. Selecting one is fine.
 
 Default `conflate` holds only **value `update` events** where the row was visible both before and after. `insert`, `delete`, enter-scope, and leave-scope **flush** any pending update for that key and are delivered immediately. Therefore on an **insert-only** (append-only) stream default `conflate` reduces the event rate by zero and `values_skipped` never appears. That subscribe still registers; `snapshot_complete` includes a `CONFLATE_NOOP` warning when the conflate key is not the table PK. Set `collapse_inserts: true` to collapse matching inserts. A `latestPerKey` MQ result table (PK = group key) conflates via `prev` on `update` without the flag. Conflated `change` messages set `values_skipped` (count of dropped intermediate value events, including collapsed inserts). That marker is **intentional loss** and is not a `gap`. A [notice](#subscription-notices) is **never conflated away**: the conflater sends everything it holds for the subscription first, then the notice. See [browser-tier read limits](../guides/browser-tier-read-limits.md#conflate-is-a-no-op-on-insert-only-streams).
 
@@ -8071,20 +8071,20 @@ Incremental row change on an active subscription. Sent whenever a row that **bel
 | `column_types` | object? | As on `snapshot`, for the columns `row`, `prev` or `key` carries: its `Timestamp`, `Date`, `Decimal(p,s)`, array and `Expression` columns, and a float or 64-bit integer column whose value needs the name (above); omitted when there is none. An embargoed subscription's held update that is released as a delete names its key's typed columns too. |
 
 **Example — insert** (a change of `subscribe-table`'s subscription: `id` and `amount`):
-<!-- golden: subscribe-table (an insert change of its subscription) -->
+<!-- no golden: an insert of subscribe-table's subscription (the golden holds its snapshot only) -->
 ```json
 {
   "type": "change",
   "id": "s1",
   "op": "insert",
-  "row": {"id": 105, "amount": "75.00"},
+  "row": {"id": 108, "amount": "75.00"},
   "version": 100041,
   "column_types": {"amount": "Decimal(18,2)"}
 }
 ```
 
 **Example — update:**
-<!-- golden: subscribe-table (an update change of its subscription) -->
+<!-- no golden: an update of subscribe-table's subscription (the golden holds its snapshot only) -->
 ```json
 {
   "type": "change",
@@ -8098,7 +8098,7 @@ Incremental row change on an active subscription. Sent whenever a row that **bel
 ```
 
 **Example — delete:**
-<!-- golden: subscribe-table (a delete change of its subscription) -->
+<!-- no golden: a delete of subscribe-table's subscription (the golden holds its snapshot only) -->
 ```json
 {
   "type": "change",
@@ -8138,7 +8138,7 @@ Incremental row change on an active subscription. Sent whenever a row that **bel
 
 **`ended`: whether the subscription survives the notice.** Every notice has `ended` (a boolean, written only when `true`). A notice is applied **in place** when the rows the client holds can be corrected by the notice's own rule: the subscription's rows are one source's rows, filtered, with the notice's column among them **under its own name**. Otherwise the notice says `"ended": true`:
 
-- **The server has unregistered the subscription** after sending it (as after a `gap`), after the conflater sent what it held. No further message comes for that `id`. Its place under the per-connection and per-identity caps is free before the client asks again.
+- **The server has unregistered the subscription** before sending it (as after a `gap`), after the conflater sent what it held. No further message comes for that `id`. Its place under the per-connection and per-identity caps is free before the client asks again.
 - **The client discards every row it holds and subscribes again without `resume_from`**: a fresh snapshot. **An ended notice's `version` is not a resume point.** A client that resumed from it would be served the buffer's events after it and never the rows the notice announced (for `loaded`, the whole load), and the server cannot tell such a resume from a legitimate one: the rule is the client's. After a `gap` a client resumes; after `ended` it must not. Both SDKs subscribe again themselves, fresh, and hand the application the notice followed by the new snapshot.
 - A resume that **replays** an ended notice sends it and stops: nothing after it is replayed.
 
@@ -8163,7 +8163,7 @@ A client that does not know a notice type ignores it ([Type Discriminator](#type
 | `table` | string | The table that was truncated: the subscription's source |
 | `version` | number | Change-event sequence of the notice; resume from it as from a `change` |
 | `token` | string? | Consistency token of the notice, when the server can encode one: a read at it sees the table empty (plus what committed after the truncate) |
-| `ended` | boolean? | `true` when the subscription was unregistered after this message (above); omitted when false |
+| `ended` | boolean? | `true` when the subscription was unregistered with this message (above); omitted when false |
 
 ```json
 { "type": "truncated", "id": "s1", "table": "orders", "version": 100046, "token": "01a1b2c3d4e5f60708090a0b0c0d0e0f10111213" }
@@ -8777,7 +8777,7 @@ S:  09 00      06   00000000 02000000 02000000   00000000 01000000 02000000   78
   (LoadSpeed S13); send a decimal as ScaledDecimal (kind 8).` Send decimals as `ScaledDecimal`: 64-bit
   unscaled integers and one scale per column.
 
-**A frame loads the same values as the JSON column-array body of the same rows** (the NDJSON body, until **Lead S12, 0.6.0**). Decimals travel as the `ScaledDecimal` kind (8) — what a `Decimal(p ≤ 18, s)` column stores (**ColumnarCore S13, 0.2.0**) — or, (**Query-3, next train**; ADR 0077 `D-3`) for a `Decimal(p > 18, s)` column, as `ScaledDecimal128` (kind 10: `scale:u8`, then 16 bytes a row, little-endian two's complement). (**LoadSpeed S13, 0.4.0**) These are the only decimal kinds: up to 0.3.x a decimal could also travel as the 16-byte `Decimal` kind (6), which the C# SDK sent for a .NET `decimal`. **A `Decimal(p > 18, s)` column takes kinds 1 (an integer), 4 (a string of digits), 8 and 10**; kind 8 and 10 values are rescaled exactly — a value with more places than the column's scale, or more integer digits than its precision allows, is refused as in JSON. Both SDKs send a decimal column that fits 64 bits at its largest scale as `ScaledDecimal`, and the C# SDK, like the server's JSON reader, reads a JSON fraction's text straight into that kind at the scale it is written with; a column that does not fit goes as JSON (NDJSON before **Lead S12**). A frame carries **one scale per decimal column**, its largest: a value at a smaller scale is scaled up exactly, and a value with more places than the target column's scale is refused, as in JSON. A scaled decimal a frame sends into a `String` column is stored as its shortest text, as a JSON column array's number is stored as written (**Query-3, next train**: `1.50` is `"1.5"` from a frame and `"1.50"` from JSON; up to this train a frame gave the frame column's scale, `"1.50"`, and `3` beside `2.50` became `"3.00"`). A caller building a `ColumnBatch` can add a scaled column directly (`ColumnBatchBuilder.SetScaledDecimal`). The C# SDK sends frames to a server that advertises them and NDJSON otherwise; the TypeScript SDK does the same from its next release (earlier releases send NDJSON). (**Lead S12, 0.6.0**) Both SDKs of this train send what a frame cannot carry as a JSON column-array body instead of NDJSON (`@aouda/client` from **Lead S14**); an older client's NDJSON is refused by this server. The C# SDK gives every number the kind its JSON text would take on the server (an integral number is an integer, a fractional one a decimal, one past decimal's range a double), sends a `DateTime` that is not UTC and every `DateTimeOffset` as its JSON text, and sends a row as JSON (NDJSON before **Lead S12**) rather than put in a frame a value the frame would change (an integer past 2^53 in a column that has become double) (**BatchFirst S03, 0.1.40** — before, a double loaded into a decimal column rounded to 15 digits, a `float` was widened, and a timestamp loaded into a text column took the server's culture format). The TypeScript SDK's frame writer follows the same rule: a JavaScript number goes as the kind its JSON text takes (an integer as an integer, a fraction as a decimal, digit for digit), and a batch holding one it cannot write that way (exponent notation, an integer only an unsigned 64-bit value holds) goes as NDJSON — from **Lead S14, 0.6.0**, as a JSON column-array body, since a server of **Lead S12** onwards refuses NDJSON (**BL-704, 0.2.0** — before, a fraction went as a double, which a decimal column could store differently).
+**A frame loads the same values as the JSON column-array body of the same rows** (the NDJSON body, until **Lead S12, 0.6.0**). Decimals travel as the `ScaledDecimal` kind (8) — what a `Decimal(p ≤ 18, s)` column stores (**ColumnarCore S13, 0.2.0**) — or, (**Query-3, next train**; ADR 0077 `D-3`) for a `Decimal(p > 18, s)` column, as `ScaledDecimal128` (kind 10: `scale:u8`, then 16 bytes a row, little-endian two's complement). (**LoadSpeed S13, 0.4.0**) These are the only decimal kinds: up to 0.3.x a decimal could also travel as the 16-byte `Decimal` kind (6), which the C# SDK sent for a .NET `decimal`. **A `Decimal(p > 18, s)` column takes kinds 1 (an integer), 4 (a string of digits), 8 and 10**; kind 8 and 10 values are rescaled exactly — a value with more places than the column's scale, or more integer digits than its precision allows, is refused as in JSON. Both SDKs send a decimal column that fits 64 bits at its largest scale as `ScaledDecimal`, and the C# SDK, like the server's JSON reader, reads a JSON fraction's text straight into that kind at the scale it is written with. (**Query-3, next train**) A column one of whose values does not fit goes as `ScaledDecimal128` (kind 10), every row widened exactly — never as a double (`Aouda.Client`'s writer; `@aouda/client`'s `column.decimal` picks kind 8 or 10 the same way); only a value whose scale would take the column past 38 digits goes as JSON (before this train, every column that did not fit 64 bits went as JSON; NDJSON before **Lead S12**). A frame carries **one scale per decimal column**, its largest: a value at a smaller scale is scaled up exactly, and a value with more places than the target column's scale is refused, as in JSON. A scaled decimal a frame sends into a `String` column is stored as its shortest text, as a JSON column array's number is stored as written (**Query-3, next train**: `1.50` is `"1.5"` from a frame and `"1.50"` from JSON; up to this train a frame gave the frame column's scale, `"1.50"`, and `3` beside `2.50` became `"3.00"`). A caller building a `ColumnBatch` can add a scaled column directly (`ColumnBatchBuilder.SetScaledDecimal`). The C# SDK sends frames to a server that advertises them and NDJSON otherwise; the TypeScript SDK does the same from its next release (earlier releases send NDJSON). (**Lead S12, 0.6.0**) Both SDKs of this train send what a frame cannot carry as a JSON column-array body instead of NDJSON (`@aouda/client` from **Lead S14**); an older client's NDJSON is refused by this server. The C# SDK gives every number the kind its JSON text would take on the server (an integral number is an integer, a fractional one a decimal, one past decimal's range a double), sends a `DateTime` that is not UTC and every `DateTimeOffset` as its JSON text, and sends a row as JSON (NDJSON before **Lead S12**) rather than put in a frame a value the frame would change (an integer past 2^53 in a column that has become double) (**BatchFirst S03, 0.1.40** — before, a double loaded into a decimal column rounded to 15 digits, a `float` was widened, and a timestamp loaded into a text column took the server's culture format). The TypeScript SDK's frame writer follows the same rule: a JavaScript number goes as the kind its JSON text takes (an integer as an integer, a fraction as a decimal, digit for digit), and a batch holding one it cannot write that way (exponent notation, an integer only an unsigned 64-bit value holds) goes as NDJSON — from **Lead S14, 0.6.0**, as a JSON column-array body, since a server of **Lead S12** onwards refuses NDJSON (**BL-704, 0.2.0** — before, a fraction went as a double, which a decimal column could store differently).
 
 **JSON column arrays** are the body for curl and for any client without the frame (**Lead S12, 0.6.0**; NDJSON was, until
 this train). The server decodes them straight into a column batch, as it does a frame. A column whose rows mix integers and

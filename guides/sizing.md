@@ -866,7 +866,7 @@ next step does not fit the grant depends on the stage:
 
 | Stage | What it holds | When its step is refused |
 |---|---|---|
-| a **join's build side** (and the key set of a `semi` / `anti` join) | the build input's projected key and payload columns, and the hash index over the keys. Held until the probe ends | **it spills to disk and still answers.** A join is never refused for its size |
+| a **join's build side** (and the key set of a `semi` / `anti` join) | the build input's projected key and payload columns, and the hash index over the keys. Held until the probe ends | **it spills to disk and still answers.** A join is never refused for its memory grant (only past `MaxSpillBytes`, below) |
 | a `cross` join's held side | that side's columns | spills block by block; refused `400 QUERY_CROSS_JOIN_TOO_LARGE` past 10 000 000 emitted row pairs (a count of the rows the caller may read) |
 | `group`, `distinct` | the groups or the distinct rows seen | refused (below); no spill |
 | `orderBy` with a page | `offset + limit` rows | refused (below) |

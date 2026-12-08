@@ -672,7 +672,7 @@ On the data-plane, WebSocket `subscribe` **requires** `"name"` (and optional `ar
 | Member | Meaning |
 |---|---|
 | `type`, `id` | `"subscribe"`, and the client's id for the subscription (echoed on every message it gets) |
-| `name`, `args` | The definition's name and its arguments, bound as an execute binds them (a refused argument is `NAMED_QUERY_BIND_FAILED` at `/args/<name>`) |
+| `name`, `args` | The definition's name and its arguments, bound as an execute binds them (a refused argument is the binder's code — `NAMED_QUERY_BIND_FAILED`, `NAMED_QUERY_PARAM_REQUIRED`, … — at `/args/<name>`) |
 | `orderByIndex` | 0-based index into the definition's `orderByChoices`, as in execute; it shapes the snapshot's order |
 | `conflate` | `{key?, interval_ms, collapse_inserts?}`: opt-in keyed conflation ([below](#conflation)) |
 | `cross_partition_access` | The caller's waiver of the partition-filter guard, **admin listener only**; the data-plane listener ignores it ([browser-tier read limits](browser-tier-read-limits.md#crosspartitionaccess-on-the-data-plane-listener)) |
