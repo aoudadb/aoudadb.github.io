@@ -1193,7 +1193,9 @@ unconditional statement on a table other statements restrict is audited once per
 A named query that binds no partition key on a partitioned table is refused the same way, and takes the flag **per call**
 (**BL-1227, 0.9.0**): `NamedQueriesApi.ExecuteAsync(…, crossPartitionAccess: true)`,
 `new NamedQueryBatchInput(…, crossPartitionAccess: true)` for one batch item, and `SubscribeOptions.CrossPartitionAccess` on
-`NamedQueriesApi.SubscribeAsync`. A definition cannot set it, and a batch has no batch-wide switch.
+`NamedQueriesApi.SubscribeAsync`. A batch has no batch-wide switch. (**Query-3, next train**) The definition's author may set it on a
+source of the definition, as a standing waiver (`from.crossPartitionAccess`): it counts on both listeners, where the call's flag counts on
+the admin one only.
 
 ```csharp
 var args = new Dictionary<string, object?> { ["status"] = "open" };

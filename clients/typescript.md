@@ -793,9 +793,11 @@ What the option covers, and what it leaves as the wire has it:
 - **One mode per client.** The option is read when the client is built; a program that wants two forms builds two clients, each with its own
   streaming connection.
 - **A value read in any mode writes back**: a `Temporal.Instant` is written to the tick, a `Date` within its millisecond, a `Temporal.PlainDate` as
-  its day. That holds for an insert's body, a frame written to the server, an expression literal (`fx.lit`) and the arguments of a named subscribe, on both wire modes.
-- **A limit of `'date'`: a shared subscription's keys.** A key column of `Timestamp` type is held by its millisecond, so two keys that differ only
-  past the third place read as one key and the entry stops holding rows. For a key with 100-ns precision use `'temporal'` or `'text'`.
+  its day. That holds for an insert's body, a frame written to the server, an expression literal (`fx.lit`) and the arguments of a named subscribe
+  (on both wire modes, JSON and MessagePack).
+- **A limit of `'date'`: a shared subscription's keys.** The rows a client keeps for a later subscriber of the same query are held by their
+  primary key, and a key column of `Timestamp` type is a `Date` there: two keys that differ only past the third place read as one key, so the
+  client cannot keep that subscription's rows exactly. For a key with 100-ns precision use `'temporal'` or `'text'`.
 
 ### Named queries: execute, page and batch
 
