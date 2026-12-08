@@ -2379,6 +2379,11 @@ npx @aouda/client generate --server http://localhost:5000 --database mydb --outp
 
 Generates TypeScript interfaces from Aouda table schemas.
 
+(**Query-3, next train**) An `Int64` / `UInt64` column is `number | bigint` in a generated row and in a generated argument: the client
+reads a value past 2^53 − 1 as its exact `bigint` and writes a `bigint` argument exactly, so a row's key passes back as an argument. The
+file's old header warning ("Int64/UInt64 values exceeding 2^53 may lose precision") is gone. Code that read such a cell as a `number`
+must narrow it (`typeof v === "bigint"`).
+
 ### Schema Seed CLI
 
 ```bash
