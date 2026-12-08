@@ -598,7 +598,7 @@ Nested sections use `__` separator in env vars: `AOUDA_MEMORY__MAXTOTALRAMBYTES`
 | Graceful shutdown | — | `POST /api/server/shutdown` | ✅ | Loopback only; 403 for non-loopback |
 | First-run status | — | `GET /api/auth/setup/status` | ✅ | Loopback-exempt; returns setup state |
 | `aouda init` bootstrap | CLI `aouda init` | — | ✅ | Idempotent; no data creation |
-| Cluster lifecycle | — | `POST/DELETE/PATCH /admin/cluster/*` | ✅ (P16) | Server-auth scope required |
+| Cluster operations | — | `POST /admin/cluster/promote`, `POST /admin/cluster/failover`, `GET /admin/cluster/config` | ✅ (P16) | Server-auth scope required. (**Replication-Build-2, next train**) join, leave, drain and the config patch are removed (`404` / `405`): membership is static |
 | Backup/restore admin | — | `POST/GET /admin/backup/*` | ✅ (P16) | Server-auth scope required |
 | Runtime config | — | `GET/PATCH /admin/config[/schema]` | ✅ (P16) | Mutable fields only; `cluster-state.json` |
 | Capabilities discovery | — | `GET /admin/capabilities` | ✅ (P16) | Feature-flags payload |
