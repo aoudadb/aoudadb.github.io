@@ -95,7 +95,7 @@ Filters sync bidirectionally between the visual builder and the query bar text r
 - Click column header to sort (ascending → descending → none). With a column projection, the header you click is the column that sorts; before, it sorted the column at that position in the table (**BL-1246, next train**)
 - `ORDER BY` in query bar
 - `LIMIT` / `OFFSET` with page navigation
-- Server-side count via `POST .../query/count` (safe for large tables)
+- Server-side count: a `count` aggregate on `POST .../query` (safe for large tables; the `.../query/count` route is retired, **Query-3, next train**)
 
 ### Bulk Mutation Panel
 
