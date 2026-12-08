@@ -2079,12 +2079,14 @@ console.log(promoted.term, promoted.databases);   // the term won, and each data
 const handedOver = await client.admin.cluster.failover();
 console.log(handedOver.term);
 
-// Both throw AoudaClusterRefusedError (409 PROMOTE_REFUSED / STEP_DOWN_REFUSED) when they changed nothing; never retried.
+// Both throw AoudaClusterRefusedError (409 PROMOTE_REFUSED / STEP_DOWN_REFUSED) when they did not do it; never retried.
 try {
   await client.admin.cluster.failover();
 } catch (err) {
   if (err instanceof AoudaClusterRefusedError) {
     console.log(err.code, err.refusal.reason, err.refusal.databases);   // e.g. STEP_DOWN_REFUSED, "replica behind", ["orders"]
+    // A refused step-down: still the writer of its term (writable: true), or a replica and why (demotedBy: "higher term", ...).
+    console.log(err.refusal.writable, err.refusal.demotedBy);
   } else throw err;
 }
 

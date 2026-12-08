@@ -960,7 +960,7 @@ Auth errors use the shape of [the auth error envelope](#auth-error-envelope), wh
 | `WRITE_NOT_ALLOWED` | 403 | Write operations not allowed on this server |
 | `NOT_PRIMARY` | 421 | Server is not the primary |
 | `PROMOTE_REFUSED` | 409 | An operator's promote changed nothing; `details.reason` says why (**Replication-Build-2, next train**; [promote](#post-adminclusterpromote)) |
-| `STEP_DOWN_REFUSED` | 409 | A switchover changed nothing: `not primary`, or `replica behind` with `details.databases` (**Replication-Build-2, next train**) |
+| `STEP_DOWN_REFUSED` | 409 | A switchover did not step down: `not primary`, `replica behind` with `details.databases`, or `check failed`; `details.writable` says whether the node is still the writer of its term, `details.demotedBy` why not (**Replication-Build-2, next train**) |
 | `REPLICA_APPLY_STOPPED` | 503 | (**BL-945, next train**) This node's copy of the database is a replica whose apply is stopped: a frame of its log could not be applied, or its stream failed its integrity check twice at one position. Every read of the database is refused here — no answer is served from a state the node knows is behind a frame it cannot apply. The message names the database, the position and the cause; no `Retry-After`, and the SDKs do not retry it: read from the primary or another member. An operator removes the cause and restarts the node (the apply retries from its replay position), or bootstraps the database again. [`GET /admin/replication/status`](#get-adminreplicationstatus) shows the stop, and `/health` reports the node unhealthy. |
 | `REPLICATION_MODE_CHANGE_REFUSED` | 409 | (**Replication-Build-1, next train**) On a member of a replica set, a declaration would change an existing database's `replicationMode`. The message names the database and both modes. Drop it and create it again in the mode you want. |
 | `WRITE_CONCERN_TIMEOUT` | 504 | A write's concern was not achieved in its timeout. (**Replication-Build-1, next train**) Also a database's drop or create, or a restore, on a replica set's primary that a majority did not acknowledge in time: it is done on that member, and a failover before a majority holds it can undo it. Every data route waits for its concern — a row write, a named mutation, edges, vectors, a seed — and so does an operator's change to the access model, at its auth database's concern: a principal, role, OIDC trust, native client or signup setting written, a key or limited key minted, a credential revoked or deleted, an administrator ending a user's sessions or setting a user's password or MFA factor — and a holder's own revocation: a sign-out, one of the caller's sessions ended, the caller's own password changed (**Replication-Build-1, next train**); a sign-in flow's own records (a session begun or refreshed, the holder's own profile, an MFA step, a password-reset or invite token) are not waited for — and on the WebSocket write stream it is the `error` that ends the stream: the frame it names was written, and is not acknowledged. |
@@ -6489,9 +6489,13 @@ acknowledged is lost, `w:1` included. Before, it stepped down at once and starte
 
 **Response (200):** `{ "term": 4, "message": "This node stepped down from term 4; ..." }`
 
-**Refusals:** `409 STEP_DOWN_REFUSED` with `details.reason`: `not primary`; `replica behind` — no replica acknowledged this node's end on
-`details.databases` in time: the node is the writer of its term again (or, if a higher term reached it meanwhile, a replica, and the set
-elects with both votes). Retry once the replica has caught up.
+**Refusals:** `409 STEP_DOWN_REFUSED` with `details.reason`: `not primary` (nothing was done); `replica behind` — no replica acknowledged
+this node's end on `details.databases` in time; `check failed` (**Replication-Build-2 EX2, next train**) — the node could not read whether
+a replica holds its ends (a local error reading its logs; the error names it). After `replica behind` or `check failed` the node is never
+left without a writer: `details.writable` says what it is now — `true`, the writer of its term again (it takes writes as before; retry once
+the replica has caught up or the error is fixed), or `false`, a replica, with `details.demotedBy` naming why: `higher term` (a candidacy or a
+later primary reached it meanwhile), `another demotion` (a demotion at its own term) or `reopen failed` (its logs could not be reopened for
+writes on this node). A node that is a replica takes no writes; the set elects a primary as it does after any step-down.
 
 ---
 
