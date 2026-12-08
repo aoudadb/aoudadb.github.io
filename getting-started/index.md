@@ -267,7 +267,7 @@ Aouda runs as a **standalone HTTP server** built on ASP.NET Core. Clients connec
 | Multiple clients | No (single process) | Yes |
 | Languages | .NET only | .NET, TypeScript, HTTP |
 | Authentication | Not needed | Available |
-| Replication | No | Not supported yet |
+| Replication | Yes (**Replication-Build-2, next train**) | [Replication and failover](../guides/replication.md) |
 | Aouda Studio | No | Yes |
 | Setup complexity | Zero | Minimal |
 | Performance | Fastest (no serialization) | Fast (HTTP overhead) |
@@ -615,7 +615,7 @@ Studio connects to Aouda automatically. No additional configuration needed — o
 
 The compose file sets `stop_grace_period: 130s` on the server so Docker waits longer than the host's 120 s `Aouda:ShutdownTimeout`. If you copy the file, keep those two numbers paired — a shorter grace SIGKILLs the process before shutdown has finished. See [Server configuration §8](../guides/server-configuration.md#8-startup-shutdown-and-slow-opens).
 
-Replication is not supported yet, so run one node; see [Single-node deployment](../guides/single-node-deployment.md).
+Start with one node ([Single-node deployment](../guides/single-node-deployment.md)); for failover, a [replica set](../guides/replication.md) (**Replication-Build-2, next train**).
 
 ### Creating Databases via API
 

@@ -6395,7 +6395,7 @@ one asks the database's image — the primary's backup cut, sent on the replicat
 would have answered for it. The image replaces the replica's copy whole, under the primary's WAL root and history (the copy's history is
 logged `EPOCH_HISTORY_DISCARDED … reason=re-image` first), is registered with the image's options, and is then followed from the primary's
 log. It is the recovery for a stopped apply (`REPLICA_APPLY_STOPPED`), or for any copy an operator no longer trusts. Requires `Manage` on the
-server. Replication itself stays documented as not supported until the replica-set phase's gate.
+server.
 
 | Status | Body | When |
 |---|---|---|

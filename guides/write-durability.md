@@ -174,7 +174,7 @@ runs at while it is open.
 
 ### Replication
 
-**Replication is not supported in any release of Aouda yet** ([Replication](replication.md)). A table at `unlogged` or `memory` writes no WAL
+(**Replication-Build-2, next train**) In a [replica set](replication.md#what-replicates), a table at `unlogged` or `memory` writes no WAL
 frames, so a replica would receive none of its inserts; asking for per-table replication (`EnableReplication = true`) on such a table is
 refused. The level is the primary's promise to the writer: nothing here says a replica keeps what the primary does.
 
@@ -231,8 +231,8 @@ Aouda durability makes write outcomes explicit instead of implicit.
 - Core outcomes:
   - Local crash durability with write-ahead logging (WAL).
   - Replay-driven recovery after kill/restart.
-  - Write concern (`One`, `Majority`, `All`) with timeout policy. Only `One` is meaningful on a single node: replication is not supported, so
-    there is no replica to wait for.
+  - Write concern (`One`, `Majority`, `All`) with timeout policy. Only `One` is meaningful on a single node: there is no replica to wait for;
+    `Majority` and `All` count a [replica set](replication.md#write-concern-and-failover)'s data members (**Replication-Build-2, next train**).
   - Table-level and database-level durability policy layering — one level per database, optionally narrowed per table
     (**Lead S26, 0.6.0**; [Durability levels](#durability-levels-lead-s26-060)).
 - Non-goals (current implementation):
@@ -335,7 +335,7 @@ When you do not set durability knobs explicitly:
 - Local durability via WAL append path for insert, update, and delete.
 - WAL replay and crash-safe recovery paths, including torn-tail repair.
 - Durable WAL checkpoints (`{db}/wal/CHECKPOINT`) that skip whole segment files below the redo horizon.
-- Write concern wait pipeline with quorum + timeout policies. (Replication is not supported, so there is no quorum beyond the node itself.)
+- Write concern wait pipeline with quorum + timeout policies. (On a single node there is no quorum beyond the node itself; a [replica set](replication.md#write-concern-and-failover) counts its data members.)
 - Per-database durability level (`strict` / `os` / `unlogged` / `memory`) via server config, database API, embedded options, CLI
   and both SDKs (**Lead S26, 0.6.0**).
 - Per-table durability level (`strict` / `unlogged` / `memory`) via the declarative schema and the engine/catalog model, with
@@ -441,7 +441,6 @@ Design characteristics:
 
 ### Walk-through D: Replication ACK path for write concern
 
-_Replication is not supported in any release yet; this describes the code as it stands._
 
 1. Primary appends WAL frame, and stream server broadcasts per subscribed database.
 2. Secondary stream client receives frame and sends ACK.
@@ -615,7 +614,7 @@ Expected result:
 
 ### Scenario 2: Strong replication-aware writes
 
-_Replication is not supported in any release yet: on a single node only `One` can be satisfied. This scenario shows the shape of the request._
+_On a single node only `One` can be satisfied; this scenario is for a [replica set](replication.md) (**Replication-Build-2, next train**)._
 
 1. Configure primary + secondaries with WAL streaming.
 2. Use `writeConcern = Majority` for inserts/updates.
@@ -699,7 +698,6 @@ Operational guidance:
 - Public REST/SDK surface for table replication and write concern controls is incomplete (a table's level is in the declarative schema).
 - C# and TypeScript clients do not yet expose per-write write concern arguments.
 - TypeScript client types do not include write concern status in mutation results.
-- Replication is not supported.
 
 ## 2.19 References
 
