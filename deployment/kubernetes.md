@@ -82,7 +82,7 @@ The same root derives `ops`'s key for its client: [Keys that survive a wipe](../
 `auth.serverKeySecret` is **gone**: the setting it passed, `AOUDA_AUTH__BOOTSTRAP__SERVERKEY`, is refused at start (`SETTING_REMOVED`,
 exit status `78`), so a values file that still sets it renders no key, and an `extraEnv` that sets the variable by hand refuses the
 pod. ⚠️ With `replicaCount` above 1 every replica gets the declaration and converges its own server auth database at its first start,
-before replication assigns it a role: that is aouda **BL-1396** (startup writes on a replicated node), not handled by this chart yet.
+before replication assigns it a role: that is aouda **BL-1396** (startup writes on a replicated node), not handled by this chart yet. (**Replication-Build-1, next train**) No longer: a member writes nothing before its role — the declared databases, schema and access are written by the elected primary (BL-1396).
 
 With no operator declared, a pod whose volume has never been set up is in setup mode: `/startup` is `200`, `/ready` is `503 setup_required`, and the pod stays NotReady.
 Create the first admin over a port-forward, which reaches the pod as loopback:

@@ -423,7 +423,7 @@ All management APIs are under the `/admin/` prefix, separated from data APIs und
 
 | Area | Prefix | Endpoints |
 |------|--------|-----------|
-| Cluster | `/admin/cluster/` | `POST join`, `DELETE leave`, `POST promote`, `POST failover`, `POST drain/{nodeAddress}`, `GET config`, `PATCH config` |
+| Cluster | `/admin/cluster/` | `POST promote`, `POST failover`, `GET config` (**Replication-Build-2, next train**: `POST join`, `DELETE leave` and `POST drain/{nodeAddress}` answer `404`, `PATCH config` `405` — membership is static) |
 | Backup | `/admin/backup/` | `POST trigger`, `GET list`, `POST restore/{id}`, `GET schedule`, `PUT schedule` |
 | Config | `/admin/config` | get, patch, schema |
 | Capabilities | `/admin/capabilities` | server capabilities discovery |
