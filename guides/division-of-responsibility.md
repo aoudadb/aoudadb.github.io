@@ -137,17 +137,23 @@ Adopt named queries for (2) and (3), and for the security properties (bounded co
 
 ## Copy-paste: the BFF that becomes a named query
 
-Schema (admin apply) — then call from the **data-plane**:
+Schema (admin apply) — then call from the **data-plane**. (**Query-3, next train**) A named query is a `spec` plus its `params`:
 
+<!-- golden: named-apply (the form) -->
 ```json
 {
   "namedQueries": {
-    "equityQuoteByTicker": {
-      "table": "EquityQuote",
-      "limit": 1,
-      "select": ["ticker", "bid", "ask"],
-      "where": { "and": [{ "column": "ticker", "op": "eq", "param": "ticker" }] },
-      "params": { "ticker": { "maxLength": 8 } }
+    "equity.quoteByTicker": {
+      "spec": {
+        "from": { "table": "EquityQuote" },
+        "where": { "type": "call", "fn": "eq",
+                   "args": [ { "type": "colRef", "col": "ticker" }, { "type": "param", "name": "ticker" } ] },
+        "select": [ { "expr": { "type": "colRef", "col": "ticker" } },
+                    { "expr": { "type": "colRef", "col": "bid" } },
+                    { "expr": { "type": "colRef", "col": "ask" } } ],
+        "limit": 1
+      },
+      "params": { "ticker": { "required": true, "maxLength": 8 } }
     }
   }
 }

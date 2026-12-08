@@ -137,7 +137,7 @@ Starting `aouda start` (or `Aouda.Server.exe start`) with no arguments produces:
 - **Database-scoped data API** — Query, insert, schema, materialized queries, streaming, branches all under `/api/databases/{db}/…`.
 - **Server-level observability** — `/api/server/memory`, `/api/admin/metrics` and its `history` (the [admin metrics contract](../reference/http-api.md#admin-metrics): `/api/server/metrics` and `/api/server/databases/{db}/metrics` are gone), `/health`, `/ready`, `/health/detailed`.
 - **Graceful shutdown** — `POST /api/server/shutdown` (loopback-only).
-- **Row count** — `POST /api/databases/{db}/query/count`.
+- **Row count** — a `count` aggregate of `POST /api/databases/{db}/query`: `"group": { "aggregates": [ { "fn": "count", "as": "count" } ] }` (**Query-3, next train**; the `…/query/count` route is retired and answers `404 QUERY_FORM_RETIRED`).
 - **Connection lifecycle middleware** — request timeout (504), concurrency limit (503), correlation ID propagation, request logging.
 - **AOUDA_\* environment variable configuration** — Full config surface via env vars and CLI args.
 - **Structured JSON logging** — opt-in via `Logging:Console:FormatterName: aouda-json`; the fields are on [Linux](../deployment/linux.md#logs).
@@ -166,7 +166,7 @@ Starting `aouda start` (or `Aouda.Server.exe start`) with no arguments produces:
 | Phase | Tasks / Reports | Delivered capability | Undone / deferred | Backlog |
 |---|---|---|---|---|
 | **P6** (Multi-Database) | Epics A–F | Multi-database registry (`databases.json`); `DatabaseManager`; database-scoped routes (`/api/databases/{db}/…`); database CRUD; wire protocol v2 (required `database` field); .NET client `AoudaClient(url, dbName)`, `client.Databases.List/Create`; per-database memory governance (`ServerMemoryBudgetManager`); per-database metrics (`DatabaseMetricsTracker`); per-database health check; `GET /api/server/memory`, `/api/server/metrics`, `/api/server/databases/{db}/metrics`; replication v2/v3; write concern | TypeScript multi-database client (Epic C.3) not evidenced in this repo; Studio DB navigation (Epic D) not evidenced; per-database Prometheus deferred; dynamic table-subscription reconfig requires reconnect | BL-001 resolved; per-db Prometheus deferred |
-| **P7** (Production Scenarios) | T6 (durability), T10 (harness reports), bug-fix session | `POST /api/server/shutdown` (loopback-only, BL-028); `POST /api/databases/{db}/query/count`; `RemoteTableQuery.CountAsync`; harness scenario M.1–M.8 multi-database validation | BL-028 formal resolution carried into P14 write-path improvements | BL-028 resolved here; BL-023, BL-024 partially open |
+| **P7** (Production Scenarios) | T6 (durability), T10 (harness reports), bug-fix session | `POST /api/server/shutdown` (loopback-only, BL-028); ~~`POST /api/databases/{db}/query/count`~~ (retired, **Query-3, next train**: a `count` aggregate of `/query`); `RemoteTableQuery.CountAsync`; harness scenario M.1–M.8 multi-database validation | BL-028 formal resolution carried into P14 write-path improvements | BL-028 resolved here; BL-023, BL-024 partially open |
 | **P16** (Cloud & Hub), SA6 | A.1–A.11, SA6, ENG1 | Unified CLI: `aouda start/stop/databases`; `ServerHostRunner`; admin API expansion under `/admin/*` (cluster, backup, config, node, capabilities); `cluster-state.json` + `backup-config.json` runtime persistence; CORS defaults for Hub; `Aouda:Bind`, `Aouda:Join`, `Aouda:Role` config keys | `aouda dev` not evidenced as distinct command vs `aouda start`; Hub/Studio/TypeScript implementations in sibling repos | BL-042, BL-043 (OAuth) deferred |
 
 ---
@@ -194,7 +194,7 @@ Starting `aouda start` (or `Aouda.Server.exe start`) with no arguments produces:
 | `/health`, `/ready`, `/health/detailed` | ✅ | | | `src/Aouda.Server/Controllers/HealthController.cs`, P4 §2 #18 | |
 | Per-database health check | ✅ | | | `src/Aouda.Server/Health/DatabaseHealthCheck.cs`, P6 §2 #15 | |
 | `POST /api/server/shutdown` (loopback only) | ✅ | | | `src/Aouda.Server/Controllers/ServerController.cs` line 162, P7 §2 #11 | |
-| `POST /api/databases/{db}/query/count` | ✅ | | | `src/Aouda.Server/Controllers/QueryController.cs`, P7 §2; `RemoteTableQuery.CountAsync` | |
+| ~~`POST /api/databases/{db}/query/count`~~ | | | ❌ | Retired (**Query-3, next train**): `QueryController` answers `404 QUERY_FORM_RETIRED`; the count is a `group.aggregates` `count` of `POST /api/databases/{db}/query` (`RemoteTableQuery.CountAsync` sends it) | See [the HTTP API](../reference/http-api.md) |
 | Structured JSON logging | ✅ | | | `src/Aouda.Server/Logging/JsonConsoleFormatter.cs`, P4 §2 #16 | opt-in |
 | OpenTelemetry tracing | ✅ | | | `src/Aouda.Engine.Diagnostics/Tracing/AoudaActivitySources.cs`, P4 §2 #17 | opt-in |
 | Unified CLI (`aouda start/stop/databases`) | ✅ | | | `src/Aouda.Cli/Commands/`, `src/Aouda.Server/Hosting/ServerHostRunner.cs`, P16 §5.4 | |
@@ -425,16 +425,17 @@ DELETE /api/databases/{db}
 
 ```
 POST /api/databases/{db}/query
-  Body: { "database": "{db}", "table": "orders", "limit": 100 }
+  Body: { "database": "{db}", "from": { "table": "orders" }, "limit": 100 }       // a query spec (Query-3, next train)
   → middleware chain (protocol, correlation, rate limit, timeout)
   → QueryController.ExecuteQuery(db, request, ct)
-      → validate request.Database == db (path match) → 400 if mismatch
+      → read the body as a QuerySpec (strict: a retired member → 400 QUERY_FORM_RETIRED)
+      → validate spec.Database == db (path match) → 400 if mismatch
       → DatabaseManager.GetEngine(db) → lock-free TryGetValue
           → 404 DATABASE_NOT_FOUND if engine absent
-      → QueryTranslator.Translate(engine, request) → TableQuery
-      → TableQuery.ToColumnarAsync(ct)    // engine evaluates
-      → BuildColumnarResponse(result) → JSON
-  → return 200 + ColumnarResult JSON
+      → the caller's statements → one row rule per source table
+      → the server's admission, then the engine's plan runs the spec (validator, partition guard, scan)
+      → QueryResult JSON (with nextCursor when the order lets it page)
+  → return 200 + QueryResult JSON
 ```
 
 **State mutations:** none (read-only query path).
@@ -586,8 +587,8 @@ Nested sections use `__` separator in env vars: `AOUDA_MEMORY__MAXTOTALRAMBYTES`
 | Create database | `client.Databases.CreateAsync(name, opts)` | `POST /api/databases` | ✅ | |
 | Get database | — | `GET /api/databases/{db}` | ⚠️ Partial | HTTP endpoint exists; .NET client wrapper missing (see §2.18) |
 | Drop database | — | `DELETE /api/databases/{db}` | ⚠️ Partial | HTTP endpoint exists; .NET client wrapper missing |
-| Query (columnar) | `client.Table(t).ToColumnarAsync()` | `POST /api/databases/{db}/query` | ✅ | |
-| Query count | `client.Table(t).CountAsync()` | `POST /api/databases/{db}/query/count` | ✅ | |
+| Query (columnar) | `client.QueryAsync(spec)` | `POST /api/databases/{db}/query` | ✅ | A query spec (**Query-3, next train**) |
+| Query count | `client.GetTable(t).CountAsync()` | `POST /api/databases/{db}/query` with a `count` aggregate | ✅ | The `…/query/count` route is retired (**Query-3, next train**) |
 | Insert rows | `client.Table(t).InsertAsync(rows)` | `POST /api/databases/{db}/tables/{t}/rows` | ✅ | |
 | Schema DDL | `client.Schema.*` | `GET/POST/DELETE/PATCH /api/databases/{db}/tables/*` | ✅ | |
 | Server memory | — | `GET /api/server/memory` | ✅ | Operator/monitoring use |
@@ -635,18 +636,23 @@ var created = await client.Databases.CreateAsync("trading", new CreateDatabaseOp
 
 // Query a table in the created database
 var tradeClient = new AoudaClient("http://localhost:5000", "trading");
-var result = await tradeClient.Table("orders")
-    .Where("status", "eq", "open")
-    .Select("id", "price", "qty")
-    .Limit(50)
-    .ToColumnarAsync();
+// (Query-3, next train: a read is a query spec; `using Aouda.Abstractions.Query; using static Aouda.Abstractions.Query.Ex;`)
+var result = await tradeClient.QueryAsync(
+    Query.From("orders")
+        .Where(Eq(Col("status"), Literal("open")))
+        .Select(Col("id"), Col("price"), Col("qty"))
+        .Limit(50)
+        .Build());
 
 Console.WriteLine($"{result.RowCount} open orders returned in {result.Stats.ExecutionMs} ms");
 
-// Count (no row materialization)
-long count = await tradeClient.Table("orders")
-    .Where("status", "eq", "filled")
-    .CountAsync();
+// Count (no row materialization): a count aggregate
+var counted = await tradeClient.QueryAsync(
+    Query.From("orders")
+        .Where(Eq(Col("status"), Literal("filled")))
+        .Aggregate(Agg.Count().As("n"))
+        .Build());
+long count = Convert.ToInt64(counted.ToRows()[0]["n"]);
 ```
 
 ### HTTP examples
@@ -665,7 +671,7 @@ curl -s http://localhost:5000/api/databases
 # Database-scoped query
 curl -s -X POST http://localhost:5000/api/databases/analytics/query \
      -H "Content-Type: application/json" \
-     -d '{"database":"analytics","table":"events","limit":10}'
+     -d '{"database":"analytics","from":{"table":"events"},"limit":10}'
 
 # Server-wide memory snapshot
 curl -s http://localhost:5000/api/server/memory
@@ -733,7 +739,7 @@ curl -s -X POST http://localhost:5000/api/databases/app/tables/users/rows \
 
 curl -s -X POST http://localhost:5000/api/databases/app/query \
      -H "Content-Type: application/json" \
-     -d '{"database":"app","table":"users","limit":10}'
+     -d '{"database":"app","from":{"table":"users"},"limit":10}'
 ```
 
 **Expected result:** server starts, admin bootstrapped, database `app` created, row inserted and returned.  

@@ -929,8 +929,9 @@ This section documents every field available in `aouda.schema.json` by type. All
 
 **Only these fields, spelled exactly** (**BL-1460, 0.14.0**). A member that is not listed here, or a listed one in another case (`Nullable`, `PartitionKey`), is refused by every reader —
 `aouda plan`, `schema apply` / `diff`, the HTTP endpoints and the start-time apply — with `SCHEMA_UNKNOWN_MEMBER`, naming its JSON
-pointer and the member meant. It used to be dropped without a word. The same holds inside named queries (`where`, `joins`, `orderBy`,
-`selectExpr`, `aggregates`, `groupBy`, `perKey`), named mutations and expressions. `schemas/aouda-schema.v1.json` lists exactly these
+pointer and the member meant. It used to be dropped without a word. The same holds inside named queries (`spec`, `params`, `count`, `orderByChoices`, `freshness`, and inside `spec` the query spec's members;
+the retired top-level `table`, `where`, `select`, `selectExpr`, `joins`, `aggregates`, `groupBy`, `perKey`, `limitParam` and `offsetParam` are refused
+`QUERY_FORM_RETIRED` — **Query-3, next train**), named mutations and expressions. `schemas/aouda-schema.v1.json` lists exactly these
 members, for an editor's completion and squiggles.
 
 A rule a table breaks on its own (a partition-key column that does not exist, a `references` to no table, …) refuses the **whole** document
@@ -1037,7 +1038,7 @@ copy. A `Decimal(p,s)` column cannot be a partition key. Schema export writes th
 schema diffs to nothing.
 
 **Expressions over decimals are exact** (**LoadSpeed S13, 0.4.0**) — in a derived column, a materialized query's
-computed output, a `SET` expression and a `selectExpr`:
+computed output, a `SET` expression and a query's computed `select` item:
 
 | Expression | Result |
 |---|---|

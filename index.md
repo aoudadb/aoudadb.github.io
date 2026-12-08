@@ -28,6 +28,8 @@ aouda databases create --name myapp
 ```csharp
 // Connect, insert, and query
 using Aouda.Client;
+using Aouda.Abstractions.Query;
+using static Aouda.Abstractions.Query.Ex;
 
 var client = new AoudaClient("http://localhost:5433", "myapp");
 
@@ -36,9 +38,9 @@ await client.GetTable("events").InsertAsync(new Dictionary<string, object?>
     ["id"] = 1, ["name"] = "page_view", ["duration_ms"] = 123
 });
 
-var rows = await client.GetTable("events")
-    .Where("duration_ms", "gte", 100)
-    .ToListAsync();
+var rows = (await client.QueryAsync(Query.From("events")
+    .Where(Gte(Col("duration_ms"), Literal(100)))
+    .Build())).ToRows();
 // rows[0]["name"] == "page_view"
 ```
 
@@ -50,7 +52,9 @@ dotnet add package Aouda.Embedded
 
 ```csharp
 using Aouda.Abstractions;
+using Aouda.Abstractions.Query;
 using Aouda.Embedded;
+using static Aouda.Abstractions.Query.Ex;
 
 await using IAoudaDatabase db = await AoudaEmbedded.OpenDatabaseAsync();
 
@@ -59,10 +63,10 @@ await db.GetTable("events").InsertAsync(new Dictionary<string, object?>
     ["id"] = 1, ["name"] = "page_view", ["duration_ms"] = 123
 });
 
-var rows = await db.GetTable("events")
-    .Where("duration_ms", "gte", 100)
-    .ToListAsync();
-// rows[0]["name"] == "page_view"
+var result = await db.QueryAsync(Query.From("events")
+    .Where(Gte(Col("duration_ms"), Literal(100)))
+    .Build());
+// result.Columns, result.Data: one array per column; "page_view" is in the "name" column
 // Database is automatically cleaned up when disposed
 ```
 
@@ -73,7 +77,7 @@ npm install @aouda/client
 ```
 
 ```typescript
-import { createAoudaClient } from "@aouda/client";
+import { createAoudaClient, fx } from "@aouda/client";
 
 const client = createAoudaClient({
   serverUrl: "http://localhost:5433",
@@ -83,11 +87,13 @@ await client.connect();
 
 await client.table("events").insert({ id: 1, name: "page_view", duration_ms: 123 });
 
-const results = await client.table("events")
-  .where("duration_ms", ">=", 100)
+const results = await client.query("events")
+  .where(fx.gte(fx.col("duration_ms"), fx.lit(100)))
   .execute();
 console.log(results.rows[0].name); // "page_view"
 ```
+
+(**Query-3, next train**) In all three, a read is one **query spec**: `from`, `where`, `select`, `orderBy`, and for joins and aggregates `joins` and `group`. The builders (`Query.From(…)` in C#, `client.query(…)` in TypeScript) write it, and [Getting Started](getting-started/index.md#query-with-predicates) shows the JSON.
 
 **Option D — Docker (server + Studio):**
 

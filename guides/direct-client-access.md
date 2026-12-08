@@ -235,7 +235,7 @@ Ad-hoc from the same client against the data-plane:
 curl -i -X POST https://data.example.com/api/databases/trading/query \
   -H "Authorization: Bearer $JWT" \
   -H "Content-Type: application/json" \
-  -d '{"database":"trading","table":"EquityQuote"}'
+  -d '{"database":"trading","from":{"table":"EquityQuote"}}'
 # 404
 ```
 

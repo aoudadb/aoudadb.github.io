@@ -7,9 +7,11 @@ parent: "Guides"
 # Named queries and mutations
 
 Document status: Complete (BL-188 S09)  
-Last updated: 2026-09-08
+Last updated: 2026-12-08
 
-A **named query** is a server-authored, parameterized query template. The client sends a **name** plus arguments. It cannot name tables, columns, or operators. Identity is injected from the validated principal — it is never an argument.
+A **named query** is a server-authored, parameterized query template. The client sends a **name** plus arguments. It cannot name tables, columns, or functions. Identity is injected from the validated principal — it is never an argument.
+
+(**Query-3, next train**) A named query is a **query spec with holes**: the same `spec` that `POST /query` takes (`from`, `joins`, `where`, `group`, `select`, `orderBy`, `limit`, …), with `param` nodes where the caller's arguments go and `ifParam` nodes around the predicates that are optional. The validator and the binder that check an ad-hoc query check a definition at `schema/apply`, so a definition is refused with the same code, at the same member, as the ad-hoc query would be.
 
 That is the BFF (backend-for-frontend) **minus the deployment unit**. A gateway that only shapes, filters, projects, and authorizes reads is a catalog entry reviewed like any other schema change.
 
@@ -28,6 +30,7 @@ Named **mutations** are the write-side mirror (insert / update / delete template
 | Collapse independent reads into one round trip | [Batch](#batch-one-snapshot) |
 | Insert many rows in one call | [Batch insert (`batchParam`)](#batch-insert-batchparam) |
 | Subscribe to live results | [Subscribe by name](#subscribe-by-name) |
+| See what a definition may and may not hold | [What a definition may hold](#what-a-definition-may-hold) |
 | Optional Args/Row types | [Types (optional codegen)](#types-optional-codegen) |
 | Page with a total ("1–25 of 412") | [Paging, distinct, and count](#paging-distinct-and-count) |
 | See what this surface cannot do | [Browser-tier read limits](browser-tier-read-limits.md) |
@@ -39,7 +42,7 @@ Named **mutations** are the write-side mirror (insert / update / delete template
 
 ## Why this exists
 
-An untrusted caller (a browser, a mobile app) must not compose an arbitrary `QueryMessage`:
+An untrusted caller (a browser, a mobile app) must not compose an arbitrary query spec:
 
 1. **Cost** — a five-way join or an unfiltered scan is unbounded.
 2. **Schema coupling** — the UI is welded to physical column names (the PostgREST failure).
@@ -68,13 +71,14 @@ The strong arguments:
 | Setting | Default | Notes |
 |---|---|---|
 | Identity of a definition | Unique name in `aouda.schema.json` | `^[A-Za-z][A-Za-z0-9_.]*$`. Same string on the wire, on disk, and in export. |
+| Shape of a definition | `{ spec, params, count, orderByChoices, freshness, version, deprecatedAt, sunsetAt }` | `spec` is required and holds the query ([Schema](#schema)). A member of the retired form is `QUERY_FORM_RETIRED`; any other member is refused ([What an old definition gets](#what-an-old-definition-gets)) |
 | Versioning | Explicit names | `quoteByTicker` and `quoteByTickerV2` are two entries. |
 | Removal | Omit the name | Destructive `RemoveNamedQuery`. There is no `dropNamedQueries`. |
-| `select` / `selectExpr` | **Required** — except beside `aggregates` | `*` is refused (`NAMED_QUERY_PROJECTION_STAR`). A definition with `aggregates` / `groupBy` answers its keys and aggregates and takes no `select` (**BL-796, 0.3.0**). |
-| `aggregates` / `groupBy` / `perKey` | Optional | As on `/query`, checked at apply under its rules; subscribe refuses them ([HTTP API, named-query definition](../reference/http-api.md)) (**BL-796, BL-801, 0.3.0**). |
-| `joins[i].where` | Optional | A filter on the joined table, ANDed with the caller's row security there (**BL-818, 0.3.0**). |
-| `limit` | Must be capped in the definition | Uncapped `$limit` fails schema apply. |
-| Parameter in identifier position | Illegal | Table, column, operator, sort, projection. |
+| `spec.select` | **Required** | A definition names its outputs: no default projection (`NAMED_QUERY_PROJECTION_REQUIRED`). A `select` item is `{ "expr": …, "as"? }`; a bare `colRef` is named by its column. |
+| `spec.group` / `spec.having` | Optional | Checked at apply by the validator `/query` runs; a subscription refuses them ([HTTP API, named-query definition](../reference/http-api.md)). |
+| A joined source's `filter` | Optional | `joins[i].source.filter` is ANDed with the caller's row security on the joined table. |
+| `spec.limit` | Must be capped in the definition | An integer in `1..10000`, or a `param` node whose `params` entry declares a `max` in `1..10000`. Anything else is `NAMED_QUERY_UNCAPPED_LIMIT`. |
+| A parameter's place | A literal, `limit` or `offset` | A `param` node never names a table, column or function ([browser-tier limits](browser-tier-read-limits.md#no-parameter-in-identifier-position)). |
 | Identity as a parameter | Illegal | `NAMED_QUERY_IDENTITY_PARAM` at apply. |
 | Persist-time cost | `1 + joinCount` | Caps: 3 joins, cost 8 (`NAMED_QUERY_TOO_MANY_JOINS` / `NAMED_QUERY_COST_EXCEEDED`). |
 | Batch size | 32 | Envelope 400 if empty, over cap, or includes a mutation **name**. |
@@ -103,6 +107,9 @@ There is no `?alias=` / header / body `alias`. Full contract, caveats, and SDK e
 
 Named queries live in `aouda.schema.json` next to tables. They are **per-database catalog objects**. Hub does not distribute them.
 
+(**Query-3, next train**) A definition is `{ "spec", "params", "count", "orderByChoices", "freshness", "version", "deprecatedAt", "sunsetAt" }`. Only `spec` is required.
+
+<!-- the form of golden: named-apply (spec, params, orderByChoices); the page's own tables and names -->
 ```json
 {
   "$schema": "https://aouda.io/schema/v1.json",
@@ -129,11 +136,19 @@ Named queries live in `aouda.schema.json` next to tables. They are **per-databas
   },
   "namedQueries": {
     "equity.quoteByTicker": {
-      "table": "EquityQuote",
-      "select": ["ticker", "bid", "ask", "asOf"],
-      "limit": 1,
-      "where": {
-        "and": [{ "column": "ticker", "op": "eq", "param": "ticker" }]
+      "spec": {
+        "from": { "table": "EquityQuote" },
+        "where": {
+          "type": "call", "fn": "eq",
+          "args": [{ "type": "colRef", "col": "ticker" }, { "type": "param", "name": "ticker" }]
+        },
+        "select": [
+          { "expr": { "type": "colRef", "col": "ticker" } },
+          { "expr": { "type": "colRef", "col": "bid" } },
+          { "expr": { "type": "colRef", "col": "ask" } },
+          { "expr": { "type": "colRef", "col": "asOf" } }
+        ],
+        "limit": 1
       },
       "params": {
         "ticker": { "required": true, "maxLength": 8 }
@@ -141,19 +156,27 @@ Named queries live in `aouda.schema.json` next to tables. They are **per-databas
       "version": "v1"
     },
     "equity.stockOverview": {
-      "table": "Position",
-      "select": ["Position.ticker", "Position.qty", "EquityQuote.bid", "EquityQuote.ask"],
-      "limit": 500,
-      "joins": [
-        {
-          "table": "EquityQuote",
-          "type": "inner",
-          "leftColumn": "ticker",
-          "rightColumn": "ticker"
-        }
-      ],
-      "where": {
-        "and": [{ "column": "accountId", "op": "eq", "param": "accountId" }]
+      "spec": {
+        "from": { "table": "Position", "as": "p" },
+        "joins": [
+          {
+            "type": "inner",
+            "source": { "table": "EquityQuote", "as": "q" },
+            "on": [{ "left": { "type": "colRef", "col": "ticker", "source": "p" },
+                     "right": { "type": "colRef", "col": "ticker", "source": "q" } }]
+          }
+        ],
+        "where": {
+          "type": "call", "fn": "eq",
+          "args": [{ "type": "colRef", "col": "accountId" }, { "type": "param", "name": "accountId" }]
+        },
+        "select": [
+          { "expr": { "type": "colRef", "col": "ticker", "source": "p" } },
+          { "expr": { "type": "colRef", "col": "qty" } },
+          { "expr": { "type": "colRef", "col": "bid" } },
+          { "expr": { "type": "colRef", "col": "ask" } }
+        ],
+        "limit": 500
       },
       "params": {
         "accountId": { "required": true }
@@ -167,9 +190,8 @@ Named queries live in `aouda.schema.json` next to tables. They are **per-databas
       "table": "Position",
       "limit": 1,
       "where": {
-        "and": [
-          { "column": "id", "op": "eq", "param": "id" }
-        ]
+        "type": "call", "fn": "eq",
+        "args": [{ "type": "colRef", "col": "id" }, { "type": "param", "name": "id" }]
       },
       "set": { "qty": { "param": "qty" } },
       "returning": ["id", "qty"],
@@ -185,47 +207,62 @@ Named queries live in `aouda.schema.json` next to tables. They are **per-databas
 
 Notes:
 
-- A **joined** definition writes its `select`, `orderBy` and `orderByChoices` as `Table.Column`, as the join's result names its columns; column names are case-sensitive. `schema apply` checks every column a definition names the way the engine reads it at execute — against the table its clause binds to, a join's table and key columns existing and comparable (`JOIN_KEY_TYPE_MISMATCH`), and a sort column of a type the engine orders — and refuses what cannot execute with `NAMED_QUERY_COLUMN_INVALID`, naming the clause and the spelling to use. A joined parameter is typed by its own table's column.
+- **Apply runs the one validator and the one binder `/query` runs.** A definition is refused with the code `/query` would answer, and `path` points into the apply body: an unknown column is `COLUMN_NOT_FOUND`, a joined table that does not exist `TABLE_NOT_FOUND`, a name two sources share `QUERY_COLUMN_AMBIGUOUS`, a type that does not fit `QUERY_EXPR_TYPE`, join keys that do not compare `JOIN_KEY_TYPE_MISMATCH` (for example `/schema/namedQueries/<name>/spec/where/args/1`). Apply also binds each entry of `orderByChoices`, so a choice that names a missing column fails at apply, not at every execute. `NAMED_QUERY_COLUMN_INVALID` and `NAMED_QUERY_PROJECTION_STAR` are gone.
+- **Outputs are named by the static schema.** A `select` item's `as` is its name; without `as` a bare `colRef` is named by its column. A joined definition therefore names an output `ticker`, not `Position.ticker`, and two sources that both have a column of the same name need an `as` (or a `source` that picks one). Column names are case-sensitive.
 - `equity.stockOverview` does **not** select `internalSpread`. Column exposure is the projection. A later commit that adds `internalSpread` to `select` shows it to every caller who may execute the query, and **nothing but the review stops it**: `schema diff` reports it as `UpdateNamedQuery` ([Schema CI/CD](schema-cicd.md)).
-- Parameter types are inherited from the compared column. Declare `min` / `max` / `enum` / `maxLength` / `maxItems` / `required` on top. **`required` defaults to `true` when omitted** — `"status": { "enum": […] }` alone is still a required param. Write `"required": false` explicitly for optional args (and always when pairing with `whenParamPresent`).
+- **A parameter is typed by where it stands**, as a literal is (`D-12`): `ticker` above is a `String` because it is compared with a `String` column. A value that does not fit is `NAMED_QUERY_BIND_FAILED` at `/args/<name>`. Declare `min` / `max` / `enum` / `maxLength` / `maxItems` / `required` on top. **`required` defaults to `true` when omitted**, except for a parameter an `ifParam` names and the parameter of `limit` / `offset` ([optional predicates](#optional-predicates-ifparam)): `"status": { "enum": […] }` alone is a required param when a plain `eq` uses it.
 - A table needs no opt-in to be read by a named query, on either listener, and neither does a materialized-query result table. Who may run the definition is an `execute` statement; the removed opt-in member of a table is refused `SCHEMA_UNKNOWN_MEMBER`.
-- **The `where` of the caller's `execute` statement scopes the definition's primary table** (its `table`). **A joined table is read as the definition wrote it** (**BL-1464, 0.16.0**): the caller's table statements play no part, so put the condition that matters on the primary table, or in the definition. `crossPartitionAccess` is not carried to a joined table. For `anonymous` and sign-up principals the joined tables count: an unconditional `execute` that reaches a table other statements restrict is refused `AUTH_PUBLIC_UNRESTRICTED` ([Public reach](../auth/authorization.md#public-reach)).
+- **The `where` of the caller's `execute` statement scopes the definition's `from` table.** **A joined table is read as the definition wrote it** (**BL-1464, 0.16.0**): the caller's table statements play no part, so put the condition that matters on the primary table, or in the definition. `crossPartitionAccess` on a call is not carried to a joined table. For `anonymous` and sign-up principals the joined tables count: an unconditional `execute` that reaches a table other statements restrict is refused `AUTH_PUBLIC_UNRESTRICTED` ([Public reach](../auth/authorization.md#public-reach)).
 
-### Legal `where` operators
+### What a definition may hold
 
-The `op` of a condition is an **identifier**, fixed in the definition. It is never a parameter —
-`{ "op": { "param": "cmp" } }` fails apply with `NAMED_QUERY_IDENTIFIER_PARAM`. These are the values it
-may take; anything else is refused at `schema/apply` with `INVALID_OPERATOR`, so a definition that could
-not execute is never stored.
+(**Query-3, next train**) The `Named` restrictions, generated from the code that enforces them. Everything else in a query spec is legal in a definition; the restrictions of the other surfaces (`Live`, `Maintainable`) are in the [HTTP API](../reference/http-api.md#named-queries).
 
-| `op` | Meaning | `param` / `value` shape |
-|------|---------|--------------------------|
-| `eq` | Equal | Scalar. A **null** bound value means IS NULL. |
-| `ne` | Not equal | Scalar. A **null** bound value means IS NOT NULL. |
-| `gt` / `gte` / `lt` / `lte` | Ordering comparison | Scalar. A null bound value throws `NAMED_QUERY_PARAM_REQUIRED`. |
-| `in` / `nin` | Membership | Array, non-empty; bounded by `maxItems`. |
-| `like` | SQL `LIKE` pattern, **String columns only** | String pattern, bounded by `maxLength`. Null throws `NAMED_QUERY_PARAM_REQUIRED`. |
+<!-- generated: docs/generated/query-spec-restrictions.generated.md, the Named table -->
+| Stage | Refused | Code |
+|---|---|---|
+| `joins` | at most 3 joins | `NAMED_QUERY_TOO_MANY_JOINS` |
+| `select` | required: a definition names its outputs (no default projection) | `NAMED_QUERY_PROJECTION_REQUIRED` |
+| `limit` | required: an integer in 1..10000, or a param whose declaration has a max in 1..10000 | `NAMED_QUERY_UNCAPPED_LIMIT` |
+| `offset` | a param offset's declaration has a max (the largest skip) | `NAMED_QUERY_UNCAPPED_LIMIT` |
+| `count` | only with one source, no group and no distinct (and, at apply, a covered partition key) | `NAMED_QUERY_COUNT_UNBOUNDED` |
+| `orderByChoices` | at most 32 lists, no two equal | `NAMED_QUERY_ORDER_BY_CHOICES_INVALID` |
+| `params` | no parameter named as an identity (userId, sub, …, or starting _aouda): a caller never chooses another principal | `NAMED_QUERY_IDENTITY_PARAM` |
 
-`isNull`, `isNotNull`, and `between` are **not** wire operators — they are spellings the SDKs desugar for
-you (`eq null`, `ne null`, and `gte` + `lte`). Write those encodings directly in a definition.
+A `spec` carries no `database` (the declaring one is meant), no `params` values and no `after`: the arguments bind the parameters, and the caller's `after` continues a page.
 
-**`like` semantics.** `%` matches any sequence of characters including none; `_` matches exactly one;
-`\` escapes `%`, `_`, or `\`. Matching is **ordinal and case-sensitive** — the same collation as `eq` on a
-String column — so upper- or lower-case both sides yourself if you need a case-insensitive search. A null
-column value never matches, not even `"%"`. A malformed pattern (a trailing lone `\`, or an escape of
-anything else) is a `400`. A `like` condition on a non-String column is refused at apply. `like` does
-**not** satisfy the [partition-filter rule](browser-tier-read-limits.md), and it is a scan — there is no
-index acceleration for patterns.
+### What an old definition gets
 
-The caller supplies the pattern, so wrap it on the way in and strip user-supplied wildcards if the search
-box should not expose them:
+(**Query-3, next train**) A definition in the earlier shape is refused at `schema/apply`, `400 QUERY_FORM_RETIRED`, naming the member, what replaces it and protocol 4, with a `path` into the apply body (`/schema/namedQueries/<name>/limit`). Nothing is stored. The retired members are `table`, `where`, `select`, `selectExpr`, `joins`, `orderBy`, `distinct`, `aggregates`, `groupBy`, `perKey`, `limit`, `offset` (all now inside `spec`), `limitParam` and `offsetParam` (now a `param` node in `spec.limit` / `spec.offset`) and a parameter's `serverTime` (now `now()` with `dateAdd`). The same holds for a `where` written as a `WhereClause` in a named mutation. A definition without `spec` is `INVALID_REQUEST`, at its `spec` member.
 
+### Predicates in a definition
+
+A predicate is an expression of type `Bool`, built from `call` nodes. The operator is the `fn` of the call: it is fixed in the definition and never a parameter. A function the server does not know is `SCHEMA_EXPR_UNKNOWN_FUNCTION` at `/…/fn` at apply, so a definition that could not execute is never stored.
+
+| `fn` | Meaning | Arguments |
+|------|---------|-----------|
+| `eq` / `ne` | Equal / not equal | Two operands. `ignoreCase: true` on the call compares strings without case. |
+| `gt` / `gte` / `lt` / `lte` | Ordering comparison | Two operands. |
+| `in` / `nin` | Membership | The probe, then the list: literals, or one `param` bound to an array (non-empty, bounded by `maxItems`). `ignoreCase` over strings. |
+| `like` | SQL `LIKE` pattern, **String** operands only | The value, then the pattern. `ignoreCase` over strings. |
+| `isNull` / `isNotNull` | Null tests | One operand. |
+| `and` / `or` / `not` | Logic, three-valued | Two or more / two or more / one. |
+
+A comparison with a `null` **literal** is `QUERY_NULL_COMPARISON` (use `isNull`). `between` is not a function: write `gte` and `lte`. A comparison that meets a null value is UNKNOWN, as in SQL, and an unknown `where` does not keep the row.
+
+**`like` semantics.** `%` matches any sequence of characters including none; `_` matches exactly one; `\` escapes `%`, `_`, or `\`. Matching is **ordinal and case-sensitive** — the same collation as `eq` on a String column — unless the call says `"ignoreCase": true`. A null column value never matches, not even `"%"`. A malformed pattern (a trailing lone `\`, or an escape of anything else) is a `400`. A `like` over a non-String operand is refused at apply. `like` does **not** satisfy the [partition-filter rule](browser-tier-read-limits.md), and it is a scan — there is no index acceleration for patterns.
+
+The caller supplies the pattern, so wrap it on the way in and strip user-supplied wildcards if the search box should not expose them:
+
+<!-- golden: where-like, with the pattern held in an ifParam (named-apply's shape) -->
 ```json
-{ "column": "searchText", "op": "like", "param": "keywords", "whenParamPresent": true }
+{ "type": "ifParam", "param": "keywords",
+  "then": { "type": "call", "fn": "like",
+            "args": [{ "type": "colRef", "col": "searchText" }, { "type": "param", "name": "keywords" }] } }
 ```
 
 ```ts
-// The caller decides the pattern shape; the definition fixes the column and the operator.
+// The caller decides the pattern shape; the definition fixes the column and the function.
 await client.namedQueries.execute("equity.stocks.screener", {
   keywords: `%${userInput.replace(/[%_\\]/g, "")}%`,
 });
@@ -259,114 +296,181 @@ There is **no** `POST /named-queries/register`. Inventory is `GET …/schema/exp
 
 ## Array columns (**BL-035, 0.9.0**)
 
-(**BL-035, 0.9.0**) A named query may **select** an [array column](array-columns.md) (`"select": ["CurveId", "Rates"]`); the
+(**BL-035, 0.9.0**) A named query may **select** an [array column](array-columns.md) (`{"expr": {"type": "colRef", "col": "Rates"}}`); the
 result gives the array whole, in `types` as `"Double[]"`. It may not use one in `where`, `orderBy`, a group,
-an aggregate (`count(col)` included), `distinct`, a `selectExpr`, a join key or a `perKey` key or order: that definition is **refused at `schema apply`** —
-its entry is `Failed` with a reason starting `ARRAY_COLUMN_UNSUPPORTED:` — and the other definitions in the document still apply.
+an aggregate (`count(col)` included), `distinct`, any other `select` expression, a join key or a `group.pick` key or order: that definition is **refused at `schema apply`** (`ARRAY_COLUMN_UNSUPPORTED`) — its entry is `Failed` with a reason starting `ARRAY_COLUMN_UNSUPPORTED:` — and the other definitions in the document still apply.
 A named mutation may write an array column from a parameter or a literal (`upsert` and `update … set` replace the whole array), but
 may not use one in its `where`, a `setExpr` or an `orderBy`, or give its parameter a `min` / `max` / `maxLength` / `enum`. See
 [Array columns — what is refused](array-columns.md#what-is-refused-and-where).
 
 ## Paging, distinct, and count
 
-These fields exist on the definition. They were missing from this page.
+(**Query-3, next train**) A definition pages with `spec.limit` and `spec.offset`, and a caller continues a page with `after`.
 
-**`limit` / `limitParam`.** Every named query needs a numeric `limit` cap (`NAMED_QUERY_UNCAPPED_LIMIT` at apply). `limitParam` is the **name** of a parameter the caller may send to choose a smaller page size; it does not replace the cap.
+The paging and optional-predicate examples below run golden `named-apply`'s definition, `ordersByCustomer`, on the `shop` fixture (`orders`: `id`, `customerId`, `status`, `amount`, `placedAt`). It is the body of `POST /api/databases/shop/schema/apply`; the same object is the entry `namedQueries.ordersByCustomer` of a schema file.
 
-**`offset` / `offsetParam`.** Same pattern for the **max-skip cap**. `offsetParam` requires a positive offset cap at apply. When the caller **omits** `offsetParam` (or sends JSON/CLR null), bind skip is **0** (first page) — not the cap. A present argument is clamped to `[0, offset]`; over-cap is `NAMED_QUERY_BIND_FAILED`. A non-zero offset (literal or bound param) **disqualifies subscribe** (`NAMED_QUERY_SUBSCRIBE_UNSUPPORTED`). HTTP execute still pages. Omitted `limitParam` still uses the cap as the page size.
-
+<!-- golden: named-apply -->
 ```json
-"equity.quotesPage": {
-  "table": "EquityQuote",
-  "select": ["ticker", "bid", "ask", "asOf"],
-  "where": { "and": [{ "column": "ticker", "op": "in", "param": "tickers" }] },
-  "orderBy": [{ "column": "ticker", "descending": false }],
-  "limit": 25,
-  "limitParam": "pageSize",
-  "offset": 10000,
-  "offsetParam": "pageOffset",
-  "count": true,
-  "params": {
-    "tickers": { "required": true, "maxItems": 32 },
-    "pageSize": { "min": 1, "max": 25 },
-    "pageOffset": { "min": 0, "max": 10000 }
-  }
+{
+  "schema": {
+    "namedQueries": {
+      "ordersByCustomer": {
+        "spec": {
+          "from": {"table": "orders"},
+          "where": { "type": "call", "fn": "and", "args": [
+            {"type": "call", "fn": "eq", "args": [{"type": "colRef", "col": "customerId"}, {"type": "param", "name": "cid"}]},
+            {"type": "ifParam", "param": "status", "then": {"type": "call", "fn": "eq", "args": [{"type": "colRef", "col": "status"}, {"type": "param", "name": "status"}]}}
+          ] },
+          "select": [
+            {"expr": {"type": "colRef", "col": "id"}},
+            {"expr": {"type": "colRef", "col": "amount"}},
+            {"expr": {"type": "colRef", "col": "placedAt"}}
+          ],
+          "orderBy": [{"expr": {"type": "colRef", "col": "placedAt"}, "descending": true}],
+          "limit": {"type": "param", "name": "pageSize"}
+        },
+        "params": {
+          "cid": {"required": true},
+          "status": {"enum": ["paid", "open", "cancelled"]},
+          "pageSize": {"min": 1, "max": 2}
+        },
+        "orderByChoices": [
+          [{"expr": {"type": "colRef", "col": "placedAt"}, "descending": true}],
+          [{"expr": {"type": "colRef", "col": "amount"}, "descending": true}]
+        ]
+      }
+    }
+  },
+  "options": { "dryRun": false }
 }
 ```
 
-**`count: true`.** The response includes `totalMatches` (HTTP; omitted when the definition has no `count`) so a footer can render "1–25 of 412" from one round trip. Subscribe snapshots set `total_matches` on `snapshot_complete`. Count **ignores** limit/offset, and it is taken by the same read as the page, over the same snapshot, so the total and the rows always agree (**ColumnarRead, 0.3.0** — it used to be a second `COUNT` query). Apply rejects a count whose cost is not bounded (`NAMED_QUERY_COUNT_UNBOUNDED`) — joins, `distinct`, or a partitioned table whose WHERE does not cover every partition key with a **required** `eq`/`in`. `POST …/query/count` stays **404** on the data plane.
+**`limit` and `offset` as parameters.** Every named query needs a cap on `spec.limit` (`NAMED_QUERY_UNCAPPED_LIMIT` at apply): an integer in `1..10000`, or a `param` node whose `params` entry declares a `max` in `1..10000`. The `max` is the cap; the caller may send a smaller page size, and a value outside `min..max` (or `1..max`) is `NAMED_QUERY_BIND_FAILED` at `/args/<name>`. **An unbound `limit` parameter is its declared `max`.** `spec.offset` is likewise an integer or a `param` node, and its `max` is the largest skip; **an unbound `offset` parameter is `0`** (the first page), not the cap. An argument typed wrongly (a page size sent as text) is `NAMED_QUERY_BIND_FAILED` too: an argument is typed by where its parameter stands. A non-zero offset, a fixed one or a bound one, **disqualifies subscribe** (`QUERY_STAGE_NOT_SUBSCRIBABLE`); HTTP execute still pages.
 
-**`distinct: true`.** Exists. Subscribe refuses it. When every distinct column is a raw partition key and the predicate touches only partition keys, one partition key constrained by `eq`/`in` is enough to pass the partition-filter rule — that is the "which sources exist for this ticker?" query. It is answered on the scan, pruned to the constrained keys, which skips row groups from their statistics and answers those the filter selects whole from them (**architecture review, ColumnarRead2 S04, 0.3.0**). The partition-directory answer is retired: a directory outlives the rows deleted or truncated from it, so such a partition kept appearing. With it go the `stats.distinctServedFromPartitionMetadata` flag and the refusals for directory residue or more than 10 000 tuples. Full rule: [browser-tier read limits](browser-tier-read-limits.md#partition-filter-rule).
+<!-- the fixture of the browser-tier example: examples/p40-browser-tier/aouda.schema.json, listings.screener (limit and offset as params) -->
+```json
+"limit": { "type": "param", "name": "pageSize" },
+"offset": { "type": "param", "name": "pageOffset" }
+```
+
+with, in the definition's `params`:
+
+```json
+"pageSize":   { "required": false, "min": 1, "max": 25 },
+"pageOffset": { "required": false, "min": 0, "max": 1000 }
+```
+
+**Cursor paging.** A definition with an `orderBy` that may page answers a page that has more rows after it with `nextCursor`. Send it back as `after`, with the same `args` and the same `orderByIndex`, for the next page. `after` is a member of the execute body and of a batch item, never of the definition; a cursor is bound to the query, its definition and the caller, so one from another query, another version of the definition, another principal or `/query` is `QUERY_CURSOR_INVALID` at `/after`. A definition that fixes an `offset` skips it on the first page only: with `after` the cursor already lies past it. A definition whose order cannot page (no `orderBy`) refuses `after` with `QUERY_STAGE_INVALID`, and a page of it cut by the limit carries the warning `QUERY_PAGE_CUT` instead of a cursor. A named query takes no cursor mode of its own: every ordered definition that may page can.
+
+<!-- golden: named-execute-page-1 (setup named-apply): the first page, pageSize 1 -->
+```json
+{ "args": { "cid": 1, "pageSize": 1 } }
+```
+
+<!-- golden: named-execute-page-1, the answer, cut down -->
+```json
+{
+  "columns": ["id", "amount", "placedAt"],
+  "types": ["Int64", "Decimal(18,2)", "Timestamp"],
+  "data": [[102], ["80.50"], ["2026-11-30T15:30:00Z"]],
+  "rowCount": 1,
+  "nextCursor": "<cursor>"
+}
+```
+
+<!-- golden: named-execute-page-2: the next page -->
+```json
+{ "args": { "cid": 1, "pageSize": 1 }, "after": "<cursor:named-execute-page-1>" }
+```
+
+**`count: true`.** The response includes `totalMatches` (HTTP; omitted when the definition has no `count`) so a footer can render "1–25 of 412" from one round trip. It is the number of rows the bound spec matches before its page, so it is **the same on every page**: it ignores `limit`, `offset` and `after`, and it is taken by the same read as the page, over the same snapshot, so the total and the rows always agree (**ColumnarRead, 0.3.0**). Subscribe snapshots set `total_matches` on `snapshot_complete`. Apply rejects a count whose cost is not bounded (`NAMED_QUERY_COUNT_UNBOUNDED`): more than one source (a join), a `group`, `distinct`, or a partitioned table whose `where` does not cover every partition key with a **required** `eq` / `in`. `POST …/query/count` is retired (`404 QUERY_FORM_RETIRED`); use `count: true`.
+
+**`distinct: true`.** Exists, over the `select` outputs. A subscription refuses it. It meets the partition-filter rule like any read: `eq` / `in` on every partition-key column (the key-only exception of earlier releases is gone; **Query-3, next train**). It is answered on the scan, which skips row groups from their statistics and answers those the filter selects whole from them. Full rule: [browser-tier read limits](browser-tier-read-limits.md#partition-filter-rule).
 
 ---
 
-## Optional predicates (`whenParamPresent`)
+## Optional predicates (`ifParam`)
+<a id="optional-predicates-whenparampresent"></a>
 
-Mark a `where` condition with `"whenParamPresent": true` to make it **skip entirely** when the caller omits that argument. Without the marker, an omitted required param throws `NAMED_QUERY_PARAM_REQUIRED`; an omitted optional param becomes `null` (`IS NULL` for `eq`/`ne`; throws for range/`in`).
 
+(**Query-3, next train**) Wrap a conjunct of the `where` in an `ifParam` node to make it **skip entirely** when the caller leaves that argument out: `{"type": "ifParam", "param": "sector", "then": <predicate>}` is the predicate when `sector` is bound and TRUE when it is not. An argument is unbound when it is absent from `args` or sent as JSON `null`; an empty string or an empty array is bound.
+
+<!-- the fixture of the browser-tier example: listings.screener's where, params (examples/p40-browser-tier/aouda.schema.json); the form of golden named-apply's ifParam -->
 ```json
 "listings.screener": {
-  "table": "listings",
-  "select": ["ticker", "currency", "sector", "mcap"],
-  "where": {
-    "and": [
-      { "column": "currency", "op": "in",  "param": "currency", "whenParamPresent": true },
-      { "column": "sector",   "op": "eq",  "param": "sector",   "whenParamPresent": true },
-      { "column": "mcap",     "op": "gte", "param": "minMcap",  "whenParamPresent": true }
-    ]
+  "spec": {
+    "from": { "table": "listings" },
+    "where": { "type": "call", "fn": "and", "args": [
+      { "type": "ifParam", "param": "currency", "then": { "type": "call", "fn": "in", "args": [{ "type": "colRef", "col": "currency" }, { "type": "param", "name": "currency" }] } },
+      { "type": "ifParam", "param": "sector",   "then": { "type": "call", "fn": "eq", "args": [{ "type": "colRef", "col": "sector" }, { "type": "param", "name": "sector" }] } },
+      { "type": "ifParam", "param": "minMcap",  "then": { "type": "call", "fn": "gte", "args": [{ "type": "colRef", "col": "mcap" }, { "type": "param", "name": "minMcap" }] } }
+    ] },
+    "select": [
+      { "expr": { "type": "colRef", "col": "ticker" } },
+      { "expr": { "type": "colRef", "col": "currency" } },
+      { "expr": { "type": "colRef", "col": "sector" } },
+      { "expr": { "type": "colRef", "col": "mcap" } }
+    ],
+    "orderBy": [{ "expr": { "type": "colRef", "col": "ticker" }, "descending": false }],
+    "limit": { "type": "param", "name": "pageSize" }
   },
-  "orderBy": [{ "column": "ticker", "descending": false }],
-  "limit": 25, "limitParam": "pageSize",
   "count": true,
   "params": {
-    "currency":  { "required": false },
-    "sector":    { "required": false, "maxLength": 64 },
-    "minMcap":   { "required": false },
-    "pageSize":  { "required": false, "min": 1, "max": 25 }
+    "currency": { "required": false },
+    "sector":   { "required": false, "maxLength": 64 },
+    "minMcap":  { "required": false },
+    "pageSize": { "required": false, "min": 1, "max": 25 }
   }
 }
 ```
 
-Calling with `{}` returns all rows (no predicate applied). Calling with `{ "sector": "Tech" }` applies only the sector filter.
+Calling with `{}` returns all rows (no predicate applied). Calling with `{ "sector": "Tech" }` applies only the sector filter. A batch of two calls of `ordersByCustomer` — one with `"status": "open"`, one without — is golden `named-batch`.
 
-Constraints:
+Rules:
 
-- Only valid on `and`-clause conditions. An `or` condition with `whenParamPresent` fails apply.
-- A marked condition **never** counts as partition-key coverage for `count: true`. The table must be unpartitioned, or all required partition predicates must be separately covered by non-marked conditions.
-- Params that control `whenParamPresent` conditions **must** declare `"required": false`. Omitting `required` defaults it to `true` (an `enum` / `min` / `max` / `maxLength` alone does not make the param optional); apply then fails with `NAMED_QUERY_OPTIONAL_PREDICATE_INVALID`.
+- An `ifParam` stands only as a **conjunct**: the whole `where` (or a source's `filter`, or `having`), or a direct argument of an `and` that is itself in a conjunct position. Under `or`, `not`, a `conditional`, in a join's `on` or in a `select` it would widen the read, so apply refuses it `NAMED_QUERY_OPTIONAL_PREDICATE_INVALID` at the `ifParam` (golden `refuse-if-param-under-or`). Outside a named definition (an ad-hoc `/query`, a subscription's `spec`) it is refused the same way (golden `refuse-if-param-ad-hoc`).
+- **`required`.** A parameter an `ifParam` names, and the parameter of `limit` / `offset`, is optional when `required` is omitted; every other parameter is **required** when `required` is omitted (an `enum` / `min` / `max` / `maxLength` alone does not make a parameter optional). An `ifParam` over a parameter declared `"required": true` is `NAMED_QUERY_OPTIONAL_PREDICATE_INVALID`. Write `"required": false` explicitly to say what you mean.
+- **Without an `ifParam`.** An omitted optional argument that is a direct operand of `eq` / `ne` binds as `isNull` / `isNotNull` of the other operand. Anywhere else (`gt`, `gte`, `lt`, `lte`, `in`, `nin`, `like`, an operand of arithmetic) the omission is `NAMED_QUERY_PARAM_REQUIRED` at `/args/<name>`. A required parameter that is missing is the same code.
+- A comparison under an `ifParam`, or of an optional parameter, **never** counts as partition-key coverage for `count: true` (or for the partition-filter rule). The table must be unpartitioned, or every partition key must be covered by a required `eq` / `in`.
+- The `ifParam` is for a named **query** and a named **mutation**: [a mutation's `where`](#named-mutations) takes the same node, and it is `NAMED_MUTATION_BIND_FAILED` when every conjunct of a `where` is unbound (nothing would be selected).
 
 ---
 
-## Server-time bounds (`serverTime` parameters)
+## Server time (`now()`)
+<a id="server-time-bounds-servertime-parameters"></a>
 
-(**NativeClients, 0.4.0**)
 
-A parameter declared `{ "serverTime": { "offsetSeconds": <n> } }` is bound **by the server**, at execute, to its own UTC
-clock plus `n` seconds. It is how a read asks "seen in the last 75 seconds" against one clock — the server's — instead of
-each device's:
+(**NativeClients, 0.4.0**; **Query-3, next train**)
 
+A definition reads the server's UTC clock with `now()` and moves it with `dateAdd`. It is how a read asks "seen in the last 75 seconds" against one clock — the server's — instead of each device's. A `param` declared `serverTime` is gone (`QUERY_FORM_RETIRED`, naming `now()` with `dateAdd`):
+
+<!-- the form of golden refuse-not-subscribable-now (now() with no arguments) and ADR 0076 D-12 (dateAdd over now()); the page's own table -->
 ```json
 "connect.presence.online": {
-  "table": "Presence",
-  "select": ["UserId", "State", "LastHeartbeat"],
-  "where": { "and": [{ "column": "LastHeartbeat", "op": "gt", "param": "leaseStart" }] },
-  "params": { "leaseStart": { "serverTime": { "offsetSeconds": -75 } } },
-  "limit": 500
+  "spec": {
+    "from": { "table": "Presence" },
+    "where": { "type": "call", "fn": "gt", "args": [
+      { "type": "colRef", "col": "LastHeartbeat" },
+      { "type": "call", "fn": "dateAdd", "args": [
+        { "type": "call", "fn": "now", "args": [] },
+        { "type": "literal", "value": -75 },
+        { "type": "literal", "value": "second" }
+      ] }
+    ] },
+    "select": [
+      { "expr": { "type": "colRef", "col": "UserId" } },
+      { "expr": { "type": "colRef", "col": "State" } },
+      { "expr": { "type": "colRef", "col": "LastHeartbeat" } }
+    ],
+    "limit": 500
+  }
 }
 ```
 
-- **One-shot reads only**: execute, batch, `count` and aggregate definitions. **Subscribe refuses** the query with
-  `NAMED_QUERY_SERVER_TIME_NOT_SUBSCRIBABLE` — a row would leave the result because time passed, with no write to
-  report, which is a timer, not a predicate. Subscribe to the table's query without the bound and judge the lease on the
-  client (below), or execute the bounded query on an interval. A materialized query cannot declare one (its predicate takes
-  literal values).
-- **The caller cannot supply it.** Naming it in `args` fails with `NAMED_QUERY_SERVER_TIME_INVALID` (400); omit it.
-  Generated typed clients leave it out of the arguments.
-- **Where it may stand** (checked at apply, `NAMED_QUERY_SERVER_TIME_INVALID`): an `eq` / `ne` / `gt` / `gte` / `lt` / `lte`
-  condition on a `Timestamp` column, in the base `where` or a join's. Not `in` / `like`, not `whenParamPresent`, not a
-  `limitParam` / `offsetParam`, not in `selectExpr`, and with no other constraint (`required`, `min`, …). Named mutations
-  cannot declare one. `offsetSeconds` is within ±10 years.
-- **Whose clock.** The node that answers the read binds the bound, and stamps are the primary's clock — a read served by a
+- **`now()` is read once per query**, at plan time, so a batch and a page each see one instant.
+- **One-shot reads only**: execute, batch, `count` and aggregate definitions. **A subscription refuses** the query with `QUERY_STAGE_NOT_SUBSCRIBABLE` (stage `now()`, at `/name`) — a row would leave the result because time passed, with no write to report, which is a timer, not a predicate. Subscribe to the table's query without the bound and judge the lease on the client (below), or execute the bounded query on an interval. A materialized query cannot use `now()` either (`QUERY_SHAPE_NOT_MAINTAINABLE`).
+- **The caller cannot supply it.** `now()` takes no argument and there is no parameter for it; `args` names only declared parameters.
+- **Whose clock.** The node that answers the read binds the clock, and stamps are the primary's clock — a read served by a
   secondary compares the secondary's clock with the primary's stamps, so their skew shifts the lease window. Read leases from the
   primary, or allow for the skew.
 - **Pairs with a server-time stamp.** With `LastHeartbeat` declared `derived: { "serverTime": "write" }`
@@ -380,18 +484,26 @@ about a second.
 
 ## Bounded sort choices (`orderByChoices` / `orderByIndex`)
 
-Declare a list of allowed sort permutations in the definition. The caller picks one by index in the execute or subscribe request.
+Declare a list of allowed sort permutations in the definition. The caller picks one by index in the execute or subscribe request. (**Query-3, next train**) Each choice is a list of `OrderItem`s (`{ "expr": …, "descending"? }`), as `spec.orderBy` is; at most 32 lists, no two equal (`NAMED_QUERY_ORDER_BY_CHOICES_INVALID`). A choice is bound at apply, so one that names a missing column is refused there.
 
+<!-- the fixture of the browser-tier example: gainers.top (examples/p40-browser-tier/aouda.schema.json) -->
 ```json
 "gainers.top": {
-  "table": "bars_with_change",
-  "select": ["ticker", "open", "close", "changePct"],
-  "orderBy": [{ "column": "changePct", "descending": true }],
+  "spec": {
+    "from": { "table": "bars_with_change" },
+    "select": [
+      { "expr": { "type": "colRef", "col": "ticker" } },
+      { "expr": { "type": "colRef", "col": "open" } },
+      { "expr": { "type": "colRef", "col": "close" } },
+      { "expr": { "type": "colRef", "col": "changePct" } }
+    ],
+    "orderBy": [{ "expr": { "type": "colRef", "col": "changePct" }, "descending": true }],
+    "limit": 20
+  },
   "orderByChoices": [
-    [{ "column": "changePct", "descending": true  }],
-    [{ "column": "ticker",    "descending": false }]
+    [{ "expr": { "type": "colRef", "col": "changePct" }, "descending": true }],
+    [{ "expr": { "type": "colRef", "col": "ticker" }, "descending": false }]
   ],
-  "limit": 20,
   "params": {}
 }
 ```
@@ -402,9 +514,9 @@ Declare a list of allowed sort permutations in the definition. The caller picks 
 { "args": {}, "orderByIndex": 1 }
 ```
 
-The engine rejects an index outside `[0, len(orderByChoices) - 1]`. Omitting `orderByIndex` uses the definition's `orderBy` default (index 0). `orderByIndex` works the same way in the batch envelope and in subscribe.
+The chosen list **replaces** `spec.orderBy` (it is not appended to it). Omitting `orderByIndex` uses `spec.orderBy`. An index outside `[0, len(orderByChoices) - 1]`, or any index on a definition with no choices, is `NAMED_QUERY_ORDER_BY_INDEX` at `/orderByIndex` (golden `refuse-named-order-by-index`). `orderByIndex` works the same way in the batch envelope and in subscribe.
 
-Expression `orderBy` on an arbitrary runtime column is **not** offered (BL-183). Sort keys must be declared at apply time.
+An `orderBy` key may be any expression of a sortable type ([ordering by an expression](browser-tier-read-limits.md#ordering-by-an-expression)), but only the definition writes it: the caller sends an index, never an expression.
 
 ---
 
@@ -412,7 +524,7 @@ Expression `orderBy` on an arbitrary runtime column is **not** offered (BL-183).
 
 `POST /api/databases/{db}/named-queries/{name}/query`
 
-Body is `{ "args": { … } }` only. No `database` field (the path already has it).
+Body is `{ "args": { … }, "orderByIndex"?, "after"?, "crossPartitionAccess"? }` (**Query-3, next train**). No `database` field (the path already has it), and no query: the definition is the query. `args` binds the definition's parameters; an argument name matches its parameter without regard to case, and a refusal names the key the caller wrote (`/args/CID`). `orderByIndex` picks one of the definition's [sort choices](#bounded-sort-choices-orderbychoices--orderbyindex), `after` is the previous page's `nextCursor` ([paging](#paging-distinct-and-count)), and `crossPartitionAccess` is [the admin listener's per-call waiver](#crosspartitionaccess-per-call).
 
 ### HTTP
 
@@ -426,9 +538,21 @@ curl -s -X POST \
   -d '{"args":{"ticker":"AAPL"}}'
 ```
 
-Success looks like any other query result: column arrays (`columns`, `types`, `data`, `rowCount`). (**Lead S12, 0.6.0**) There is no `format` parameter any more; `?format=` is refused `400 INVALID_FORMAT`. Unknown name → `404 NAMED_QUERY_NOT_FOUND`. On the **data-plane listener**, a caller with no `execute` statement for this name (`anonymous` included) gets the **same** 404 — not 401/403 — so names are not enumerable. The **admin listener** still returns 401 (`AUTH_CREDENTIAL_MISSING`) / 403 (`AUTH_POLICY_DENIED`).
+Success looks like any other query result: column arrays (`columns`, `types`, `data`, `rowCount`), plus `totalMatches` when the definition declares `count` and `nextCursor` when more rows follow a page that may be continued (**Query-3, next train**). `types` name an output's static type (`Decimal(18,2)`, `Timestamp`); a decimal's value is a string at its scale and a `Timestamp` is ISO text in UTC (golden `named-execute`). (**Lead S12, 0.6.0**) There is no `format` parameter any more; `?format=` is refused `400 INVALID_FORMAT`. Unknown name → `404 NAMED_QUERY_NOT_FOUND`. On the **data-plane listener**, a caller with no `execute` statement for this name (`anonymous` included) gets the **same** 404 — not 401/403 — so names are not enumerable. The **admin listener** still returns 401 (`AUTH_CREDENTIAL_MISSING`) / 403 (`AUTH_POLICY_DENIED`).
 
-**Permission (BL-1464, 0.16.0).** The caller needs a statement with the action `execute` on `<db>/query/<name>`, or `<db>/query/*` (a named mutation: `<db>/mutation/<name>`). Table `read` / `write` do not run an artifact, and an `execute` statement gives no table access. Of the built-in roles, `reader` may execute every named query, `writer` every named query and mutation, `admin` everything; a principal with no role and no statement may execute none. See [Execute](../auth/authorization.md#execute). Bind failure → `400 NAMED_QUERY_BIND_FAILED` (or `NAMED_QUERY_PARAM_REQUIRED`) **before** the engine runs.
+<!-- golden: named-execute (setup named-apply); request {"args":{"cid":1}}, answer cut down -->
+```json
+{
+  "columns": ["id", "amount", "placedAt"],
+  "types": ["Int64", "Decimal(18,2)", "Timestamp"],
+  "data": [[102, 101], ["80.50", "120.00"], ["2026-11-30T15:30:00Z", "2026-11-24T09:00:00Z"]],
+  "rowCount": 2
+}
+```
+
+An unbound `pageSize` here is its declared `max`, 2: the definition's own cap is the page size when the caller sends none. A required argument left out is `400 NAMED_QUERY_PARAM_REQUIRED` at `/args/cid` (golden `refuse-named-param-required`); an argument outside its declaration is `400 NAMED_QUERY_BIND_FAILED` at `/args/status` (golden `refuse-named-bind-failed`); an unknown name is `404 NAMED_QUERY_NOT_FOUND` (golden `refuse-named-not-found`).
+
+**Permission (BL-1464, 0.16.0).** The caller needs a statement with the action `execute` on `<db>/query/<name>`, or `<db>/query/*` (a named mutation: `<db>/mutation/<name>`). Table `read` / `write` do not run an artifact, and an `execute` statement gives no table access. Of the built-in roles, `reader` may execute every named query, `writer` every named query and mutation, `admin` everything; a principal with no role and no statement may execute none. See [Execute](../auth/authorization.md#execute). Bind failure → `400 NAMED_QUERY_BIND_FAILED` (or `NAMED_QUERY_PARAM_REQUIRED`), each with a `path` into the request body, **before** the engine runs.
 
 ### TypeScript (`@aouda/client`)
 
@@ -469,7 +593,7 @@ var result = await client.NamedQueries.ExecuteAsync(
 
 Empty or whitespace name throws locally on both SDKs.
 
-On the data-plane, `POST …/query` (ad-hoc) is **404** for every credential. Service keys that need ad-hoc use the admin listener.
+On the data-plane, `POST …/query` (ad-hoc) is **404** for every credential. Service keys that need ad-hoc use the admin listener, where the same query is a `QuerySpec` ([HTTP API](../reference/http-api.md)).
 
 ---
 
@@ -477,29 +601,34 @@ On the data-plane, `POST …/query` (ad-hoc) is **404** for every credential. Se
 
 `POST /api/databases/{db}/named-queries/batch`
 
-A dashboard of independent panels should not issue N sequential executes. A batch of N **names** returns N **positional** results from **one** read snapshot. Cap **32**.
+A dashboard of independent panels should not issue N sequential executes. A batch of N **names** returns N **positional** results from **one** read snapshot. Cap **32**. (**Query-3, next train**) Each item is `{ "name", "args"?, "orderByIndex"?, "crossPartitionAccess"?, "after"? }`, and a slot is a full answer.
 
+<!-- golden: named-batch (setup named-apply): two calls of one definition; the second binds the status ifParam -->
 ```json
 {
   "queries": [
-    { "name": "equity.quoteByTicker", "args": { "ticker": "AAPL" } },
-    { "name": "equity.stockOverview", "args": { "accountId": 42 } }
+    { "name": "ordersByCustomer", "args": { "cid": 3 } },
+    { "name": "ordersByCustomer", "args": { "cid": 3, "status": "open" } }
   ]
 }
 ```
 
-HTTP **200** means the envelope was accepted. A missing name, a name the caller may not execute, or a bind failure is that slot's `code`:
+HTTP **200** means the envelope was accepted. Each slot is the answer of that query, with its own `nextCursor` when it has a next page (pass it back as that item's `after`), or `{ "code", "error", "path" }`: a missing name, a name the caller may not execute, or a bind failure is that slot's `code`, and its `path` is rooted at the body (`/queries/1/args/status`). One `token` covers the batch.
 
+<!-- golden: named-batch, the answer's form; the decimal values as every answer writes them (strings at their scale, as golden named-execute) -->
 ```json
 {
   "results": [
-    { "columns": ["ticker", "bid"], "types": ["String", "Decimal"], "data": [["AAPL"], [189.200000]], "rowCount": 1 },
-    { "code": "NAMED_QUERY_NOT_FOUND", "error": "Named query 'equity.unknown' was not found." }
-  ]
+    { "columns": ["id", "amount", "placedAt"], "types": ["Int64", "Decimal(18,2)", "Timestamp"],
+      "data": [[107, 104], ["33.25", "200.00"], ["2026-12-01T06:00:00Z", "2026-11-29T23:59:00Z"]], "rowCount": 2 },
+    { "columns": ["id", "amount", "placedAt"], "types": ["Int64", "Decimal(18,2)", "Timestamp"],
+      "data": [[107], ["33.25"], ["2026-12-01T06:00:00Z"]], "rowCount": 1 }
+  ],
+  "token": "<token>"
 }
 ```
 
-Envelope **400** (no `results`): empty array, more than 32 elements, or a **named-mutation** name (`NAMED_QUERY_BATCH_MUTATION`).
+Envelope **400** (no `results`): empty array (`NAMED_QUERY_BATCH_EMPTY`, at `/queries`; golden `refuse-named-batch-empty`), more than 32 elements, or a **named-mutation** name (`NAMED_QUERY_BATCH_MUTATION`).
 
 **Permission (BL-1417, 0.12.0).** The route needs a credential (a key or a session), and nothing else: `anonymous` cannot run a batch, whatever it may `execute` one at a time. With no credential the whole request is the masked `404 NAMED_QUERY_NOT_FOUND` on the data-plane listener and `401 AUTH_CREDENTIAL_MISSING` on admin, so before sign-in a page executes its queries one by one. Each slot is checked for its own `execute` statement; a slot the caller may not execute is that slot's `NAMED_QUERY_NOT_FOUND`, exactly like an unknown name, on both listeners. A caller who may execute none of the slots therefore gets HTTP 200 with every slot masked, where before 0.12.0 a caller holding only table rights got a route-level 403. (**BL-1417 review, 0.13.0**) In that case the envelope carries `"token": ""`, not a live consistency token.
 
@@ -534,7 +663,7 @@ Two sequential single executes under a concurrent writer **may disagree**. The b
 
 ## Subscribe by name
 
-On the data-plane, WebSocket `subscribe` **requires** `"name"` (and optional `args`). Ad-hoc `target` + `filter` is `NAMED_QUERY_SUBSCRIBE_REQUIRED`.
+On the data-plane, WebSocket `subscribe` **requires** `"name"` (and optional `args`). A subscribe that carries a query `spec` instead of a name is `NAMED_QUERY_SUBSCRIBE_REQUIRED`. (**Query-3, next train**) A subscribe that carries both a `name` and a `spec` is `NAMED_QUERY_SUBSCRIBE_FILTER`. The members of the subscribe message and the stream that follows it are in [Real-time streaming](real-time.md); this page is about what a *definition* must hold to be subscribed.
 
 The server conjoins the named query's own `where` with the `where` of the caller's `execute` statements into one effective predicate at subscribe time and **pins** that hash for the connection. Redeploying the alias does not change an in-flight subscription. A permission-version bump re-keys the fan-out bucket; revoked rows stop within one event.
 
@@ -544,7 +673,7 @@ Use the SDK — gap resume, reconnect, `re_auth`, snapshot paging, and conflatio
 
 ```typescript
 const sub = client.namedQueries.subscribe<ByTickerRow>(
-  namedQueries.byTicker.hash,
+  "equity.quoteByTicker",
   { ticker: "AAPL" },
   {
     conflate: { key: ["ticker"], interval_ms: 100 },
@@ -558,7 +687,7 @@ await sub.unsubscribe();
 
 ```csharp
 await foreach (var evt in client.NamedQueries.SubscribeAsync(
-    NamedQueries.ByTicker,
+    "equity.quoteByTicker",
     new Dictionary<string, object?> { ["ticker"] = "AAPL" },
     new SubscribeOptions { Conflate = new ConflateOptions(["ticker"], 100) },
     ct))
@@ -626,10 +755,10 @@ await foreach (var evt in client.NamedQueries.SubscribeAsync(
 
 Notes that bite:
 
-- **Pass no `filter`.** The predicate is the definition plus your `args`; there is no client-side filter on a named subscription. `client.table(t).subscribe(…)` still sends `target` and still works on the **admin** listener — it is refused on the data-plane.
+- **Send no query with a name.** The predicate is the definition plus your `args`; there is no client-side filter on a named subscription (`NAMED_QUERY_SUBSCRIBE_FILTER`). A `client.query(t)…subscribe(…)` sends its own `spec` and works on the **admin** listener only — it is refused on the data-plane.
 - An empty or whitespace name throws before anything is sent.
 - A deprecated name still subscribes. It adds `NAMED_QUERY_DEPRECATED` to `snapshot_complete.warnings`, which raises the named-artifact warning sink **once** and still delivers the snapshot.
-- Definitions using `joins`, `selectExpr`, `distinct`, `aggregates` / `groupBy`, `perKey` (**0.3.0**), or a non-zero offset are refused with `NAMED_QUERY_SUBSCRIBE_UNSUPPORTED`. HTTP execute of those still works — only the live path is restricted.
+- (**Query-3, next train**) A definition must be `Live` to subscribe: the [`Live` list](browser-tier-read-limits.md#generated-from-the-validators) refuses `joins`, a `group` or `having`, `distinct`, a non-zero offset, and `now()`, with `QUERY_STAGE_NOT_SUBSCRIBABLE` at `/name`, naming the stage. HTTP execute of those still works — only the live path is restricted. A definition whose `select` computes an expression subscribes, and the computed value arrives on every change. A named mutation's name is `NAMED_QUERY_SUBSCRIBE_MUTATION`.
 - `conflate` on an insert-only stream is a no-op (see above).
 
 ---
@@ -666,7 +795,34 @@ write's. A write that would return more than `MaxReturningRows` rows fails befor
 | `insert` | row template in `values` | — | `rowsInserted`, `generatedValues`, `RETURNING` rows (**NativeClients, 0.4.0**) |
 | `upsert` *(**BL-637, 0.1.37**)* | row template in `values` | the table declares a **primary key** | `rowsInserted`, `rowsUpdated`, `generatedValues`, `RETURNING` rows (**NativeClients, 0.4.0**) |
 | `update` | `where` + `set` / `setExpr` | non-empty `where` | `rowsUpdated`, `RETURNING` rows |
-| `delete` | `where` | explicit `limit` cap | `rowsDeleted`, `RETURNING` rows |
+| `delete` | `where` (and optionally `orderBy`) | explicit `limit` cap | `rowsDeleted`, `RETURNING` rows |
+
+### `where` and `orderBy` of a mutation (**Query-3, next train**)
+
+A mutation's `where` is an **expression of type `Bool`** over its own table, in the same `call` form as a query's: `{"type": "call", "fn": "eq", "args": [{"type": "colRef", "col": "id"}, {"type": "param", "name": "id"}]}` (golden `write-where` shows the form on the write route). A column reference names no source (`QUERY_SOURCE_NOT_IN_SCOPE`), and a `param` is legal here and in a named mutation only. An `orderBy` is a list of `OrderItem`s, `{ "expr": {"type": "colRef", "col": "amount"}, "descending": true }`, which says which rows a `delete` with a `limit` takes first; an item's `expr` is a plain `colRef` (no parameter, no computed key), and an empty list is refused. The `WhereClause` form (`{"and": [{"column", "op", "value"}]}`) and `orderBy[].column` are retired: a declaration written in them is refused `QUERY_FORM_RETIRED` at the member, and a stored mutation of the earlier shape is refused when the server loads it, naming the file.
+
+An `ifParam` makes a conjunct of the `where` optional, exactly as in a query ([optional predicates](#optional-predicates-ifparam)): it may stand as the whole `where` or as a direct argument of a top-level `and`, never under `or`, in a `setExpr` or an `orderBy` (`NAMED_QUERY_OPTIONAL_PREDICATE_INVALID`). A `where` with **no** conjunct left once the unbound ones are dropped is refused at execute, `NAMED_MUTATION_BIND_FAILED`, and nothing is written. Without an `ifParam`, an absent optional parameter compared by `eq` / `ne` binds as `isNull` / `isNotNull`, and one that is an item of an `in` list is `NAMED_QUERY_PARAM_REQUIRED`.
+
+<!-- the form of golden write-where, with an ifParam conjunct (golden named-apply's form); the page's own table -->
+```json
+"equity.closeSmallPositions": {
+  "op": "delete",
+  "table": "Position",
+  "limit": 100,
+  "where": {
+    "type": "call", "fn": "and", "args": [
+      { "type": "call", "fn": "eq", "args": [{ "type": "colRef", "col": "accountId" }, { "type": "param", "name": "accountId" }] },
+      { "type": "ifParam", "param": "maxQty",
+        "then": { "type": "call", "fn": "lte", "args": [{ "type": "colRef", "col": "qty" }, { "type": "param", "name": "maxQty" }] } }
+    ]
+  },
+  "orderBy": [{ "expr": { "type": "colRef", "col": "qty" }, "descending": false }],
+  "params": {
+    "accountId": { "required": true },
+    "maxQty": { "required": false, "min": 0 }
+  }
+}
+```
 
 > **`insert` will not overwrite. For one row per key, use `upsert`.**
 >
@@ -862,7 +1018,7 @@ Access is **granted**, never implied by the kind of credential. An `execute` sta
 
 ### `crossPartitionAccess` per call
 
-A named-query call on the **admin** listener can send `crossPartitionAccess: true` (an execute body, or one item of a batch; `cross_partition_access` on a [subscribe](#subscribe-by-name)). It waives the partition-filter guard when the query's `where` binds no partition key, and nothing else: the rows stay what the caller's `execute` statement admits, and a caller without one is still refused. A definition cannot set it, and the data-plane listener ignores it. A browser binds the key in the definition instead, or in its `execute` statement's `where`; see [`crossPartitionAccess` on the data-plane listener](browser-tier-read-limits.md#crosspartitionaccess-on-the-data-plane-listener). (**BL-1227, 0.9.0**)
+A named-query call on the **admin** listener can send `crossPartitionAccess: true` (an execute body, or one item of a batch; `cross_partition_access` on a [subscribe](#subscribe-by-name)). It waives the partition-filter guard for **every** source of the definition when its `where` binds no partition key, and nothing else: the rows stay what the caller's `execute` statement admits, and a caller without one is still refused. The data-plane listener ignores it. (**Query-3, next train**) A definition may instead carry `from.crossPartitionAccess: true` on a source: that is its author's standing waiver for that source, reviewed with the definition, where the call's flag is the caller's. A browser binds the key in the definition instead, or in its `execute` statement's `where`; see [`crossPartitionAccess` on the data-plane listener](browser-tier-read-limits.md#crosspartitionaccess-on-the-data-plane-listener). (**BL-1227, 0.9.0**)
 
 There is no catalog field, header, or option that runs a named query as someone else.
 
@@ -875,10 +1031,13 @@ There is no catalog field, header, or option that runs a named query as someone 
 | `404 NAMED_QUERY_NOT_FOUND` | Name not deployed or typo | Apply schema; use the schema key as a string literal |
 | Data-plane execute 404 (no 401/403) | No `execute` statement for the name: `anonymous` has none until you write one, and a table `read` / `write` does not count | Expected on the data-plane. Give `anonymous`, `signup` or the user's role an `execute` statement. The admin listener answers 401/403 (`AUTH_POLICY_DENIED`, whose `remedy` is the statement to grant). `whoami?database=` shows what the caller holds |
 | `400 NAMED_QUERY_BIND_FAILED` | Arg type/constraint | Check `params` (`maxLength`, `min`/`max`, `enum`, `maxItems`) |
-| Schema apply `NAMED_QUERY_IDENTIFIER_PARAM` | `$table` / parameterized column | Rewrite; parameters are literals only |
-| Schema apply `NAMED_QUERY_UNCAPPED_LIMIT` | Missing `limit` | Set a numeric cap (or a constrained `limitParam`) |
+| Schema apply `QUERY_EXPR_TYPE` on a `param` | A `param` where a function takes a literal-only argument (a `dateTrunc` unit, a `round` digit count) | Write the literal; parameters bind values, never names |
+| Schema apply `QUERY_FORM_RETIRED` | A member of the earlier shape (`table`, `where`, `limitParam`, …) or a `WhereClause` | Move it into `spec` as the message says ([What an old definition gets](#what-an-old-definition-gets)) |
+| Schema apply `NAMED_QUERY_UNCAPPED_LIMIT` | `spec.limit` missing, or a `param` whose `params` entry has no `max` (the same for `spec.offset` as a `param`) | Set a numeric cap, or give the parameter a `max` in `1..10000` |
 | Schema apply `NAMED_QUERY_COUNT_UNBOUNDED` | `count: true` on a join, `distinct`, or uncovered partition keys | Cover every partition key with required `eq`/`in`, or drop `count` |
-| Schema apply `NAMED_QUERY_OPTIONAL_PREDICATE_INVALID` | `whenParamPresent: true` but `params.<name>.required` is missing or `true` (omit defaults to required) | Set `"required": false` on that param |
+| Schema apply `NAMED_QUERY_OPTIONAL_PREDICATE_INVALID` | An `ifParam` that is not a conjunct (under `or`, `not`, in a `select`), or over a parameter declared `"required": true` | Move it to a conjunct position, or declare the parameter `"required": false` |
+| Execute `400 NAMED_QUERY_PARAM_REQUIRED` for an argument you left out | The parameter is required, or an optional one stands in `gt` / `in` / `like` outside an `ifParam` | Send it, or wrap the predicate in an `ifParam` |
+| Execute `400 QUERY_CURSOR_INVALID` at `/after` | The cursor is another query's, another definition's, another principal's, or expired | Page from the first page again, with the same `args` |
 | Schema apply `NAMED_QUERY_COST_EXCEEDED` | Too many joins | Split the query or drop a join (cap default 8 = `1 + joins`) |
 | Batch HTTP 400 `NAMED_QUERY_BATCH_MUTATION` | Mutation name in `queries` | Mutations have their own execute route |
 | Schema apply `NAMED_MUTATION_BATCH_MAX_ITEMS_REQUIRED` | `batchParam` set without `maxItems` on that parameter | Declare `"maxItems"` on the batch parameter's `params` entry |
@@ -892,6 +1051,7 @@ There is no catalog field, header, or option that runs a named query as someone 
 | Batch HTTP 200 with a slot `code` | Per-element failure | Handle positional errors; do not retry the whole envelope unless you mean to |
 | `NAMED_QUERY_DEPRECATED` warning | Name sunset pending | Log it; migrate callers to the replacement name before `sunsetAt` |
 | `NAMED_QUERY_SUBSCRIBE_REQUIRED` | Data-plane subscribe without `"name"` | Call `subscribe(name, args)` |
+| `QUERY_STAGE_NOT_SUBSCRIBABLE` on a subscribe by name | The definition holds a stage a standing result cannot (`joins`, `group`, `distinct`, a non-zero offset, `now()`) | Subscribe to a simpler definition, or execute this one on an interval ([`Live`](browser-tier-read-limits.md#generated-from-the-validators)) |
 | Data-plane `POST /query` 404 | Listener allowlist | Use named-query execute, or connect the backend to the **admin** listener |
 | Column rename `409 COLUMN_RENAME_REFERENCED` naming `named query '…'` / `named mutation '…'` ** | A named query reading the table (as its table or a join's) or a named mutation of it names the column; a rename does not rewrite the definition, so every later call would fail `COLUMN_NOT_FOUND` | Drop the definition (or re-apply it without the column), rename, then deploy it again by the new name |
 | Table rename `409 TABLE_RENAME_REFERENCED` naming `named query '…'` / `named mutation '…'` ** | A named query reading the table (as its table or a join's) or a named mutation of it names the table; a rename does not rewrite the definition | Drop the definition, rename the table, then deploy it again by the new name |
@@ -900,14 +1060,13 @@ There is no catalog field, header, or option that runs a named query as someone 
 
 ## Not in this release
 
-- SQL-ish authoring surface (definitions are JSON `QueryMessage` templates).
+- SQL-ish authoring surface (definitions are JSON query specs).
 - Runtime registration of definitions.
 - Named-mutation **update/delete** batching — a separate, predicate-shaped design question (which row does which predicate identify?). Insert batching exists via [`batchParam`](#batch-insert-batchparam). The read [batch envelope](#batch-one-snapshot) stays read-only either way — a named-mutation name is always illegal there.
 - Static admissibility of client-composed queries (Firestore-style). Named queries are the browser-tier surface instead.
 - Cross-server named-query sharing through Hub (use a shared schema fragment in git).
 - OAuth 2.0 authorization code + PKCE — [not shipped](direct-client-access.md#authentication-that-exists).
-- Expression `orderBy` on runtime columns (BL-183) — sort keys must be declared in `orderByChoices` at apply time.
-- Cursor paging (BL-182) — use `limitParam` / `offsetParam` for page-by-offset today.
+- A caller-chosen sort expression: the caller picks a declared order by `orderByIndex`; it never sends an expression.
 
 ---
 

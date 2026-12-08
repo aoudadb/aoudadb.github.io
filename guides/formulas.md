@@ -115,7 +115,7 @@ its driven column keeps its last values, now as inputs.
 
 ## Writing a formula
 
-(**ADR 0072, 0.14.0**) A formula is written by an ordinary write — insert, upsert, update by `where` or by key, a named mutation, a
+(**ADR 0072, 0.14.0**) A formula is written by an ordinary write — insert, upsert, update by `where` (an expression, **Query-3, next train**) or by key, a named mutation, a
 WebSocket write stream, a bulk load, a schema seed — as the value of the Expression column. In a JSON body it is the expression's JSON
 **object**; a string holding that JSON is accepted too.
 
@@ -151,7 +151,7 @@ into a formula table (below).
 **A formula is a value, never a computation.** A `setExpr` that names an Expression column is `400 FORMULA_INVALID` (write the formula with
 `set`). A formula is never written through a [transform](insert-transforms.md) — a route or tee hop, a transform backfill, a bulk load's
 transform landing: refused. And a `cellRef` is valid only inside a formula: in a `setExpr`, a derived column, a named query or mutation, a
-`selectExpr` or a materialized query's output it is `400 EXPR_CELLREF_NOT_ALLOWED`, well-formed or not. Inside a formula a malformed one
+query's `select` item (**Query-3, next train**) or a materialized query's output it is `400 EXPR_CELLREF_NOT_ALLOWED`, well-formed or not, with `path` at the node (`/select/0/expr` for a `select` item; golden `refuse-cellref`). Inside a formula a malformed one
 (no column, a key part that is not a non-null literal, a key column named twice) is `400 FORMULA_REFERENCE_INVALID`.
 
 **Bulk load.** A bulk load into a formula table loads that table alone (a multi-table load that includes one is refused) and checks its
@@ -326,7 +326,7 @@ this one:
 ```bash
 curl -s -X POST "$AOUDA/api/databases/finance/tables/pnl/explain" -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
   -d '{ "key": { "dept": "Online", "line": "Margin", "year": 2028 }, "column": "amount" }'
-# {"kind":"formula","formula":{…},"references":[{…"value":0.00…},{…"value":-830.00…}],"value":null,"reason":"division by zero.",
+# {"kind":"formula","formula":{…},"references":[{…"value":"0.00"…},{…"value":"-830.00"…}],"value":null,"reason":"division by zero.",
 #  "storedValue":null,"readBy":[…]}
 ```
 

@@ -23,7 +23,7 @@ aouda start --port 5433 --data-dir ./data
 Connect with TypeScript:
 
 ```typescript
-import { createAoudaClient } from "@aouda/client";
+import { createAoudaClient, fx } from "@aouda/client";
 
 const client = createAoudaClient({
   serverUrl: "http://localhost:5433",
@@ -38,9 +38,14 @@ await client.table("events").insert({
   timestamp: new Date().toISOString(),
 });
 
-const result = await client.table("events").execute();
+// a read is a query: client.query(table) and fx expressions; client.table(name) is the table's writes
+const result = await client.query("events")
+  .where(fx.eq(fx.col("name"), fx.lit("startup")))
+  .execute();
 console.log(result.rows);
 ```
+
+(**Query-3, next train**) The query builder replaces the fluent read of `client.table(name)`; see [TypeScript client](../clients/typescript.md#4-query-builder).
 
 Connect with .NET:
 
@@ -59,6 +64,9 @@ await client.GetTable("events").InsertAsync(new Dictionary<string, object?>
 var rows = await client.GetTable("events").ToListAsync();
 ```
 
+A filtered read is a query spec (**Query-3, next train**): `Query.From("events").Where(Eq(Col("name"), Literal("startup"))).Build()` with
+`using Aouda.Abstractions.Query; using static Aouda.Abstractions.Query.Ex;`, run with `client.QueryAsync(spec)`. See [.NET client](../clients/dotnet.md).
+
 Data already held as columns inserts and bulk-loads as a `ColumnBatch` (`ColumnBatch.Of(ColumnBatchColumn.FromInt64s(...), ...)`,
 then `InsertAsync(batch)` or `client.BulkLoadAsync(table, batches)`), without a dictionary per row (**Lead S13, 0.6.0**). See
 [.NET client](../clients/dotnet.md).
@@ -71,7 +79,9 @@ No server, no network, no auth. The database lives in your process.
 
 ```csharp
 using Aouda.Abstractions;
+using Aouda.Abstractions.Query;   // Query, Ex
 using Aouda.Embedded;
+using static Aouda.Abstractions.Query.Ex;
 
 await using IAoudaDatabase db = await AoudaEmbedded.OpenDatabaseAsync();
 
@@ -82,9 +92,11 @@ await db.GetTable("cache").InsertAsync(new Dictionary<string, object?>
     ["created_at"] = DateTime.UtcNow
 });
 
-var rows = await db.GetTable("cache")
-    .Where("key", "eq", "result:abc")
-    .ToListAsync();
+var result = await db.QueryAsync(
+    Query.From("cache")
+        .Where(Eq(Col("key"), Literal("result:abc")))
+        .Build());
+// result.Columns, result.Data (one array per column), result.RowCount
 ```
 
 Use embedded mode for:

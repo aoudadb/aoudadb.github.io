@@ -289,7 +289,9 @@ An ephemeral database uses a temporary directory that is automatically deleted w
 
 ```csharp
 using Aouda.Abstractions;
+using Aouda.Abstractions.Query;                 // Query, Agg, Source
 using Aouda.Embedded;
+using static Aouda.Abstractions.Query.Ex;       // Col, Literal, Eq, Gte, And, …
 
 // Open an ephemeral database — data goes to a temp directory and is cleaned up on dispose
 await using IAoudaDatabase db = await AoudaEmbedded.OpenDatabaseAsync();
@@ -303,25 +305,27 @@ await db.GetTable("orders").InsertAsync(new Dictionary<string, object?>
     ["created_at"] = DateTime.UtcNow
 });
 
-// Query data
-var rows = await db.GetTable("orders")
-    .Where("total", "gte", 100)
-    .Select("id", "customer", "total")
+// Query data: a read is a query spec (Query-3, next train)
+var page = await db.QueryAsync(Query.From("orders")
+    .Where(Gte(Col("total"), Literal(100)))
+    .Select(Col("id"), Col("customer"), Col("total"))
     .Limit(10)
-    .ToListAsync();
+    .Build());
+// page.Columns, page.Types, page.Data (one array per column), page.RowCount
+
+// The table handle reads a whole table, or its first rows with a Limit
+var first10 = await db.GetTable("orders").Select("id", "customer", "total").Limit(10).ToListAsync();
 
 // When db is disposed, the temp directory is deleted
 ```
 
-**A `Where` means the same rows embedded and remote**. The embedded database reads a condition with
-the server's own rules: an operand is read by its column's type, as the remote client's JSON would be (`100` on a `Double` column is
-`100.0`, a `DateTime` on a `Timestamp` column is that instant, a `Guid` or its text on a `Guid` column is that Guid), and what the column
-cannot hold is refused with the server's text (`ArgumentException`) — a fractional value on an integer column, a number on a `String`
-column, a `like` on a non-`String` column; an unknown column is a `KeyNotFoundException`. Before, an embedded `decimal` or `float` range
-operand was rounded to an integer (`Where("price", "gte", 1.4m)` matched `1.0`) and a `DateTime`, a `Guid` or a `JsonElement` operand
-threw. A mutation carries what the query says or refuses it, as the remote client does: an update and a delete carry the `Where`, a
-delete its `OrderBy` and `Limit` too; `Skip`, an update's `Limit` and a truncate of a narrowed query are refused
-(`InvalidOperationException`) — see [the .NET client](../clients/dotnet.md).
+**A filter means the same rows embedded and remote** (**Query-3, next train**). `Aouda.Embedded` and `Aouda.Client` share one builder and one spec: the
+embedded database reads it with the server's own rules. A literal takes the type of its context (`100` on a `Double` column is `100.0`, an ISO text on
+a `Timestamp` column is that instant, a `Guid`'s text on a `Guid` column is that Guid), and what the column cannot hold is refused with the server's code and
+a `path` (`AoudaException`, `ErrorCode` and `Path`): a fractional value on an integer column, a number on a `String` column, a `like` on a non-`String`
+column, a column the table lacks (`COLUMN_NOT_FOUND`). A comparison with a literal `null` is refused `QUERY_NULL_COMPARISON`: use `IsNull` / `IsNotNull`. A write
+names its rows with an expression as its first argument (`UpdateAsync(where, …)`, `DeleteAsync(where, …)`), a delete takes its order and limit as arguments,
+and `Skip`, an update's `Limit` and a truncate of a narrowed handle are refused (`InvalidOperationException`) — see [the .NET client](../clients/dotnet.md#4-queries).
 
 ### Creating a Persistent Database
 
@@ -374,7 +378,7 @@ await db.GetTable<Order>().InsertAsync(new Order
 
 // Query returns typed objects
 List<Order> bigOrders = await db.GetTable<Order>()
-    .Where("Total", "gte", 100)
+    .Where(Gte(Col("Total"), Literal(100m)))
     .ToListAsync();
 ```
 
@@ -449,13 +453,17 @@ await db.Engine.CreateTableAsync("sensors", new[]
     new ColumnDef("value", DataType.Double)
 });
 
-// Fluent query API on the engine
-var recent = await db.Engine.Table("sensors")
-    .Where(r => r.Col("timestamp").Gte(DateTime.UtcNow.AddHours(-1)))
-    .OrderBy("timestamp", descending: true)
+// A read is a spec, with the same builder as everywhere (the engine's own read builders are not public: Query-3, next train)
+var recent = await db.QueryAsync(Query.From("sensors")
+    .Where(Gte(Col("timestamp"), Param("since")))
+    .OrderBy(Col("timestamp").Desc(), Col("sensor_id"))
     .Limit(100)
-    .ToListAsync();
+    .Param("since", DateTime.UtcNow.AddHours(-1))
+    .Build());
 ```
+
+`db.Engine.QueryAsync(spec)` is the engine's own entry (it answers the same `ColumnarResult`); a refused spec throws `QuerySpecRefusedException` there, with `ErrorCode`,
+`Path` and `Errors`, where `db.QueryAsync` throws an `AoudaException`.
 
 ### Embedded Options Reference
 
@@ -656,6 +664,8 @@ dotnet add package Aouda.Client
 
 ```csharp
 using Aouda.Client;
+using Aouda.Abstractions.Query;                 // Query, Agg, Source
+using static Aouda.Abstractions.Query.Ex;       // Col, Literal, Eq, Lt, …
 
 // Connect to the server and target a specific database
 var client = new AoudaClient("http://localhost:5433", "myapp");
@@ -678,13 +688,14 @@ await client.GetTable<Product>().InsertAsync(new Product
     Category = "Electronics"
 });
 
-// Query
-var cheap = await client.GetTable("products")
-    .Where("price", "lt", 25)
-    .Select("id", "name", "price")
-    .OrderBy("price")
+// Query: a spec (Query-3, next train); no database named, so the client sends its own
+var cheap = await client.QueryAsync(Query.From("products")
+    .Where(Lt(Col("price"), Literal(25)))
+    .Select(Col("id"), Col("name"), Col("price"))
+    .OrderBy(Col("price"), Col("id"))
     .Limit(50)
-    .ToListAsync();
+    .Build());
+List<Dictionary<string, object?>> cheapRows = cheap.ToRows();
 ```
 
 **Data you already hold as columns** (**Lead S13, 0.6.0**) — read from Parquet or Arrow, a data frame, another database —
@@ -743,7 +754,7 @@ npm install @aouda/client
 ```
 
 ```typescript
-import { createAoudaClient } from "@aouda/client";
+import { createAoudaClient, fx } from "@aouda/client";
 
 const client = createAoudaClient({
   serverUrl: "http://localhost:5433",
@@ -766,12 +777,12 @@ await client.table("products").insertMany([
   { id: 3, name: "Doohickey", price: 9.99, category: "Tools" },
 ]);
 
-// Query
-const results = await client.table("products")
-  .where("price", "<", 25)
-  .orderBy("price", "asc")
+// Query: client.query(...) writes a query spec (Query-3, next train)
+const results = await client.query("products")
+  .where(fx.lt(fx.col("price"), fx.lit(25)))
+  .select(fx.col("id"), fx.col("name"), fx.col("price"))
+  .orderBy(fx.col("price"), fx.col("id"))
   .limit(50)
-  .select("id", "name", "price")
   .execute();
 
 console.log(results.rows);
@@ -806,9 +817,9 @@ const client = createAoudaClient<AppSchema>({
   database: "myapp",
 });
 
-// client.table("products") returns TableQuery<Product> — fully typed
-const results = await client.table("products").execute();
-// results.rows is Product[]
+// client.query("products") returns QueryBuilder<Product> — fully typed
+const results = await client.query("products").execute();
+// results.rows is Product[]; client.table("products") is the typed handle for writes
 ```
 
 ### Tables API (TypeScript)
@@ -875,31 +886,64 @@ await db.GetTable<Order>().InsertAsync(new Order
 
 ### Query with Predicates
 
+(**Query-3, next train**) A read is a **query spec**: `from` (a table, an alias, a source filter), `where` (an expression), `select`, `orderBy`, `offset`,
+`limit` and, for aggregates and joins, `group` and `joins`. The C# builder (`Query.From(…)`, with `Ex` for expressions) is shared by the embedded database and the
+client, and `@aouda/client` has the same one (`client.query(…)` with `fx`). Every builder writes the JSON of the [HTTP API](../reference/http-api.md#post-apidatabasesdbquery).
+
 ```csharp
 // Filter + select + order + limit
-var results = await db.GetTable("orders")
-    .Where("total", "gte", 100)
-    .Where("status", "eq", "pending")
-    .Select("id", "customer", "total")
-    .OrderBy("total", descending: true)
+var results = await db.QueryAsync(Query.From("orders")
+    .Where(And(Gte(Col("total"), Literal(100)), Eq(Col("status"), Literal("pending"))))
+    .Select(Col("id"), Col("customer"), Col("total"))
+    .OrderBy(Col("total").Desc(), Col("id"))
     .Limit(20)
     .Offset(0)
-    .ToListAsync();
+    .Build());
 ```
 
-Supported predicates: `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `in`, `nin`, `like`. Note: `ne` (not `neq`) is the not-equal operator. Using `ne` with `null` as value translates to `IS NOT NULL`. Empty `in` / `nin` arrays are rejected (`IN/NIN requires at least one value` — HTTP 400 on the server; the C# client throws before sending). `like` is ordinal and case-sensitive.
+A comparison is a function over expressions: `Eq`, `Ne`, `Gt`, `Gte`, `Lt`, `Lte`, `In`, `NotIn`, `Like`, `IsNull`, `IsNotNull`, combined with `And`, `Or` and `Not`
+(a second `Where` is ANDed with the first). `Ne` (not `neq`) is the not-equal function. A comparison with a literal `null` is refused `400 QUERY_NULL_COMPARISON`, since it is never
+true: write `IsNull` / `IsNotNull`. A null in a column makes a comparison unknown, and a row whose filter is unknown is not returned (`Not(Eq(tier, "gold"))` leaves out a row whose `tier` is
+null). An `In` / `NotIn` without a list is refused by the server (`400`). `Like` is ordinal and case-sensitive; `.IgnoringCase()` on an `Eq`, `Ne`, `In`, `NotIn` or `Like` ignores case.
+A value from the caller is a **parameter** (`Param("t")`, bound by `.Param("t", value)`; an array for an `In`), not text in the spec.
 
 ```csharp
-// String-op form (Embedded and Aouda.Client)
-var byIds = await db.GetTable("orders")
-    .Where("Id", "in", new[] { 1, 2, 3 })
-    .ToListAsync();
-
-// Fluent In / Nin (Aouda.Client RemoteColumnRef and Embedded ColumnRef)
-var clientRows = await client.GetTable("orders")
-    .Where(r => r.Col("Id").In(1, 2, 3))
-    .ToListAsync();
+// Several values: In over literals
+var byIds = await db.QueryAsync(Query.From("orders")
+    .Where(In(Col("id"), Literal(1), Literal(2), Literal(3)))
+    .OrderBy(Col("id"))
+    .Build());
 ```
+
+The same query as HTTP, a customer filter with a parameter that is an array. `where` is an expression tree: a `call` of a function with `args`, a `colRef`, a `literal`, a `param`.
+
+<!-- golden: params-ad-hoc -->
+```http
+POST /api/databases/shop/query
+Content-Type: application/json
+
+{
+  "database": "shop",
+  "from": { "table": "customers" },
+  "where": {
+    "type": "call", "fn": "and",
+    "args": [
+      { "type": "call", "fn": "eq", "args": [{ "type": "colRef", "col": "tier" }, { "type": "param", "name": "t" }] },
+      { "type": "call", "fn": "in", "args": [{ "type": "colRef", "col": "regionId" }, { "type": "param", "name": "rs" }] }
+    ]
+  },
+  "select": [{ "expr": { "type": "colRef", "col": "id" } }],
+  "orderBy": [{ "expr": { "type": "colRef", "col": "id" } }],
+  "params": { "t": "silver", "rs": [1, 3] }
+}
+```
+
+```json
+{ "columns": ["id"], "types": ["Int64"], "data": [[3, 5]], "rowCount": 2 }
+```
+
+A query with no `limit` answers at most 1 000 rows (`limit` is 1 to 10 000). A page that can be continued names its `nextCursor`; send it back as `after` for the next one
+([HTTP API](../reference/http-api.md#post-apidatabasesdbquery)).
 
 ### Common Data Operation Errors
 
@@ -932,36 +976,40 @@ var client = new AoudaClient(new AoudaClientOptions
 
 **Missing auth token:** If server auth is enabled and no token is provided, the server returns HTTP 401 with `AUTH_CREDENTIAL_MISSING`. See [Section 8](#8-server-authentication--securing-database-access) for the full error code table.
 
-### Engine-Level Fluent Queries (Embedded)
+### Between, In and Null (Embedded and Server)
 
-When using the embedded engine directly, you get a richer predicate API:
+(**Query-3, next train**) An expression is the same on both: a range is two comparisons, a list is `In`, and a null test is `IsNull`.
 
 ```csharp
-var results = await engine.Table("orders")
-    .Where(r => r.Col("total").Gte(100) & r.Col("status").Eq("pending"))
-    .Select("id", "customer", "total")
-    .OrderBy("total", descending: true)
+var results = await db.QueryAsync(Query.From("orders")
+    .Where(And(Gte(Col("total"), Literal(100)), Eq(Col("status"), Literal("pending"))))
+    .Select(Col("id"), Col("customer"), Col("total"))
+    .OrderBy(Col("total").Desc(), Col("id"))
     .Limit(20)
-    .ToListAsync();
+    .Build());
 
 // Between, In, IsNull
-var filtered = await engine.Table("orders")
-    .Where(r => r.Col("total").Between(50, 200)
-              & r.Col("category").In("electronics", "tools")
-              & r.Col("notes").IsNull())
-    .ToListAsync();
+var filtered = await db.QueryAsync(Query.From("orders")
+    .Where(And(
+        Gte(Col("total"), Literal(50)), Lte(Col("total"), Literal(200)),
+        In(Col("category"), Literal("electronics"), Literal("tools")),
+        IsNull(Col("notes"))))
+    .OrderBy(Col("id"))
+    .Build());
 ```
 
-Empty `In(...)` / `in` arrays throw `ArgumentException` (`IN/NIN requires at least one value`) rather than matching nothing.
+The engine's own read builders (`engine.Table(…).Where(r => r.Col(…))`, `Between`, `GroupBy`, `AggregateAsync`) are not public.
 
 ### TypeScript Queries
 
 ```typescript
-const results = await client.table("orders")
-  .where("total", ">=", 100)
-  .where("status", "=", "pending")
-  .select("id", "customer", "total")
-  .orderBy("total", "desc")
+import { desc, fx } from "@aouda/client";
+
+const results = await client.query("orders")
+  .where(fx.gte(fx.col("total"), fx.lit(100)))     // a second where is ANDed
+  .where(fx.eq(fx.col("status"), fx.lit("pending")))
+  .select(fx.col("id"), fx.col("customer"), fx.col("total"))
+  .orderBy(desc(fx.col("total")), fx.col("id"))
   .limit(20)
   .offset(0)
   .execute();
@@ -970,34 +1018,48 @@ const results = await client.table("orders")
 for (const row of results.rows) {
   console.log(row.id, row.customer, row.total);
 }
+
+// every page of a query that can be continued
+for await (const page of client.query("orders").orderBy(fx.col("id")).limit(500).pages()) {
+  handle(page.rows);
+}
 ```
+
+`results.nextCursor` is set when more rows follow and the order lets the query continue; `.after(cursor)` asks for the next page. `fx.eq(…, fx.lit(null))` is refused
+`QUERY_NULL_COMPARISON`: use `fx.isNull`.
 
 ### Update and Delete
 
-Both `.update()` and `.delete()` require at least one `.where()` condition — the server
-rejects requests with no predicate as a safety guard.
+(**Query-3, next train**) A write names its rows with an expression, as its first argument, and the server refuses a write with no `where`. `truncate()` is the call that
+clears a table.
 
 ```typescript
-// Update — requires at least one where clause
+// Update — the rows `where` selects
 await client.table("orders")
-  .where("id", "=", 1)
-  .update({ status: "shipped" });
+  .update(fx.eq(fx.col("id"), fx.lit(1)), { status: "shipped" });
 
-// Delete — requires at least one where clause
+// Delete
 await client.table("orders")
-  .where("id", "=", 1)
-  .delete();
+  .delete(fx.eq(fx.col("id"), fx.lit(1)));
 ```
 
 ```csharp
-// .NET — same safety guard
-await client.Table("orders")
-    .Where("id", "eq", 1)
-    .UpdateAsync(new Dictionary<string, object?> { ["status"] = "shipped" });
+// .NET — the same: the filter is the first argument
+await client.GetTable("orders")
+    .UpdateAsync(Eq(Col("id"), Literal(1)), new Dictionary<string, object?> { ["status"] = "shipped" });
 
-await client.Table("orders")
-    .Where("id", "eq", 1)
-    .DeleteAsync();
+await client.GetTable("orders")
+    .DeleteAsync(Eq(Col("id"), Literal(1)));
+```
+
+The same delete over HTTP (`DELETE /api/databases/{db}/tables/{name}/rows`; golden `write-where`):
+
+<!-- golden: write-where -->
+```json
+{
+  "database": "shop",
+  "where": { "type": "call", "fn": "eq", "args": [{ "type": "colRef", "col": "status" }, { "type": "literal", "value": "cancelled" }] }
+}
 ```
 
 **Bulk mutation features (P27):** The update and delete surfaces have been extended with:
@@ -1005,8 +1067,7 @@ await client.Table("orders")
 - **Expression SET** — evaluate server-side expressions without a read round-trip:
   ```ts
   await client.table('products')
-    .where('status', '=', 'active')
-    .update({ price: { $mul: 0.9 }, attempts: { $inc: 1 } });
+    .update(fx.eq(fx.col('status'), fx.lit('active')), { price: { $mul: 0.9 }, attempts: { $inc: 1 } });
   ```
 - **TRUNCATE** — clear all rows atomically (requires `Truncate` auth scope):
   ```ts
@@ -1015,52 +1076,82 @@ await client.Table("orders")
 - **DELETE with LIMIT** — safe rolling deletes with a `hasMore` loop:
   ```ts
   const result = await client.table('auditLog')
-    .where('createdAt', '<', cutoff)
-    .orderBy('createdAt', 'asc')
-    .limit(1000)
-    .delete();
+    .delete(fx.lt(fx.col('createdAt'), fx.lit(cutoff)), {   // cutoff: an ISO-8601 text
+      orderBy: [fx.col('createdAt')],
+      limit: 1000,
+    });
   // result.hasMore → true if more rows remain
   ```
 - **RETURNING** — capture which rows were changed in the same response:
   ```ts
   const result = await client.table('sessions')
-    .where('expiresAt', '<', new Date())
-    .delete({ returning: ['id', 'userId'] });
+    .delete(fx.lt(fx.col('expiresAt'), fx.lit(now)), { returning: ['id', 'userId'] });
   // result.rows contains the deleted session data
   ```
-- **Computed columns in SELECT** — server-side column math without storing:
+- **Computed columns in SELECT** — server-side column math without storing, as a `select` item:
   ```ts
-  const result = await client.table('products')
-    .selectExpr({ discounted: { $mul: { $col: 'price' }, 0.9 } })
+  const result = await client.query('products')
+    .select(fx.col('id'), fx.mul(fx.col('price'), fx.lit(0.9)).as('discounted'))
     .execute();
   ```
 
 For the full reference, examples, and common patterns, see the
 [Bulk Mutations guide](../guides/bulk-mutations.md).
 
-### Aggregations (Engine-Level)
+### Aggregations
+
+(**Query-3, next train**) An aggregate is a `group` of the query spec, and it reads the same on every surface. The keys come first, then one column per aggregate, in the order you
+wrote them; `Having` filters the groups after they are computed. A `SUM` over no value is `null`, not `0` (**BL-757, 0.3.0**). A count is the `count` aggregate: there is no separate
+count route.
+
+On an `orders` table with `customerId`, `amount` and `status` columns:
 
 ```csharp
-// One row per category: category, SUM_total, COUNT — keys ascending, nulls last
-var byCategory = await engine.Table("orders")
-    .Where(r => r.Col("status").Eq("completed"))
-    .GroupBy("category")
-    .Sum("total")
-    .Count()
-    .GroupAggregateAsync();
+// golden: group-having — one row per customer: customerId, orders, total
+var byCustomer = await db.QueryAsync(Query.From("orders")
+    .GroupBy(Col("customerId"))
+    .Aggregate(Agg.Count().As("orders"), Agg.Sum(Col("amount")).As("total"))
+    .Having(Gt(Col("total"), Literal(100)))
+    .OrderBy(Col("total").Desc())
+    .Build());
 
-// No GroupBy: one AggregateResult over every matching row
-var totals = await engine.Table("orders")
-    .Where(r => r.Col("status").Eq("completed"))
-    .Sum("total")
-    .Count()
-    .AggregateAsync();
+// No GroupBy: one row over every matching row
+var totals = await db.QueryAsync(Query.From("orders")
+    .Where(Eq(Col("status"), Literal("paid")))
+    .Aggregate(Agg.Count().As("count"), Agg.Sum(Col("amount")).As("total"))
+    .Build());
 ```
 
-A grouped query runs through `GroupAggregateAsync()`; `AggregateAsync()` refuses one, and `GroupBy` does not combine
-with `Select` — the result is the keys and the aggregates (**ColumnarRead, 0.3.0**). A `SUM` over no value is
-`null`, not `0` (**BL-757, 0.3.0**). Over HTTP, the same question is the query message's `aggregates` / `groupBy`
-([HTTP API](../reference/http-api.md#aggregates-and-group-by)).
+The same question over HTTP (`POST /api/databases/shop/query`), and its answer; a decimal sum is a string at its scale:
+
+<!-- golden: group-having -->
+```json
+{
+  "database": "shop",
+  "from": { "table": "orders" },
+  "group": {
+    "by": [{ "expr": { "type": "colRef", "col": "customerId" } }],
+    "aggregates": [
+      { "fn": "count", "as": "orders" },
+      { "fn": "sum", "arg": { "type": "colRef", "col": "amount" }, "as": "total" }
+    ]
+  },
+  "having": { "type": "call", "fn": "gt", "args": [{ "type": "colRef", "col": "total" }, { "type": "literal", "value": 100 }] },
+  "orderBy": [{ "expr": { "type": "colRef", "col": "total" }, "descending": true }]
+}
+```
+
+```json
+{
+  "columns": ["customerId", "orders", "total"],
+  "types": ["Int64", "Int64", "Decimal(38,2)"],
+  "data": [[3, 1], [2, 2], ["233.25", "200.50"]],
+  "rowCount": 2
+}
+```
+
+In TypeScript the same query is `client.query("orders").groupBy(fx.col("customerId")).aggregate(agg.count().as("orders"), agg.sum(fx.col("amount")).as("total")).having(…)`
+(`import { agg, fx } from "@aouda/client"`). Joins, `distinct` and `pick` are parts of the same spec; see the [HTTP API](../reference/http-api.md#post-apidatabasesdbquery).
 
 ---
 
@@ -1582,7 +1673,7 @@ Include the access token in the `Authorization` header on database requests:
 curl http://localhost:5433/api/databases/myapp/query \
   -H "Authorization: Bearer eyJhbG..." \
   -H "Content-Type: application/json" \
-  -d '{ "database": "myapp", "table": "orders", "limit": 10 }'
+  -d '{ "database": "myapp", "from": { "table": "orders" }, "limit": 10 }'
 ```
 
 ### Step 4: Token Refresh
@@ -1660,7 +1751,7 @@ const client = createAoudaClient({
 });
 
 const who = await client.whoami();
-const rows = await client.table("orders").limit(10).execute();
+const rows = await client.query("orders").limit(10).execute();
 ```
 
 `apiKey` or `session`, never both.
@@ -1695,10 +1786,10 @@ curl -s -X POST http://localhost:5000/api/auth/auth/principals/myapp-backend/key
 ```bash
 # myapp — allowed
 curl http://localhost:5000/api/databases/myapp/query -H "Authorization: Bearer $MYAPP_KEY" \
-  -H "Content-Type: application/json" -d '{ "database": "myapp", "table": "orders", "limit": 10 }'
+  -H "Content-Type: application/json" -d '{ "database": "myapp", "from": { "table": "orders" }, "limit": 10 }'
 # another database — 403 AUTH_POLICY_DENIED
 curl http://localhost:5000/api/databases/reports/query -H "Authorization: Bearer $MYAPP_KEY" \
-  -H "Content-Type: application/json" -d '{ "database": "reports", "table": "data", "limit": 10 }'
+  -H "Content-Type: application/json" -d '{ "database": "reports", "from": { "table": "data" }, "limit": 10 }'
 ```
 
 The three databases are linked to the auth database `auth`; a key of `auth` sent to a database another auth database governs is
@@ -2168,6 +2259,6 @@ Any option a script does not recognise is passed through to `aouda service insta
 | Insert typed | `.InsertAsync(obj)` | `.InsertAsync(obj)` | `.insert({...})` |
 | Identity-insert | `.InsertAsync(..., identityInsert: true)` | `.InsertAsync(..., identityInsert: true)` | `.insert(row, { identityInsert: true })` |
 | Bulk-load identity-insert | `BulkLoadOptions { IdentityInsert = true }` | same | `.bulkLoad(rows, { identityInsert: true })` |
-| Query | `.Where(...).ToListAsync()` | `.Where(...).ToListAsync()` | `.where(...).execute()` |
+| Query | `db.QueryAsync(Query.From(…).Where(…).Build())` | `client.QueryAsync(Query.From(…).Where(…).Build())` | `client.query(…).where(…).execute()` |
 | List tables | `db.Schema.ListTablesAsync()` | `client.Schema.ListTablesAsync()` | `client.tables.list()` |
 | Dispose | `await db.DisposeAsync()` | `await client.DisposeAsync()` | `await client.disconnect()` |
