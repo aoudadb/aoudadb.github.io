@@ -313,7 +313,9 @@ promote is an election started on the member, and failover is automatic.
 **The planned switchover** (maintenance on the primary): `aouda cluster step-down` on the primary (`POST /admin/cluster/failover`). It stops
 taking writes (`NOT_PRIMARY`), waits — at most `ElectionTimeoutMs` — for the replica to hold every database's end, steps down, and the replica
 is elected in the next term. Nothing acknowledged is lost, `w:1` included. `STEP_DOWN_REFUSED reason=replica behind` (naming the databases)
-when the replica did not catch up in time: the primary keeps its term; retry once it has.
+when the replica did not catch up in time, `reason=check failed` when the primary could not read its own logs' ends: the primary is the writer
+of its term again (`details.writable: true`) — retry once the replica has caught up — unless a higher term, another demotion or a failure to reopen its logs
+made it a replica meanwhile (`details.writable: false`, `details.demotedBy` says which); then the set elects a primary as after any step-down.
 
 **Restoring a set** (a backup or a point-in-time recovery): run the restore **on the primary**. It replaces each replicated database with a
 new root and answers once a majority holds it; the other members follow the new root. On any other member a restore is refused
@@ -572,7 +574,7 @@ row for the failover drills, 5 for the others, over mutual TLS, at a 5 s electio
 | A token read answers `TOKEN_EPOCH_SUPERSEDED` | The write was `w:1` (or degraded) and lost in a failover | Write it again; use `w:majority` for writes that must survive a failover |
 | A query answers `421 Misdirected Request` | The node cannot serve the read preference | Use the topology's read candidates, or another preference |
 | No primary in a two-member set; `PRIMARY_UNREACHABLE … failover=by-hand` | Expected: that shape never fails over by itself | [Promote by hand](#failover-by-hand-the-switchover-restoring-a-set) once the old primary is stopped |
-| `PROMOTE_REFUSED reason=…` / `STEP_DOWN_REFUSED reason=replica behind` | The promote or switchover was not safe now | The reason names why; nothing changed. Retry when it no longer applies |
+| `PROMOTE_REFUSED reason=…` / `STEP_DOWN_REFUSED reason=replica behind` or `check failed` | The promote or switchover was not safe now | The reason names why. A promote changed nothing; a refused step-down left the node the writer of its term (`details.writable: true`) or a replica (`false`, `details.demotedBy` says why). Retry when it no longer applies |
 | A member never votes; `VOTE_WITHHELD`, `recovering: true` | It is unseeded or still recovering | Wait for it to hear every member and catch up; check its stream |
 | `REPLICA_SET_MISMATCH`, `PEER_IDENTITY_MISMATCH`, `replication peer refused: …` | A member configured differently, or a certificate for another host | Make `Name`, `Members` and the tie-breaker identical everywhere; re-mint the certificate |
 | `logIntakeStopped` with `disk-full` | The replica's disk is full | Free space; it resumes by itself |

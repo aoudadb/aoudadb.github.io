@@ -451,7 +451,7 @@ curl -s http://localhost:5000/admin/cluster/config \
 curl -s -X POST http://localhost:5000/admin/cluster/failover \
      -H "Authorization: Bearer $AOUDA_KEY"
 # → 200 + { "term": 4, "message": "This node stepped down from term 4; its replica holds every database's end and stands for the next term." }
-# → 409 STEP_DOWN_REFUSED, details.reason "not primary" or "replica behind" (nothing changed)
+# → 409 STEP_DOWN_REFUSED, details.reason "not primary", "replica behind" or "check failed"; details.writable says whether it still takes writes
 
 # Promote this member (an ordinary election started on it). A set of two data-bearing members with no tie-breaker:
 # name the other member, stopped or cut off from its clients, as "down".
