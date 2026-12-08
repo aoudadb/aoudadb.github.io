@@ -6490,8 +6490,8 @@ acknowledged is lost, `w:1` included. Before, it stepped down at once and starte
 **Response (200):** `{ "term": 4, "message": "This node stepped down from term 4; ..." }`
 
 **Refusals:** `409 STEP_DOWN_REFUSED` with `details.reason`: `not primary` (nothing was done); `replica behind` — no replica acknowledged
-this node's end on `details.databases` in time; `check failed` (**Replication-Build-2 EX2, next train**) — the node could not read whether
-a replica holds its ends (a local error reading its logs; the error names it). After `replica behind` or `check failed` the node is never
+this node's end on `details.databases` in time; `check failed` (**Replication-Build-2, next train**) — the switchover's fence, or the node's
+read of whether a replica holds its ends, failed (a local error; the server's log line `SWITCHOVER_CHECK_FAILED` names it, the answer does not). After `replica behind` or `check failed` the node is never
 left without a writer: `details.writable` says what it is now — `true`, the writer of its term again (it takes writes as before; retry once
 the replica has caught up or the error is fixed), or `false`, a replica, with `details.demotedBy` naming why: `higher term` (a candidacy or a
 later primary reached it meanwhile), `another demotion` (a demotion at its own term) or `reopen failed` (its logs could not be reopened for

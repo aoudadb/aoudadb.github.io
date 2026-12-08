@@ -314,7 +314,7 @@ promote is an election started on the member, and failover is automatic.
 taking writes (`NOT_PRIMARY`), waits — at most `ElectionTimeoutMs` — for the replica to hold every database's end, steps down, and the replica
 is elected in the next term. Nothing acknowledged is lost, `w:1` included. `STEP_DOWN_REFUSED reason=replica behind` (naming the databases)
 when the replica did not catch up in time, `reason=check failed` when the primary could not read its own logs' ends: the primary is the writer
-of its term again (`details.writable: true`) — retry once the replica has caught up — unless a higher term or a failure to reopen its logs
+of its term again (`details.writable: true`) — retry once the replica has caught up — unless a higher term, another demotion or a failure to reopen its logs
 made it a replica meanwhile (`details.writable: false`, `details.demotedBy` says which); then the set elects a primary as after any step-down.
 
 **Restoring a set** (a backup or a point-in-time recovery): run the restore **on the primary**. It replaces each replicated database with a
