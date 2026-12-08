@@ -754,7 +754,7 @@ npm install @aouda/client
 ```
 
 ```typescript
-import { createAoudaClient, desc, fx } from "@aouda/client";
+import { createAoudaClient, fx } from "@aouda/client";
 
 const client = createAoudaClient({
   serverUrl: "http://localhost:5433",

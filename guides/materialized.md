@@ -234,8 +234,8 @@ The other two kinds differ from the last body in the `pick` alone (goldens `mq-f
 
 **Filter.** `where` is **any row-local expression** — comparisons, `and` / `or` / `not`, `in`, `like`, `isNull`, arithmetic, functions,
 `conditional` — evaluated by the same engine and with the same three-valued logic as a read of the table: a row whose predicate is unknown is
-not kept. A Filter's `where` never answers `QUERY_FEATURE_RESERVED`. A `Timestamp` or `Date` literal is **ISO text** (`"2026-01-01T00:02:00Z"`,
-`"2026-01-01"`); a number compared with such a column is `400 QUERY_EXPR_TYPE` at the literal, as in a read. A spec with no `where` keeps
+not kept. A Filter's `where` is no longer refused for being a filter (**Query-3, next train**): it is refused only as a read's would be, a reserved function or node included (`QUERY_FEATURE_RESERVED`). A `Timestamp` or `Date` literal is **ISO text** (`"2026-01-01T00:02:00Z"`,
+`"2026-01-01"`); a number compared with such a column is `400 QUERY_EXPR_TYPE` at the comparison, as in a read. A spec with no `where` keeps
 every row. `select` items are bare columns under their own names.
 
 **Aggregate.** `group.by` is required (a keyless aggregate is not maintainable) and its items are bare columns or
@@ -2233,7 +2233,7 @@ alike (a descending order does not reverse it), and the same on every path: incr
 null part of the key sorts as the largest (**Query-3, next train**). An
 update of the winning row that leaves its order value alone keeps it the winner. For this the result table **always
 carries the source's primary-key columns**, even when the spec's `select` leaves them out (as a `topNPerGroup` result always
-has). A source table with no primary key has no tie-break. A maintained `first` / `last` aggregate breaks its ties the same way ([2.7](#27-core-concepts-and-mental-model)).
+has). A source table with no primary key has no tie-break. A maintained `first` / `last` aggregate breaks its ties by the same key, in its own direction: `first` takes the row with the least key, `last` the row with the greatest ([2.7](#27-core-concepts-and-mental-model)).
 
 ### Scenario 2: Production-safe rollout with async lag control
 
@@ -2413,7 +2413,7 @@ Suggested tuning sequence:
 | Symptom | Likely cause | What to do |
 |---|---|---|
 | Query against MQ name returns table not found | MQ not created, not ready, or dropped; same error shape as missing table | Verify MQ status in .NET host and table presence in catalog |
-| A filter MQ over a `Timestamp` or `Date` column is empty (up to 0.17.1) | Its value was written as ISO-8601 text (`"2026-01-01T00:02:00Z"`, `"2026-01-01"`), which a filter compared with the stored ticks or days as values of another type and never matched — built, maintained and rebuilt alike, with no error | (**Query-3, next train**) A filter's literal is typed by its column, as in a read: ISO-8601 text (an instant with any offset for a `Timestamp`, `yyyy-MM-dd` for a `Date`). A number against such a column — ticks, or days since 1970-01-01 — is `400 QUERY_EXPR_TYPE` at the literal. A result built by an earlier version still lacks the rows it missed: refresh it once (`POST …/materialized-queries/{name}:refresh`) |
+| A filter MQ over a `Timestamp` or `Date` column is empty (up to 0.17.1) | Its value was written as ISO-8601 text (`"2026-01-01T00:02:00Z"`, `"2026-01-01"`), which a filter compared with the stored ticks or days as values of another type and never matched — built, maintained and rebuilt alike, with no error | (**Query-3, next train**) A filter's literal is typed by its column, as in a read: ISO-8601 text (an instant with any offset for a `Timestamp`, `yyyy-MM-dd` for a `Date`). A number against such a column — ticks, or days since 1970-01-01 — is `400 QUERY_EXPR_TYPE` at the comparison. A result built by an earlier version still lacks the rows it missed: refresh it once (`POST …/materialized-queries/{name}:refresh`) |
 | A filter MQ does not answer a read whose constant looks the same | A filter result answers a read only when the read's constant **is** the filter's, as a value of the column's type: a `Double` as doubles (`0.3` is not `0.30000000000000004`, `0` is not `1e-40`), an integer, `Timestamp` or `Date` as exact 64-bit integers (a filter written `1e18` is not an integer and does not route), a `Bool`, a `String` (by `eq`) or a `Guid` by value; any other column type does not route | Write the filter's constant as the reads write it. Up to 0.17.1 the two were compared as decimals: a result `d eq 0` answered `d eq 1e-40` with no row, `d lt 0.3` answered `d lt 0.30000000000000004` without a row, and `d gt 1e29` answered `500` |
 | Base query does not auto-route | No compatible MQ, MQ not ready, or predicate/shape mismatch ([the rules](#routing-a-read-to-a-maintained-result): one source, no `joins`, no row rule on the caller, a source without retention, not a windowed or a top-N result) — or (**ColumnarRead S18, 0.3.0**) the MQ is stale, has updates queued, or has not yet incorporated the newest writes (under a continuous write load it often has not), or the database has no WAL | Use `ExplainRoutingAsync` and inspect the router's conditions; `stats.routedTo` says when a read was routed. A read that goes to the table returns the same answer |
 | MQ result update lag spikes | Async queue pressure or maintainer exceptions | Check queue/lag/error counters and consider `Sync` for critical flows |

@@ -326,7 +326,7 @@ this one:
 ```bash
 curl -s -X POST "$AOUDA/api/databases/finance/tables/pnl/explain" -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
   -d '{ "key": { "dept": "Online", "line": "Margin", "year": 2028 }, "column": "amount" }'
-# {"kind":"formula","formula":{…},"references":[{…"value":0.00…},{…"value":-830.00…}],"value":null,"reason":"division by zero.",
+# {"kind":"formula","formula":{…},"references":[{…"value":"0.00"…},{…"value":"-830.00"…}],"value":null,"reason":"division by zero.",
 #  "storedValue":null,"readBy":[…]}
 ```
 

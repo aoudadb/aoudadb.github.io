@@ -317,7 +317,7 @@ An argument outside its declaration is `NAMED_QUERY_BIND_FAILED` at `/args/<name
 | `op` | string | none, **required** | `"insert"`, `"upsert"`, `"update"` or `"delete"` |
 | `table` | string | none, **required** | The table written |
 | `where` | `Expr` | none | An expression of type `Bool` over the table, in the same `call` form as a query's: `{"type": "call", "fn": "eq", "args": [{"type": "colRef", "col": "id"}, {"type": "param", "name": "id"}]}`. **Required** for `update` and `delete`. An `ifParam` may stand as the whole `where` or as a direct argument of a top-level `and`, never in a `setExpr` or an `orderBy`; a `where` with no conjunct left once the unbound ones are dropped is refused at execute (`NAMED_MUTATION_BIND_FAILED`) |
-| `orderBy` | `OrderItem[]` | none | `[{ "expr": {"type": "colRef", "col": "<column>"}, "descending"? }]`: which rows a limited `delete` takes first. At least one item; an item's `expr` holds no parameter |
+| `orderBy` | `OrderItem[]` | none | `[{ "expr": {"type": "colRef", "col": "<column>"}, "descending"? }]`: which rows a limited `delete` takes first. At least one item; an item's `expr` is a plain `colRef` (no parameter, no computed key) |
 | `limit` | integer | none | `1..10000`. **Required** for `delete` |
 | `limitParam` | string | none | The parameter that may choose a smaller limit |
 | `set`, `setExpr`, `values` | object | none | The columns written, as the guide describes ([Writing `values` and `set`](../guides/named-queries.md#writing-values-and-set)) |

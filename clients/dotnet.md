@@ -285,7 +285,7 @@ IReadOnlyList<RegionRow> regions = await client.QueryAsync<RegionRow>(     // go
 ```
 
 **A refusal is an `AoudaException`** with the server's `ErrorCode` and a `Path`, the JSON pointer of the member at fault
-(`/where/args/1`); several refusals are in `Errors`. A comparison with a literal `null` is `QUERY_NULL_COMPARISON`: use `IsNull` /
+(`/where/args/1`); when the server found several refusals, the exception carries the first (the wire's `errors` list is not on it). A comparison with a literal `null` is `QUERY_NULL_COMPARISON`: use `IsNull` /
 `IsNotNull`. A table that does not exist is `TABLE_NOT_FOUND` (`AoudaNotFoundException`) unless `TreatMissingAsEmpty` is set.
 
 ### Filters, joins and aggregates
@@ -338,7 +338,7 @@ var big = Query.From("orders")
     .Build();                                   // customer 3 (2 orders, 233.25) and customer 1 (2 orders, 200.50)
 ```
 
-A table handle's `CountAsync()` is the same `count` aggregate over the handle's filter.
+A table handle's `CountAsync()` is the same `count` aggregate over the handle's rows (a typed `GetTable<T>()` handle's `Where` included); a handle with a `Skip` or a `Limit` counts the rows that page reads.
 
 A query over joined, grouped and computed values is still one spec. The volume-weighted average price of the market-data model:
 
@@ -383,7 +383,7 @@ is refused (`QUERY_STAGE_INVALID`, `Path` `/offset`).
 ### The table handle
 
 `GetTable(name)` returns a `RemoteTableQuery`, a handle for the rows of one table: `Select`, `OrderBy`, `ThenBy`, `Skip`, `Limit`,
-`ToListAsync()`, `FirstOrDefaultAsync()`, `CountAsync()`, and the writes of §5. It has no filter: to read some of a table's rows, send a spec. A
+`ToListAsync()`, `FirstOrDefaultAsync()`, `CountAsync()`, the inserts of §5 and the writes of [Writes take an expression](#writes-take-an-expression). It has no filter: to read some of a table's rows, send a spec. A
 read **with a `Limit` is one page** of at most that many rows. A read **with no `Limit` returns every row**: the handle follows the cursor
 page by page, up to `AoudaClientOptions.MaxResultRows` (default 1 000 000, the server's own `Aouda:Query:MaxResultRows`, which the server does not
 publish: set it to match) and then fails with `RESULT_TOO_LARGE` rather than cut the answer. A page of such a read is `min(10 000, ceiling)` rows. A query with
