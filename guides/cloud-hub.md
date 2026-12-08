@@ -6,8 +6,8 @@ parent: "Guides"
 
 # Aouda Cloud, Hub, and Deployment
 
-{: .note }
-**Replication is supported** (**Replication-Build-2, next train**): three data members, or two and a tie-breaker, elect a primary and fail over by themselves without losing an acknowledged `w:majority` write, and every table replicates — tables without a primary key included. See [Replication and failover](replication.md).
+{: .warning }
+**Replication is not supported in any release of Aouda yet.** A replica cannot catch up after a disconnect, keeps streamed rows only in memory, and a primary's election and failover are not proven; run one node per database and protect data with [backups](backup.md). This page describes the code as it stands.
 
 _Domain: Server CLI, Docker, Kubernetes, Aouda Hub, Managed Cloud_
 _Status: MVP Complete + P34 Distribution (2026-06-23)_
@@ -190,7 +190,7 @@ The compose file takes one declaration: an operator in a declaration file, `aoud
 
 ### Docker Compose — Cluster
 
-`docker-compose.cluster.yml` is an example of a replica set to start from (**Replication-Build-2, next train**: it said replication was not supported). It lays out two data members, their arbiter (the witness) and Studio (**Replication-Build-2, next train**; before, three data members and a witness that was no member):
+`docker-compose.cluster.yml` is an example of the topology the code supports, not a deployment to run: replication is not supported, so run one node. It lays out two data members, their arbiter (the witness) and Studio (**Replication-Build-2, next train**; before, three data members and a witness that was no member):
 
 ```bash
 docker compose -f docker-compose.cluster.yml up
@@ -231,7 +231,7 @@ No replication environment variables set. Single-node standalone operation.
 
 ### Cluster Mode (3+ Nodes)
 
-`replicaCount: 3` runs a replica set of three data members (**Replication-Build-2, next train**: it was not supported).
+Chart reference only: `replicaCount > 1` is not supported, so keep `replicaCount: 1`.
 
 ```yaml
 # values.yaml
@@ -603,7 +603,7 @@ See [Server configuration](server-configuration.md) for precedence vs `AOUDA_COR
 | Hub unreachable | Servers continue operating normally, Studio direct-mode works |
 | No backup schedule | No scheduled backups; manual trigger via API/Studio available |
 | Single replica in Helm | Standalone mode, no replication env vars |
-| 3 replicas in Helm | A replica set of three data members (**Replication-Build-2, next train**: it said not supported) |
+| 3 replicas in Helm | Renders replication settings; not supported, keep one replica |
 
 ---
 

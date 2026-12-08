@@ -16,7 +16,7 @@ Aouda runs from **one binary**. `aouda` and `Aouda.Server` are two names for the
 | **Docker** | Containerised environments, single-node production — **supported** (`linux/amd64` and `linux/arm64`) | [Docker](docker.md) |
 | **Docker Compose** | Server + Studio together, local multi-service setup | [Docker](docker.md#shutdown-grace) |
 | **A declared, multi-service deployment** (databases, keys, roles and schema files as configuration; wipe-and-start; `aouda reload`) | Compose or Kubernetes, many services, no seed script | [Declare a deployment](../guides/declare-a-deployment.md) (**0.15.0**) |
-| **Kubernetes / Helm** | One node or a replica set on Kubernetes, managed rollouts (**Replication-Build-2, next train**: replica sets were not supported) | [Kubernetes and Helm](kubernetes.md) |
+| **Kubernetes / Helm** | One node per database on Kubernetes, managed rollouts — multi-node replication is **not supported** (see below) | [Kubernetes and Helm](kubernetes.md) |
 
 ---
 
@@ -32,8 +32,8 @@ sharing violations and wrong values on Windows (BL-996), the replication-slot te
 (BL-1465).
 Use Windows to develop against a server, not to hold a pilot's data. This statement is revisited when a pilot runs on Windows or after 1.0.
 
-(**Replication-Build-2, next train**) **Replication is supported** on every platform: a replica set of three data members, or two and a
-tie-breaker ([Replication and failover](../guides/replication.md)); the chart and `docker-compose.cluster.yml` lay one out.
+**Replication is not supported on any platform** in any release yet: run one node per database ([Kubernetes and Helm](kubernetes.md) says the
+same of the chart, and so does `docker-compose.cluster.yml`).
 
 ---
 

@@ -6,7 +6,10 @@ parent: "Guides"
 
 # Replication and failover
 
-(**Replication-Build-2, next train**) Replication is supported: a replica set
+{: .warning }
+**Replication is not supported in any release of Aouda yet.** A replica cannot catch up after a disconnect, keeps streamed rows only in memory, and a primary's election and failover are not proven; run one node per database and protect data with [backups](backup.md). This page describes the code as it stands.
+
+(**Replication-Build-2, next train**) The rest of this page describes replication as the next train ships it: a replica set that
 elects its primary, fails over without losing an acknowledged `w:majority` write, and replicates every table of a replicated database —
 **tables without a primary key included, which are the default Aouda offers**. Every number on this page was measured in the HA lab gate
 of that train (three to five members in containers over mutual TLS, a fault injected under write load, every member's rows compared

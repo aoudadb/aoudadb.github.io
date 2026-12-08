@@ -6,8 +6,8 @@ parent: "Deployment"
 
 # Kubernetes Helm Deployment Guide
 
-{: .note }
-**Replication is supported** (**Replication-Build-2, next train**): three data members, or two and a tie-breaker, elect a primary and fail over by themselves without losing an acknowledged `w:majority` write, and every table replicates — tables without a primary key included. See [Replication and failover](../guides/replication.md).
+{: .warning }
+**Replication is not supported in any release of Aouda yet.** A replica cannot catch up after a disconnect, keeps streamed rows only in memory, and a primary's election and failover are not proven; run one node per database and protect data with [backups](../guides/backup.md). This page describes the code as it stands.
 
 This guide describes how to deploy Aouda to Kubernetes using the official chart at `charts/aouda-cluster/`.
 
@@ -117,7 +117,7 @@ helm uninstall aouda --namespace aouda
 
 ### Cluster Size and Storage
 
-`replicaCount=1`, the default, runs one standalone node; `replicaCount=3` a replica set of three data members (**Replication-Build-2, next train**: more than one replica was not supported).
+Keep `replicaCount=1`, the default: more than one replica is not supported, and is not a way to get high availability. The example below shows the chart value for reference only.
 
 ```bash
 helm upgrade --install aouda ./charts/aouda-cluster \
@@ -129,7 +129,7 @@ helm upgrade --install aouda ./charts/aouda-cluster \
 
 ### Enable Witness (Arbiter)
 
-A witness (the set's arbiter) is for two data members (**Replication-Build-2, next train**).
+Chart reference only: a witness only matters with more than one replica, which is not supported.
 
 ```bash
 helm upgrade --install aouda ./charts/aouda-cluster \
@@ -243,6 +243,6 @@ helm template aouda charts/aouda-cluster --set replicaCount=2 --set witness.enab
 
 ## Notes
 
-- `replicaCount=1` runs Aouda in standalone mode (no replica-set env vars). It is the chart's default (it was `3`). A larger value starts a replica set ([Replication and failover](../guides/replication.md); **Replication-Build-2, next train**).
+- `replicaCount=1` runs Aouda in standalone mode (no replica-set env vars). This is the only supported setting, and it is the chart's default (it was `3`). A larger value starts a replica set, which is not supported: `helm install` prints a warning, and `values.yaml` and `docker-compose.cluster.yml` say so at the top.
 - Witness is for election quorum and stores no data; it has no purpose on a single node.
 - Ingress/TLS/cert-manager are intentionally out of scope for this chart version. If you add an Ingress or cloud load balancer in front of the Service, configure [trusted proxies](reverse-proxy.md) on Aouda — otherwise per-IP rate limits, lockout attribution, and audit-log client IPs are the proxy's address.
