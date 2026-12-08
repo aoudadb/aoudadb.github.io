@@ -960,7 +960,7 @@ Auth errors use the shape of [the auth error envelope](#auth-error-envelope), wh
 | `WRITE_NOT_ALLOWED` | 403 | Write operations not allowed on this server |
 | `NOT_PRIMARY` | 421 | Server is not the primary |
 | `PROMOTE_REFUSED` | 409 | An operator's promote changed nothing; `details.reason` says why (**Replication-Build-2, next train**; [promote](#post-adminclusterpromote)) |
-| `STEP_DOWN_REFUSED` | 409 | A switchover changed nothing: `not primary`, or `replica behind` with `details.databases` (**Replication-Build-2, next train**) |
+| `STEP_DOWN_REFUSED` | 409 | A switchover did not step down: `not primary`, `replica behind` with `details.databases`, or `check failed`; `details.writable` says whether the node is still the writer of its term, `details.demotedBy` why not (**Replication-Build-2, next train**) |
 | `REPLICA_APPLY_STOPPED` | 503 | (**BL-945, next train**) This node's copy of the database is a replica whose apply is stopped: a frame of its log could not be applied, or its stream failed its integrity check twice at one position. Every read of the database is refused here — no answer is served from a state the node knows is behind a frame it cannot apply. The message names the database, the position and the cause; no `Retry-After`, and the SDKs do not retry it: read from the primary or another member. An operator removes the cause and restarts the node (the apply retries from its replay position), or bootstraps the database again. [`GET /admin/replication/status`](#get-adminreplicationstatus) shows the stop, and `/health` reports the node unhealthy. |
 | `REPLICATION_MODE_CHANGE_REFUSED` | 409 | (**Replication-Build-1, next train**) On a member of a replica set, a declaration would change an existing database's `replicationMode`. The message names the database and both modes. Drop it and create it again in the mode you want. |
 | `REPLICA_SET_ROOT_BUDGET_EXCEEDED` | 409 | (**Replication-Build-2, next train**) On a member of a replica set, a database create (`POST /api/databases`), a restore or a declaration reload would make a member hold more replicated databases — live ones, and dropped ones a member still keeps until every member holds the drop — than every election message can carry (the status route's `rootBudget`, 256). The message names the change and the counts (this node's, and the most another member reported). Nothing was changed. Drop a replicated database you no longer need, or create the new one node-local (`replicationMode: DoNotReplicate`); a declaration reload answers it as the finding of `422 RELOAD_REFUSED` ([plan codes](plan-codes.md)). |
@@ -6498,9 +6498,13 @@ acknowledged is lost, `w:1` included. Before, it stepped down at once and starte
 
 **Response (200):** `{ "term": 4, "message": "This node stepped down from term 4; ..." }`
 
-**Refusals:** `409 STEP_DOWN_REFUSED` with `details.reason`: `not primary`; `replica behind` — no replica acknowledged this node's end on
-`details.databases` in time: the node is the writer of its term again (or, if a higher term reached it meanwhile, a replica, and the set
-elects with both votes). Retry once the replica has caught up.
+**Refusals:** `409 STEP_DOWN_REFUSED` with `details.reason`: `not primary` (nothing was done); `replica behind` — no replica acknowledged
+this node's end on `details.databases` in time; `check failed` (**Replication-Build-2, next train**) — the switchover's fence, or the node's
+read of whether a replica holds its ends, failed (a local error; the server's log line `SWITCHOVER_CHECK_FAILED` names it, the answer does not). After `replica behind` or `check failed` the node is never
+left without a writer: `details.writable` says what it is now — `true`, the writer of its term again (it takes writes as before; retry once
+the replica has caught up or the error is fixed), or `false`, a replica, with `details.demotedBy` naming why: `higher term` (a candidacy or a
+later primary reached it meanwhile), `another demotion` (a demotion at its own term) or `reopen failed` (its logs could not be reopened for
+writes on this node). A node that is a replica takes no writes; the set elects a primary as it does after any step-down.
 
 ---
 
