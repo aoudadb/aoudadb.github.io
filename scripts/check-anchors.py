@@ -121,10 +121,15 @@ def main(argv: list[str] | None = None) -> int:
     if not os.path.isdir(args.site):
         print(f"{args.site}: not a directory (build the site first: bundle exec jekyll build)", file=sys.stderr)
         return 2
+    pages = sum(1 for _ in read_site(args.site)[0])
+    if pages == 0:
+        # A directory with no page is a build that did not happen (ci.py hands over its scratch directory even when the build failed):
+        # zero broken links across zero pages is not a pass.
+        print(f"{args.site}: no page in it (build the site first: bundle exec jekyll build)", file=sys.stderr)
+        return 2
     findings = check(args.site, args.baseurl)
     for f in findings:
         print(f)
-    pages = sum(1 for _ in read_site(args.site)[0])
     print(f"{len(findings)} broken internal link(s) across {pages} page(s).", file=sys.stderr)
     return 1 if findings else 0
 

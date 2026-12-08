@@ -642,8 +642,8 @@ Content-Type: application/json
 
 {
   "database": "appdb",
-  "table": "orders",
-  "select": ["id", "total"],
+  "from": { "table": "orders" },
+  "select": [ { "expr": { "type": "colRef", "col": "id" } }, { "expr": { "type": "colRef", "col": "total" } } ],
   "limit": 10
 }
 ```
@@ -715,8 +715,8 @@ Content-Type: application/json
 
 {
   "database": "appdb",
-  "table": "orders",
-  "select": ["id", "total"],
+  "from": { "table": "orders" },
+  "select": [ { "expr": { "type": "colRef", "col": "id" } }, { "expr": { "type": "colRef", "col": "total" } } ],
   "limit": 20
 }
 ```
