@@ -2125,11 +2125,11 @@ its parent.
 
 | A number in the document | Reads as | Writes back as |
 |---|---|---|
-| an integer within ±(2⁵³ − 1), `1.5`, `0.1`, `1e3` | the `number` `JSON.parse` gives | the same token |
+| an integer within ±(2⁵³ − 1), `1.5`, `0.1`, `1e3` | the `number` `JSON.parse` gives | the same value, as `JSON.stringify` spells it (`1e3` as `1000`) |
 | an integer past ±(2⁵³ − 1) | a `bigint` | its digits |
 | a fraction or an exponent no double holds (`12345678901234567890.123456`, `0.1234567890123456789`, `1e999`) | an `ExactJsonNumber` | its `text` |
 
-`ExactJsonNumber` is a class exported from `@aouda/client`. Its `text` is the number as the server stored it (the JSON token, never rounded);
+`ExactJsonNumber` is a class exported from `@aouda/client`. Its `text` is the number as the document wrote it (the JSON token, never rounded);
 `valueOf()`, `Number(x)` and `toJSON()` give the nearest double, and `toString()` returns the `text`. It is not a string, because a string is
 another JSON type on `apply`.
 
@@ -2157,7 +2157,9 @@ await client.schema.apply(exported);              // each number goes back as it
   travels as a string on every transport. The server reads that string beside a **decimal** operand as the same exact number the JSON token
   is (`12.50` and `"12.50"` against a `Decimal(18,2)` column), and a `bigint` stays MessagePack's integer. Beside a `Double`, `Float32` or
   integer operand, or with nothing to type it, the server reads a string as a string, where the JSON token is a number (a comparison of it
-  with a number is `QUERY_EXPR_TYPE`): pass a plain `number` or a `bigint` there. Before, such a number reached the server as a map `{ "text": "…" }`.
+  with a number is `QUERY_EXPR_TYPE`): pass a plain `number` or a `bigint` there.
+
+#### Named queries, named mutations and materialized queries in a schema document
 
 (**Query-3, next train; breaking**) A schema document declares a named query, a named mutation or a materialized query on a **query spec**.
 `SchemaDocument.namedQueries.<name>` is a `NamedQueryDefinition`: `spec` (a `NamedSpec`: the members of a query with no `database`, no
