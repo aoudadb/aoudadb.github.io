@@ -6062,8 +6062,9 @@ node does not hold: **the old primary drops it when it rejoins** — copy what y
 #### `POST /admin/cluster/failover`
 
 (**Replication-Build-2, next train**) The planned switchover, on the primary (CLI `aouda cluster step-down`): the primary stops taking writes
-(a write is refused `NOT_PRIMARY`), flags *stepping down* in its heartbeat and waits — at most `ElectionTimeoutMs` — until a replica has
-acknowledged its durable end on every replicated database; then it steps down and the replica is elected in the next term. Nothing
+(a write is refused `NOT_PRIMARY`), flags *stepping down* in its heartbeat and waits — at most `ElectionTimeoutMs` — until one replica has
+acknowledged the end of the log of every replicated database (the end is final once writes stop, so an `os` database's writes, acknowledged
+`w:1` before their sync, are covered too); then it steps down and the replica is elected in the next term. Nothing
 acknowledged is lost, `w:1` included. Before, it stepped down at once and started an election on itself.
 
 **Response (200):** `{ "term": 4, "message": "This node stepped down from term 4; ..." }`
