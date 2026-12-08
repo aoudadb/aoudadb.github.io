@@ -227,12 +227,19 @@ A server that predates this release ignores the field on a subscribe or a named-
 - *Table subscribe, admin listener* (**Query-3, next train**): the ad-hoc query's message, "Table 'events' is partitioned by tenant:
   filter on it, or set crossPartitionAccess on this source.", with `path` at the spec's source (`/spec/from`). The remedy is the
   source's waiver, `spec.from.crossPartitionAccess`, not a member of the message.
-- *Named-query call or subscribe, admin listener:* "Named query '<name>' binds no partition key: pass crossPartitionAccess with the call
-  (cross_partition_access on the subscribe message), or bind the partition key in the definition's where clause. The flag waives this
-  guard only — the rows are still the credential's grants."
-- *Data-plane listener:* "crossPartitionAccess is not accepted on the data-plane listener (the browser tier, ADR 0009)." followed by the
-  remedy that works there: bind the partition key in the named query's own where clause, or "give the caller's role a statement on table
-  '<table>' whose where binds the partition key to an attribute or principal.id". (**Query-3, next train**) That second remedy no longer satisfies the guard: a statement's `where` scopes the caller's rows and does not count; only the definition's own `where` does ([Option A](#the-per-user-feed)).
+- *Named-query call or subscribe, admin listener* (**Query-3, next train**): "Named query '<name>' reads table '<table>', partitioned by
+  <keys>, without binding every partition key. Pass crossPartitionAccess with the call (cross_partition_access on the subscribe
+  message). In the definition, bind every partition key with eq or in (in its source's filter or its where), or set its source's
+  crossPartitionAccess (the author's standing waiver). A waiver waives this guard only: the rows are still the credential's grants."
+  The sentence in parentheses is the subscribe's alone.
+- *Data-plane listener* (**Query-3, next train**): the same lead, then "crossPartitionAccess with the call is not accepted on the
+  data-plane listener (the browser tier, ADR 0009)." and the definition's two remedies as above (its `eq` / `in`, or its source's
+  `crossPartitionAccess`: the author's waiver counts on both listeners, the call's flag only on the admin one). The message ends "A role
+  statement's where does not satisfy this guard: it reads only the definition's own predicates (ADR 0076 D-13)." A statement's `where`
+  is not a remedy ([Option A](#the-per-user-feed) is the way to give a browser its partition key).
+- *Where the named refusals point:* a named call's refusal is `400` with no `path`, and `details` reads "Table: <table>, Missing
+  partition keys: <keys>"; a named subscribe's `error` message carries no `path` and no `details`. The definition is not the request
+  body, so there is no pointer into it (the ad-hoc query and a table subscribe point at `/from` and `/spec/from`).
 
 ### Live subscriptions on a partitioned table
 
@@ -1018,7 +1025,7 @@ Suggested tuning sequence:
 | `400` saying body database must match path database | Route/body mismatch | Ensure request body `database` equals `/api/databases/{db}` segment |
 | Query on partitioned table fails with partition filter required | Missing `eq`/`in` on every partition-key column (ranges and prefixes do not count) and the flag is not set | Add `eq`/`in` on the missing keys of that source (named in the error), or set `crossPartitionAccess` on that source (the data-plane listener ignores it, so the browser tier cannot). See [partition-filter rule](#partition-filter-rule-p40) |
 | A named artifact returns `404 NOT_FOUND` to a user token, but exists in the catalog export | On the data-plane listener a permission denial is deliberately masked as "not found", so callers cannot enumerate artifacts | Read the **server** log: it records the real denial reason, code and subject for every masked 404. Grant the caller access — re-deploying the artifact will not change it |
-| A named query deploys fine, then every `subscribe` fails with `PARTITION_FILTER_REQUIRED` — but a backend's key works | The table is partitioned and neither the definition nor the caller's `execute` statement binds the partition key. The backend's own call sets the waiver (`cross_partition_access` on a named subscribe), which waives the guard, so it hides the gap; the browser tier cannot send the flag | First ask whether the table clears [the partitioning rule](#should-this-table-have-a-partition-key-p45) — on a membership or roster table it usually does not, and dropping `partitionKey` removes the guard outright. Otherwise bind the key in the definition as a parameter, with an `execute` statement whose `where` pins it to the caller (a statement alone does not satisfy the guard since Query-3). See [live subscriptions on a partitioned table](#live-subscriptions-on-a-partitioned-table) |
+| A named query deploys fine, then every `subscribe` fails with `PARTITION_FILTER_REQUIRED` — but a backend's key works | The table is partitioned and the definition binds no partition key (the caller's `execute` statement does not count, **Query-3, next train**). The backend's own call sets the waiver (`cross_partition_access` on a named subscribe), which waives the guard, so it hides the gap; the browser tier cannot send the flag | First ask whether the table clears [the partitioning rule](#should-this-table-have-a-partition-key-p45) — on a membership or roster table it usually does not, and dropping `partitionKey` removes the guard outright. Otherwise bind the key in the definition as a parameter, with an `execute` statement whose `where` pins it to the caller (a statement alone does not satisfy the guard since Query-3). See [live subscriptions on a partitioned table](#live-subscriptions-on-a-partitioned-table) |
 | An unconditional read is not in the audit log | The table is not row-scoped (no statement of the auth database restricts it), the caller's statement has a `where`, the request was refused first, or the audit write failed (best-effort; check the server log) | Read the action `unconditional_access` in the governing auth database's `_audit_log`; a conditional statement, or a table nothing restricts, writes none |
 
 ## 2.15 Verification ledger
