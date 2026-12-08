@@ -4,661 +4,1056 @@ nav_order: 1
 parent: "Guides"
 ---
 
-# Aouda Functionality: Query Execution and Optimization
+# Query Execution
 
-Document status: Approved baseline
-Primary owner: Aouda maintainers
-Last updated: 2026-05-22
+One request shape reads Aouda. `POST /api/databases/{db}/query` takes a **query spec**: the sources to read (`from`, `joins`),
+the rows to keep (`where`), an optional grouping (`group`, `having`), the columns to answer (`select`, `distinct`), their order
+and the page to return (`orderBy`, `offset` or `after`, `limit`). The answer is column arrays. (**Query-3, next train**)
 
-Coverage phases: P3, P4, P7, P12
-Primary task folders: `docs/tasks/P3/`, `docs/tasks/P4/`, `docs/tasks/P7/`, `docs/tasks/P12/`
-Primary ADRs: `docs/decisions/0015-materialized-queries.md`
-Related functionality docs: `docs/dev/Functionality-Overview.md`, `docs/dev/Functionality-HotCold-And-Memory.md`, `docs/dev/Functionality-RealTime-Streaming.md`, `docs/dev/Functionality-Schema-Lifecycle.md`
+The same spec is the body of every other read: the branch route, a named query's definition, a subscription's `spec` and a
+materialized query's `spec` each take it, or a stated restriction of it ([Named queries](named-queries.md),
+[Real-time streaming](real-time.md), [Materialized queries](materialized.md)). What you learn here carries over to all of
+them. The exact members, codes and value forms are in the
+[HTTP reference](../reference/http-api.md#post-apidatabasesdbquery); this guide shows what a query can do.
 
-## Start Here
+Every example below is one of the wire contract's tested request and answer pairs, on its small fixture tables
+(`customers`, `orders` and `regions`; `trades` and `instruments`). The same query follows in C# (`Query.From(…)`, `Ex`,
+`Agg`; `Aouda.Client` and `Aouda.Embedded` share the builder) and in TypeScript (`client.query(…)`, `fx`, `agg`).
 
-If your question is "How do I query Aouda today?", start with:
-- `2.3 Defaults and zero-config behavior`
-- `2.11 API and CLI coverage reference`
-- `2.12 Scenario playbooks`
+## What one query can do
 
-If your question is "What is implemented vs missing?", jump to:
-- `2.4 Availability status`
-- `2.5 Phase coverage matrix`
-- `2.6 Capability coverage matrix`
-- `2.11 API and CLI coverage reference` (including missing API matrix)
-- `2.15 Verification ledger`
-- `2.16 Test coverage matrix`
+The members run in this order. Every one but `database` and `from` is optional.
 
----
-
-## 2.1 Why this functionality exists
-
-Aouda query execution exists to make one query contract work consistently across hot, cold, and mixed segment states without exposing storage complexity to users.
-
-- User problem solved:
-  - Query current data even when some rows are still in HRA and others are already compacted to cold segments.
-  - Keep query behavior stable as data moves between hot and cold storage.
-  - Expose a single API family across server HTTP, .NET client, and TypeScript client.
-- Operational outcomes:
-  - Predictable defaults (column-array results, bounded limits, strict validation).
-  - Observable execution through performance counters and query stats.
-  - Incremental optimization through pruning and vectorized paths without API changes.
-- Scope boundaries:
-  - This document covers execution and optimization for single-table query surfaces.
-  - It does not claim full public JOIN support in fluent SDKs.
-  - Dedicated HTTP count endpoint is `POST /api/databases/{db}/query/count` (aggregate path); .NET `RemoteTableQuery.CountAsync` uses it for remote counts.
-
-## 2.2 Discovery and navigation map
-
-### Question -> section map
-
-| If you need to know... | Go to section |
+| Member | What it does |
 |---|---|
-| What defaults apply if I do nothing? | `2.3 Defaults and zero-config behavior` |
-| What is shipped vs planned vs reserved? | `2.4 Availability status` |
-| Which phase delivered which capability? | `2.5 Phase coverage matrix` |
-| End-to-end capability completeness | `2.6 Capability coverage matrix` |
-| Runtime concepts and invariants | `2.7 Core concepts and mental model` |
-| How query execution is implemented | `2.8 How Aouda implements it` |
-| Full settings and request surface | `2.10 Configuration and settings reference` |
-| API examples and known API gaps | `2.11 API and CLI coverage reference` |
-| Which paths are verified now | `2.15 Verification ledger`, `2.16 Test coverage matrix` |
-| What remains undone | `2.18 Known gaps and undone work` |
-
-### Role-based map
-
-| Role | Start with |
-|---|---|
-| App developer (.NET/TS) | `2.3`, `2.11`, `2.12`, `2.14` |
-| API consumer (HTTP/REST) | `2.3`, `2.10`, `2.11`, `2.14` |
-| Operator/SRE | `2.10`, `2.13`, `2.14`, `2.15` |
-| Engine contributor | `2.6`, `2.8`, `2.8.1`, `2.16`, `2.17` |
-| SDK maintainer | `2.11` (especially missing API matrix), `2.18` |
-
-### Source map
-
-| Evidence type | Primary sources |
-|---|---|
-| Phase/task reports | `docs/tasks/P3/P3-Task6-QueryEngineHotColdIntegration-Report.md`, `docs/tasks/P4/P4-EpicA-Task2-RestQueryApi-Report.md`, `docs/tasks/P4/P4-EpicG-BL007-QueryEngineDeltaIntegration-Report.md`, `docs/tasks/P4/P4-EpicH-BL016-QueryEngineDataDecoding-Report.md`, `docs/tasks/P4/P4-EpicH-BL017-TableQueryPredicateFiltering-Report.md`, `docs/tasks/P4/P4-EpicH-R10.4-QueryUnflushedHraTableData-Report.md`, `docs/tasks/P7/C2-QueryCorrectness-Summary.md`, `docs/tasks/P12/BL-038-QueryEngine-RowWindow-BatchContract-Report.md`, `docs/tasks/P12/BL-038A-Remove-Legacy-QueryEngine-ExecuteAsync-TupleContract-Report.md` |
-| Runtime code | `src/Aouda.Server/Controllers/QueryController.cs`, `src/Aouda.Server/Query/QueryTranslator.cs`, `src/Aouda.Engine.Api/TableQuery.cs`, `src/Aouda.Engine.Storage/Query/Scan/TableScan.cs`, `src/Aouda.Engine.Storage/Query/Scan/RowGroupClassifier.cs`, `src/Aouda.Engine.Core/Query/Scan/PredicateProgram.cs`, `src/Aouda.Engine.Diagnostics/Perf.cs` |
-| Protocol/limits | `src/Aouda.Protocol/Messages.cs`, `src/Aouda.Protocol/ProtocolConstants.cs` |
-| Client surfaces | `src/Aouda.Client/RemoteTableQuery.cs`, `src/Aouda.Client/RemoteConditionBuilder.cs`, `src/Aouda.Client/Internal/QueryMessageBuilder.cs`, `aouda-client-ts/src/query-builder.ts`, `aouda-client-ts/src/types.ts` |
-| Gap tracking | `docs/BACKLOG.md` (`BL-003`, `BL-009`, `BL-010`, `BL-044`) |
-
-## 2.3 Defaults and zero-config behavior
-
-If you issue a query without custom tuning, Aouda applies protocol defaults and engine safeguards.
-
-| Setting / behavior | Default | Practical impact |
-|---|---|---|
-| HTTP query response format | column arrays | `columns`, `types`, `data` (one array per column), `rowCount`. (**Lead S12, 0.6.0; breaking**) It is the only JSON shape: the row format (`format=rows`) and the `format` parameter are gone, and any `format=` is refused `400 INVALID_FORMAT`. A request whose `Accept` lists `application/vnd.aouda.column-batch-v2` gets binary column-batch frames instead, and both SDKs ask for them by default (**ColumnarRead S16, 0.3.0**; `ACB2`, its envelope in an end frame, since **Lead S09, 0.6.0**; [HTTP reference](../reference/http-api.md#post-apidatabasesdbquery)). |
-| `limit` when omitted/negative | `1000` (`ProtocolConstants.DefaultLimit`) | Prevents accidental unbounded results. With `aggregates` / `groupBy` it counts **groups** (**ColumnarRead S16, 0.3.0**): set `limit` and page with `offset` when a query can make more. |
-| `limit` upper bound | `10000` (`ProtocolConstants.MaxLimit`) | Oversized client limits are capped server-side. |
-| `limit = 0` | Unlimited | Still valid on `/query` for unbounded reads; remote `.CountAsync()` uses `/query/count` instead. |
-| `offset` | `0` | No row skipping unless explicitly requested. |
-| `orderBy` max columns | `8` (`ProtocolConstants.MaxOrderByColumns`) | Prevents unbounded sort-key complexity in requests. |
-| `where` omitted | No predicate filtering | Full scan path across discovered segments. |
-| `crossPartitionAccess` | `false` | The partition-filter guard stays on. The flag waives that guard only (a cost guard); it never widens what the caller may see. (**BL-1227, 0.9.0**) |
-| Read preference | Default parse behavior when omitted | Server validates role/visibility compatibility before query execution. |
-
-## 2.4 Availability status (implementation honesty)
-
-### Available now
-
-- Server query endpoint: `POST /api/databases/{db}/query` with protocol validation and typed error payloads.
-- Server count endpoint: `POST /api/databases/{db}/query/count` — same request body shape as `/query` (where/cross-partition); `limit`/`offset`/`orderBy`/`select` ignored for translation; returns `CountResult` with aggregate stats.
-- One JSON result shape, column arrays (**Lead S12, 0.6.0**: the `rows` format and the `format` parameter are removed; a request naming `format` is refused `400 INVALID_FORMAT`), and binary column-batch frames on request (`Accept`).
-- **Expression SELECT projections** — `selectExpr` field on `QueryMessage` adds server-side computed columns to query results without storing them (P27 / S7 / BL-080). See `guides/bulk-mutations.md` §8.
-- Fluent query APIs:
-  - Engine-side `TableQuery` (`Where`, `Select`, `SelectExpr`, `Skip`, `Limit`, `OrderBy`, `ThenBy`, aggregates).
-  - .NET remote `RemoteTableQuery` with ordering and cross-partition flag propagation, plus `.SelectExpr()`.
-  - TypeScript `TableQuery` with immutable chaining and operator mapping, plus `.selectExpr()`.
-- Hot/cold query execution through one path — **one scan** (**ColumnarRead, 0.3.0**): every read (rows, columns,
-  `COUNT(*)`, aggregates, GROUP BY, `ORDER BY … LIMIT`, `DISTINCT`, joins' sides, streaming) and every write-side scan
-  (DELETE / UPDATE matching, constraint checks) reads cold segments, hot segments and the unflushed write buffer through
-  `TableScan`, with one predicate evaluator (`PredicateProgram`). `QueryEngine`, `RowFilterEngine`, `PagePruner`,
-  `ParallelSegmentScanner` and the other old engines are deleted.
-- Optimization in the execution path (**ColumnarRead, 0.3.0**):
-  - Each 8,192-row row group is classified from its statistics (`RowGroupClassifier`): none of its rows can match → not
-    read; every row matches → the filter is not evaluated. Only the filter's columns are decoded first; the others only for
-    the 2,048-row vectors that hold a selected row.
-  - Aggregates and `DISTINCT` answer a row group the filter selects whole, with no deleted row, from its statistics.
-  - `ORDER BY … LIMIT` keeps a top-K whose threshold skips row groups that cannot beat it.
-  - A filter pinning every series column by equality reads only that series' rows, from each segment's run directory; a
-    full-key read of a cold segment reads only the rows the key map located.
-  - Scans above 65,536 rows of work run on several workers within the query's CPU grant (morsels); answers do not depend on
-    the degree.
-  - Partition-key pruning as before. A bloom filter is read only by primary-key lookups (a `Strict` table writes one),
-    not by filters on other columns; the adaptive bloom path is deleted.
-- Late rows are flushed inline; there are no delta segments to read (**ColumnarRead, 0.3.0**).
-- Materialized-query routing on every read path and over HTTP, to a current result only
-  ([routing](materialized.md#routing-a-read-to-a-maintained-result); **ColumnarRead S18, 0.3.0**).
-
-### Planned / proposed
-
-- Full SDK adoption of nested `WhereClause.Groups` builders (backlog `BL-044`).
-- Max nesting depth guardrails in `QueryTranslator.ValidateWhereClause` (backlog `BL-044`).
-- Fluent JOIN API exposure (`BL-009`) and subsequent materialized-query JOIN support (`BL-010`).
-
-### Reserved / not yet wired
-
-- Public, stable nested-group builder parity across all client SDKs (wire supports `Groups`; SDK ergonomics are incomplete).
-- End-to-end JOIN workflow through fluent query builders and materialized query definitions.
-- Hard server-side safety policy for arbitrarily deep boolean recursion in request payloads.
-
-## 2.5 Phase coverage matrix
-
-| Phase | Tasks/Reports | Delivered capability | Undone/deferred | Backlog link |
-|---|---|---|---|---|
-| P3 | `P3-Task6-QueryEngineHotColdIntegration-Report.md`, `P7-BL025-CrossColumnPagePruning-Report.md` | Hot/cold-aware execution integration, aggregate path alignment, query performance counters, and restored cross-column cold pruning | Advanced optimization maturity remains iterative | — |
-| P4 | `P4-EpicA-Task2-RestQueryApi-Report.md`, `P4-EpicG-BL007-QueryEngineDeltaIntegration-Report.md`, `P4-EpicH-BL016-QueryEngineDataDecoding-Report.md`, `P4-EpicH-BL017-TableQueryPredicateFiltering-Report.md`, `P4-EpicH-R10.4-QueryUnflushedHraTableData-Report.md` | REST query API, delta integration, cold decode correctness fix, row-filter predicate correctness, unflushed HRA query visibility | Fluent JOINs still deferred | `BL-009`, `BL-010` |
-| P7 | `C2-QueryCorrectness-Summary.md` | Correctness hardening for mixed hot/cold query results, pruning alignment fixes, race-safe query visibility through freeze-and-swap model | Some scenario tightening is optional follow-up | (documented in P7 summary) |
-| P12 | `BL-038-QueryEngine-RowWindow-BatchContract-Report.md`, `BL-038A-Remove-Legacy-QueryEngine-ExecuteAsync-TupleContract-Report.md` | QueryEngine standardized on explicit `QueryBatch` contract and removed legacy tuple path | No major deferred items in this specific refactor scope | N/A |
-
-## 2.6 Capability coverage matrix
-
-| Capability | Implemented | Partial | Missing | Primary evidence | Notes |
-|---|---|---|---|---|---|
-| REST query endpoint with validation and typed errors | Yes | No | No | P4 EpicA report + `QueryController` + `QueryIntegrationTests` | Supports request/body validation and protocol error mapping. |
-| Fluent projection/filter/pagination/ordering in engine API | Yes | No | No | `TableQuery` + storage tests + API tests | Immutable chaining with ordering and pagination behavior. |
-| .NET remote fluent ordering/query parity | Yes | No | No | `RemoteTableQuery` + client wiring | Includes `OrderBy`, `ThenBy`, `WithCrossPartitionAccess`. |
-| TypeScript fluent ordering/query parity | Yes | No | No | `query-builder.ts` + `query-builder.test.ts` | Core parity present including nested group API (`whereGroup()`). Resolved P14, BL-044. |
-| Nested boolean groups over HTTP (`WhereClause.Groups`) | Yes | No | No | `Messages.cs` + `QueryTranslator` recursion | Server/wire supports nested groups. |
-| Nested boolean groups in .NET client builders | Yes | No | No | `RemoteConditionBuilder` + `QueryMessageBuilder` | Resolved P14, BL-044; nested group composition now emitted. |
-| Nested boolean groups in TypeScript builder | Yes | No | No | `aouda-client-ts/src/query-builder.ts` (`WhereGroupBuilder`, `whereGroup()`) | `whereGroup()` builds nested `WhereClause.groups` entries. Resolved P14, BL-044. |
-| Hot + cold + unflushed HRA unified visibility | Yes | No | No | P4 R10.4 report + `TableQuery` + P7 summary tests | Virtual hot segment merged into query execution paths. |
-| Delta segment query inclusion | No | No | Yes | P4 BL007 report | Removed with delta segments (**ColumnarRead, 0.3.0**): late rows are flushed inline. |
-| Page pruning and multi-column pruning | Yes | No | No | `TableScan` + `RowGroupClassifier` (**ColumnarRead, 0.3.0**; `QueryEngine`, `RowFilterEngine`, `PagePruner` deleted) | Per 8,192-row row group, from the segment footer's statistics; `AND` / `OR` / `NOT` in three-valued logic. |
-| Bloom-filter-assisted pruning | No | Partial | No | Key probe only (**ColumnarRead, 0.3.0**) | Only primary-key lookups read a bloom (`Strict` tables); the adaptive bloom path is deleted. |
-| Parallel multi-segment scanning | Yes | No | No | Morsels on the query's CPU grant (**ColumnarRead, 0.3.0**; `ParallelSegmentScanner` deleted) | Above 65,536 rows of work; rows come back in the sequential order. `ORDER BY … LIMIT` stays on one thread. |
-| Dedicated count API endpoint | Yes (`/query/count`) | No | Yes | Implemented (2026-04-04, `BL-026`) | TypeScript `count()` uses it since the **architecture review, 0.3.0**. |
-| Fluent JOIN query support | No | No | Yes | Backlog + absence in fluent APIs | Internal planner support exists but not exposed in fluent APIs. |
-
-## 2.7 Core concepts and mental model
-
-- `QueryMessage`: the wire-level request contract (`database`, `table`, `select`, `where`, `orderBy`, `offset`, `limit`, `crossPartitionAccess`).
-- `TableQuery`: engine-facing immutable builder used by server translation and direct engine consumers.
-- `QueryTranslator`: server bridge from wire DTO to `TableQuery`; enforces defaults and limits.
-- `TableScan` (**ColumnarRead, 0.3.0**): the one scan every read and write-side scan runs on, over one fixed view of
-  the table's segments, their deletion masks and the write buffer; sinks for rows, aggregates, GROUP BY, top-K and
-  `DISTINCT`.
-- `PredicateProgram`: the one predicate evaluator (three-valued: a null makes a comparison unknown).
-- `RowGroupClassifier`: decides from a row group's statistics whether none, all or some of its rows can match.
-- `QueryEngine`, `QueryBatch`, `RowFilterEngine` and `ParallelSegmentScanner` are deleted (**ColumnarRead, 0.3.0**).
-- Optimization layers:
-  - row-group pruning from page statistics,
-  - series and key lookups that read only the rows they return,
-  - top-K thresholds for `ORDER BY … LIMIT`,
-  - parallel morsels for large scans.
-
-Key invariants:
-
-- Query results should be correct regardless of temperature state (hot-only, cold-only, mixed, plus unflushed HRA).
-- Protocol defaults and limits are centralized (for consistency across clients).
-- Request validation occurs before heavy execution work.
-- `ThenBy()` requires `OrderBy()` first in both .NET and TypeScript APIs.
-
-## 2.8 How Aouda implements it
-
-At a high level:
-
-1. HTTP receives `QueryMessage` in `QueryController.ExecuteQuery`.
-2. `QueryTranslator.Validate` performs request-level checks (database/table presence, `offset`, operators, order-by constraints, recursive `Groups` validation).
-3. The caller's `read` statements are asked (`403 AUTH_POLICY_DENIED` with none), and their `where`s compiled into one row condition.
-4. `QueryTranslator.Translate` builds an immutable `TableQuery` chain with:
-   - projection,
-   - predicate,
-   - pagination defaults/caps,
-   - ordering,
-   - cross-partition flag.
-5. `TableQuery` resolves schema/segments and selects execution path:
-   - a current materialized result that holds the answer, when one does ([routing](materialized.md#routing-a-read-to-a-maintained-result)),
-   - otherwise the one scan (`TableScan`) for rows, columns, aggregates, GROUP BY, top-K and `DISTINCT` alike (**ColumnarRead, 0.3.0**).
-6. The scan reads the segments the table's catalog names; no directory is listed (**ColumnarRead, 0.3.0**).
-7. Results are returned as column arrays (JSON) or column-batch frames (**Lead S12, 0.6.0**: no row format).
-
-Runtime notes:
-
-- `limit=0` on `/query` is interpreted as no cap for full reads.
-- Unflushed writes are read from the write buffer where they are — its frozen arrays and sealed 4,096-row chunks, with the rows the read must not see masked — so queries see current data before flush without copying the buffer (**ColumnarRead S19, 0.3.0**; it was flattened into fresh arrays on every read).
-- A read is one view (**ColumnarRead, 0.3.0**): its segments, their deletion masks and the unflushed rows are fixed at one instant, so a concurrent MERGE, UPDATE, flush or coalesce is seen wholly or not at all — never half, never twice. A read no longer re-runs when a segment leaves under it. A read whose catalog names a segment it cannot resolve (a Hot segment with no hot copy, for more than a second) fails rather than returning short. A catalog change is visible to reads only once it is durable; if a catalog journal append fails, the table's reads are refused until the database is reopened.
-- `OFFSET` / `LIMIT` without an `ORDER BY` stop the scan; with one, a top-K (or, without a `LIMIT`, a sort of a permutation of the rows) applies them after ordering (**ColumnarRead, 0.3.0**).
-
-## 2.8.1 Critical path walk-throughs (implementation-level)
-
-### Path A: HTTP query request -> translated query -> response
-
-1. Entry point: `QueryController.ExecuteQuery`.
-2. Refuses a `format` parameter (`400 INVALID_FORMAT`, **Lead S12, 0.6.0**), then validates database/path consistency and the query payload.
-3. Applies authorization and partition security enforcement.
-4. Translates to `TableQuery` with normalized defaults (`DefaultLimit`, `MaxLimit`, `MaxOrderByColumns`).
-5. Executes and returns `ColumnarResult` (JSON column arrays) or column-batch frames.
-6. Tests: `tests/Aouda.Server.Tests/QueryIntegrationTests.cs`, `tests/Aouda.Server.Tests/QueryTranslatorTests.cs`.
-
-### Path B: Predicate query on cold/mixed segments
-
-(**ColumnarRead, 0.3.0:** `RowFilterEngine` and `ExecuteWithRowFilterAsync` are deleted; this path is the one scan.)
-
-1. Entry point: `TableQuery.ToColumnarAsync` (or list path) with predicate set.
-2. The read fixes its view: the segments its catalog names, their deletion masks and the write buffer, at one instant.
-3. `TableScan` classifies each 8,192-row row group from its statistics (`RowGroupClassifier`), decodes the filter's
-   columns for the rest, evaluates the predicate with `PredicateProgram`, and decodes the other columns only for the
-   2,048-row vectors holding a selected row.
-4. Validity bitmaps and deletion masks are preserved through decode/projection.
-5. Tests: the differential oracle (`ReadRuleOracle*Tests`) and the reference fuzzer (`ReadFuzz*Tests`) in
-   `tests/Aouda.Engine.Api.Read.Tests/ColumnarRead/`, `tests/Aouda.Engine.Api.Read.Tests/QueryCorrectnessC2IntegrationTests.cs`.
-
-### Path C: Aggregate/count with mixed hot+cold and unflushed rows
-
-1. Entry point: `TableQuery.AggregateAsync` or client-side `Count`.
-2. The read's view includes persisted segments plus the unflushed write buffer.
-3. Every aggregate runs on the one scan (**ColumnarRead, 0.3.0**; `ParallelSegmentScanner` is deleted). An 8,192-row row group the filter selects whole and that has no deleted row is answered
-   from its page statistics — row and null counts, exact integer and decimal sums, exact bounds — without reading a page; a
-   double's `SUM` and a string's `MIN` / `MAX` are decoded for that row group, and a row group with a deletion is decoded
-   whole. `SUM` of a `String`, `Bool`, `Guid`, `Timestamp` or `Date` column is refused. A `GroupBy` query given to
-   `AggregateAsync()` is refused rather than answered ungrouped — use `GroupAggregateAsync()` (item 6).
-4. Merged aggregate result reflects both cold and current hot state.
-5. **Nulls (**BL-735, 0.2.0**):** `Min`, `Max`, `Sum` and `Count(column)` skip a column's nulls, as SQL does;
-   a bare `Count()` counts every row. Before, a null was aggregated as its type's default (`0`), so `Min` over positive
-   values with a null read `0`.
-   **`Sum` over no value is `null` (**BL-757, 0.3.0**)** — a filter that matches nothing, or a column null in every
-   matching row — on every path, joins included; it was `0` when a segment was read and `null` when none was. `Min` / `Max`
-   over no value are `null`; `Count` over nothing is `0`. `Min` / `Max` of a `String` (code-point order) or `Bool` column
-   now answer the value instead of `null` (**ColumnarRead, 0.3.0**).
-6. **Grouped aggregates in the embedded engine (**ColumnarRead, 0.3.0**):** `TableQuery.GroupBy("Ticker", "Source")`, or
-   `GroupBy(GroupKey.Column("Ticker"), GroupKey.Truncate("DateTime", PartitionFunction.TruncateToMinute, "Minute"))` for a
-   time bucket of a `Timestamp` column, with `Count()`, `Count(col)`, `Sum`, `Min`, `Max`, `First(col, orderBy)` and
-   `Last(col, orderBy)`, executed by `GroupAggregateAsync()`. The result is a `ColumnarQueryResult`: the keys, then one
-   column per aggregate (`COUNT`, `SUM_<col>`, `MIN_<col>`, `FIRST_<col>` …), ordered by the keys ascending with nulls
-   last; `Skip` / `Limit` apply after grouping. An integer `SUM` is an exact `Int64` (an overflow throws). (**LoadSpeed
-   S13, 0.4.0**) A `Decimal(p,s)` `SUM` is an exact `Decimal(18,s)` and a sum of 18 digits or more throws (*A Decimal
-   sum does not fit Decimal(18,s).*), as a materialized query's does; `Min` / `Max` are exact at the column's scale and
-   `Avg` is a `Double` ([`Decimal(p,s)`](schema.md#decimalps-a-decimal-stored-as-a-scaled-integer-columnarcore-s13-020)). **ColumnarRead S16
-   (0.3.0):** `OrderBy` over a grouped result (by a key's or an aggregate's output name, before `Skip` / `Limit`); `Avg(col)`
-   and `CountDistinct(col)`; `GroupAggregateAsync()` without `GroupBy()` answers one row. Over HTTP as the query message's
-   `aggregates` / `groupBy` ([reference](../reference/http-api.md#aggregates-and-group-by)).
-7. **The latest (or first) row per key (**BL-450, ColumnarRead S18, 0.3.0**):** `TableQuery.LatestPerKey("DateTime",
-   "Ticker", "Source")` keeps, per distinct key, the row with the greatest `DateTime` among the rows the filter selects;
-   `FirstPerKey` the least. A row whose order column is null is not a candidate; among rows tied on it, the lowest primary
-   key wins. `Select`, `OrderBy`, `Skip` / `Limit` and `WithTotalMatches` apply to the collapsed rows; `ToListAsync`,
-   `ToResultAsync` and `ToColumnarAsync` answer it. It is read from a `LatestPerKey` / `FirstPerKey` materialized query of the
-   same keys and order column when one is current and the filter is on the keys only
-   ([routing](materialized.md#routing-a-read-to-a-maintained-result)); the table answers otherwise. Not over HTTP yet.
-8. **Routing (**ColumnarRead S18, 0.3.0**):** every one of these reads — rows, columns, aggregates, GROUP BY, the per-key
-   collapse — is answered from a materialized query that holds the answer and is current
-   ([routing](materialized.md#routing-a-read-to-a-maintained-result)); `WithDirectScan()` reads the table regardless.
-9. Tests/evidence: P4 R10.4 report + `tests/Aouda.Engine.Api.Read.Tests/QueryCorrectnessC2IntegrationTests.cs`; ColumnarRead
-   `OneScanAggregateTests`, `GroupByTests`, the differential oracle (`RowGroupAggregates`; S18's `ReadRuleOracleRoutingTests`
-   for routing) and the reference fuzzer.
-
-### Path D: QueryEngine row-window contract
-
-(**ColumnarRead, 0.3.0:** `QueryEngine` and `QueryBatch` are deleted with their tests; this path no longer exists. Kept
-for its history.)
-
-1. Entry point: single-segment execute path in `QueryEngine.ExecuteAsync`.
-2. Engine decodes columns and yields explicit `QueryBatch` records.
-3. Legacy tuple contract removed; consumers depend on batch alignment guarantees.
-4. Tests/evidence: P12 BL-038/BL-038A reports + `tests/Aouda.Engine.Storage.Tests/QueryEngineRowWindowBatchTests.cs`.
-
-## 2.9 Why Aouda is different (differentiators)
-
-| Capability question | Typical systems | Aouda approach | User impact |
-|---|---|---|---|
-| Do I need separate APIs for hot vs cold data? | Often yes (cache + store split) | One query surface across hot/cold/unflushed HRA | Simpler app code and fewer consistency surprises. |
-| Is pruning/optimization user-managed? | Often index/query-hint heavy | Optimization is mostly internal (row-group statistics, series and key lookups, top-K, parallel morsels) | Lower tuning burden for common workloads. |
-| Are count semantics an independent API today? | Yes (HTTP `/query/count`; .NET `CountAsync`; TypeScript `count()` since the **architecture review, 0.3.0**) | Both SDKs post `/query/count` | No row is transferred to count. |
-| Can query routing exploit materialized tables automatically? | Usually manual endpoint/view selection | Matcher-based auto-routing in query path | Potential speedup without endpoint changes. |
-| Do clients and server share one protocol contract? | Sometimes fragmented | Shared protocol DTOs + translator + SDK mappers | Predictable behavior across HTTP/.NET/TS surfaces. |
-
-## 2.10 Configuration and settings reference (complete surface)
-
-| Setting | Type | Default | Allowed values | Where set | Notes |
-|---|---|---|---|---|---|
-| `format` | Query parameter | — | none (**Lead S12, 0.6.0**: removed) | HTTP request (`/query`) | Any value, `columnar` included, returns `400 INVALID_FORMAT`; results are always column arrays. |
-| `readPreference` | Query parameter / header | Parsed default | replication preference values | HTTP request (`readPreference` or `X-Read-Preference`) | Query parameter takes precedence over header. |
-| `database` | Request body field | None | existing database name | `QueryMessage` | Must match URL path database. |
-| `table` | Request body field | None | existing table name | `QueryMessage` | Required. |
-| `select` | Request body field | null (all columns) | list of column names | `QueryMessage` | Empty/null means full projection. |
-| `where.and` / `where.or` / `where.groups` | Request body field | null | valid conditions | `QueryMessage.Where` | Server supports recursive `groups`. |
-| `orderBy` | Request body field | null | up to 8 columns | `QueryMessage` | Duplicate columns rejected by validator. |
-| `offset` | Request body field | `0` | `>=0` | `QueryMessage` | Negative rejected. |
-| `limit` | Request body field | `1000` effective when omitted/negative | `0` or positive; capped at `10000` | `QueryMessage` -> `QueryTranslator` | `0` means unlimited. |
-| `crossPartitionAccess` | Request body field | `false` | bool | `QueryMessage` | Waives `PARTITION_FILTER_REQUIRED` and nothing else, for every credential. The rows stay the credential's grants. Accepted on query, count, named-query calls and subscribe messages; the data-plane listener ignores it. (**BL-1227, 0.9.0**) |
-
-Precedence/override notes:
-
-- Response format: the JSON answer is always column arrays; `Accept` chooses JSON or column-batch frames (**Lead S12, 0.6.0**: the `format` parameter is gone).
-- Read preference: query parameter overrides header when both are present.
-- Limit handling: request value is normalized by translator (`0` special-case, negative->default, positive->cap).
-- Cross-partition behavior: the flag is a cost waiver for the partition-filter guard, not a visibility grant. A caller whose `read` statement has a `where` sees exactly the rows it admits, with the flag or without; a caller with no `read` statement on the table is still refused. There is no rate limit on it, and no setting for one (a leftover key is ignored). (**BL-1227, 0.9.0**) See [Row conditions](../auth/authorization.md#row-conditions).
-
-### Operator and query-option glossary
-
-#### Where operators (wire protocol)
-
-| Wire op | Meaning | Example |
-|---|---|---|
-| `eq` | Equals | `{ "column":"status", "op":"eq", "value":"active" }` |
-| `ne` | Not equals | `{ "column":"status", "op":"ne", "value":"deleted" }` |
-| `gt` | Greater than | `{ "column":"price", "op":"gt", "value":100 }` |
-| `gte` | Greater than or equal | `{ "column":"price", "op":"gte", "value":100 }` |
-| `lt` | Less than | `{ "column":"price", "op":"lt", "value":1000 }` |
-| `lte` | Less than or equal | `{ "column":"price", "op":"lte", "value":1000 }` |
-
-Notes:
-- The server accepts the six comparison operators above and `in`, `nin` and `like` (see [HTTP API — operators](../reference/http-api.md)); any other operator string is rejected with a validation error.
-- The TypeScript client also accepts user-facing operators `in`, `notIn`, `like`, `isNull`, `isNotNull`, and `between`. The `isNull`/`isNotNull` and `between` operators are expanded client-side to standard wire predicates before the request is sent (see SDK mapping table below). The `in`, `notIn`, and `like` operators are translated to the wire ops `in`, `nin` and `like`, which the server accepts.
-- Type normalization is column-aware in `QueryTranslator` (for example `Timestamp`, `Date`, `Bool`, unsigned numeric types).
-- `gt` / `gte` / `lt` / `lte` on a `String` column compare by ordinal UTF-8 byte (code-point) order, case-sensitive, no locale (**BL-750, 0.3.0**; the server refused a string value for them before). See [HTTP API — operators](../reference/http-api.md).
-
-#### SDK symbol/operator mapping
-
-| SDK input | SDK | Sent wire op | Server-side support |
-|---|---|---|---|
-| `=` | All | `eq` | Yes |
-| `!=` | All | `ne` | Yes |
-| `>` | All | `gt` | Yes |
-| `>=` | All | `gte` | Yes |
-| `<` | All | `lt` | Yes |
-| `<=` | All | `lte` | Yes |
-| `in` | TypeScript only | `in` | Yes |
-| `notIn` | TypeScript only | `nin` | Yes |
-| `like` | TypeScript only | `like` | Yes — `String` columns only |
-| `isNull` | TypeScript only | `eq null` (expanded client-side) | Yes — expanded before sending |
-| `isNotNull` | TypeScript only | `ne null` (expanded client-side) | Yes — expanded before sending |
-| `between` | TypeScript only | `gte min` + `lte max` (expanded client-side) | Yes — two AND predicates |
-
-#### Other common query options
-
-| Option | Meaning | Example |
-|---|---|---|
-| `orderBy[].descending=true` | Descending sort for that column | `{ "column":"createdAt", "descending":true }` |
-| `offset` | Skip N rows before returning data | `"offset": 100` |
-| `limit` | Max rows returned (`0` means unlimited) | `"limit": 1000` |
-| `crossPartitionAccess` | Waive the partition-filter guard (admin listener) | `"crossPartitionAccess": true` |
-
-## 2.11 API and CLI coverage reference (complete + gap-aware)
-
-### A) API coverage matrix
-
-| Capability | .NET API | TypeScript API | HTTP/Protocol | Status | Notes |
-|---|---|---|---|---|---|
-| Basic query execute | `RemoteTableQuery.ToColumnarAsync()/ToListAsync()` | `table().execute()` | `POST /api/databases/{db}/query` | Implemented | Columnar is default response shape. |
-| Filtering (AND-style chaining) | `.Where(...)`, `.WhereAnd(...)`, `.WhereOr(...)` | `.where(...)` (AND chaining) | `where.and`, `where.or` | Implemented | TS builder emits `and` for chained where. |
-| Nested boolean groups | `.whereGroup()` / `WhereGroupBuilder` (P14, BL-044) | `.whereGroup()` / `WhereGroupBuilder` (P14, BL-044) | `where.groups` supported | Implemented | Both .NET and TypeScript builder surfaces now emit nested `groups`. |
-| Projection | `.Select(...)` | `.select(...)` | `select` | Implemented | Null/omitted means all columns. |
-| Pagination | `.Skip()`, `.Limit()` | `.offset()`, `.limit()` | `offset`, `limit` | Implemented | `limit=0` treated as unlimited. |
-| Ordering | `.OrderBy().ThenBy()` | `.orderBy().thenBy()` | `orderBy[]` | Implemented | Max 8 order-by columns. |
-| Grouped aggregates | Embedded engine: `TableQuery.GroupBy(...)` + `GroupAggregateAsync()`; remote: `RemoteTableQuery.GroupBy(...)` / `Sum` / `Avg` / `CountDistinct` … + `AggregateAsync()` (**ColumnarRead, 0.3.0**) | `.groupBy(...)`, `.sum()`, `.avg()`, `.countRows()`, `.countDistinct()` … (**ColumnarRead S16, 0.3.0**) | `aggregates`, `groupBy` in the query message (**S16**) | Implemented (0.3.0) | Time buckets (`minute` … `year`); `orderBy` over the result's names. `First` / `Last` embedded only. |
-| Total matches with a page | Embedded engine: `TableQuery.WithTotalMatches()` → `TotalMatches` on the result (**ColumnarRead, 0.3.0**) | — | Named queries: `count: true` → `totalMatches` | Embedded + named queries | Counted by the same read over the same snapshot as the page, ignoring `Skip` / `Limit`. |
-| Rows as views | Embedded engine: `ToListAsync()` rows read the result's columns (**ColumnarRead, 0.3.0**); remote: `ClientColumnarResult.Rows` over a frame answer's typed columns (**ColumnarRead S16, 0.3.0**) | `result.rows` are views over `result.typedColumns` when the server answered with frames (**ColumnarRead S16, 0.3.0**) | Column-batch frame response | Implemented (0.3.0) | A row is a view over the result's column arrays: the indexer boxes one cell, `Get<T>` reads a typed column without boxing, `ToDictionary()` copies. |
-| Count convenience | `.CountAsync()` → `/query/count` | `.count()` → `/query/count` (**architecture review, 0.3.0**; it downloaded every matching row through `/query`) | `POST .../query/count` | Implemented (0.3.0) | No row is transferred. The filter and joins count; `select`, `orderBy`, `limit`, `offset` and `distinct` do not. Aggregates and `groupBy` are dropped by both SDKs: the count is of matching rows, not groups (C# `CountAsync` sent them and got a 400 before). |
-| Cross-partition query flag | `.WithCrossPartitionAccess()` | `.withCrossPartitionAccess()` | `crossPartitionAccess` bool | Implemented | Waives the partition-filter guard on the admin listener; reaches subscriptions and named-query calls too. (**BL-1227, 0.9.0**) |
-|| Expression SELECT (computed columns) | `.SelectExpr((alias, expr), ...)` | `.selectExpr({ alias: expr })` | `selectExpr[]` in query body | Implemented (P27 S7 / P40 S08) | Server-computed columns appended to result; type is inferred where the expression permits (`Unknown` otherwise). Always nullable. See [browser-tier read limits](browser-tier-read-limits.md#selectexpr-result-types) and [Bulk Mutations](bulk-mutations.md). |
-|| Literal UPDATE | `.UpdateAsync(dict)` | `.update(values)` | `PATCH .../rows` | Implemented | Requires at least one WHERE predicate. See [Bulk Mutations guide](bulk-mutations.md). |
-|| Expression SET UPDATE | `.UpdateAsync(setBuilder)` | `.update({ col: { \$inc: 1 } })` | `PATCH .../rows` (`setExpr`) | Implemented (P27 S1) | Server-side expression evaluation; WAL stores concrete resolved values. |
-|| DELETE with WHERE | `.DeleteAsync()` | `.delete()` | `DELETE .../rows` | Implemented | Requires at least one WHERE predicate. |
-|| DELETE with LIMIT | `.DeleteAsync()` + `.Limit()` | `.delete()` + `.limit()` | `DELETE .../rows` (`limit`, `orderBy`) | Implemented (P27 S2) | Returns `hasMore` sentinel; pair with `orderBy` for deterministic rolling deletes. |
-|| TRUNCATE | `.TruncateAsync()` | `.truncate()` | `POST .../truncate` | Implemented (P27 S2) | Requires `Truncate` auth scope; crash-safe. |
-|| RETURNING on UPDATE/DELETE | `.UpdateAsync(..., returning:[...])` | `.update(v, { returning:[...] })` | `returning` field on PATCH/DELETE | Implemented (P27 S3) | UPDATE returns post-update; DELETE returns pre-delete values. |
-|| Batch mutation | `.BatchAsync([...])` | `.batch([...])` | `POST .../rows/batch` | Implemented (P27 S4) | Multiple operations in one round-trip, applied in order; **not one transaction** — each commits on its own (BL-843). See [HTTP API — `rows/batch`](../reference/http-api.md#post-apidatabasesdbtablesnamerowsbatch). |
-
-### B) Missing API matrix
-
-| Intended capability | Missing API surface | Current workaround | Planned source | Priority |
-|---|---|---|---|---|
-| Fluent JOIN workflows | `Join()` API across SDK fluent builders | Use planner/internal paths only (no stable public fluent route) | `BL-009` | High |
-| JOINed materialized query support | Materialized-query JOIN definition + maintenance | Single-table materialized patterns only | `BL-010` | Medium |
-
-### .NET example
-
-```csharp
-var rows = await client
-    .Table("orders")
-    .Where("status", "eq", "active")
-    .OrderBy("createdAt", descending: true)
-    .ThenBy("id")
-    .Limit(100)
-    .ToListAsync<dynamic>();
-```
-
-Expected result:
-- Up to 100 rows, sorted by `createdAt DESC, id ASC`.
-
-Common mistake:
-- Calling `ThenBy()` before `OrderBy()` throws.
-
-### TypeScript example
-
-```ts
-const result = await client
-  .table("orders")
-  .where("status", "=", "active")
-  .orderBy("createdAt", "desc")
-  .thenBy("id", "asc")
-  .limit(100)
-  .execute();
-
-console.log(result.rows.length, result.stats.executionMs);
-```
-
-Expected result:
-- Rows in requested order with `QueryStats` in `result.stats`.
-
-Common mistake:
-- Assuming multiple `.where()` calls produce OR behavior; they are AND-combined.
-
-### HTTP example
-
-```http
-POST /api/databases/appdb/query
-Content-Type: application/json
-
+| `database` | The database; it must be the route's `{db}` (`MISSING_DATABASE` when absent). |
+| `from` | The first source: `{table, as?, filter?, crossPartitionAccess?}`. A table, or a materialized query's result by its name. |
+| `joins` | Up to 8 joins, written left to right: `inner` (the default), `left`, `right`, `full`, `cross`, `semi`, `anti`. |
+| `where` | A Bool expression over every source's columns. |
+| `group` | `by` (the group keys) with `aggregates`, or with `pick` (keep `n` whole rows per group). |
+| `having` | A Bool expression over the group's outputs. Needs `group.aggregates`. |
+| `select` | The output columns, `[{expr, as?}]`. Absent: every column (the default projection, below). |
+| `distinct` | One row per distinct output row. |
+| `orderBy` | `[{expr, descending?}]`, at most 8 keys. |
+| `offset`, `limit`, `after` | The page: a skip, a size (default 1000, at most 10000), or the cursor of the previous page. |
+| `params` | The values of the `param` nodes the spec uses. |
+
+A condition or a value is an **expression**: a node with a `type` (`literal`, `colRef`, `param`, `arithmetic`, `coalesce`,
+`conditional`, `call`). Comparisons and logic are `call` nodes (`eq`, `gt`, `and`, `not`, `isNull`, …), so one grammar serves
+`where`, `on`, `having`, `select`, `orderBy` and an aggregate's argument. (**Query-3, next train**)
+
+## Reading a table
+
+`select` absent is the **default projection**: with one source, every column in catalog order under its own name. The rows come
+back in no stated order unless the spec has an `orderBy`.
+
+<!-- golden: from-default-projection -->
+```json
 {
-  "database": "appdb",
-  "table": "orders",
-  "select": ["id", "status", "createdAt"],
-  "where": {
-    "and": [
-      { "column": "status", "op": "eq", "value": "active" }
-    ]
-  },
-  "orderBy": [
-    { "column": "createdAt", "descending": true }
-  ],
-  "offset": 0,
-  "limit": 100
+  "database": "shop",
+  "from": {"table": "regions"},
+  "orderBy": [{"expr": {"type": "colRef", "col": "id"}}]
 }
 ```
 
-Expected result:
-- `ColumnarResult` payload with `columns`, `types`, `data`, `rowCount`, and `stats`.
+<!-- golden: from-default-projection -->
+```json
+{
+  "columns": ["id", "name"],
+  "types": ["Int64", "String"],
+  "data": [[1, 2, 3, 4], ["North", "South", "East", "West"]],
+  "rowCount": 4
+}
+```
 
-Common mistake:
-- Omitting `database` in body or mismatching it with route path returns `InvalidRequest`/`MissingDatabase`.
+The same query from C# and TypeScript:
 
-## 2.12 Scenario playbooks (minimum three)
+```csharp
+using Aouda.Abstractions.Query;
+using static Aouda.Abstractions.Query.Ex;
 
-### Scenario 1: First-run baseline query path check
+var result = await client.QueryAsync(
+    Query.From("regions")
+        .OrderBy(Col("id").Asc())
+        .Build());
+```
 
-When to use:
-- Validate that basic query pipeline is healthy after environment/bootstrap changes.
+```typescript
+import { fx } from '@aouda/client';
 
-Steps:
-1. Insert a small sample table.
-2. Execute one filtered query via HTTP or SDK.
-3. Run the targeted server query tests:
-   - `dotnet test tests/Aouda.Server.Tests --no-build --filter "FullyQualifiedName~QueryIntegrationTests|FullyQualifiedName~QueryTranslatorTests" --verbosity minimal`
+const result = await client.query('regions')
+  .orderBy(fx.col('id'))
+  .execute();
+```
 
-Expected checks:
-- Query returns expected rows.
-- Invalid format/request cases return protocol errors, not unhandled exceptions.
+`Build()` takes the client's database unless you name one. Both builders are immutable: every method returns a new builder, so
+a half-built query can be kept and extended.
 
-### Scenario 2: Production-safe mixed-state correctness
+## Filtering with `where`
 
-When to use:
-- Validate correctness when data spans unflushed HRA + cold segments.
+A `where` keeps a row only when it is TRUE. A comparison with a null operand is UNKNOWN, and an UNKNOWN row is not kept, so
+`not(eq(tier, 'gold'))` does not keep a customer whose `tier` is null (customer 2 here):
 
-Steps:
-1. Insert rows, force flush/compaction for a subset.
-2. Insert additional rows (remain hot/unflushed).
-3. Run filtered query and count query.
-4. Run targeted correctness suites (`C2` mirrors and storage query tests).
+<!-- golden: where-three-valued -->
+```json
+{
+  "database": "shop",
+  "from": {"table": "customers"},
+  "where": {
+    "type": "call",
+    "fn": "not",
+    "args": [{"type": "call", "fn": "eq", "args": [{"type": "colRef", "col": "tier"}, {"type": "literal", "value": "gold"}]}]
+  },
+  "select": [{"expr": {"type": "colRef", "col": "id"}}, {"expr": {"type": "colRef", "col": "tier"}}],
+  "orderBy": [{"expr": {"type": "colRef", "col": "id"}}]
+}
+```
 
-Expected checks:
-- No duplicates or missing rows across mixed temperature states.
-- Count reflects both cold and current hot data.
+<!-- golden: where-three-valued -->
+```json
+{
+  "columns": ["id", "tier"],
+  "types": ["Int64", "String"],
+  "data": [[3, 5], ["silver", "silver"]],
+  "rowCount": 2
+}
+```
 
-### Scenario 3: Query API compatibility across SDKs
+```csharp
+Query.From("customers")
+    .Where(Not(Eq(Col("tier"), Literal("gold"))))
+    .Select(Col("id"), Col("tier"))
+    .OrderBy(Col("id").Asc())
+    .Build()
+```
 
-When to use:
-- Ensure .NET and TypeScript clients serialize equivalent query contracts.
+```typescript
+client.query('customers')
+  .where(fx.not(fx.eq(fx.col('tier'), fx.lit('gold'))))
+  .select(fx.col('id'), fx.col('tier'))
+  .orderBy(fx.col('id'))
+  .execute()
+```
 
-Steps:
-1. Build equivalent filter/order/limit query in .NET and TS.
-2. Inspect outgoing payloads in tests (`query-builder.test.ts`, .NET integration tests).
-3. Execute both and compare logical result sets.
+`and` and `or` follow the same three-valued logic, so a row is kept only when the whole predicate is TRUE. To find nulls, use
+`isNull` or `isNotNull`: comparing with a `null` literal is refused, `400 QUERY_NULL_COMPARISON` ("use isNull / isNotNull").
 
-Expected checks:
-- Operator mapping and order-by serialization match protocol expectations.
-- TS and .NET both return consistent row counts/order for equivalent query intent.
+<!-- golden: where-is-null (the where member) -->
+```json
+{"where": {"type": "call", "fn": "isNull", "args": [{"type": "colRef", "col": "tier"}]}}
+```
 
-## 2.13 Operations and observability
+The calls a `where` can use:
 
-What to monitor first:
-
-- Query throughput and latency: `Perf.QueryApiCalls`, `Perf.QueryApiMs`.
-- Data-temperature scan mix: `Perf.HotScanRows`, `Perf.ColdScanRows`.
-- Decode pressure: `Perf.DecodeCount`, `Perf.DecodeMs`, `Perf.DecodedValues`.
-- Pruning effectiveness: `Perf.PagesPrunedByMinMax` (row groups skipped by their statistics), `Perf.SegmentsPrunedFully`, bloom counters.
-- Partition pruning and hot-tier hits: `Perf.SegmentsPrunedByPartitionKey`, `Perf.HotSegmentHits` / `HotSegmentMisses`.
-- Parallel execution behavior: `Perf.ParallelSegmentScans`.
-- On the wire: `aouda.query.rows_scanned_total` (by `tier`), `row_groups_read_total`, `row_groups_pruned_total`,
-  `segments_pruned_total` (by `reason`) and `parallel_scans_total` on [`GET /api/admin/metrics`](../reference/http-api.md#admin-metrics) (
-  the old `query` subsystem object is gone).
-
-Quick-answer matrix:
-
-| Question | Practical answer |
+| Group | `fn` |
 |---|---|
-| Are queries CPU-bound on decode? | Check `DecodeMs`/`DecodeCount` against row volume. |
-| Is pruning helping? | Watch the min/max and bloom prune counters over representative traffic. |
-| Are we scanning unexpected cold volume? | Compare `ColdScanRows` and `HotScanRows` trends, and `DecodedValues` / `DecodeMs`. |
-| Are query API calls increasing but rows flat? | Inspect query shape defaults (limit/order/filter) and client behavior. |
+| Comparison | `eq`, `ne`, `gt`, `gte`, `lt`, `lte`. Strings compare by code point, case-sensitive, with no locale. A `Date` against a `Timestamp` compares as midnight UTC. |
+| Logic | `and`, `or`, `not`. |
+| Null tests | `isNull`, `isNotNull`. |
+| Lists and patterns | `in`, `nin` (the probe, then the values, or one `param` bound to an array), `like` (`%` any run, `_` one character, `\` escapes). |
+| Case | `"ignoreCase": true` on `eq`, `ne`, `in`, `nin` and `like` over strings: an ordinal comparison that ignores case. |
+| Text | `upper`, `lower`, `trim`, `concat`, `substring`. |
+| Numbers | `round`, `roundTo`, `abs`, `min`, `max` (of two or more), `cast`, and `arithmetic` nodes (`+ - * /`). |
+| Dates | `dateTrunc`, `dateBin`, `datePart`, `dateAdd`, `dateDiff`, `now()`. All in UTC. `now()` is read once per query. |
+| Choice | `coalesce`, `conditional` (`when` / `then` / `else`) and `if`. |
 
-## 2.14 Troubleshooting by symptom
+<!-- golden: where-in-ignore-case (the where member) -->
+```json
+{
+  "where": {
+    "type": "call",
+    "fn": "in",
+    "args": [{"type": "colRef", "col": "tier"}, {"type": "literal", "value": "GOLD"}],
+    "ignoreCase": true
+  }
+}
+```
 
-| Symptom | Likely cause | What to do |
+An error in one row is a null in that row, never a failed query: a division by zero, an overflow, a `cast` that does not fit and
+a date out of range make the value null, and a predicate that meets one is UNKNOWN for that row. (**Query-3, next train**)
+
+### A filter on one source
+
+A source's `filter` is a predicate on that source alone, applied as it is read, before any join. On the null-supplying side of an
+outer join it removes rows from that side, not from the result:
+
+<!-- golden: source-filter -->
+```json
+{
+  "database": "shop",
+  "from": {
+    "table": "customers",
+    "filter": {"type": "call", "fn": "eq", "args": [{"type": "colRef", "col": "tier"}, {"type": "literal", "value": "gold"}]}
+  },
+  "select": [{"expr": {"type": "colRef", "col": "id"}}, {"expr": {"type": "colRef", "col": "name"}}],
+  "orderBy": [{"expr": {"type": "colRef", "col": "id"}}]
+}
+```
+
+<!-- golden: source-filter -->
+```json
+{
+  "columns": ["id", "name"],
+  "types": ["Int64", "String"],
+  "data": [[1, 4], ["Ada", "Di"]],
+  "rowCount": 2
+}
+```
+
+### Parameters
+
+A `param` node stands for a literal in any stage, and for `limit` and `offset`. The spec's `params` object binds it. A value
+that is an array is an `in` list. A parameter takes its type from where it is used, as a literal does. A parameter with no value
+is `400 QUERY_PARAM_UNBOUND`, and a value no node uses is `400 QUERY_PARAM_UNUSED`, so a misspelt name never silently widens a
+query. A parameter binds a value, never a column, table or function name.
+
+<!-- golden: params-ad-hoc -->
+```json
+{
+  "database": "shop",
+  "from": {"table": "customers"},
+  "where": {
+    "type": "call",
+    "fn": "and",
+    "args": [
+      {"type": "call", "fn": "eq", "args": [{"type": "colRef", "col": "tier"}, {"type": "param", "name": "t"}]},
+      {"type": "call", "fn": "in", "args": [{"type": "colRef", "col": "regionId"}, {"type": "param", "name": "rs"}]}
+    ]
+  },
+  "select": [{"expr": {"type": "colRef", "col": "id"}}],
+  "orderBy": [{"expr": {"type": "colRef", "col": "id"}}],
+  "params": {"t": "silver", "rs": [1, 3]}
+}
+```
+
+<!-- golden: params-ad-hoc -->
+```json
+{
+  "columns": ["id"],
+  "types": ["Int64"],
+  "data": [[3, 5]],
+  "rowCount": 2
+}
+```
+
+```csharp
+Query.From("customers")
+    .Where(And(
+        Eq(Col("tier"), Param("t")),
+        In(Col("regionId"), Param("rs"))))
+    .Select(Col("id"))
+    .OrderBy(Col("id").Asc())
+    .Param("t", "silver")
+    .Param("rs", new long[] { 1, 3 })
+    .Build()
+```
+
+```typescript
+client.query('customers')
+  .where(fx.and(
+    fx.eq(fx.col('tier'), fx.param('t')),
+    fx.in(fx.col('regionId'), fx.param('rs'))))
+  .select(fx.col('id'))
+  .orderBy(fx.col('id'))
+  .params({ t: 'silver', rs: [1, 3] })
+  .execute()
+```
+
+## Computed columns
+
+A `select` item is `{expr, as}`. The expression can be a column, arithmetic, a function, `coalesce` or a `conditional`; a
+bare `colRef` needs no `as` and takes its column's name, anything else needs one. Two outputs whose names are equal, ignoring
+case, are refused (`QUERY_OUTPUT_NAME_DUPLICATE`; `QUERY_OUTPUT_NAME_REQUIRED` for a missing `as`). Each output has a static
+type, so the answer's `types` is exact even when no row matches: integers widen to `Int64`, a float makes a `Double`, and a
+decimal with a decimal or an integer is a `Decimal(38, s)`.
+
+<!-- golden: select-expressions-and-dates (cut down) -->
+```json
+{
+  "database": "shop",
+  "from": {"table": "orders"},
+  "where": {"type": "call", "fn": "lte", "args": [{"type": "colRef", "col": "id"}, {"type": "literal", "value": 103}]},
+  "select": [
+    {"expr": {"type": "colRef", "col": "id"}},
+    {
+      "expr": {
+        "type": "call",
+        "fn": "dateTrunc",
+        "args": [{"type": "literal", "value": "week"}, {"type": "colRef", "col": "placedAt"}]
+      },
+      "as": "week"
+    },
+    {
+      "expr": {
+        "type": "arithmetic",
+        "op": "-",
+        "left": {"type": "colRef", "col": "amount"},
+        "right": {"type": "coalesce", "args": [{"type": "colRef", "col": "discount"}, {"type": "literal", "value": 0}]}
+      },
+      "as": "net"
+    },
+    {
+      "expr": {
+        "type": "conditional",
+        "when": {"type": "call", "fn": "gt", "args": [{"type": "colRef", "col": "amount"}, {"type": "literal", "value": 100}]},
+        "then": {"type": "literal", "value": "big"},
+        "else": {"type": "literal", "value": "small"}
+      },
+      "as": "size"
+    }
+  ],
+  "orderBy": [{"expr": {"type": "colRef", "col": "id"}}]
+}
+```
+
+<!-- golden: select-expressions-and-dates (cut down) -->
+```json
+{
+  "columns": ["id", "week", "net", "size"],
+  "types": ["Int64", "Timestamp", "Decimal(38,2)", "String"],
+  "data": [
+    [101, 102, 103],
+    ["2026-11-23T00:00:00Z", "2026-11-30T00:00:00Z", "2026-11-09T00:00:00Z"],
+    ["120.00", "75.50", "40.00"],
+    ["big", "small", "small"]
+  ],
+  "rowCount": 3
+}
+```
+
+```csharp
+Query.From("orders")
+    .Where(Lte(Col("id"), Literal(103)))
+    .Select(
+        Col("id"),
+        DateTrunc("week", Col("placedAt")).As("week"),
+        Sub(Col("amount"), Coalesce(Col("discount"), Literal(0))).As("net"),
+        Conditional(Gt(Col("amount"), Literal(100)), Literal("big"), Literal("small")).As("size"))
+    .OrderBy(Col("id").Asc())
+    .Build()
+```
+
+```typescript
+client.query('orders')
+  .where(fx.lte(fx.col('id'), fx.lit(103)))
+  .select(
+    fx.col('id'),
+    fx.dateTrunc('week', fx.col('placedAt')).as('week'),
+    fx.sub(fx.col('amount'), fx.coalesce(fx.col('discount'), fx.lit(0))).as('net'),
+    fx.cond(fx.gt(fx.col('amount'), fx.lit(100)), fx.lit('big'), fx.lit('small')).as('size'))
+  .orderBy(fx.col('id'))
+  .execute()
+```
+
+An expression is legal in a `select` beside joins, groups and `distinct`, and an `orderBy` key can name a `select` output or be
+an expression of its own. A computed value is not stored: it exists in the answer only. (**Query-3, next train**)
+
+## Joins
+
+A join names its `type`, the `source` it adds (a table with its own `as` and `filter`) and the `on` pairs: each pair's `left`
+is an expression over the sources before the join and its `right` an expression over the joined source. Keys must be
+comparable types (`400 JOIN_KEY_TYPE_MISMATCH`), and a pair that names the wrong side is `QUERY_JOIN_KEY_SIDE`. A null key
+never matches. Joins associate left to right in the order written.
+
+| `type` | Keeps |
+|---|---|
+| `inner` | The pairs that match. |
+| `left`, `right`, `full` | The matched pairs, and the unmatched rows of the left side, the right side, or both (`full`), with nulls for the other side. |
+| `cross` | Every pair (no `on`). Refused when it would emit more than 10 000 000 pairs: `QUERY_CROSS_JOIN_TOO_LARGE`. |
+| `semi` | A left row that has at least one match, once. |
+| `anti` | A left row that has none, a null key included. |
+
+A `semi` or `anti` source adds no columns: it can be named only in its own `filter` and `on`, and a `select` that names it is
+`QUERY_SOURCE_NOT_IN_SCOPE`.
+
+<!-- golden: join-left -->
+```json
+{
+  "database": "shop",
+  "from": {"table": "customers", "as": "c"},
+  "joins": [
+    {
+      "type": "left",
+      "source": {"table": "regions", "as": "r"},
+      "on": [
+        {
+          "left": {"type": "colRef", "col": "regionId", "source": "c"},
+          "right": {"type": "colRef", "col": "id", "source": "r"}
+        }
+      ]
+    }
+  ],
+  "select": [
+    {"expr": {"type": "colRef", "col": "name", "source": "c"}},
+    {"expr": {"type": "colRef", "col": "name", "source": "r"}, "as": "region"}
+  ],
+  "orderBy": [{"expr": {"type": "colRef", "col": "id", "source": "c"}}]
+}
+```
+
+<!-- golden: join-left -->
+```json
+{
+  "columns": ["name", "region"],
+  "types": ["String", "String"],
+  "data": [["Ada", "Bo", "Cy", "Di", "Ed"], ["North", "South", "North", null, "East"]],
+  "rowCount": 5
+}
+```
+
+Customer 4 has no region, so its `region` is null. Name a column's source with `colRef.source` (the alias) and an alias must be
+unique: an unqualified column that two sources both have is `QUERY_COLUMN_AMBIGUOUS`. Without a `select`, a join answers the
+columns of every source that contributes columns, in source order, each named `<alias>.<column>` (`c.id`, `c.name`, …, `r.id`,
+`r.name`).
+
+```csharp
+Query.From("customers", "c")
+    .LeftJoin(Source.Table("regions", "r"), On(Col("regionId", "c"), Col("id", "r")))
+    .Select(Col("name", "c"), Col("name", "r").As("region"))
+    .OrderBy(Col("id", "c").Asc())
+    .Build()
+```
+
+```typescript
+import { fx, on, source } from '@aouda/client';
+
+client.query(source('customers', 'c'))
+  .leftJoin(source('regions', 'r'), on(fx.col('regionId', 'c'), fx.col('id', 'r')))
+  .select(fx.col('name', 'c'), fx.col('name', 'r').as('region'))
+  .orderBy(fx.col('id', 'c'))
+  .execute()
+```
+
+A `semi` join answers "customers with an order this week" without repeating a customer for each order; the source's `filter`
+holds the week (the `joins` and `params` members of that query; `from` is `customers` as `c`, and `select` is `id` and `name`):
+
+<!-- golden: join-semi (the joins and params members) -->
+```json
+{
+  "joins": [
+    {
+      "type": "semi",
+      "source": {
+        "table": "orders",
+        "as": "o",
+        "filter": {"type": "call", "fn": "gte", "args": [{"type": "colRef", "col": "placedAt"}, {"type": "param", "name": "weekStart"}]}
+      },
+      "on": [
+        {
+          "left": {"type": "colRef", "col": "id", "source": "c"},
+          "right": {"type": "colRef", "col": "customerId", "source": "o"}
+        }
+      ]
+    }
+  ],
+  "params": {"weekStart": "2026-11-30T00:00:00Z"}
+}
+```
+
+<!-- golden: join-semi -->
+```json
+{
+  "columns": ["id", "name"],
+  "types": ["Int64", "String"],
+  "data": [[1, 3], ["Ada", "Cy"]],
+  "rowCount": 2
+}
+```
+
+A `where` over a join names both sources (`where-after-join`: `status` of `o`, `tier` of `c`). The same table twice is two
+sources with two aliases, which is how a dimension is joined in two roles. (**Query-3, next train**)
+
+## Groups, aggregates and `having`
+
+`group.by` lists the keys, each `{expr, as?}`, and `group.aggregates` the aggregates, each `{fn, arg?, as}`; `as` is
+required, there is no derived name. The answer is the keys, then the aggregates, in the order written. A `having` is a
+predicate over those outputs, and with no `select` the answer is the outputs as they are:
+
+<!-- golden: group-having -->
+```json
+{
+  "database": "shop",
+  "from": {"table": "orders"},
+  "group": {
+    "by": [{"expr": {"type": "colRef", "col": "customerId"}}],
+    "aggregates": [{"fn": "count", "as": "orders"}, {"fn": "sum", "arg": {"type": "colRef", "col": "amount"}, "as": "total"}]
+  },
+  "having": {"type": "call", "fn": "gt", "args": [{"type": "colRef", "col": "total"}, {"type": "literal", "value": 100}]},
+  "orderBy": [{"expr": {"type": "colRef", "col": "total"}, "descending": true}]
+}
+```
+
+<!-- golden: group-having -->
+```json
+{
+  "columns": ["customerId", "orders", "total"],
+  "types": ["Int64", "Int64", "Decimal(38,2)"],
+  "data": [[3, 1], [2, 2], ["233.25", "200.50"]],
+  "rowCount": 2
+}
+```
+
+```csharp
+Query.From("orders")
+    .GroupBy(Col("customerId"))
+    .Aggregate(Agg.Count().As("orders"), Agg.Sum(Col("amount")).As("total"))
+    .Having(Gt(Col("total"), Literal(100)))
+    .OrderBy(Col("total").Desc())
+    .Build()
+```
+
+```typescript
+import { agg, desc, fx } from '@aouda/client';
+
+client.query('orders')
+  .groupBy(fx.col('customerId'))
+  .aggregate(agg.count().as('orders'), agg.sum(fx.col('amount')).as('total'))
+  .having(fx.gt(fx.col('total'), fx.lit(100)))
+  .orderBy(desc(fx.col('total')))
+  .execute()
+```
+
+`limit` counts groups. Null is a value: every row whose key is null forms one group, and it sorts last in an ascending order.
+After a `group` with `aggregates`, `select`, `having` and `orderBy` name the group's outputs, not the source's columns
+(`QUERY_COLUMN_NOT_GROUPED` otherwise).
+
+| `fn` | `arg` | Answer |
 |---|---|---|
-| `INVALID_FORMAT` error | The request names the `format` query parameter, removed in **Lead S12, 0.6.0** | Drop the parameter: results are always column arrays (`columns`, `data`); ask for frames with `Accept` |
-| `Database is required` or path/body mismatch | Missing or inconsistent `database` field | Ensure body `database` matches `/api/databases/{db}` route. |
-| `ThenBy() requires OrderBy()` exception | Secondary sort called first | Add `OrderBy()` before `ThenBy()` in query chain. |
-| Query returns fewer rows than expected | Default/capped limit applied | Set explicit `limit` (or `0` when intentionally unbounded). |
-| Cross-partition query rejected | `PARTITION_FILTER_REQUIRED` without the flag; or `AUTH_POLICY_DENIED`: the caller holds no `read` statement on the table (the flag never widens visibility); or the request came through the data-plane listener, which ignores the flag | Send `crossPartitionAccess` on the admin listener, or bind the partition key in the query, or in the statement's `where` |
-| Nested boolean request works over HTTP but not SDK builder | SDK does not expose groups API yet | Use raw protocol payload or flatten conditions; track `BL-044`. |
-| Slow cold predicate query | Limited pruning selectivity or high decode volume | Validate predicate columns, check pruning counters, review data distribution/segment stats. |
+| `count` | none (rows) or any expression (its non-nulls) | `Int64`, never null |
+| `countDistinct` | any but arrays and vectors | `Int64` |
+| `sum` | a number | `Int64` for integers (`UInt64` for `UInt64`), `Decimal(38, s)` for a decimal, `Double` for a float; exact, and a total outside the type is `400 QUERY_AGGREGATE_OVERFLOW` |
+| `avg`, `stddev`, `stddevPop`, `median` | a number | `Double` |
+| `min`, `max` | a number, `String`, `Timestamp`, `Date` | the input's type |
+| `first`, `last` | any but arrays and vectors; **needs `orderBy`** | the input's type, at the least or greatest order key |
+| `percentile`, `percentileDisc` | a number (`percentileDisc` also `String`, `Timestamp`, `Date`); `fraction` in 0..1 | `Double`; the input's type |
 
-## 2.15 Verification ledger
+An aggregate ignores nulls. Over no non-null value `count` and `countDistinct` answer 0 and every other aggregate null. An
+aggregate's `arg` is any expression (`sum(price * qty)`). A function a type does not take is `QUERY_AGGREGATE_INVALID`.
 
-| Verification scope | Command | Result | Date (UTC) | Notes |
-|---|---|---|---|---|
-| Server query endpoint + translator behavior | `dotnet test tests/Aouda.Server.Tests --no-build --filter "FullyQualifiedName~QueryIntegrationTests|FullyQualifiedName~QueryTranslatorTests" --verbosity minimal` | Pass | 2026-03-31 | Covers request validation, translation defaults/limits, integration query flow. |
-| Storage query engine batch/pruning/validity paths | `dotnet test tests/Aouda.Engine.Storage.Tests --no-build --filter "FullyQualifiedName~QueryEngineRowWindowBatchTests|FullyQualifiedName~QueryEnginePrunedExecutionTests|FullyQualifiedName~RowFilterEngineColdValidityTests" --verbosity minimal` | Pass | 2026-03-31 | Confirms row-window batch contract, pruning execution, cold validity behavior. Historical: these tests were deleted with their engines (**ColumnarRead, 0.3.0**). |
-| TypeScript query builder contract | `npm test -- query-builder.test.ts` | Pass | 2026-03-31 | Confirms immutable builder behavior, operator/order/limit serialization, endpoint path usage. |
+### Counting
 
-## 2.16 Test coverage matrix
+There is no count route. A count is an aggregate over one group: `group` with `aggregates` and no `by`.
 
-| Capability | Test files / suites | Current status | Coverage strength | Notes |
-|---|---|---|---|---|
-| HTTP query integration and error handling | `tests/Aouda.Server.Tests/QueryIntegrationTests.cs` | Pass | Strong | Exercises endpoint behavior and protocol responses. |
-| Query translation/validation/defaults | `tests/Aouda.Server.Tests/QueryTranslatorTests.cs` | Pass | Strong | Validates translator rules and normalization. |
-| One scan: pruning rules, top-K, aggregates, routing against a reference model (**ColumnarRead, 0.3.0**) | `tests/Aouda.Engine.Api.Tests/ColumnarRead/ReadRuleOracle*Tests.cs`, `ReadFuzzTests.cs` | — | Strong | Every pruning rule and route has an oracle case, rule on and off. Replaces the deleted `QueryEngineRowWindowBatchTests`, `QueryEnginePrunedExecutionTests` and `RowFilterEngineColdValidityTests` (their engines are gone). |
-| TypeScript query payload mapping | `aouda-client-ts/tests/query-builder.test.ts` | Pass | Strong | Covers builder immutability, operators, order, pagination serialization. |
-| Mixed-state correctness (hot/cold/unflushed) | `tests/Aouda.Engine.Api.Read.Tests/QueryCorrectnessC2IntegrationTests.cs`, `tests/Aouda.Engine.Api.Tests/C2ScenarioMirrorIntegrationTests.cs` | Not run in this pass | Medium | Evidence from prior report cycle; re-run recommended for release gates. |
+<!-- golden: group-global-count -->
+```json
+{
+  "database": "shop",
+  "from": {"table": "orders"},
+  "where": {"type": "call", "fn": "eq", "args": [{"type": "colRef", "col": "status"}, {"type": "literal", "value": "paid"}]},
+  "group": {"aggregates": [{"fn": "count", "as": "count"}]}
+}
+```
 
-## 2.17 Testing gaps and proposed tests
+<!-- golden: group-global-count -->
+```json
+{
+  "columns": ["count"],
+  "types": ["Int64"],
+  "data": [[5]],
+  "rowCount": 1
+}
+```
 
-| Gap | Why it matters | Proposed test | Priority |
-|---|---|---|---|
-| Depth guardrail regression coverage | `MaxWhereClauseNestingDepth = 5` is implemented in `ProtocolConstants` and validated by `QueryTranslator`; resolved P14, BL-044 | Add regression tests that submit groups at depths 5 (allowed) and 6 (rejected) to confirm boundary is stable | Medium |
-| Count endpoint efficiency baseline | Baseline large-table count latency vs full query | Add benchmark comparing `/query/count` vs materialized full query | Medium |
-| Materialized query auto-routing explainability tests | Ensure routing decisions remain deterministic | Extend `MaterializedQueryAutoRoutingTests` with coverage of rejected matches and fallback path | Medium |
+```csharp
+Query.From("orders")
+    .Where(Eq(Col("status"), Literal("paid")))
+    .Aggregate(Agg.Count().As("count"))
+    .Build()
+```
 
-## 2.18 Known gaps and undone work
+```typescript
+client.query('orders')
+  .where(fx.eq(fx.col('status'), fx.lit('paid')))
+  .aggregate(agg.count().as('count'))
+  .execute()
+```
 
-_Updated 2026-04-08 after P14, P15, P16 completion._
+### The latest row per key
 
-### Resolved gaps
+`group.pick` keeps whole rows instead of aggregating them: the first `n` rows (default 1) of each group in `pick.orderBy`.
+The latest order of each customer is `pick` with `n` 1 over `placedAt` descending; a row whose first order key is null is no
+candidate. `select` and `orderBy` after a `pick` name the picked rows' columns.
 
-- ~~`DISTINCT` returned a `NULL` and its type's default as one row~~ — ✅ **Resolved** (**ColumnarRead, 0.3.0**):
-  `Distinct("Volume")` over rows holding both `NULL` and `0` (or `false`, or `""`) returned only one of them. A `NULL` is
-  now a distinct value of its own. `DISTINCT` also reads constant pages and small value sets from their statistics.
+<!-- golden: group-pick-latest -->
+```json
+{
+  "database": "shop",
+  "from": {"table": "orders"},
+  "group": {
+    "by": [{"expr": {"type": "colRef", "col": "customerId"}}],
+    "pick": {"orderBy": [{"expr": {"type": "colRef", "col": "placedAt"}, "descending": true}], "n": 1}
+  },
+  "select": [{"expr": {"type": "colRef", "col": "id"}}, {"expr": {"type": "colRef", "col": "customerId"}}],
+  "orderBy": [{"expr": {"type": "colRef", "col": "customerId"}}]
+}
+```
 
-- ~~Nested group construction is not first-class in current SDK query builders~~ — ✅ **Resolved (P14, BL-044)**: WhereClause.Groups adopted end-to-end across SDKs/helpers with nested group support.
-- ~~No max-depth validation for deeply recursive `WhereClause.Groups`~~ — ✅ **Resolved (P14, BL-044)**: depth guardrails implemented.
-- ~~TypeScript client count may still use full query~~ — ✅ **Resolved** (P14, BL-026 for the endpoint and .NET; **architecture review, 0.3.0** for TypeScript): `count()` posts `/query/count` and transfers no row. It used to send `POST .../query` with `limit=0` — no limit — and download every matching row to read `rowCount`. Both SDKs drop aggregates and `groupBy` from a count, so it counts matching rows; .NET `CountAsync` sent them and got a 400.
-- ~~Fluent/public JOIN APIs remain unavailable~~ — ✅ **Resolved (P14 BL-009, P15)**: complete join engine with all five join types (INNER, LEFT, RIGHT, FULL OUTER, CROSS), post-join SELECT/WHERE/ORDER BY/LIMIT/aggregates, multi-column keys, chained joins (up to 8 tables), Grace hash join with spill-to-disk. Exposed in both .NET `TableQuery` and TypeScript `@aouda/client` query builders.
-- ~~Bool predicate overload parity~~ — ✅ **Resolved (P14, BL-038)**: `ConstBool`, `ColumnRef.Eq/Ne(bool)` added.
-- ~~Guid PK mixed-type comparison failure~~ — ✅ **Resolved (P14, BL-039)**: added `IsGuid`/`CompileGuid` path in `RowFilterEngine`.
-- ~~Nullable timestamp update failure~~ — ✅ **Resolved (P14, BL-040)**: deletion mask applied to validity bitmap.
-- ~~A filtered read of a cold segment returned type defaults instead of `NULL`~~ — ✅ **Resolved** (**BL-613, 0.1.35**): a query with a `where` clause against a segment that had aged out of memory read every nullable fixed-width column back as its type's default — `Guid` as all-zeros, `Int32`/`Int64`/`Date`/`Double`/`Decimal` as `0`, `Bool` as `false`, `Timestamp` as `0001-01-01`. The same rows read **without** a `where` clause were always correct, and `String` columns were never affected. Nothing was lost on disk: the affected rows return the correct `NULL` once you are on a build carrying this fix — no repair or reload is needed. ⚠️ **If you are on an earlier build and a query result looks like a missing foreign key rather than a null one**, this is the likeliest cause; it is invisible in `/health` and needs no restart to appear or disappear, because it follows whether the data happens to be resident in memory.
-- ~~An `ORDER BY` + `LIMIT` query returned type defaults instead of `NULL`~~ — ✅ **Resolved** (**BL-615, 0.1.35**): a single-column `orderBy` with a `limit` read every nullable fixed-width column back as its type's default — the same symptom as the entry above, through a different query path. ⚠️ **This one did not depend on memory residency**: it was equally wrong on freshly-written data, so any ordered, limited page of a table with a nullable column was affected. Unaffected: the same query without a `limit`, and `String` columns. Nothing was lost on disk — affected rows return the correct `NULL` once you are on a build carrying this fix, with no repair or reload. Sort order itself is unchanged: a `NULL` in the *sort* column still orders as its type's default, which remains a separate question from how it is reported. (**BL-755, 0.3.0**: it no longer does — a `NULL` sort key orders last ascending and first descending, on every column type and every tier.)
-- Cold-path pruning is restored with cross-column page pruning (`P7-BL025`); further tuning remains normal performance work, not a correctness blocker.
+<!-- golden: group-pick-latest -->
+```json
+{
+  "columns": ["id", "customerId"],
+  "types": ["Int64", "Int64"],
+  "data": [[102, 103, 107, 106, 105], [1, 2, 3, 5, null]],
+  "rowCount": 5
+}
+```
 
-### New capabilities (P15/P16)
+```csharp
+Query.From("orders")
+    .GroupBy(Col("customerId"))
+    .Pick(1, Col("placedAt").Desc())
+    .Select(Col("id"), Col("customerId"))
+    .OrderBy(Col("customerId").Asc())
+    .Build()
+```
 
-- **Extended filter operators (P16 H.2)**: TypeScript client now supports `in()`, `notIn()`, `like()`, `isNull()`, `isNotNull()`, `between()` in addition to the six comparison operators.
-- **Aggregate query builder (P16 H.1)**: TypeScript client supports `sum()`, `min()`, `max()`, `count()`, `groupBy()`, `groupAggregate()`. ⚠️ Until **ColumnarRead S16 (0.3.0)** the builder sent a field the server ignored, so these returned plain rows; they now send `aggregates` / `groupBy`.
-- **Columnar output (P16 H.4)**: `.toColumnar()` execution method for high-performance columnar access.
+```typescript
+client.query('orders')
+  .groupBy(fx.col('customerId'))
+  .pick(1, desc(fx.col('placedAt')))
+  .select(fx.col('id'), fx.col('customerId'))
+  .orderBy(fx.col('customerId'))
+  .execute()
+```
 
-### Remaining gaps
+`n` can be up to 10000: the top two orders of each customer by amount is `pick` with `n` 2 over `amount` descending
+(`group-pick-top-n`). A row whose key is null forms a group of its own, as it does under `aggregates`. (**Query-3, next train**)
 
-- Materialized query JOIN support depends on fluent JOIN foundation and remains out of current scope: `BL-010`.
-- Sort-merge join as alternative algorithm: deferred to future performance optimization.
-- Join reordering optimizer: deferred to future cost-based optimizer work.
-- Distributed/multi-node joins: deferred (requires distributed query engine).
+### Joins and groups together
 
-## 2.19 References
+A join, a filter, a grouping and a computed output are one query. This is the volume-weighted average price of each sector for
+each day: `trades` joined to `instruments`, grouped by sector and day (`dateTrunc`), with the average computed in the `select`
+from the two sums.
 
-- `docs/dev/Functionality-Document-Template.md`
-- `docs/dev/Functionality-Overview.md`
-- `docs/tasks/P3/P3-Task6-QueryEngineHotColdIntegration-Report.md`
-- `docs/tasks/P4/P4-EpicA-Task2-RestQueryApi-Report.md`
-- `docs/tasks/P4/P4-EpicG-BL007-QueryEngineDeltaIntegration-Report.md`
-- `docs/tasks/P4/P4-EpicH-BL016-QueryEngineDataDecoding-Report.md`
-- `docs/tasks/P4/P4-EpicH-BL017-TableQueryPredicateFiltering-Report.md`
-- `docs/tasks/P4/P4-EpicH-R10.4-QueryUnflushedHraTableData-Report.md`
-- `docs/tasks/P7/C2-QueryCorrectness-Summary.md`
-- `docs/tasks/P7/P7-BL025-CrossColumnPagePruning-Report.md`
-- `docs/tasks/P12/BL-038-QueryEngine-RowWindow-BatchContract-Report.md`
-- `docs/tasks/P12/BL-038A-Remove-Legacy-QueryEngine-ExecuteAsync-TupleContract-Report.md`
-- `docs/decisions/0015-materialized-queries.md`
-- `docs/BACKLOG.md`
-- `src/Aouda.Server/Controllers/QueryController.cs`
-- `src/Aouda.Server/Query/QueryTranslator.cs`
-- `src/Aouda.Protocol/Messages.cs`
-- `src/Aouda.Protocol/ProtocolConstants.cs`
-- `src/Aouda.Engine.Api/TableQuery.cs`
-- `src/Aouda.Engine.Storage/Query/Scan/TableScan.cs` (**ColumnarRead, 0.3.0**; `QueryEngine.cs`, `QueryBatch.cs`, `RowFilterEngine.cs` and `ParallelSegmentScanner.cs` are deleted)
-- `src/Aouda.Engine.Storage/Query/Scan/RowGroupClassifier.cs`
-- `src/Aouda.Engine.Core/Query/Scan/PredicateProgram.cs`
-- `src/Aouda.Engine.Diagnostics/Perf.cs`
-- `src/Aouda.Client/RemoteTableQuery.cs`
-- `src/Aouda.Client/RemoteConditionBuilder.cs`
-- `src/Aouda.Client/Internal/QueryMessageBuilder.cs`
-- `aouda-client-ts/src/query-builder.ts`
-- `aouda-client-ts/src/types.ts`
-- `tests/Aouda.Server.Tests/QueryIntegrationTests.cs`
-- `tests/Aouda.Server.Tests/QueryTranslatorTests.cs`
-- `tests/Aouda.Engine.Api.Read.Tests/ColumnarRead/` (`ReadRuleOracle*Tests`, `ReadFuzzTests`)
-- `tests/Aouda.Engine.Api.Read.Tests/QueryCorrectnessC2IntegrationTests.cs`
-- `tests/Aouda.Engine.Api.Tests/C2ScenarioMirrorIntegrationTests.cs`
-- `aouda-client-ts/tests/query-builder.test.ts`
+<!-- golden: join-aggregate-vwap -->
+```json
+{
+  "database": "derive",
+  "from": {"table": "trades", "as": "t"},
+  "joins": [
+    {
+      "type": "inner",
+      "source": {"table": "instruments", "as": "i"},
+      "on": [
+        {
+          "left": {"type": "colRef", "col": "instrumentId", "source": "t"},
+          "right": {"type": "colRef", "col": "id", "source": "i"}
+        }
+      ]
+    }
+  ],
+  "where": {
+    "type": "call",
+    "fn": "gte",
+    "args": [{"type": "colRef", "col": "ts", "source": "t"}, {"type": "param", "name": "since"}]
+  },
+  "group": {
+    "by": [
+      {"expr": {"type": "colRef", "col": "sector", "source": "i"}, "as": "sector"},
+      {
+        "expr": {
+          "type": "call",
+          "fn": "dateTrunc",
+          "args": [{"type": "literal", "value": "day"}, {"type": "colRef", "col": "ts", "source": "t"}]
+        },
+        "as": "day"
+      }
+    ],
+    "aggregates": [
+      {
+        "fn": "sum",
+        "arg": {
+          "type": "arithmetic",
+          "op": "*",
+          "left": {"type": "colRef", "col": "price"},
+          "right": {"type": "colRef", "col": "qty"}
+        },
+        "as": "notional"
+      },
+      {"fn": "sum", "arg": {"type": "colRef", "col": "qty"}, "as": "volume"}
+    ]
+  },
+  "select": [
+    {"expr": {"type": "colRef", "col": "sector"}},
+    {"expr": {"type": "colRef", "col": "day"}},
+    {
+      "expr": {
+        "type": "arithmetic",
+        "op": "/",
+        "left": {"type": "colRef", "col": "notional"},
+        "right": {"type": "colRef", "col": "volume"}
+      },
+      "as": "vwap"
+    }
+  ],
+  "orderBy": [{"expr": {"type": "colRef", "col": "day"}}, {"expr": {"type": "colRef", "col": "sector"}}],
+  "params": {"since": "2026-11-01T00:00:00Z"}
+}
+```
 
-## 2.20 What is missing from this document? (meta completeness)
+<!-- golden: join-aggregate-vwap -->
+```json
+{
+  "columns": ["sector", "day", "vwap"],
+  "types": ["String", "Timestamp", "Decimal(38,6)"],
+  "data": [
+    ["Energy", "Tech", "Energy", "Tech", null],
+    [
+      "2026-11-02T00:00:00Z",
+      "2026-11-02T00:00:00Z",
+      "2026-11-03T00:00:00Z",
+      "2026-11-03T00:00:00Z",
+      "2026-11-03T00:00:00Z"
+    ],
+    ["50.000000", "111.400000", "51.000000", "101.000000", "150.000000"]
+  ],
+  "rowCount": 5
+}
+```
 
-- This document validates core query execution paths with targeted suites, but does not include a fresh full-suite run across all query-adjacent test projects in this pass.
-- P14 query-related work is represented through protocol/code/backlog evidence (not a dedicated P14 query report in the audited set).
-- Backlog contains some historical entries whose status may not reflect current shipped behavior (for example ORDER BY API exposure); backlog hygiene can be improved separately.
+The `vwap` column is a `Decimal(38,6)`: an exact decimal from two exact sums, answered as a string at its scale. A trade
+of an instrument with no sector forms a group of its own (a null `sector`), which sorts last.
+
+```csharp
+var since = new DateTime(2026, 11, 1, 0, 0, 0, DateTimeKind.Utc);
+
+Query.From("trades", "t")
+    .InnerJoin(Source.Table("instruments", "i"), On(Col("instrumentId", "t"), Col("id", "i")))
+    .Where(Gte(Col("ts", "t"), Param("since")))
+    .GroupBy(Col("sector", "i").As("sector"), DateTrunc("day", Col("ts", "t")).As("day"))
+    .Aggregate(
+        Agg.Sum(Mul(Col("price"), Col("qty"))).As("notional"),
+        Agg.Sum(Col("qty")).As("volume"))
+    .Select(Col("sector"), Col("day"), Div(Col("notional"), Col("volume")).As("vwap"))
+    .OrderBy(Col("day").Asc(), Col("sector").Asc())
+    .Param("since", since)
+    .Build()
+```
+
+```typescript
+client.query(source('trades', 't'))
+  .innerJoin(source('instruments', 'i'), on(fx.col('instrumentId', 't'), fx.col('id', 'i')))
+  .where(fx.gte(fx.col('ts', 't'), fx.param('since')))
+  .groupBy(fx.col('sector', 'i').as('sector'), fx.dateTrunc('day', fx.col('ts', 't')).as('day'))
+  .aggregate(
+    agg.sum(fx.mul(fx.col('price'), fx.col('qty'))).as('notional'),
+    agg.sum(fx.col('qty')).as('volume'))
+  .select(fx.col('sector'), fx.col('day'), fx.div(fx.col('notional'), fx.col('volume')).as('vwap'))
+  .orderBy(fx.col('day'), fx.col('sector'))
+  .param('since', '2026-11-01T00:00:00Z')
+  .execute()
+```
+
+## Distinct, order and ties
+
+`distinct` keeps one row per distinct output row; two nulls are equal. With `distinct`, an `orderBy` may name only the outputs
+(`QUERY_COLUMN_NOT_GROUPED` otherwise: one distinct row can stand for source rows with different values of another column).
+
+<!-- golden: distinct -->
+```json
+{
+  "database": "shop",
+  "from": {"table": "customers"},
+  "select": [{"expr": {"type": "colRef", "col": "tier"}}],
+  "distinct": true,
+  "orderBy": [{"expr": {"type": "colRef", "col": "tier"}}]
+}
+```
+
+<!-- golden: distinct -->
+```json
+{
+  "columns": ["tier"],
+  "types": ["String"],
+  "data": [["gold", "silver", null]],
+  "rowCount": 3
+}
+```
+
+An `orderBy` key is any expression of an orderable type (not `Guid`, an array or a vector: `QUERY_EXPR_TYPE`), with
+`descending` defaulting to `false`:
+
+- **Null is the largest value**: last ascending, first descending. A `Double` NaN sorts above every number and below null, and
+  strings order by code point.
+- **Ties are broken**, so every order is total: after the keys you wrote, the server orders by each contributing source's
+  primary key (the group keys after a `group`; every output after a `distinct`). Two reads of one snapshot answer one order, and a
+  page boundary never splits a tie differently on two pages.
+- **Without an `orderBy` the order is unspecified.** A query that needs an order writes one, a grouped result's included.
+
+<!-- golden: order-by-nulls-ascending -->
+```json
+{
+  "database": "shop",
+  "from": {"table": "customers"},
+  "select": [{"expr": {"type": "colRef", "col": "id"}}, {"expr": {"type": "colRef", "col": "tier"}}],
+  "orderBy": [{"expr": {"type": "colRef", "col": "tier"}}]
+}
+```
+
+<!-- golden: order-by-nulls-ascending -->
+```json
+{
+  "columns": ["id", "tier"],
+  "types": ["Int64", "String"],
+  "data": [[1, 4, 3, 5, 2], ["gold", "gold", "silver", "silver", null]],
+  "rowCount": 5
+}
+```
+
+## Pages
+
+`limit` is the size of the page: 1000 when omitted, `1..10000`. A `limit` of 0, a negative one or one past 10000 is refused,
+`400 QUERY_LIMIT_OUT_OF_RANGE` (it is not capped, and 0 is not "unlimited"). `limit` and `offset` may be `param` nodes.
+
+**`offset`** skips rows and needs an `orderBy` (`QUERY_STAGE_INVALID` otherwise: without an order the rows skipped are
+unspecified). `offset + limit` may not pass `Aouda:Query:MaxResultRows` (1 000 000).
+
+<!-- golden: page-offset -->
+```json
+{
+  "database": "shop",
+  "from": {"table": "regions"},
+  "orderBy": [{"expr": {"type": "colRef", "col": "id"}}],
+  "offset": 1,
+  "limit": 2
+}
+```
+
+<!-- golden: page-offset -->
+```json
+{
+  "columns": ["id", "name"],
+  "types": ["Int64", "String"],
+  "data": [[2, 3], ["South", "East"]],
+  "rowCount": 2,
+  "nextCursor": "<cursor>"
+}
+```
+
+**`after`** continues from the previous page. When the order lets a query page and more rows follow, the answer carries
+`nextCursor`; send it back as `after` with the same query. A page with no `nextCursor` is the last one.
+
+<!-- golden: page-after-1 -->
+```json
+{
+  "database": "shop",
+  "from": {"table": "regions"},
+  "select": [{"expr": {"type": "colRef", "col": "name"}}],
+  "orderBy": [{"expr": {"type": "colRef", "col": "name"}}],
+  "limit": 2
+}
+```
+
+<!-- golden: page-after-1 -->
+```json
+{
+  "columns": ["name"],
+  "types": ["String"],
+  "data": [["East", "North"]],
+  "rowCount": 2,
+  "nextCursor": "<cursor>"
+}
+```
+
+The second page, with `after` the first page's `nextCursor`:
+
+<!-- golden: page-after-2 (after is the first page's nextCursor) -->
+```json
+{
+  "database": "shop",
+  "from": {"table": "regions"},
+  "select": [{"expr": {"type": "colRef", "col": "name"}}],
+  "orderBy": [{"expr": {"type": "colRef", "col": "name"}}],
+  "limit": 2,
+  "after": "<cursor>"
+}
+```
+
+<!-- golden: page-after-2 -->
+```json
+{
+  "columns": ["name"],
+  "types": ["String"],
+  "data": [["South", "West"]],
+  "rowCount": 2
+}
+```
+
+```csharp
+var pages = Query.From("regions")
+    .Select(Col("name"))
+    .OrderBy(Col("name").Asc())
+    .Limit(2);
+
+var first = await client.QueryAsync(pages.Build());
+var second = await client.QueryAsync(pages.After(first.NextCursor!).Build());
+
+// every page, following nextCursor until there is none
+await foreach (var page in client.QueryPagesAsync(pages.Build())) { /* … */ }
+```
+
+```typescript
+for await (const page of client.query('regions').select(fx.col('name')).orderBy(fx.col('name')).limit(2).pages()) {
+  handle(page.rows);   // each page's nextCursor is the next request's `after`
+}
+// one page at a time: client.query(…).execute() returns nextCursor; .after(cursor) continues from it
+```
+
+A spec **can page** when it has an `orderBy` and its total order names one row on every snapshot: every contributing source
+has a `Strict` primary key, or the spec has a `group` with `aggregates` (the group keys are unique), or a `distinct`. A spec
+that cannot page (no order, or a `BestEffort` or `Recent` key, or no key at all) never carries a `nextCursor`. A page of it
+that `limit` cut carries the warning `QUERY_PAGE_CUT` instead, and `after` on it is `400 QUERY_STAGE_INVALID`; page it with
+`offset`. Here is `ticks`, whose primary key is `BestEffort`, read in `id` order with a `limit` of 2 (the answer, with no `nextCursor`):
+
+<!-- golden: page-cannot-page -->
+```json
+{
+  "columns": ["id", "sym"],
+  "types": ["Int64", "String"],
+  "data": [[1, 2], ["A", "B"]],
+  "rowCount": 2,
+  "warnings": [
+    {
+      "code": "QUERY_PAGE_CUT",
+      "message": "More rows matched than this page holds; page with an orderBy over keyed sources, or with offset."
+    }
+  ]
+}
+```
+
+What a page sequence guarantees:
+
+- Each page is its own read of its own snapshot. A row that exists, with order keys that do not change, from the first page to
+  the last is shown exactly once. A row inserted after the cursor is shown, one inserted before it is not, and a row whose order
+  key changes between two pages can be shown twice or not at all. A client that needs one consistent set reads it in one request
+  (up to 10000 rows), or as a subscription's snapshot.
+- A cursor is opaque and sealed: it is valid for the query that issued it (its spec and parameters), the caller, the database,
+  and the rows the caller may read, and for `Aouda:Query:CursorLifetime` (24 hours). Another query, another caller, a changed
+  row rule or an old cursor is `400 QUERY_CURSOR_INVALID`; start again from the first page. `after` and `offset > 0` together
+  are `QUERY_STAGE_INVALID`.
+- A frame answer carries the cursor in the response header `X-Aouda-Next-Cursor`.
+
+A read of more than 10000 rows pages with `after`. To move a whole table, export it as column-batch frames:
+`POST /api/databases/{db}/tables/{name}/export` ([reference](../reference/http-api.md)). (**Query-3, next train**)
+
+## The answer
+
+A `200` is one JSON object of column arrays:
+
+| Member | Meaning |
+|---|---|
+| `columns`, `types` | Each output's name and its static type (`Int64`, `String`, `Boolean`, `Timestamp`, `Decimal(38,2)`, …). |
+| `data` | One array per column, in the order of `columns`. |
+| `rowCount` | Rows in this page. |
+| `nextCursor` | The cursor of the next page, when there is one (above). |
+| `warnings` | `QUERY_PAGE_CUT` when a page that cannot page was cut by `limit`. |
+| `stats` | `rowsScanned`, `rowsReturned`, `segmentsAccessed`, `executionMs`; `routedTo` when a materialized result answered; `spilledBytes` when a join spilled. |
+| `token` | A consistency token for read-your-writes. |
+
+Values are written in one form each ([the reference](../reference/http-api.md#post-apidatabasesdbquery) has them all): an integer is
+a number; a **decimal is a string** with exactly its scale (`"187.5000"`); a `Timestamp` is ISO 8601 text in UTC with a `Z` and up to
+seven fraction places (`"2026-11-30T15:30:00.1234567Z"`); a `Date` is `yyyy-MM-dd`; a float that is not finite is the string
+`"NaN"`, `"Infinity"` or `"-Infinity"`; a null is `null`. The JSON answer is always column arrays: the `format` query parameter is
+gone, and any `format=` is refused `400 INVALID_FORMAT`. A request whose `Accept` asks for the column-batch media type gets binary
+frames instead, with the same columns and types; both SDKs ask for them. (**Query-3, next train**)
+
+## What is refused
+
+A refusal is `400` with `code`, `error` and, for a refusal of the spec, a `path`: a JSON pointer to the member at fault. When
+more than one member is wrong the answer also has `errors`, each `{code, error, path}`. The spec is checked as a whole before it
+runs; a refusal that depends on the data (an overflow, a memory refusal, a cross join's size) comes when it runs.
+
+| You sent | Answer |
+|---|---|
+| A retired member or form (below) | `400 QUERY_FORM_RETIRED`, `path` at the member, naming its replacement |
+| `POST …/query/count` | `404 QUERY_FORM_RETIRED`: use a `group` with `aggregates` `[{"fn": "count", "as": "count"}]` |
+| A comparison with a `null` literal | `400 QUERY_NULL_COMPARISON`: use `isNull` / `isNotNull` |
+| `limit` 0, negative, or over 10000 | `400 QUERY_LIMIT_OUT_OF_RANGE` at `/limit` |
+| `offset` with no `orderBy`; `after` with no `orderBy` or with `offset`; `after` on a spec that cannot page | `400 QUERY_STAGE_INVALID` |
+| An `after` that does not open, has expired, or is another query's | `400 QUERY_CURSOR_INVALID` |
+| More than 8 joins | `400 QUERY_TOO_MANY_JOINS` at `/joins` |
+| A cross join over 10 000 000 pairs | `400 QUERY_CROSS_JOIN_TOO_LARGE` (decided on the rows you may read) |
+| A column or table that is not there | `400 COLUMN_NOT_FOUND`; `404 TABLE_NOT_FOUND` |
+| A partitioned table with no partition filter | `400 PARTITION_FILTER_REQUIRED` at the source: filter on the partition key, or set `crossPartitionAccess` on that source |
+| An expression of the wrong type | `400 QUERY_EXPR_TYPE`; an unknown function `SCHEMA_EXPR_UNKNOWN_FUNCTION` |
+| A `param` with no value, or a value nothing uses | `400 QUERY_PARAM_UNBOUND`, `QUERY_PARAM_UNUSED` |
+| A member the spec does not have, or one written twice | `400 REQUEST_MEMBER_UNKNOWN`, `REQUEST_MEMBER_DUPLICATE` |
+| A state the query was too big for | `400 STATEMENT_TOO_LARGE`: it can never fit; narrow it |
+| The server short of memory right now | `503 MEMORY_BUDGET_EXCEEDED` with `Retry-After`: retry after that interval |
+| A join that wrote more than its spill allowance | `400 QUERY_SPILL_LIMIT_EXCEEDED` |
+
+**What an old client gets.** The shape before protocol 4 is refused by name, and the answer says what to send instead:
+
+- the top-level `table`, string `select` items, `selectExpr`, `aggregates`, `groupBy` and `perKey`, a top-level
+  `crossPartitionAccess`, and `orderBy[].column`;
+- a join's `table`, `leftColumn(s)`, `rightColumn(s)` and `where`;
+- a `where` (or `having`, a `filter`, an `on` side) in the `and` / `or` / `groups` form, or a single `column` / `op` / `value` condition.
+
+<!-- golden: refuse-form-retired-where -->
+```json
+{
+  "database": "shop",
+  "from": {"table": "orders"},
+  "where": {"and": [{"column": "status", "op": "eq", "value": "paid"}]}
+}
+```
+
+answers
+
+<!-- golden: refuse-form-retired-where -->
+```json
+{
+  "error": "'where' is written as a WhereClause ('and' / 'or' / 'groups' / 'column'), the form retired in protocol 4; write an expression: {\"type\": \"call\", \"fn\": \"eq\", \"args\": [...]} (ADR 0076).",
+  "code": "QUERY_FORM_RETIRED",
+  "path": "/where"
+}
+```
+
+(A policy's `where`, a check and a transform's `when` keep the `and` / `column` / `op` form; this applies to queries and writes.)
+
+**Reserved.** The spec has places for features that are not built: `window`, `with`, `union`, a subquery source
+(`from.query`), `nearest`, `search` and `traverse` sources, an `asof` join, a non-equi join (`on[].op`), `exists`, `in` over a
+query, `any` / `all`, array functions and the zone argument of the date functions. They parse, and are refused
+`400 QUERY_FEATURE_RESERVED` with `path` at the member, so a client written today does not change when one is built.
+
+## How a query runs
+
+- **One scan, every temperature.** A query reads hot segments, cold segments and the write buffer through one path and one
+  predicate evaluator, so an answer is the same whichever tier holds a row; a row you have just written is read. A read takes one
+  view of each table it names when it starts: a concurrent write, flush or compaction is seen wholly or not at all. No
+  transaction spans two tables, so a join reads each table at its own instant.
+- **Row groups are skipped from their statistics.** A row group of 8,192 rows that cannot match the filter is not read, and one
+  that all matches is not filtered; only the filter's columns are decoded first. `count`, `sum`, `min`, `max` and `avg` of a
+  plain column of a single source are answered from a row group's statistics when it has no deleted row. A filter that binds
+  every series column by equality reads only that series; `orderBy` with a `limit` keeps a top-K whose threshold skips row
+  groups that cannot beat it; and a large scan runs on several workers within the query's CPU grant. The answer does not depend
+  on any of this.
+- **Partitions.** A filter on the partition key prunes whole segments. A partitioned table read with no partition filter is
+  refused (`PARTITION_FILTER_REQUIRED`) as a cost guard; `crossPartitionAccess` on a source waives that guard for that source
+  and nothing else: the rows are still what the caller's `read` statements admit. The data-plane listener does not honour it.
+  See [Row conditions](../auth/authorization.md#row-conditions).
+- **Joins** keep the order you write them in. Which input of a join is held as the hash table is chosen by size, not by position,
+  and a join that outgrows its memory spills to disk (`stats.spilledBytes`).
+- **Security is per source.** The caller needs `read` on every table the query names (`403 AUTH_POLICY_DENIED` when it has
+  none), and each source is read under that caller's row conditions on that table before any join, group or page. A row the
+  caller may not read is not there: an outer join answers it as unmatched, and an `anti` join keeps a left row whose only
+  matches the caller may not read.
+- **Memory is governed per query.** Every stage is charged to one grant. A query that can never fit is `400 STATEMENT_TOO_LARGE`
+  (no `Retry-After`: narrow it); one refused because other work holds the memory is `503` and a retry can succeed.
+- **A maintained result can answer.** A query over one source whose shape a current [materialized query](materialized.md#routing-a-read-to-a-maintained-result)
+  holds is read from it (`stats.routedTo`); the answer is the table's, to the last cell. A query with a join is never routed.
+- **Read preference and consistency.** `readPreference`, `at_least`, `waitMs` and the other consistency parameters are query
+  parameters or headers of the route ([reference](../reference/http-api.md#post-apidatabasesdbquery)).
+
+What to watch on [`GET /api/admin/metrics`](../reference/http-api.md#admin-metrics): `aouda.query.rows_scanned_total` (by `tier`),
+`row_groups_read_total`, `row_groups_pruned_total`, `segments_pruned_total` (by `reason`) and `parallel_scans_total`. A query that
+reads more cold rows than expected shows in `rows_scanned_total{tier="cold"}`; one that prunes nothing shows in
+`row_groups_pruned_total`. (**Query-3, next train**)
+
+## See also
+
+- [HTTP API: `POST /api/databases/{db}/query`](../reference/http-api.md#post-apidatabasesdbquery): every member, code and value form.
+- [Named queries](named-queries.md): the same spec stored in the declaration, with parameters, a count and a fixed order choice.
+- [Materialized queries](materialized.md): a spec maintained as a table.
+- [Real-time streaming](real-time.md): a spec as a subscription.
+- [Bulk mutations](bulk-mutations.md): `update` and `delete` take the same expression as a `where`.

@@ -372,8 +372,12 @@ Common mistake: assuming a unified `Aouda.CreateClient()` symbol exists in this 
 
 ```csharp
 // Remote .NET client package
+using Aouda.Abstractions.Query;   // Query, Ex
+using static Aouda.Abstractions.Query.Ex;
+
 using var client = new AoudaClient("http://localhost:5000", "default");
-var rows = await client.GetTable("orders").Where("total", "gte", 50).ToListAsync();
+var result = await client.QueryAsync(
+    Query.From("orders").Where(Gte(Col("total"), Literal(50))).Limit(10).Build());
 ```
 
 Expected result: remote query executes through server HTTP API.
@@ -383,15 +387,15 @@ Common mistake: using `Aouda.Abstractions` directly in app code instead of insta
 ### TypeScript example
 
 ```typescript
-import { createAoudaClient } from "@aouda/client";
+import { createAoudaClient, fx } from "@aouda/client";
 
 const client = createAoudaClient({
   serverUrl: "http://localhost:5000",
   database: "default",
 });
 
-const result = await client.table("orders")
-  .where("total", ">", 50)
+const result = await client.query("orders")
+  .where(fx.gt(fx.col("total"), fx.lit(50)))
   .limit(10)
   .execute();
 ```

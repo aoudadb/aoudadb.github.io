@@ -7,9 +7,9 @@ parent: "Guides"
 # What a browser-tier read cannot do
 
 Document status: Complete (P40 S09)  
-Last updated: 2026-08-21
+Last updated: 2026-12-08
 
-A **browser-tier** caller is `anonymous` (no credential) or an end user's session on the **data-plane listener**. It cannot compose an ad-hoc `QueryMessage`. It sends a named-query **name** plus arguments. This page is the list that page should have been: what that surface refuses, why, and what to do instead.
+A **browser-tier** caller is `anonymous` (no credential) or an end user's session on the **data-plane listener**. It cannot compose an ad-hoc query spec. It sends a named-query **name** plus arguments. (**Query-3, next train**) A named query is a [query spec](../reference/http-api.md#named-queries) with parameters; every limit below is a rule about what that spec may hold, checked at `schema/apply`. This page is the list that page should have been: what that surface refuses, why, and what to do instead.
 
 Enumerable tables below are generated from the validators that enforce them. If a table and the engine disagree, the engine wins and this page is stale — pinned by `BrowserTierReadLimitsDocsTests`.
 
@@ -23,9 +23,10 @@ Enumerable tables below are generated from the validators that enforce them. If 
 |---|---|
 | See the allowed operators / routes / subscribe refusals | [Generated tables](#generated-from-the-validators) |
 | Know why my watchlist `in` filter is legal | [Partition-filter rule](#partition-filter-rule) |
+| Make a facet optional, or let the caller choose a page size | [Optional predicates](#optional-predicates-ifparam) and [Page size and offset](#what-you-can-do) |
 | Know why `crossPartitionAccess` does nothing in the browser tier | [`crossPartitionAccess` on the data-plane listener](#crosspartitionaccess-on-the-data-plane-listener) |
 | Page a list with "1–25 of 412" | [What you can do](#what-you-can-do) (`count` / `totalMatches`) |
-| Sort by a computed value | [Stored `derived` columns or computed MQ outputs](#no-expression-orderby) |
+| Sort by a computed value | [An expression in `orderBy`](#ordering-by-an-expression) |
 | Last-price at ~10 Hz | [Conflation](#conflate-is-a-no-op-on-insert-only-streams) |
 
 ---
@@ -69,14 +70,17 @@ Hand-written rationale is in the sections after this block. Do not edit the tabl
 | `Date` |
 | `String` |
 
-### Named-query subscribe restrictions
+### Subscription restrictions (`Live`)
 
-| Feature |
-|---------|
-| `joins` |
-| `selectExpr` |
-| `distinct` |
-| `offset` |
+| Stage | Rule | Code |
+|-------|------|------|
+| `joins` | a per-event join would be a second live evaluator (BL-170) | `QUERY_STAGE_NOT_SUBSCRIBABLE` |
+| `group` | aggregates are a materialized query's | `QUERY_STAGE_NOT_SUBSCRIBABLE` |
+| `having` | follows group | `QUERY_STAGE_NOT_SUBSCRIBABLE` |
+| `distinct` | a distinct row set is a materialized query's | `QUERY_STAGE_NOT_SUBSCRIBABLE` |
+| `offset` | a non-zero offset; the snapshot is the matching set (up to its limit) | `QUERY_STAGE_NOT_SUBSCRIBABLE` |
+| `after` | a subscription does not page | `QUERY_STAGE_NOT_SUBSCRIBABLE` |
+| `now()` | read once per query, so a standing subscription cannot keep it current | `QUERY_STAGE_NOT_SUBSCRIBABLE` |
 
 ### Data-plane route allowlist
 
@@ -100,11 +104,13 @@ Hand-written rationale is in the sections after this block. Do not edit the tabl
 <!-- END GENERATED BROWSER-TIER-LIMITS -->
 
 
-`orderBy` takes **catalog column names** of those types. A `selectExpr` alias is not a sort key. `Byte`, `Bool` and `Float32` are sortable (**BL-1774, 0.17.1**). `Guid` and vectors are valid column types and are **not** sortable. So are the six [array types](array-columns.md), which are valid column types that cannot be sorted on at all. (**BL-035, 0.9.0**)
+(**Query-3, next train**) An `orderBy` key is an expression (`{"expr": …, "descending"?}`) whose static type is one of those types. `Byte`, `Bool` and `Float32` are sortable (**BL-1774, 0.17.1**). `Guid` and vectors are valid column types and are **not** sortable. So are the six [array types](array-columns.md), which are valid column types that cannot be sorted on at all: such a key is `QUERY_EXPR_TYPE`. (**BL-035, 0.9.0**)
 
-Subscribe refusals return `NAMED_QUERY_SUBSCRIBE_UNSUPPORTED`. (**BL-035, 0.9.0**) A subscription whose `conflate.key` names an [array column](array-columns.md) is refused with `ARRAY_COLUMN_UNSUPPORTED` (a named query that filters on one is already refused at `schema apply`). HTTP execute of the same name still works.
+A subscription refuses what the `Live` table lists, with `QUERY_STAGE_NOT_SUBSCRIBABLE`. (**Query-3, next train**) The code names the stage in its `path` (`/spec/<stage>`, or `/name` for a named subscription whose stored definition is not `Live`). A subscription whose `conflate.key` names an [array column](array-columns.md) is refused with `ARRAY_COLUMN_UNSUPPORTED` (a named query that filters on one is already refused at `schema apply`). HTTP execute of the same name still works: the `Live` restriction is about a standing result, not about the query.
 
-`POST /api/databases/{db}/query` and `POST /api/databases/{db}/query/count` are **not** on the allowlist. On the data-plane they are **404**.
+`POST /api/databases/{db}/query` is **not** on the allowlist. On the data-plane it is **404**. `POST /api/databases/{db}/query/count` is retired on every listener (`404 QUERY_FORM_RETIRED`); a count of matches on a paged list is the named query's `count: true` and its `totalMatches` (see below). (**Query-3, next train**)
+
+The restrictions of a named query's *definition* are in [Named queries](named-queries.md#what-a-definition-may-hold) and in the [HTTP API](../reference/http-api.md#named-queries).
 
 ---
 
@@ -116,7 +122,7 @@ Subscribe refusals return `NAMED_QUERY_SUBSCRIBE_UNSUPPORTED`. (**BL-035, 0.9.0*
 
 **Does not satisfy the guard:** `nin`, ranges (`gt` / `lt` / `gte` / `lte`), `between` (which is `gte ∧ lte`), and `like` — including a pure prefix pattern such as `Ticker like 'EQN%'`, which looks prunable but is not: the guard is an access gate, and a pattern is not an enumeration of key values. A **prefix** of a composite key on a query that **reads rows** is refused — there is no prefix exception for scans.
 
-**Key-only DISTINCT** (the one exception): projection and predicate on raw partition-key columns only, and at least one partition key constrained by `eq`/`in`. That is the path for "which sources exist for this ticker?" It runs as a scan pruned to the constrained keys, and row groups the filter selects whole are answered from their statistics (**architecture review, 0.3.0**). Before, it was answered from the partition directory without reading row data, so a partition whose rows were deleted or truncated still appeared, and it was refused with `PARTITION_FILTER_REQUIRED` when the directory was incomplete (`data/` residue, a `_shared/` bucket) or over 10 000 tuples. Neither refusal remains.
+**No exception for a key-only `distinct`** (**Query-3, next train**). The guard is per source and has no exception: a `distinct` over partition-key columns needs `eq` / `in` on **every** partition-key column too, or its source's `crossPartitionAccess`. Before the query spec, a key-only DISTINCT with one key constrained passed (the "which sources exist for this ticker?" query); a definition of that query binds every key.
 
 Pinned by `PartitionFilterRuleTests` (engine, per operator, including the watchlist `in`+`eq` shape) and `PartitionFilterRuleDataPlaneTests` (named query HTTP + subscribe on the data-plane).
 
@@ -128,19 +134,19 @@ Pinned by `PartitionFilterRuleTests` (engine, per operator, including the watchl
 
 ### `crossPartitionAccess` on the data-plane listener
 
-**Rule.** `crossPartitionAccess` is a per-call field on the **admin** listener: a named-query execute or batch item takes it, and so does a subscribe message. The **data-plane listener (the browser tier) ignores it**, so the partition-filter guard decides, and the `PARTITION_FILTER_REQUIRED` message says so. A named-query *definition* cannot set it. A browser could not use it anyway: data-plane `/query` and `/query/count` are 404; no credential on the admin listener is 401; ad-hoc WS `target` subscribe is `NAMED_QUERY_SUBSCRIBE_REQUIRED`. (**BL-1227, 0.9.0**)
+**Rule.** `crossPartitionAccess` is a per-call field on the **admin** listener: a named-query execute or batch item takes it, and so does a subscribe message. The **data-plane listener (the browser tier) ignores it**, so the partition-filter guard decides, and the `PARTITION_FILTER_REQUIRED` message says so. A named-query *definition* may carry `from.crossPartitionAccess: true` itself, as its author's standing waiver: it is part of the reviewed definition (appendix `A-10`), where the per-call flag is the caller's. A browser could not use the per-call flag anyway: data-plane `/query` is 404; no credential on the admin listener is 401; an ad-hoc WS subscribe (a `spec` rather than a `name`) is `NAMED_QUERY_SUBSCRIBE_REQUIRED`. (**BL-1227, 0.9.0**; **Query-3, next train**)
 
-**Why.** A definition that granted an unbounded scan would not be reviewable at persist time (`D-20`). The flag is a **cost guard**, not a confidentiality boundary: it waives the partition-filter guard and nothing else, so it never changes which rows a credential sees. It is unreachable from the browser by design.
+**Why.** The flag is a **cost guard**, not a confidentiality boundary: it waives the partition-filter guard and nothing else, so it never changes which rows a credential sees. It is unreachable from the browser by design.
 
-**Instead:** bind the partition key in the named query's `where` clause, or in the `where` of the caller's `execute` statement (the server adds it: `principal.id` or an attribute's values); an aggregate / latest-per-key MQ over the universe, with a named query over its result; or `in` covering every partition key.
+**Instead:** bind the partition key in the named query's `where`, or in the `where` of the caller's `execute` statement (the server adds it: `principal.id` or an attribute's values); an aggregate / latest-per-key MQ over the universe, with a named query over its result; or `in` covering every partition key.
 
-Admin analytics still use `.WithCrossPartitionAccess()` / `crossPartitionAccess: true` on the **admin** listener. That is not a browser-tier recipe.
+Admin analytics still set `from.crossPartitionAccess` in the spec (`Source.Table(...).WithCrossPartitionAccess()` in C#) or `crossPartitionAccess: true` on a named call, on the **admin** listener. That is not a browser-tier recipe.
 
 ---
 
 ## No parameter in identifier position
 
-**Rule.** Table, column, operator, sort direction, and function names are fixed at definition time (`D-3`). `{ "op": { "param": "cmp" } }` fails apply (`NAMED_QUERY_IDENTIFIER_PARAM`).
+**Rule.** Table, column, function, unit and sort-direction names are fixed at definition time (`D-3`). A `param` node stands for a **literal** (or for `limit` / `offset`, below), never for a name. A `param` where a function takes a literal-only argument (the unit of `dateTrunc`, the digits of `round`, a `cast` type) is refused `QUERY_EXPR_TYPE` at apply. (**Query-3, next train**) `NAMED_QUERY_IDENTIFIER_PARAM` is gone: the spec has no identifier position that takes an expression, so there is nothing for it to refuse.
 
 **Why.** The name is reviewable and the cost is boundable only if identifiers are static.
 
@@ -150,29 +156,35 @@ Admin analytics still use `.WithCrossPartitionAccess()` / `crossPartitionAccess:
 
 ## Aggregates on the data plane: declared in the definition, not built by the caller
 
-**Rule.** A named query is a parameterized `QueryMessage`. A definition may declare `aggregates` / `groupBy` (and `perKey`), checked at `schema/apply` under `/query`'s rules ([HTTP API](../reference/http-api.md)); the browser passes parameters, never a new aggregate (**BL-796, 0.3.0** — until then these keys were silently dropped and the definition answered plain rows). Subscribe refuses an aggregate or per-key definition. Ad-hoc `POST …/query` takes `aggregates` / `groupBy` on the admin listener (**ColumnarRead S16, 0.3.0**); that route stays 404 on the data plane. `.Aggregate(...)` on the fluent client stays an **engine / admin** API.
+**Rule.** A named query is a parameterized query spec. A definition may declare a `group` (its `by` keys with `aggregates`, or a `pick`) and a `having`, checked at `schema/apply` by the same validator as `/query` ([HTTP API](../reference/http-api.md)); the browser passes parameters, never a new aggregate. (**Query-3, next train**) A subscription refuses `group`, `having` and `distinct` (the `Live` table above). Ad-hoc `POST …/query` takes a `group` on the admin listener; that route stays 404 on the data plane. The C# `Agg` builder and the TypeScript `agg` builder stay **engine / admin** APIs.
 
 **Why.** The cost is the definition's, reviewed at apply — not the caller's.
 
-**Instead, when the answer must stay current as rows arrive:** an `aggregate` MQ whose public columns are the declared `outputName`s, then a named query over that result table (`D-24`). For a **count of matches** on a paged list, set `count: true` on the named query and read `totalMatches` (see below) — `count: true` beside `aggregates` is refused.
+**Instead, when the answer must stay current as rows arrive:** an aggregate materialized query, then a named query over that result table (`D-24`). For a **count of matches** on a paged list, set `count: true` on the named query and read `totalMatches` (see below) — `count: true` beside a `group` is refused (`NAMED_QUERY_COUNT_UNBOUNDED`).
 
 ---
 
-## Optional predicates (`whenParamPresent`)
+## Optional predicates (`ifParam`)
+<a id="optional-predicates-whenparampresent"></a>
 
-**Rule.** A predicate marked `"whenParamPresent": true` is **skipped entirely** when the caller omits that argument. An **unmarked** optional param omission becomes `Value = null` — for `eq`/`ne` that is `IS NULL`; for range/`in` operators it **throws** `NAMED_QUERY_PARAM_REQUIRED`.
 
-**`required` must be `false`.** Omitting `params.<name>.required` does **not** mean optional — the engine defaults it to `true`. A `whenParamPresent` condition whose param is still required fails schema apply with `NAMED_QUERY_OPTIONAL_PREDICATE_INVALID` (`whenParamPresent on '<name>' requires params.<name>.required to be false`). Set `"required": false` explicitly on every param used that way (an `enum` / `min` / `max` / `maxLength` alone is not enough).
+**Rule.** (**Query-3, next train**) A predicate wrapped in an `ifParam` node, `{"type": "ifParam", "param": "sector", "then": …}`, is **skipped entirely** when the caller leaves that argument out (or sends JSON `null`): the conjunct disappears and the rest of the `where` stands. An `ifParam` stands only as a **conjunct**: the whole `where` / `filter` / `having`, or a direct argument of an `and` that is itself a conjunct. Under `or`, `not`, `conditional`, in a join's `on` or in a `select` it would widen the read, so apply refuses it `NAMED_QUERY_OPTIONAL_PREDICATE_INVALID` (golden `refuse-if-param-under-or`). Outside a named definition (`/query`, a subscription's `spec`) it is refused the same way (golden `refuse-if-param-ad-hoc`).
 
-**What ships (`D-34`):** `"whenParamPresent": true` on any `and`-clause condition. Multiple conditions in the same `and` can independently carry the marker; omitting any subset is legal. `or`-clause conditions cannot carry the marker (fails apply). A marked condition never counts as partition-key coverage for `count: true` — the table must either be unpartitioned or all required partition predicates must be separately covered by non-marked conditions.
+**`required` for an optional parameter.** A parameter an `ifParam` names, and the parameter of the spec's `limit` / `offset`, is optional when `required` is omitted. Every other declared parameter is **required** when `required` is omitted. An `ifParam` over a parameter declared `"required": true` is refused `NAMED_QUERY_OPTIONAL_PREDICATE_INVALID`. Writing `"required": false` on the parameter anyway is allowed and says what is meant.
 
-**Example — optional facets, one definition:**
+**An optional parameter outside an `ifParam`.** An omitted optional argument that is a direct operand of `eq` / `ne` binds as `isNull` / `isNotNull` of the other operand. Anywhere else (`gt`, `in`, `like`, an arithmetic operand, …) the omission is `NAMED_QUERY_PARAM_REQUIRED` at `/args/<name>`.
+
+**Partition coverage.** A comparison under an `ifParam`, or of an optional parameter, never counts as partition-key coverage, for the [partition-filter rule](#partition-filter-rule) and for `count: true`.
+
+**Example — optional facets, one definition** (the `listings.screener` definition of the browser-tier example, `examples/p40-browser-tier/aouda.schema.json`, cut down to its `where` and `params`):
 
 ```json
 "where": {
-  "and": [
-    { "column": "currency", "op": "in",  "param": "currency", "whenParamPresent": true },
-    { "column": "sector",   "op": "eq",  "param": "sector",   "whenParamPresent": true }
+  "type": "call", "fn": "and", "args": [
+    { "type": "ifParam", "param": "currency",
+      "then": { "type": "call", "fn": "in", "args": [{ "type": "colRef", "col": "currency" }, { "type": "param", "name": "currency" }] } },
+    { "type": "ifParam", "param": "sector",
+      "then": { "type": "call", "fn": "eq", "args": [{ "type": "colRef", "col": "sector" }, { "type": "param", "name": "sector" }] } }
   ]
 },
 "params": {
@@ -183,39 +195,32 @@ Admin analytics still use `.WithCrossPartitionAccess()` / `crossPartitionAccess:
 
 Calling with `{}` omits both predicates and returns all rows. Calling with `{ "sector": "Tech" }` applies only the sector filter.
 
-**Instead (legacy):** send the full `in` list on every request, or ship one definition per facet combination — still valid, just more names.
+**Instead:** send the full `in` list on every request, or ship one definition per facet combination — still valid, just more names.
 
 ---
 
-## No expression `orderBy`
+## Ordering by an expression
 
-**Rule.** `orderBy` is catalog column names of sortable types (table above). Sorting runs before computed projection, so a `selectExpr` alias cannot be a sort key. Expression `orderBy` on the read path is not offered: it would forfeit the TopK path and cost O(matched rows) per request.
+**Rule.** (**Query-3, next train**; closes BL-183) An `orderBy` key is any expression of a sortable type (the table above), in the scope the stage allows: the source columns, or the `select` outputs by name. `orderBy: [{"expr": {"type": "colRef", "col": "changePct"}, "descending": true}]` is the common case; a computed key (`amount - coalesce(discount, 0)`) is legal. A key of type `Guid`, array or vector is `QUERY_EXPR_TYPE`. Every order is made total by appending the primary keys of the contributing sources, so the same query answers one order and can page with a cursor.
 
-**Why.** Pipeline order and a persist-time cost bound (`D-20`), not a missing function name.
-
-**Instead:**
-
-- A stored [`derived`](insert-transforms.md#derived-columns) column — write-time, physically stored, therefore a catalog column and **orderable**. Prefer this for sorts on a **base table**.
-- A [`computed` output](materialized.md#top-gainers-by-change-percent) on an **aggregate materialized query** — write-time, physically stored on the result table, therefore orderable with the same TopK gate. Prefer this for rankings like "top gainers by change %".
+**For a caller-chosen sort,** the definition lists the permitted orders in `orderByChoices` and the caller passes `orderByIndex`; a caller never sends an expression. A stored [`derived`](insert-transforms.md#derived-columns) column or a [`computed` output](materialized.md#top-gainers-by-change-percent) on an aggregate materialized query is still the choice for a ranking that must be answered from a stored, ordered value.
 
 ---
 
-## `selectExpr` result types
+## `select` result types
 
-**Rule.** Computed columns are always nullable. The query `types` array (and named-query codegen) reports a concrete type when the expression permits, and `"Unknown"` (codegen `"unknown"`) otherwise.
+**Rule.** (**Query-3, next train**) Every output of a spec has a **static type**, known before any row is read, and the answer's `types` array reports it. A computed output has no declaration, so the type comes from the expression:
 
 | Node | Result |
 |------|--------|
-| `colRef` | That column's catalog type; missing → Unknown |
-| literal | `int`/`short`/`byte` → Int32; `long` and in-range `ulong` → Int64; `float` → Float32; `double` → Double; `decimal` → Decimal at its own scale; `string` → String; `bool` → Bool. JSON numbers: no fraction and fits Int64 → Int64; (**LoadSpeed S13, 0.4.0**) a fraction of at most 18 digits → Decimal at the scale it is written with (`0.005` is `Decimal(18,3)`); otherwise Double |
-| arithmetic | Same widen as insert-time `NumericOp`: any Double/Float32 → Double; otherwise any Decimal → Decimal at the operator's scale (`+` / `-` the larger, `*` the sum, `/` at least 6 — see [`Decimal(p,s)`](schema.md#decimalps-a-decimal-stored-as-a-scaled-integer-columnarcore-s13-020); **LoadSpeed S13, 0.4.0**); both integer family → Int64 |
-| coalesce / conditional | Common type of inferable arms; mixed or an uninferable arm → Unknown |
-| `call` | `upper`/`lower`/`trim`/`concat`/`substring` → String; `round`/`roundTo` → Decimal (at scale `n` for `round(x, n)`, the larger scale for `roundTo`), Double when the value is Double, Int64 for an integer `round` (**LoadSpeed S13, 0.4.0**); `cast` → the named type (`"Decimal(p,s)"` for a decimal) |
-| unbound `param` | Unknown |
+| `colRef` | That column's catalog type |
+| `literal` | typed by its context: `"2026-11-30T00:00:00Z"` beside a `Timestamp` is a `Timestamp`; `12.50` beside a `Decimal(18,2)` is a decimal. With no typed operand: an integral JSON number is `Int64`, any other number `Double`, then `String` and `Bool` |
+| `arithmetic` | both integers → `Int64` (`/` truncates toward zero); either a float → `Double`; a `Decimal` with an integer or a decimal → `Decimal(38,s′)` (ADR 0077 `D-4`); anything else is `QUERY_EXPR_TYPE` |
+| `coalesce` / `conditional` | the common type of the arms |
+| `call` | `upper` / `lower` / `trim` / `concat` / `substring` → `String`; `round` / `roundTo` / `abs` / `min` / `max` → the input type; `cast` → the named type; `dateTrunc` / `dateAdd` → the input's type; `dateBin` / `now` → `Timestamp`; `datePart` → `Int32`; `dateDiff` → `Int64`; comparisons and logic → `Bool` (named `Boolean` in `types`) |
+| `param` | the type of its context |
 
-A JSON literal such as `0.9` is a decimal (`Decimal(18,1)`, **LoadSpeed S13, 0.4.0**; it was Double), so `price * 0.9` over HTTP is exact when `price` is a `Decimal(p,s)` and Double when `price` is Double. A CLR `decimal` literal stays Decimal.
-
-A definition using `selectExpr` also cannot be subscribed (table above; **BL-170**). HTTP execute still works.
+Golden `select-expressions-and-dates` shows `types` for a mix of these; it reports `Decimal(38,2)` for `amount - coalesce(discount, 0)` over a `Decimal(18,2)` column. A computed error (division by zero, an overflow, a cast that does not parse) makes **that value null**, in a `select` as in a `where`. How a decimal, a `Timestamp` or a non-finite float is written in an answer is on the value-type pages and in the [HTTP API](../reference/http-api.md).
 
 **Instead** for a stored, orderable typed column: [`derived`](insert-transforms.md#derived-columns) on a base table, or [`computed`](materialized.md#top-gainers-by-change-percent) on an aggregate materialized query.
 
@@ -236,11 +241,11 @@ Do not point a 10 Hz last-price grid at an insert-only table plus default `confl
 
 ---
 
-## `topNPerGroup` / `firstPerKey`
+## Top-N and first-per-key results
 
-**Rule.** Both types are declarable in `materializedQueries` and via HTTP create (204). `firstPerKey` is **MIN of `orderBy`**, not the first row that arrived — use a different order column if you need chronological first-arrival. `topNPerGroup` keeps at most N rows per group (or global top N when `groupBy` is omitted). The source table must have a primary key. The maintainer holds every observed source row in process memory so a demotion can promote `#N+1` without a refresh — point it at a compact per-key table, not a million-row fact table. Query / subscribe the result table by name; the planner does not auto-route Top-N.
+**Rule.** (**Query-3, next train**) There is no `type` to declare: a [materialized query](materialized.md) is a spec, and the server derives its maintained shape from it. A `group.pick` of one row per key ordered by one column is a **latest-per-key** result (`descending: true`) or a **first-per-key** result (ascending); a `pick` of `n > 1` rows per group, or with no `group.by`, is a **top-N-per-group** result. A first-per-key result is the **minimum of its order**, not the first row that arrived: use a different order column if you need chronological first arrival. A top-N result keeps at most N rows per group (or the global top N when `by` is omitted). The source table must have a primary key. The maintainer holds every observed source row in process memory so a demotion can promote `#N+1` without a refresh — point it at a compact per-key table, not a million-row fact table. Query / subscribe the result table by name; the planner does not auto-route Top-N.
 
-**Instead of ranking a full per-group aggregate at read time:** declare `topNPerGroup` so the result table and its subscription are size N (or groups × N).
+**Instead of ranking a full per-group aggregate at read time:** declare a `pick` so the result table and its subscription are size N (or groups × N).
 
 ---
 
@@ -256,21 +261,21 @@ Do not point a 10 Hz last-price grid at an insert-only table plus default `confl
 
 ## What you can do
 
-These are true on the current train (P40 S01–S09). They were missing from docs, not from the engine.
+These are true on the current train (P40 S01–S09, and the query spec of **Query-3, next train**). They were missing from docs, not from the engine.
 
 | Capability | How |
 |---|---|
 | Watchlist `in` on a partition key | `Ticker in $tickers AND Source eq $source` — one named query, one subscribe |
-| `latestPerKey` without an imperative create | `materializedQueries` map, `type: "latestPerKey"` |
+| A latest-per-key result without an imperative create | `materializedQueries` map: `{ "spec": … }` with a `group.pick` of one row, descending (**Query-3, next train**) |
 | Browser-tier read of an MQ result table | A named query over the result table, and an `execute` statement on it. Nothing is set on the MQ entry |
-| Candle columns named `high` / `open` | Aggregate MQ public shape is `outputName` on every read path (`D-31`) |
-| Distinct source list | `distinct: true` over partition-key columns with one key constrained ([key-only DISTINCT](#partition-filter-rule)). Answered on the scan, which skips row groups from their statistics (**architecture review, 0.3.0**). The partition-directory answer was retired — a directory outlives rows deleted from it — so deleted partitions no longer appear and `stats.distinctServedFromPartitionMetadata` is gone |
-| Paging | `limit` (required cap) + `limitParam` / `offsetParam` (param names; still need a numeric cap). Non-zero offset **disqualifies subscribe** |
-| "1–25 of 412" | `"count": true` on the definition → `totalMatches` on HTTP (omitted when false) and `total_matches` on `snapshot_complete`. Unbounded count fails apply (`NAMED_QUERY_COUNT_UNBOUNDED`). Ad-hoc `/query/count` stays 404 on the data plane |
-| Optional facets in one definition | `"whenParamPresent": true` on `and`-clause conditions **and** `"required": false` on those params (`D-34`). Omitting `required` defaults it to `true` and apply fails (`NAMED_QUERY_OPTIONAL_PREDICATE_INVALID`). Omitted arg skips the predicate; unmarked omission throws. `or` conditions cannot carry the marker. |
-| Bounded sort choice | Declare `orderByChoices` in the definition; pass `orderByIndex` (0-based) in execute or subscribe (`D-35`). Expression `orderBy` on arbitrary columns is still not offered (BL-183). |
+| Candle columns named `high` / `open` | An aggregate's `as` is its public column name on every read path (`D-31`) |
+| Distinct source list | `distinct: true` over partition-key columns, with **every** key constrained by `eq` / `in` like any read (no key-only exception since the query spec; **Query-3, next train**). Answered on the scan, which skips row groups from their statistics |
+| Page size and offset | `spec.limit` is an integer, or a `param` node whose `params` entry declares a `max` (the cap; `NAMED_QUERY_UNCAPPED_LIMIT` without one). `spec.offset` likewise. An unbound `limit` parameter is its `max`, an unbound `offset` parameter is `0`. A non-zero offset **disqualifies subscribe** (`QUERY_STAGE_NOT_SUBSCRIBABLE`). A page continues with `after` and the answer's `nextCursor` (**Query-3, next train**) |
+| "1–25 of 412" | `"count": true` on the definition → `totalMatches` on HTTP (omitted when false) and `total_matches` on `snapshot_complete`. Unbounded count fails apply (`NAMED_QUERY_COUNT_UNBOUNDED`). `POST …/query/count` is retired (`404 QUERY_FORM_RETIRED`) |
+| Optional facets in one definition | An `ifParam` node around each optional conjunct (`D-34`; **Query-3, next train**). An omitted argument skips the predicate. An `ifParam` stands only as a conjunct, and over a parameter not declared `"required": true` ([rule](#optional-predicates-ifparam)) |
+| Bounded sort choice | Declare `orderByChoices` in the definition; pass `orderByIndex` (0-based) in execute or subscribe (`D-35`). `orderBy` takes an expression, but only the definition writes it ([ordering by an expression](#ordering-by-an-expression)). |
 | Insert-only stream conflation | `"conflate": { "collapse_inserts": true }` on the subscribe message (`D-32`). Without this flag, default conflate is a no-op on insert-only ticks. |
-| Server-side ranking | `computed` on an `aggregate` MQ — physically stored, orderable as a first-class column (`D-36`). The `derived` alternative works on base tables. |
+| Server-side ranking | A computed `select` output of an aggregate MQ's spec — physically stored in the result table, orderable as a first-class column (`D-36`; **Query-3, next train**). The `derived` alternative works on base tables. |
 
 ---
 

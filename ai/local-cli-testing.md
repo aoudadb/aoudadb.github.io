@@ -76,9 +76,8 @@ with one coded line, the last on standard error ([codes](../reference/cli.md#sta
 | Sign in / init against someone else's running server | Wrong admin, wrong data; init is for **this** server's setup mode |
 | `POST /api/databases/{db}/query` on the **data-plane** | **404 by design.** Execute `POST /named-queries/{name}/query` (or batch). Ad-hoc query is admin-listener only. |
 | `partitionKey: 1` (or a bare number) on a column | `INVALID_REQUEST`. Table-level: `"partitionKey": [{"column":"Ticker"},{"column":"Source"}]`, `"clusterColumns": ["Time"]` |
-| Named-query `where` as a JSON **array** | Use an object: `{ "and": [ … ] }` (same for join `on`) |
-| `offsetParam` without a positive `"offset"` cap | Schema apply fails |
-| `Timestamp` as the time column for some `latestPerKey` / `aggregate` paths | `Invalid cast from DateTime to Int64`. Prefer **Int64** epoch milliseconds for that `orderBy` / time-bucket input when you hit this |
+| A named query written as a top-level `table` / `where` / `select`, or its `where` as a JSON **array** or an `{ "and": [ … ] }` object | `400 QUERY_FORM_RETIRED` naming the member (**Query-3, next train**). A definition is `{ "spec": { "from": …, "where": <expression>, "select": […], "limit": … }, "params": … }`; the `where` is an expression, `{ "type": "call", "fn": "and", "args": [ … ] }`, and a join's `on` is `[{ "left": <expression>, "right": <expression> }]` |
+| A `limit` or `offset` that is a `param` whose declaration has no `max` | Schema apply fails: `NAMED_QUERY_UNCAPPED_LIMIT` |
 | Treat query `data` as an array of row objects | Default body is **columnar**: `columns` + `data` + `rowCount` |
 | Data-plane CORS as an indexed env key (`…CorsOrigins__0=…`) or a JSON **array** | `CorsOrigins` is a **single string** (comma-separated origins). Indexed/`__0` binding can crash Kestrel on 0.1.9 |
 
@@ -109,7 +108,7 @@ Aouda__Listeners__DataPlane__CorsOrigins=https://app.example.com
 
 - Apply envelope wraps the document: `{ "schema": { … }, "options": { "allowDestructive": true } }`. A bare table map is not the HTTP body.
 - Browser / data-plane callers execute by **name** (string literal from the schema). See [Named queries](../guides/named-queries.md) and [Direct client access](../guides/direct-client-access.md).
-- For product-shaped examples (watchlist, `latestPerKey`, candles), see [Market data](../guides/market-data.md) and `examples/p40-browser-tier/`.
+- For product-shaped examples (watchlist, latest quote per key, candles), see [Market data](../guides/market-data.md) and `examples/p40-browser-tier/` (the watchlist and the candles are declared on a `spec`).
 
 ---
 

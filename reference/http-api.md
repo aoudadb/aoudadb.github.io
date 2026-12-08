@@ -25,6 +25,8 @@ release whose wire contract changed since the last, additive or not. **There is 
 version, and a request naming another is refused. The client SDKs send it on every request; use the SDK release published with the
 server.
 
+(**Query-3, next train**) The read surfaces of protocol 4 take the [query spec](#post-apidatabasesdbquery): `POST …/query`, the branch query, a named query's `spec`, a materialized query's `spec` and a subscription's `spec` are one document, and a write's `where` is the same expression. A member of the query shape protocol 3 used is refused `400 QUERY_FORM_RETIRED`, naming the member and its replacement ([Retired members](#retired-members)).
+
 ### Request Header
 ```
 X-Aouda-Protocol-Version: 4
@@ -720,7 +722,7 @@ The token is an opaque sortable **66-character lowercase hex** string (**consist
 | Action | `onExceeded` / `X-Aouda-On-Exceeded`: `wait` → 409 `TOKEN_UNSATISFIED`; `fetchPrimary` → 421 `TOKEN_FETCH_PRIMARY` (server does **not** proxy); `fail` → 409 immediately. **Omitted default is role-aware** (BL-525): `wait` on `Primary`/`Standalone`, `fetchPrimary` on a secondary. Explicit `fetchPrimary` is still 421 on every role. |
 | Named-query freshness | Declared on the named query, keyed by the path/batch/subscribe **name**. A name with no `freshness` block is fail-safe (primary-only + `readYourWrites`). Loosening is 400 `FRESHNESS_LOOSENED`. |
 | Materialized query | (**WorkloadCore, 0.3.0**) A token-bearing read of a materialized query (`POST .../materialized-queries/{name}/query`, subscribe) is covered only when the query is **current** for that token by the one rule its status reports as `current`: no lost update, nothing queued or in flight for it or for the queries it is built on, no commit to its source still being routed, and its frontier at or past the token. Before, the frontier alone was compared, so a query that had lost an update, or whose bulk load or routed commit was not yet in its result, answered a token its frontier covered. The same rule judges a named query whose table or join side is a result (execute and batch) and a `/query` whose join side is a result; a read of several results is covered by the lowest of them, and its response token is no higher. |
-| Formula table | (**ADR 0072, 0.14.0**) A token on any read of a table that has an `Expression` column (`/query`, `/query/count`, a join side, a named query, subscribe) — input rows included — is judged by the **formula maintainer's progress**: it is covered once every commit up to the token has been recomputed, and a commit that left a value unchanged covers it. A lapse is `409 TOKEN_UNSATISFIED` whatever `onExceeded` says (`fetchPrimary` does not turn it into a `421`; `fail` answers `409` at once). A replica answers `421 FORMULA_TOKEN_REQUIRES_PRIMARY`; a node whose maintainer is not running, `503 FORMULA_NOT_MAINTAINED`. A read joining a formula table and a materialized query's result is covered as far as both are; a materialized query built over a formula table is not yet judged by the formula maintainer (BL-1486). A snapshot's token and a change event's token are covers (keep the highest), a notice's is not. See [Formulas](../guides/formulas.md#when-values-change-eventual-consistency-and-tokens). |
+| Formula table | (**ADR 0072, 0.14.0**) A token on any read of a table that has an `Expression` column (`/query`, a join side, a named query, subscribe) — input rows included — is judged by the **formula maintainer's progress**: it is covered once every commit up to the token has been recomputed, and a commit that left a value unchanged covers it. A lapse is `409 TOKEN_UNSATISFIED` whatever `onExceeded` says (`fetchPrimary` does not turn it into a `421`; `fail` answers `409` at once). A replica answers `421 FORMULA_TOKEN_REQUIRES_PRIMARY`; a node whose maintainer is not running, `503 FORMULA_NOT_MAINTAINED`. A read joining a formula table and a materialized query's result is covered as far as both are; a materialized query built over a formula table is not yet judged by the formula maintainer (BL-1486). A snapshot's token and a change event's token are covers (keep the highest), a notice's is not. See [Formulas](../guides/formulas.md#when-values-change-eventual-consistency-and-tokens). |
 | Bulk-load commit | Field is `token`, **not** `walPosition` |
 | Streaming | Optional `token` on `snapshot`, `snapshot_complete`, `change`, `heartbeat` alongside `version`. `resume_from` remains the change-event sequence. Subscribe may send `at_least` / `wait_ms` / `on_exceeded`. Heartbeat `version` is **not** a WAL sequence. |
 
@@ -760,29 +762,58 @@ All errors return a JSON body with this structure:
 }
 ```
 
+(**Query-3, next train**) A refusal of a [query spec](#post-apidatabasesdbquery), of a write's `where` or `orderBy`, and of a materialized-query create adds two members. Both are absent from every other refusal.
+
+| Member | Meaning |
+|---|---|
+| `path` | A JSON pointer ([RFC 6901](https://www.rfc-editor.org/rfc/rfc6901)) into the **request body**, at the member at fault: the most specific one (`/select/1/as`, `/joins/0/on/0/left`, `/where/args/1`). For a member that is missing, where it would be (`/database`). For a stage refused as a whole while the query runs (`STATEMENT_TOO_LARGE`, `MEMORY_BUDGET_EXCEEDED`, `QUERY_AGGREGATE_OVERFLOW`, `QUERY_SPILL_LIMIT_EXCEEDED`), the stage (`/group`, `/group/aggregates/0`, `/joins/0`). A named-query batch slot's path is rooted at the batch body (`/queries/1/args/cid`); a write batch's at the operation (`/operations/2/where`); a materialized-query create's at the create body (`/spec/joins`). Absent when the refusal belongs to no member of the body: the retired `…/query/count` route, an unknown named query |
+| `errors` | When the validator found **more than one** refusal: every one as `{ "code", "error", "path" }`, in document order. The first is also the envelope's own `code`, `error` and `path`. Absent when there is one refusal |
+
+A refusal is raised by one **layer**, and the layers run in this order; the first that refuses answers, and `errors` lists that layer's refusals only: the strict reader (malformed JSON, a member written twice, a [retired member or form](#retired-members), an unknown member, a missing `database`), the route (the body's `database` against the path's), the validator (the shape of the query: names, types, stages, limits), the binding (the catalog and the caller: `TABLE_NOT_FOUND`, `COLUMN_NOT_FOUND`, `PARTITION_FILTER_REQUIRED`, the cursor) and the run (`QUERY_AGGREGATE_OVERFLOW`, the memory refusals). Nothing is read until the binding has passed.
+
+A refusal of a column that does not exist, from `POST …/query`:
+
+<!-- golden: refuse-column-not-found -->
+```json
+{
+  "error": "Column 'nope' not found in 'orders'.",
+  "code": "COLUMN_NOT_FOUND",
+  "path": "/select/0/expr/col"
+}
+```
+
+`details` keeps its meaning (free text, for example `pathDatabase=… bodyDatabase=…` on a `database` that is not the route's). `requestId` is on every refusal, as before.
+
 ### Request bodies are read strictly
 
 Every JSON request body on every route — both listeners — is read strictly, at any depth, and a body the server cannot read is
 refused before anything is read or written:
 
-- **A member the route does not take is `400 REQUEST_MEMBER_UNKNOWN`** — `"wehre"` for `"where"`, `"limt"` for `"limit"`, a member
-  in a nested object, a list item or a condition. The `error` names the member and its JSON path, and `remedy` lists the names that
-  object takes when the server knows them:
+- **A member the route does not take is `400 REQUEST_MEMBER_UNKNOWN`** — `"hvaing"` for `"having"`, `"limt"` for `"limit"`, a member
+  in a nested object or a list item. The `error` names the member and its place; `path` points at it. On a query spec, a write's `where` and `orderBy`, and a materialized-query create, member names are **exact**: they are camelCase, and `"Limit"` is another, unknown, member. (**Query-3, next train**)
 
+  <!-- golden: refuse-member-unknown -->
   ```json
   {
-    "error": "The request body has a member 'wehre' this route does not take, at $.wehre.",
+    "error": "Unknown member 'hvaing'.",
     "code": "REQUEST_MEMBER_UNKNOWN",
-    "details": null,
-    "requestId": null,
-    "remedy": "Remove it, or spell it as one of: database, table, select, where, orderBy, limit, offset, …"
+    "path": "/hvaing"
   }
   ```
 
-- **A member given twice in one object is `400 REQUEST_MEMBER_DUPLICATE`** — also in another case (`"name"` and `"NAME"`: member
-  names are read without case, so they are one member), inside a `set` or `args` map, and inside a cell's object value. `error`
-  names it: *The request body gives 'and' twice, at $.where.and: each member once.*
-- **The routes that read their body by hand keep the case**: `POST …/rows`, a JSON `:append`, the branch routes (create, diff, merge, query, insert) and
+- **A member given twice in one object is `400 REQUEST_MEMBER_DUPLICATE`**, with `path` at the second. On a query spec the names are compared exactly; on the other routes also in another case (`"name"` and `"NAME"` are one member), inside a `set` or `args` map, and inside a cell's object value. `error` names it: *Member 'limit' appears twice.* (**Query-3, next train**)
+
+  <!-- golden: refuse-member-duplicate -->
+  ```json
+  {
+    "error": "Member 'limit' appears twice.",
+    "code": "REQUEST_MEMBER_DUPLICATE",
+    "path": "/limit"
+  }
+  ```
+
+- **A literal is a JSON scalar.** An object or an array is never a value: a query's `literal` holds a string, a number, a boolean or `null` (`400 INVALID_REQUEST`, *there is no array literal*), and a list for `in` / `nin` is written as arguments, or as one `param` bound to an array. (**Query-3, next train**)
+- **The routes that read their body by hand keep the case**: `POST …/rows`, a JSON `:append`, the branch routes (create, diff, merge, insert) and
   `schema/seed` take their member names exactly as written — `"Columns"` is `REQUEST_MEMBER_UNKNOWN` there, and so is `"TABLE"` beside
   `"table"`.
 - **Any other body that cannot be read is `400 INVALID_REQUEST`** with the path: not JSON, a value of the wrong type, an empty body,
@@ -807,10 +838,11 @@ document** and its `schema/apply` envelope (`SCHEMA_UNKNOWN_MEMBER`), and a **po
 [Client → Server Messages](#client--server-messages)).
 
 **What an old client gets.** Up to 0.17 a member a body did not take was dropped and a repeated member kept its last copy: a misspelt
-`where` read **every row**, `"limt": 1` on `DELETE …/rows` deleted every match, and a `where` with two `and` lists kept only the
-second. A client that sends a stray member — a misspelling, a field of another version, a response's field echoed back — now gets
-`400 REQUEST_MEMBER_UNKNOWN` instead, and nothing is applied. `@aouda/client` and `Aouda.Client` send no member the server does not
-read; `@aouda/client`'s `MaterializedQueryDefinition` lost `storage` and `updateMode`, which the server never read.
+member read **every row**, and `"limt": 1` on `DELETE …/rows` deleted every match. A client that sends a stray member — a misspelling, a
+field of another version, a response's field echoed back — now gets `400 REQUEST_MEMBER_UNKNOWN` instead, and nothing is applied.
+`@aouda/client` and `Aouda.Client` send no member the server does not read; `@aouda/client`'s `MaterializedQueryDefinition` lost
+`storage` and `updateMode`, which the server never read. A client that sends the **query shape of protocol 3** gets
+`400 QUERY_FORM_RETIRED` naming the member and its replacement — see [Retired members](#retired-members).
 
 ### Error Codes
 
@@ -818,30 +850,92 @@ read; `@aouda/client`'s `MaterializedQueryDefinition` lost `storage` and `update
 
 | Code | HTTP Status | Description |
 |------|-------------|-------------|
-| `INVALID_REQUEST` | 400 | Request body is malformed or missing required fields; or request body `database` does not match URL path; or a `where` (or a group inside it, or a `joins[].where`) holds no condition (see [Where Clause](#where-clause)). Every body or value that does not bind is this code, with its path, in the route's own envelope — never the framework's validation body |
-| `REQUEST_MEMBER_UNKNOWN` | 400 / WS error | A request body — or a realtime client message — has a member its route or message does not take, at any depth. `error` names the member and its JSON path; `remedy` lists the names that object takes. Nothing is read or written. Not retryable: remove the member or spell it as the route does. See [Request bodies are read strictly](#request-bodies-are-read-strictly). Up to 0.17 the member was dropped without a word |
+| `INVALID_REQUEST` | 400 | Request body is malformed or missing required fields; or request body `database` does not match URL path. (**Query-3, next train**) On a query spec: a missing `from`, a member of the wrong JSON type, a value outside an enum (`joins[].type`), an alias that is not an identifier, a `literal` that is an object or an array; on a write, a missing `where` (`path` `/where`). Every body or value that does not bind is this code, with its `path`, in the route's own envelope — never the framework's validation body |
+| `REQUEST_MEMBER_UNKNOWN` | 400 / WS error | A request body — or a realtime client message — has a member its route or message does not take, at any depth. `error` names the member and its JSON path; `remedy` lists the names that object takes (on a query spec, a write's `where` and `orderBy` and a materialized-query create, `path` points at the member and names are exact (**Query-3, next train**)). Nothing is read or written. Not retryable: remove the member or spell it as the route does. See [Request bodies are read strictly](#request-bodies-are-read-strictly). Up to 0.17 the member was dropped without a word |
 | `REQUEST_CONTENT_TYPE_UNSUPPORTED` | 415 | A request body was sent with a content type its route does not read — `text/plain`, or none, where the route reads JSON. `error` names the type sent. Nothing is read or written. Not retryable: send the body with `Content-Type: application/json` (or the column-batch type where a route names it). Up to 0.17 it was the framework's ProblemDetails, with no `code` |
-| `REQUEST_MEMBER_DUPLICATE` | 400 / WS error | A request body — or a realtime client message — gives one member twice in one object, also in another case, also inside a `set` or `args` map or a value. `error` names it and its path. Nothing is read or written. Not retryable: give each member once. Up to 0.17 the last copy won |
+| `REQUEST_MEMBER_DUPLICATE` | 400 / WS error | A request body — or a realtime client message — gives one member twice in one object, also in another case (not on a query spec, whose names are exact), also inside a `set` or `args` map or a value (**Query-3, next train**: `path` points at the second). `error` names it and its path. Nothing is read or written. Not retryable: give each member once. Up to 0.17 the last copy won |
 | `INVALID_FORMAT` | 400 | (**Lead S12, 0.6.0**) The request names the `format` query parameter (`/query`, a named query's execute or batch). It is no longer read: every JSON result is column arrays (`columns`, `data`), and the binary form is asked for with `Accept: application/vnd.aouda.column-batch-v2`. Any value is refused, `columnar` included, so an old client asking for `rows` is told rather than handed a body it misreads. Drop the parameter |
 | `ROW_OBJECTS_UNSUPPORTED` | 400 / 415 | (**Lead S12, 0.6.0**) A write body carries row objects (`rows`, or a named mutation's batch argument given as an array of objects), which no surface reads any more: `POST …/rows`, a branch insert, a named mutation's `batchParam`, the schema seed and `aouda.seed.json`, and a WebSocket `stream_rows` (as its `error` code). A bulk-load `:append` sent as NDJSON (`application/x-ndjson`) is refused the same way with `415`. Send [column arrays](#column-arrays-the-write-body) — `columns`, `data` and, for a cell that is not given, `absent` — or upgrade the client library. Nothing was written |
 | `MISSING_TABLE` | 400 | Table name is missing from request |
 | `MISSING_DATABASE` | 400 | Database name is missing or empty in request (v2: set the `database` field in the request body) |
-| `INVALID_OPERATOR` | 400 | Invalid comparison operator in where clause |
+| `INVALID_OPERATOR` | 400 | (**Query-3, next train**) Invalid comparison operator in a **policy, check or transform** `where` clause (a condition's `op`) — the one place the `where`-clause form is kept. It is no longer a query code: an operator in a query or a write is a `call.fn`, and an unknown one is `SCHEMA_EXPR_UNKNOWN_FUNCTION` |
 | `INVALID_COLUMN` | 400 | Invalid column name or reference |
 | `INVALID_VALUE` | 400 | Invalid value type or format |
 | `FRAME_VERSION_UNSUPPORTED` | 415 | (**Lead S09, 0.6.0**) A column-batch body of a version this server no longer reads: an `ACB1` frame, or the retired media type `application/vnd.aouda.column-batch`. The message names the version found and the one expected (`ACB2`, `application/vnd.aouda.column-batch-v2`). Upgrade the client; nothing of the request was applied |
-| `RESULT_TOO_LARGE` | 400 | (**release blockers, 0.3.0**) The query's result exceeds `Aouda:Query:MaxResultRows` (default 1 000 000): `/query`, a named query, or `POST …/materialized-queries/{name}/query`. The message names the row count, the ceiling and its key. No `Retry-After`: the same query is refused the same way. Narrow the query, page it (`limit` / `offset`), or have the operator raise the setting. It was `503 MEMORY_BUDGET_EXCEEDED` with a `Retry-After` a retry could not honour. (**LoadScan, 0.5.0**) A `/query` with no page that asks for column-batch frames is streamed, not held, and is never refused this way: ask for frames to export a whole table |
-| `STATEMENT_TOO_LARGE` | 400 | The statement **alone** needs more memory than the read path may ever hold on this database — its transient budget (`T15`, a fraction of the database's governed share), the ceiling a read has when no other work is running. A `DELETE` or `UPDATE` (on `…/rows`, in a `rows/batch` — as its first operation — or as a named mutation) whose matched rows, or a read (`/query`, a named query, a branch query, `POST …/materialized-queries/{name}/query`, a subscription's snapshot) whose held result, cannot fit it. **No `Retry-After`: the same statement is refused the same way on an idle server.** Nothing was applied. The message names the bytes the statement needs and the ceiling; `details` says what to do: narrow the statement (a tighter `where`, a `limit`, a `DELETE` in pieces) or have the operator raise the database's share. On a WebSocket it is the `error` frame's `code`, its message ending with that remedy instead of "retry after N s"; in a column-batch frame response it is the error end frame's `code` with `status` 400; an auth endpoint (sign-in, sign-up, refresh, MFA) answers it `400` in the auth error payload, `error: STATEMENT_TOO_LARGE`. Before, it was `503 MEMORY_BUDGET_EXCEEDED` with a `Retry-After`, every time, and a client that honoured it (both SDKs do) retried to its own bound. A statement that fits alone and was refused because other work held the memory is still `MEMORY_BUDGET_EXCEEDED`. Also a **request** whose own estimated bytes exceed the most the server may give any one request — the memory room, the database's (or the server's, when smaller) memory budget less the reserve it holds for small writes and auth: an insert or upsert on any route (`…/rows`, a named mutation, a branch insert, `schema/seed`, `stream_rows`; a column body is estimated at 256 bytes a row), a request body's decode (below), a bulk load's `:append` frame or JSON body and its `:begin`, and a password hash on a server whose room is under 64 MiB. It is refused **at once**, no `Retry-After`; the message names the bytes the request needs and that room (*"Memory refused in database 'shop': this request needs an estimated 70,720,256 bytes and the most any one request may take is 70,464,308 (…), so retrying cannot succeed."*), and `details` is the remedy for a write: send fewer rows in one request (a bulk load's: smaller frames, or several JSON bodies), or have the operator raise the database's memory share or the server's memory budget. A read that meets the same bound is told to narrow its statement; a bulk load's `:begin` (its 8 MiB opening grant) and a `:refresh` (its rebuild's memory floor) are told the operator's settings, since the client cannot send them in pieces. Before, such a request waited 10 s and was refused `503 MEMORY_BUDGET_EXCEEDED` with a `Retry-After`, on an idle server, every time; a JSON `:append` body was `413 INVALID_REQUEST` |
-| `ARRAY_COLUMN_UNSUPPORTED` | 400 | (**BL-035, 0.9.0**) An [array column](../guides/array-columns.md) is used where it cannot be: in a primary key, `unique`, `references`, partition or cluster column, `autoIncrement`, a `default` given as text, `derived`, a check, a transform predicate, the permission column or a `memoryFilter`; in a query's `where` (a null test included), `orderBy`, `groupBy`, aggregate (`count(col)` included), `distinct`, `selectExpr` input, join key or `perKey` key; in a `setExpr`, a named mutation's `where` or `orderBy`, or a `min` / `max` / `maxLength` / `enum` constraint on a parameter it is written from; in an row conditions rule (on `/query` and a join side, a named query, `POST …/materialized-queries/{name}/query`, at subscribe, and on an update or delete: `PATCH` / `DELETE …/rows`, `POST …/rows/batch`, a named mutation's `update` or `delete` — an insert checked against such a rule is denied with `403`); in a `DELETE …/rows` or `rows/batch` delete's `orderBy`; in a subscription `filter` or `conflate.key` (an `error` message with this code); in a bulk-load route or tee under `applyTransforms` that copies it into a column of another type or a scalar into it; or as an edge table's source, destination or label column: an array **property**
+| `RESULT_TOO_LARGE` | 400 | (**release blockers, 0.3.0**) A result exceeds `Aouda:Query:MaxResultRows` (default 1 000 000). (**Query-3, next train**) Only the whole-result read `POST …/materialized-queries/{name}/query` can reach it now: a query spec answers a page, bounded by `limit` and by `offset + limit` (`QUERY_LIMIT_OUT_OF_RANGE`), and a whole table is read with [`POST …/tables/{name}/export`](#post-apidatabasesdbtablesnameexport). The message names the row count, the ceiling and its key. No `Retry-After`: the same read is refused the same way. Read the result through `POST …/query` with `limit` and `after`, or have the operator raise the setting. It was `503 MEMORY_BUDGET_EXCEEDED` with a `Retry-After` a retry could not honour |
+| `STATEMENT_TOO_LARGE` | 400 | The statement **alone** needs more memory than the read path may ever hold on this database — its transient budget (`T15`, a fraction of the database's governed share), the ceiling a read has when no other work is running. A `DELETE` or `UPDATE` (on `…/rows`, in a `rows/batch` — as its first operation — or as a named mutation) whose matched rows, or a read (`/query`, a named query, a branch query, `POST …/materialized-queries/{name}/query`, a subscription's snapshot) whose held result, cannot fit it. **No `Retry-After`: the same statement is refused the same way on an idle server.** (**Query-3, next train**) On a query spec the refusal's `path` names the stage that was refused (`/group`, `/joins/0`). Nothing was applied. The message names the bytes the statement needs and the ceiling; `details` says what to do: narrow the statement (a tighter `where`, a `limit`, a `DELETE` in pieces) or have the operator raise the database's share. On a WebSocket it is the `error` frame's `code`, its message ending with that remedy instead of "retry after N s"; in a column-batch frame response it is the error end frame's `code` with `status` 400; an auth endpoint (sign-in, sign-up, refresh, MFA) answers it `400` in the auth error payload, `error: STATEMENT_TOO_LARGE`. Before, it was `503 MEMORY_BUDGET_EXCEEDED` with a `Retry-After`, every time, and a client that honoured it (both SDKs do) retried to its own bound. A statement that fits alone and was refused because other work held the memory is still `MEMORY_BUDGET_EXCEEDED`. Also a **request** whose own estimated bytes exceed the most the server may give any one request — the memory room, the database's (or the server's, when smaller) memory budget less the reserve it holds for small writes and auth: an insert or upsert on any route (`…/rows`, a named mutation, a branch insert, `schema/seed`, `stream_rows`; a column body is estimated at 256 bytes a row), a request body's decode (below), a bulk load's `:append` frame or JSON body and its `:begin`, and a password hash on a server whose room is under 64 MiB. It is refused **at once**, no `Retry-After`; the message names the bytes the request needs and that room (*"Memory refused in database 'shop': this request needs an estimated 70,720,256 bytes and the most any one request may take is 70,464,308 (…), so retrying cannot succeed."*), and `details` is the remedy for a write: send fewer rows in one request (a bulk load's: smaller frames, or several JSON bodies), or have the operator raise the database's memory share or the server's memory budget. A read that meets the same bound is told to narrow its statement; a bulk load's `:begin` (its 8 MiB opening grant) and a `:refresh` (its rebuild's memory floor) are told the operator's settings, since the client cannot send them in pieces. Before, such a request waited 10 s and was refused `503 MEMORY_BUDGET_EXCEEDED` with a `Retry-After`, on an idle server, every time; a JSON `:append` body was `413 INVALID_REQUEST` |
+| `ARRAY_COLUMN_UNSUPPORTED` | 400 | (**BL-035, 0.9.0**) An [array column](../guides/array-columns.md) is used where it cannot be: in a primary key, `unique`, `references`, partition or cluster column, `autoIncrement`, a `default` given as text, `derived`, a check, a transform predicate, the permission column or a `memoryFilter`; in a query's `where` (a null test included), `orderBy`, `group.by`, an aggregate's argument (`count(col)` included), `distinct`, a `select` expression's input, a join key or a `pick` key; in a `setExpr`, a named mutation's `where` or `orderBy`, or a `min` / `max` / `maxLength` / `enum` constraint on a parameter it is written from; in an row conditions rule (on `/query` and a join side, a named query, `POST …/materialized-queries/{name}/query`, at subscribe, and on an update or delete: `PATCH` / `DELETE …/rows`, `POST …/rows/batch`, a named mutation's `update` or `delete` — an insert checked against such a rule is denied with `403`); in a `DELETE …/rows` or `rows/batch` delete's `orderBy`; in a subscription's `where` or `conflate.key` (an `error` message with this code); in a bulk-load route or tee under `applyTransforms` that copies it into a column of another type or a scalar into it; or as an edge table's source, destination or label column: an array **property**
 of an edge table is accepted at create and at `POST …/tables/{name}/columns` — it was refused, with the clause "a column of an edge
 table", since 0.9.0). The `error` names the column, its type and the clause: `ARRAY_COLUMN_UNSUPPORTED: column 'Samples.D' is Double[]; an array column cannot be used in a where (an array column can only be selected — ADR 0067 D-5).` In a named query or materialized definition applied with `schema apply`, the entry is `Failed` and its reason starts with the code, instead of a `400`. A bad **value** (a non-finite or null element, an over-limit array) is not this code: it is the surface's own invalid-value code, `NAMED_QUERY_BIND_FAILED`, `NAMED_MUTATION_BIND_FAILED` or `INVALID_REQUEST` |
+
+#### Query spec refusals (4xx)
+
+(**Query-3, next train**) What a [query spec](#post-apidatabasesdbquery) — on `POST …/query`, the branch query, a materialized query's create, a named definition, a subscription, and a write's `where` — is refused with. Each is `400` unless the table says otherwise, carries `path` (a JSON pointer into the request body, [above](#error-response-format)) unless it says `—`, and is **not** satisfied by a retry: fix the body. "Layer" is who raises it: the strict reader, the route, the validator (the shape, no catalog), the binding (the catalog and the caller) or the run (the data and the memory). Where a code has its own row elsewhere in this section, that row says more.
+
+| Code | HTTP | Layer | `path` names | Meaning |
+|------|------|-------|--------------|---------|
+| `QUERY_FORM_RETIRED` | 400; **404** on `/query/count`; a realtime `error` | reader, router | the retired member, or the value in a retired form; `—` on the route | A member or form of protocol 3's query shape. The message names its replacement and protocol 4. See [Retired members](#retired-members) |
+| `REQUEST_MEMBER_UNKNOWN` | 400 | reader | the member | A member the spec does not have. Names are exact |
+| `REQUEST_MEMBER_DUPLICATE` | 400 | reader | the member | A member written twice in one object |
+| `MISSING_DATABASE` | 400 | reader | `/database` | `database` is absent |
+| `INVALID_REQUEST` | 400; a realtime `error` | reader, route | the member; `/database` when it is not the route's | Not JSON, a missing `from`, a member of the wrong JSON type, a value outside an enum (`joins[].type: "outer"`), an alias that is not an identifier, the body's `database` that is not the path's |
+| `QUERY_SOURCE_ALIAS_DUPLICATE` | 400 | validator | the second `as` | Two sources with one alias (compared ignoring case) |
+| `QUERY_SOURCE_NOT_IN_SCOPE` | 400 | validator | the `colRef`'s `source` | A `source` that names no alias in scope (a write's `where` names no source at all) |
+| `QUERY_COLUMN_AMBIGUOUS` | 400 | validator | the `colRef` | An unqualified column that more than one source has; write `source` |
+| `QUERY_COLUMN_NOT_GROUPED` | 400 | validator | the `colRef` | A `colRef` after a `group` that is not one of its outputs; an `orderBy` key under `distinct` that is not an output |
+| `QUERY_OUTPUT_NAME_REQUIRED` | 400 | validator | the item | A `select` item or an aggregate that needs an `as` (anything but a bare `colRef`) |
+| `QUERY_OUTPUT_NAME_DUPLICATE` | 400 | validator | the second name | Two outputs with one name, ignoring case |
+| `QUERY_EXPR_TYPE` | 400 | validator, binding | the node | An expression of the wrong type: a non-`Bool` predicate, a comparison of types that never compare, a `param` or any non-literal node where a function takes a literal, `ignoreCase` on another function, a `Guid` or an array as an `orderBy` key, a text that is no time |
+| `QUERY_EXPR_TOO_LARGE` | 400 | validator | the expression's root | More than 32 levels deep, or more than 4 096 nodes in a spec |
+| `QUERY_NULL_COMPARISON` | 400 | validator | the null operand | A comparison, `in`, `nin` or `like` with a `null` literal (or a parameter bound to `null`): write `isNull` / `isNotNull` |
+| `SCHEMA_EXPR_UNKNOWN_FUNCTION` | 400 | validator | `fn` | A function that is not in the allowlist, or has the wrong number of arguments. The one code for an unknown *operator* too |
+| `EXPR_CELLREF_NOT_ALLOWED` | 400 | validator | the node | A `cellRef`, which only a formula may hold |
+| `QUERY_PARAM_UNBOUND` | 400 | validator | the `param` node | A parameter the spec references and `params` does not bind; on a table write, any `param` |
+| `QUERY_PARAM_UNUSED` | 400 | validator | `/params/<name>` | A value in `params` that nothing references |
+| `QUERY_JOIN_KEY_SIDE` | 400 | validator | the key | A pair's `left` that reads the joined source, or `right` that reads an earlier one |
+| `JOIN_KEY_TYPE_MISMATCH` | 400 | binding | the pair | Key columns of types that can never compare |
+| `QUERY_TOO_MANY_JOINS` | 400 | validator | `/joins` | More than 8 joins |
+| `QUERY_CROSS_JOIN_TOO_LARGE` | 400 | run | the join | A `cross` join that emits more than 10 000 000 pairs of rows the caller may read. The message names no count |
+| `QUERY_AGGREGATE_INVALID` | 400 | validator | the aggregate | An unknown aggregate, a missing or extra `arg` / `orderBy` / `fraction`, a type it cannot take |
+| `QUERY_STAGE_INVALID` | 400 | validator, binding | the stage member | A stage used wrongly: `aggregates` and `pick` together, a `group` with neither, a `having` without `aggregates`, an `offset` above 0 without `orderBy`, `after` without `orderBy` or beside an `offset`, a `join` with no `on` (or a `cross` with one), `after` on a spec that cannot page, more than 8 `orderBy` keys; and on the branch route any stage the `Branch` restriction refuses |
+| `QUERY_LIMIT_OUT_OF_RANGE` | 400 | validator | `/limit`; `/offset` past `MaxResultRows` | `limit` below 1 or above 10 000 (never capped); `offset + limit` above `Aouda:Query:MaxResultRows` |
+| `QUERY_CURSOR_INVALID` | 400 | binding | `/after` | A cursor that does not open: unknown, expired, longer than 8 192 characters, or bound to another query, definition, caller, rule or table |
+| `QUERY_CURSOR_TOO_LARGE` | 400 | run | the `orderBy` item | A page whose last row's order key is too long to seal in a cursor |
+| `QUERY_FEATURE_RESERVED` | 400 | validator | the member | A reserved stage, source, join type, join `op`, node or function ([The members](#post-apidatabasesdbquery)) |
+| `QUERY_STAGE_NOT_SUBSCRIBABLE` | a realtime `error` | subscribe | `/spec/<stage>`, or `/name` | A stage a standing subscription cannot hold (the `Live` restriction) |
+| `QUERY_SHAPE_NOT_MAINTAINABLE` | 400 | create, apply | `/spec/<stage>` | A materialized query's spec that is not one of the maintainable shapes (the `Maintainable` restriction) |
+| `ARRAY_COLUMN_UNSUPPORTED` | 400 | validator | the `colRef` | An array column where only a scalar can be |
+| `COLUMN_NOT_FOUND` | 400 | binding | `col` | A column the source does not have |
+| `TABLE_NOT_FOUND` | **404** | binding | `table` | A table that does not exist, a joined one included |
+| `PARTITION_FILTER_REQUIRED` | 400 | binding | the source | A partitioned source with no partition filter and no `crossPartitionAccess` |
+| `QUERY_AGGREGATE_OVERFLOW` | 400 | run | the aggregate | An exact `sum` outside its type |
+| `QUERY_SPILL_LIMIT_EXCEEDED` | 400 | run | the join | A query's spill files passed `Aouda:Query:MaxSpillBytes` |
+| `RESULT_TOO_LARGE` | 400 | run | — | Only the whole-result read of a materialized query can reach it now |
+| `STATEMENT_TOO_LARGE` | 400 | run | the stage | A stage that alone exceeds what one request may hold. No `Retry-After` |
+| `MEMORY_BUDGET_EXCEEDED` | **503** + `Retry-After` | run | the stage | Other work holds the memory; retry after `Retry-After` |
+| `MATERIALIZED_QUERY_RESULT_SCHEMA_STALE` | **409** | binding | the source's `table`; `—` on the result's own route | A materialized result that is being rebuilt to a new schema; retry |
+| `NAMED_QUERY_OPTIONAL_PREDICATE_INVALID` | 400 | validator, apply | the `ifParam` | An `ifParam` outside a named definition, or not in a conjunct position (under `or`, `not`, `conditional`, an `on`, a `select`) |
+| `NAMED_QUERY_PROJECTION_REQUIRED` | 400 | apply | `/…/spec` | A named definition with no `select` |
+| `NAMED_QUERY_UNCAPPED_LIMIT` | 400 | apply | `/…/spec/limit` | A definition with no `limit`, or a `limit` parameter with no `max` of 1 to 10 000 |
+| `NAMED_QUERY_TOO_MANY_JOINS` | 400 | apply | `/…/spec/joins` | More than 3 joins in a definition |
+| `NAMED_QUERY_COUNT_UNBOUNDED` | 400 | apply | `/…/count` | `count: true` on a definition that is not cost-bounded |
+| `NAMED_QUERY_IDENTITY_PARAM` | 400 | apply | the parameter | A parameter named as an identity |
+| `NAMED_QUERY_PARAM_REQUIRED` | 400 | bind | `/args/<name>` | A required argument is missing |
+| `NAMED_QUERY_BIND_FAILED` | 400 | bind | `/args/<name>` | An argument fails its declaration or its type |
+| `NAMED_QUERY_ORDER_BY_INDEX` | 400 | bind | `/orderByIndex` | `orderByIndex` out of range, or the definition has no `orderByChoices` |
+| `NAMED_QUERY_NOT_FOUND` | **404** | binding | — | No such named query, or the caller may not execute it |
+| `NAMED_QUERY_BATCH_EMPTY` | 400 | batch | `/queries` | `queries` is missing or empty |
+| `NAMED_QUERY_SUBSCRIBE_FILTER` | a realtime `error` | subscribe | `/spec` | A subscribe that carries both `name` and `spec` |
+| `NAMED_QUERY_SUBSCRIBE_MUTATION` | a realtime `error` | subscribe | `/name` | A subscribe that names a named mutation |
+
+`QUERY_PAGE_CUT` is a **warning** in `warnings[]`, not a refusal: a page of a spec that cannot page was cut by `limit`. `INVALID_OPERATOR` is no longer a query code — an operator is a `call.fn` — and stays for policy, check and transform conditions only. Kept and unchanged by the spec: `NAMED_QUERY_ORDER_BY_CHOICES_INVALID`, `NAMED_QUERY_COST_EXCEEDED`, `NAMED_QUERY_BATCH_TOO_LARGE`, `NAMED_QUERY_BATCH_MUTATION`, `NAMED_QUERY_SUBSCRIBE_REQUIRED` and the warning `NAMED_QUERY_DEPRECATED`. **Deleted:** `NAMED_QUERY_SUBSCRIBE_UNSUPPORTED`, `NAMED_QUERY_SUBSCRIBE_TARGET`, `NAMED_QUERY_SERVER_TIME_INVALID`, `NAMED_QUERY_SERVER_TIME_NOT_SUBSCRIBABLE`, `NAMED_QUERY_PROJECTION_STAR` (a `"*"` item is the retired string form), `NAMED_QUERY_COLUMN_INVALID` (a named definition runs the one validator: `TABLE_NOT_FOUND`, `COLUMN_NOT_FOUND`, `QUERY_COLUMN_AMBIGUOUS`, `QUERY_EXPR_TYPE`) and `NAMED_QUERY_IDENTIFIER_PARAM` (a parameter is a value, never a name; a `param` where a function takes a literal is `QUERY_EXPR_TYPE`).
 
 #### Resource Errors (4xx)
 
 | Code | HTTP Status | Description |
 |------|-------------|-------------|
 | `VECTOR_COLUMN_UNSUPPORTED` | 400 | A `Vector` or `MdVector` column is declared where no vector call could use it: on an edge table (an edge-table create, or `POST …/tables/{name}/columns` on one — once an edge was buffered, every read of such a table failed), by `POST …/tables/{name}/columns` on any table (no add-column carries a vector configuration), or by `POST …/tables` (whose request carries none either). The `error` starts with the code and names the table and the column. Nothing is changed. Create a vector column with its table and its configuration: [`POST …/tables/{name}:create-vector-column`](#post-apidatabasesdbtablesnamecreate-vector-column), or a schema document's `vector` / `mdVector`. Before, each was accepted and made a column that could hold no vector. |
-| `TABLE_NOT_FOUND` | 404 | The specified table does not exist — a join's table included. Also a read whose table was dropped after its name was resolved and before it was read, on every read route — `/query`, `/query/count`, a named query, the graph and vector routes, `POST …/materialized-queries/{name}/query` and a subscribe's snapshot (an `error` message with this code) — with `details` "The table was dropped while this read was starting; nothing was read.". A read that had already started reads the table to its end: a `DROP TABLE` keeps the files a running read holds until it is done, on the primary and on a replica that replays the drop |
+| `TABLE_NOT_FOUND` | 404 | The specified table does not exist — a join's table included. Also a read whose table was dropped after its name was resolved and before it was read, on every read route — `/query`, a named query, the graph and vector routes, `POST …/materialized-queries/{name}/query` and a subscribe's snapshot (an `error` message with this code) — with `details` "The table was dropped while this read was starting; nothing was read.". A read that had already started reads the table to its end: a `DROP TABLE` keeps the files a running read holds until it is done, on the primary and on a replica that replays the drop |
 | `COLUMN_NOT_FOUND` | 404 / 400 | The specified column does not exist: `404` on a column route (`PATCH` / `DELETE …/tables/{name}/columns/{column}`), `400` when a read (`/query`, a join's key, a named query's column — execute, batch and a batch slot alike) or a `rows/batch` operation names a column the table does not have (a column found missing while a batch operation runs, with the `failedOperation` line) |
 | `FILE_FORMAT_REFUSED` | 503 | A table cannot be read or written because one of its files is of another version or is damaged: the answer names the file (`Table <id> cannot be read: FILE_FORMAT_REFUSED: found=<n> expected=<m> file=<name>.`; the path is not shown), is `503` with **no `Retry-After`** (a retry meets the same file), and stays until the directory is restored from a backup or opened by the build that wrote it ([Upgrading](../guides/upgrading.md#other-refusals)). The server has not changed anything. Before, such a table answered `500 INTERNAL_ERROR` with the refusal in `details` |
 | `TABLE_EXISTS` | 409 | A table with the specified name already exists |
@@ -857,11 +951,13 @@ table", since 0.9.0). The `error` names the column, its type and the clause: `AR
 | `EXACT_RESTORE_REFUSED` | 500 | The first open after an exact restore, or a branch's first query or insert, cannot load the write buffers it holds (a damaged file); the files are kept. For a branch: delete it and create it again. For a restore: restore the backup again |
 | `MERGE_CONFLICT` | 409 | Branch merge has conflicts that must be resolved or forced |
 | `NOT_FOUND` | 404 | Generic not-found (used when a more specific code is not available) |
-| `PARTITION_FILTER_REQUIRED` | 400 | Query on a partitioned table is missing the required partition key filter. `crossPartitionAccess` waives it and nothing else; on the data-plane listener it is not accepted and the guard decides (**BL-1227, 0.9.0**) |
+| `PARTITION_FILTER_REQUIRED` | 400 | A source that is a partitioned table is missing the required partition-key filter. (**Query-3, next train**) The guard is applied **per source**, and `path` is the source (`/from`, `/joins/0/source`): `crossPartitionAccess` on that source (`from.crossPartitionAccess`, `source.crossPartitionAccess`; on a named-query call or an export, `crossPartitionAccess` in the body) waives it for that source and nothing else; on the data-plane listener it is not accepted and the guard decides (**BL-1227, 0.9.0**) |
 | `NAMED_QUERY_NOT_FOUND` | 404 | Named-query name is unknown. On the **data-plane listener**, a caller who may not `execute` it (no credential included) also uses this code (same `ProtocolError` envelope as unknown). On the admin listener that refusal is `403 AUTH_POLICY_DENIED`; no credential there is `401 AUTH_CREDENTIAL_MISSING`. A table `read` does not `execute` the artifact (**BL-1464, 0.16.0**). A batch slot the caller may not execute is this code in that slot, on both listeners. |
-| `NAMED_QUERY_BIND_FAILED` | 400 | Argument bind failed (type, constraint, or missing required param) |
-| `NAMED_QUERY_PARAM_REQUIRED` | 400 | A required named-query parameter was omitted |
-| `NAMED_QUERY_BATCH_EMPTY` | 400 | `queries` is missing or empty |
+| `NAMED_QUERY_BIND_FAILED` | 400 | Argument bind failed (type or constraint). (**Query-3, next train**) `path` is `/args/<name>`; an argument is typed by where its parameter stands |
+| `NAMED_QUERY_PARAM_REQUIRED` | 400 | A required named-query parameter was omitted (**Query-3, next train**: `path` `/args/<name>`) |
+| `NAMED_QUERY_BATCH_EMPTY` | 400 | `queries` is missing or empty (**Query-3, next train**: `path` `/queries`) |
+| `NAMED_QUERY_ORDER_BY_INDEX` | 400 | (**Query-3, next train**) A call's `orderByIndex` is out of range, or the definition has no `orderByChoices` (`path` `/orderByIndex`) |
+| `NAMED_QUERY_ORDER_BY_CHOICES_INVALID` | 400 (schema apply) | `orderByChoices` is invalid: an empty list, more than 32 lists, an empty key, or two equal lists |
 | `NAMED_QUERY_BATCH_TOO_LARGE` | 400 | Batch exceeds 32 elements (`ProtocolConstants.MaxNamedQueryBatchSize`) |
 | `NAMED_QUERY_BATCH_MUTATION` | 400 | Batch included a named-mutation name (read-only envelope) |
 | `NAMED_MUTATION_NOT_FOUND` | 404 | Named-mutation name is unknown. On the **data-plane listener**, a caller who may not `execute` it also uses this code. On the admin listener that refusal is `403 AUTH_POLICY_DENIED`; no credential there is `401 AUTH_CREDENTIAL_MISSING`. A table `write` does not `execute` the artifact (**BL-1464, 0.16.0**). |
@@ -971,7 +1067,7 @@ Auth errors use the shape of [the auth error envelope](#auth-error-envelope), wh
 | `TOKEN_FETCH_PRIMARY` | 421 | Replica cannot satisfy the freshness contract; retry against the current primary (`GET /admin/replication/topology`). Server does not proxy. |
 | `FORMULA_TOKEN_REQUIRES_PRIMARY` | 421 | (**ADR 0072, 0.14.0**) A consistency token on a read or subscribe of a table with an `Expression` column reached a replica, which computes no formulas and cannot judge it. Send the read to the primary, or read without a token. |
 | `FORMULA_NOT_MAINTAINED` | 503 | (**ADR 0072, 0.14.0**) This node's formula maintainer is not running (a branch, a server whose replication role is not resolved yet, a promoted node until BL-1441 is fixed), so it cannot wait for the formulas. Read here; wait on the primary. Not a sign of overload: the SDKs do not retry it. `explain` is refused too on a node that serves a replica's rows — a replica, or a promoted node until BL-1441 is fixed (**BL-1511, 0.15.0**). Explain on the primary. |
-| `EXPR_CELLREF_NOT_ALLOWED` | 400 | (**ADR 0072, 0.14.0**) A `cellRef` node outside a formula (the value of an `Expression` column): in a `setExpr`, a derived column, a named query or mutation, a `selectExpr` or a materialized query's output. |
+| `EXPR_CELLREF_NOT_ALLOWED` | 400 | (**ADR 0072, 0.14.0**) A `cellRef` node outside a formula (the value of an `Expression` column): in a `setExpr`, a derived column, a named query or mutation, a `select` expression or a materialized query's output. |
 | `FORMULA_COLUMN_INVALID` | 400 | (**ADR 0072, 0.14.0**) An `Expression` column's declaration, or a later change to its table, breaks a rule of the column type (the Expression column nullable and plain; its driven column a nullable scalar of the same table that nothing else computes or drives; the table with a strict primary key, an ordinary table). The message names the table, the column and the rule; nothing was changed. See [Formulas](../guides/formulas.md#the-column). |
 | `FORMULA_INVALID` | 400 | (**ADR 0072, 0.14.0**) A formula is not one valid expression: it does not parse, uses a `param`, an unknown function or operator, a type its driven column cannot hold without loss (the message says what to write, e.g. `round(x, 2)`), is computed by a `setExpr`, or arrives through a transform. The message names the row; nothing was written. |
 | `FORMULA_REFERENCE_INVALID` | 400 | (**ADR 0072, 0.14.0**) A formula's `cellRef` names a table that does not exist or a formula may not read (an edge table, an engine table, a materialized query's result over a formula table), a column that does not exist or is an `Expression` column, or a key value no row can hold. |
@@ -1038,27 +1134,19 @@ or a heap exhaustion was `INVALID_REQUEST`, a refused snapshot `SNAPSHOT_FAILED`
 | `NAMED_MUTATION_RETURNING_OVERFLOW` | 400 | `RETURNING` would exceed `MaxReturningRows` (execute-time; fail closed) |
 | `DUPLICATE_PRIMARY_KEY` | 409 | *BL-636, 0.1.37.* An insert named a primary key a live row already holds. `details` carries the offending key. Use `op: "upsert"` (named mutation) or `mode: "upsert"` (write-stream) when the write is meant to replace. Previously surfaced as `500 INTERNAL_ERROR` |
 | `WRITE_CONFLICT` | 409 | (**BL-881, 0.3.0**) A DELETE or UPDATE (table `PATCH` / `DELETE` rows, `rows/batch`, a named mutation) did not commit: it re-checks the rows it matched at its commit and runs again from its scan when another writer changed one, and another writer kept deleting or rewriting them through all 16 of its attempts. Nothing of it was applied (in `rows/batch`, the operations before it were). Retry the request with backoff. Also answered when a write read a table's key mode while an ALTER of that mode began ("… read its key mode as …"); when a write read a column's name or nullability before a rename or a nullability change of it (`PATCH …/columns/{c}`) and was admitted after it ("… read its columns before column 'k' was renamed 'kk'"), when that change itself waited 60 s for the table's writes in flight ("… waited 60s for the writes in flight on it"), and when a write found the table's write buffer still busy with an earlier batch, so a column added or changed could not be brought level in it within 5 s ("… is still writing an earlier batch …"; it was `500 INTERNAL_ERROR`); and when a table that names its rows by logged id holds buffered rows whose logged ids are not known and flushing them was refused ("… logged ids are not known …"); and when a change of a column's default or nullability could not flush the rows the table buffered before it in four attempts ("… still holds rows buffered before this change after four flushes …" — the change first writes them to segments by the rule they hold, so a crash cannot replay them by the new one): nothing was applied; retry. Previously surfaced as `500 INTERNAL_ERROR`. The C# SDK raises it as `AoudaRequestException` (`StatusCode` 409, `ErrorCode` `WRITE_CONFLICT`) and does not retry it itself. An admin auth write that keeps conflicting answers it in the auth payload shape |
-| `NAMED_QUERY_IDENTIFIER_PARAM` | 400 (schema apply) | A parameter occupies an identifier position (table/column/operator/sort/projection) |
-| `NAMED_QUERY_UNCAPPED_LIMIT` | 400 (schema apply) | Named query has no capped `limit` / `limitParam` |
-| `NAMED_QUERY_COUNT_UNBOUNDED` | 400 (schema apply) | `count: true` but the definition is not cost-bounded (joins, `distinct`, or uncovered partition keys) |
-| `NAMED_QUERY_OPTIONAL_PREDICATE_INVALID` | 400 (schema apply) | `whenParamPresent` is invalid: no param, literal-only, used on `or`, or the named param is still required. **`params.<name>.required` defaults to `true` when omitted** — set `"required": false` explicitly. |
+| `NAMED_QUERY_UNCAPPED_LIMIT` | 400 (schema apply) | Named query has no capped `limit`: `spec.limit` is neither an integer in 1–10 000 nor a `param` whose declaration has a `max` in that range; likewise an `offset` parameter with no `max` (**Query-3, next train**) |
+| `NAMED_QUERY_COUNT_UNBOUNDED` | 400 (schema apply) | `count: true` but the definition is not cost-bounded (joins, a `group`, `distinct`, or uncovered partition keys) |
+| `NAMED_QUERY_OPTIONAL_PREDICATE_INVALID` | 400 | (**Query-3, next train**) An `ifParam` outside a named definition (`path` at it: on `POST …/query`, or in a write's `where` outside a named mutation), or not in a conjunct position — under `or`, `not`, `conditional`, a join's `on` or a `select`. **`params.<name>.required` defaults to `true` when omitted**, except for a parameter that only an `ifParam` names or that is the `limit` / `offset` parameter: write `"required": false` explicitly for any other optional argument. See [Optional predicates](../guides/named-queries.md#optional-predicates-ifparam) |
 | `NAMED_QUERY_IDENTITY_PARAM` | 400 (schema apply) | Parameter name collides with an identity-derived value |
-| `NAMED_QUERY_PROJECTION_REQUIRED` | 400 (schema apply) | Named query omitted `select` / `selectExpr` |
-| `NAMED_QUERY_PROJECTION_STAR` | 400 (schema apply) | `select: ["*"]` is refused |
-| `NAMED_QUERY_TOO_MANY_JOINS` | 400 (schema apply) | Join count exceeds cap (default 3) |
-| `NAMED_QUERY_COLUMN_INVALID` | 400 (schema apply) | A column a definition names cannot execute: a joined definition's `select`, `orderBy` or `orderByChoices` must be written `Table.Column`; names are case-sensitive and checked against the table the clause binds to (the base `where` the base table, `joins[i].where` its join's); a sort column must be of a type the engine orders (`Guid`, arrays and vectors are not; `Byte`, `Bool` and `Float32` are — (**BL-1774, 0.17.1**)). The message names the clause and the spelling to use. |
-| `JOIN_KEY_TYPE_MISMATCH` | 400 | A join's two key columns have types that can never compare (see the Join Clause). Also raised by `schema apply` for a named query, and by a named-query subscribe as an `error` message. Join on comparable types, or store the key in one type on both tables. |
+| `NAMED_QUERY_PROJECTION_REQUIRED` | 400 (schema apply) | Named query's `spec` omitted `select`: a definition names its outputs (**Query-3, next train**) |
+| `NAMED_QUERY_TOO_MANY_JOINS` | 400 (schema apply) | Join count exceeds cap (default 3), at `/…/spec/joins` |
+| `JOIN_KEY_TYPE_MISMATCH` | 400 | A join's two key columns have types that can never compare (see [Joins](#joins)). Also raised by `schema apply` for a named query, and by a named-query subscribe as an `error` message. Join on comparable types, or store the key in one type on both tables. |
 | `MATERIALIZED_QUERY_NEEDS_SOURCE_KEY` | — (schema apply) | A primary-key change would leave a `topNPerGroup` materialized query without a source key. In schema apply it is a `Failed` entry whose `reason` starts with the code. No retry satisfies it: drop the named `topNPerGroup` queries first, or keep a primary key. |
 | `BRANCH_TABLE_UNAVAILABLE` | 409 | A branch query or insert named a table the database dropped (or, for a materialized query's result, rebuilt into a new table) after the branch was created. Create a new branch to read the current table; the branch's other tables answer as before. |
 | `NAMED_QUERY_COST_EXCEEDED` | 400 (schema apply) | Persist-time cost `1 + joins` exceeds cap (default 8) |
-| `NAMED_QUERY_SUBSCRIBE_REQUIRED` | WS error | Data-plane `subscribe` without a named-query `"name"`. By design: the data-plane cannot compose a query (ADR 0040 C-2). Subscribe by name, or send the table subscription (`target` + `filter`) to the **admin** listener with a credential whose statements allow it |
-| `NAMED_QUERY_SUBSCRIBE_FILTER` | WS error | Subscribe-by-name also sent a client `filter` |
-| `INVALID_SUBSCRIPTION_FILTER` | WS error | A table `subscribe`'s `filter` cannot be used: not an object, a shorthand entry that is not one operator object, a member a where clause or a condition does not have, a shorthand column mixed into the structured form, no condition at all (`{}` included), a `null` list entry, or over the rewrite's bound. The subscription is not created. Up to 0.16.0 a member the types lack and a mixed filter were parsed with the member dropped, and a filter with no condition as "no filter" — the subscription received rows its filter did not select; a `null` entry failed the subscribe without this code |
-| `NAMED_QUERY_SUBSCRIBE_TARGET` | WS error | Subscribe-by-name `target` does not match the definition |
+| `NAMED_QUERY_SUBSCRIBE_REQUIRED` | WS error | Data-plane `subscribe` without a named-query `"name"`. By design: the data-plane cannot compose a query (ADR 0040 C-2). Subscribe by name, or send the table subscription (`spec`) to the **admin** listener with a credential whose statements allow it |
+| `NAMED_QUERY_SUBSCRIBE_FILTER` | WS error | A subscribe carries both a named query's `name` and an ad hoc `spec` (**Query-3, next train**): a named subscribe takes no ad hoc query |
 | `NAMED_QUERY_SUBSCRIBE_MUTATION` | WS error | Subscribe `"name"` addresses a named mutation |
-| `NAMED_QUERY_SUBSCRIBE_UNSUPPORTED` | WS error | Definition cannot be subscribed (e.g. unsupported shape) |
-| `NAMED_QUERY_SERVER_TIME_NOT_SUBSCRIBABLE` | WS error | Definition has a `serverTime` parameter; only one-shot reads bind the server's clock (**NativeClients, 0.4.0**) |
-| `NAMED_QUERY_SERVER_TIME_INVALID` | 400 | A `serverTime` parameter supplied in `args`, or (schema apply) declared where only a `Timestamp` comparison may use it (**NativeClients, 0.4.0**) |
 | `DATA_PLANE_WRITE_STREAM` | WS error | Data-plane `stream_open` / `stream_rows` / `stream_close` |
 | `SUBSCRIPTION_LIMIT_EXCEEDED` | WS error | Per-connection 32, per-identity 128, the same cap for every principal (**BL-1464, 0.16.0**; the numbers are **BL-1383, 0.11.0**). There is no larger cap for one kind of credential. The message names the cap, the count and the setting. A `subscribe` that re-sends a held `id` replaces it and is never refused by the cap (**BL-1383, 0.11.0**) |
 | `SUBSCRIPTION_EMBARGO_RESET` | WS error | (**BL-418, 0.9.0**) An embargoed subscription ended and was removed: more changes were held back than `Aouda:Streaming:EmbargoHoldMaxEvents` (default 100 000) — at subscribe, the rows still inside the embargo already exceed it (narrow the filter) — or the caller's embargo on the table changed. Subscribe again, fresh (no `resume_from`); `@aouda/client` does this once per snapshot it receives |
@@ -1561,7 +1649,7 @@ is listed under every database.
 
 #### `POST /api/databases/{db}/query`
 
-Execute a query against a table.
+(**Query-3, next train**) Run a **query spec**: one JSON document that names the sources a read draws from, how they join, how rows are filtered, grouped and projected, and how the result is ordered and paged. Only `database` and `from` are required. One spec is the body of this route, of the [branch query](#post-apidatabasesdbbranchesnamequery), of a [materialized query's create](#materialized-query-endpoints), of a stored [named query](#named-queries) and of a realtime `subscribe`; each of those surfaces refuses the stages it cannot serve ([Restrictions per surface](#restrictions-per-surface)). A spec is read strictly: a member it does not have is `400 REQUEST_MEMBER_UNKNOWN`, and a member of the shape that protocol 3 used is `400 QUERY_FORM_RETIRED` naming its replacement ([Retired members](#retired-members)).
 
 **Query Parameters:**
 
@@ -1577,333 +1665,683 @@ Execute a query against a table.
 
 **Request Body:**
 
+A left join, two tables, the joined column renamed:
+
+<!-- golden: join-left -->
 ```json
 {
-  "database": "mydb",
-  "table": "orders",
-  "select": ["id", "customer", "total"],
-  "where": {
-    "and": [
-      {"column": "total", "op": "gte", "value": 100},
-      {"column": "status", "op": "eq", "value": "active"}
-    ]
-  },
-  "orderBy": [
-    {"column": "total", "descending": true},
-    {"column": "customer", "descending": false}
+  "database": "shop",
+  "from": { "table": "customers", "as": "c" },
+  "joins": [
+    {
+      "type": "left",
+      "source": { "table": "regions", "as": "r" },
+      "on": [
+        {
+          "left":  { "type": "colRef", "col": "regionId", "source": "c" },
+          "right": { "type": "colRef", "col": "id", "source": "r" }
+        }
+      ]
+    }
   ],
-  "offset": 0,
-  "limit": 1000
+  "select": [
+    { "expr": { "type": "colRef", "col": "name", "source": "c" } },
+    { "expr": { "type": "colRef", "col": "name", "source": "r" }, "as": "region" }
+  ],
+  "orderBy": [ { "expr": { "type": "colRef", "col": "id", "source": "c" } } ]
 }
 ```
 
-| Field | Type | Required | Description |
-|-------|------|----------|-------------|
-| `database` | string | Yes (v2) | Database name; must match URL path `{db}` |
-| `table` | string | Yes | Table name to query |
-| `select` | string[] | No | Columns to return (null = all) |
-| `where` | object | No | Filter predicates |
-| `orderBy` | object[] | No | Sort columns (see below) |
-| `offset` | number | No | Rows to skip (default: 0) |
-| `limit` | number | No | Max rows to return (default: 1000, max: 10000) |
-| `crossPartitionAccess` | boolean | No | When `true`, a query on a partitioned table does not need a partition-key filter. Without it, a query on a partitioned table with no partition filter returns `PARTITION_FILTER_REQUIRED`. Default: `false`. It is a **cost waiver and nothing else**: it waives that scan guard for every caller, and it never widens what the caller sees. A caller whose `read` statement has a `where` sees exactly the rows it admits, with the flag or without; one with no `read` statement on the table is still refused. A `where` that constrains every partition-key column with `eq` or `in` satisfies the guard itself ([partition-filter rule](../guides/partitioning.md#partition-filter-rule-p40)). The same flag is accepted on `…/query/count`, on a named-query call and each batch item (`crossPartitionAccess`), and on a WebSocket or long-poll `subscribe` as `cross_partition_access`; the data-plane listener does not accept it (**BL-1227, 0.9.0**). |
-| `joins` | object[] | No | JOIN clauses to apply in order (see below). |
-| `aggregates` | object[] | No | (**ColumnarRead S16, 0.3.0**) Aggregates to compute — see [Aggregates and GROUP BY](#aggregates-and-group-by). |
-| `groupBy` | object[] | No | (**ColumnarRead S16, 0.3.0**) GROUP BY keys; requires `aggregates`. |
-| `perKey` | object | No | `{ "keys": [...], "orderBy": "col", "latest": true }` — one row per distinct `keys` tuple, the one with the greatest (`latest: false`: least) `orderBy` value, ties to the lowest primary key. `select`, `orderBy` and the page apply to the collapsed rows; a `LatestPerKey` / `FirstPerKey` materialized query of the same shape answers it when current (`stats.routedTo`). Not with `aggregates`, `groupBy`, `distinct`, `selectExpr` or `joins` (400); `/query/count` refuses it (**BL-801, 0.3.0**). |
+<!-- golden: join-left -->
+```json
+{
+  "columns": ["name", "region"],
+  "types": ["String", "String"],
+  "data": [
+    ["Ada", "Bo", "Cy", "Di", "Ed"],
+    ["North", "South", "North", null, "East"]
+  ],
+  "rowCount": 5
+}
+```
+
+Every member is camelCase and exact, and absent when not used. Stages run in this order: `from` and `joins` (each source filtered, then joined), `where`, `group`, `having`, `select`, `distinct`, `orderBy`, then the page (`offset`, `limit`, `after`).
+
+| Member | Type | Default | Meaning and refusals |
+|--------|------|---------|----------------------|
+| `database` | string | — (required) | Database name; must equal the path's `{db}` (compared exactly). Missing: `400 MISSING_DATABASE` at `/database`. Another database: `400 INVALID_REQUEST`, `details` `pathDatabase=… bodyDatabase=…` |
+| `from` | `Source` | — (required) | The first source: a table, or a materialized query's result by its name. Missing: `400 INVALID_REQUEST` |
+| `joins` | `Join[]` | none | At most **8**, applied left to right in the order written (`QUERY_TOO_MANY_JOINS`). See [Joins](#joins) |
+| `where` | `Expr` of type `Bool` | every row | A predicate over every source that contributes columns. See [Where Clause](#where-clause). Not `Bool`: `QUERY_EXPR_TYPE` |
+| `group` | `Group` | none | `by` + `aggregates`, or `by` + `pick`. See [Aggregates and GROUP BY](#aggregates-and-group-by). Otherwise `QUERY_STAGE_INVALID` |
+| `having` | `Expr` of type `Bool` | every group | A predicate over the group's outputs; only with `group.aggregates` (`QUERY_STAGE_INVALID`) |
+| `select` | `SelectItem[]`, at least 1 | the [default projection](#select-and-output-names) | The output columns, in order. Names unique ignoring case (`QUERY_OUTPUT_NAME_REQUIRED`, `QUERY_OUTPUT_NAME_DUPLICATE`) |
+| `distinct` | boolean | `false` | One row per distinct `select` output row |
+| `orderBy` | `OrderItem[]`, at least 1 | no order | At most **8** keys (`ProtocolConstants.MaxOrderByColumns`; more is `QUERY_STAGE_INVALID`). A key of type `Guid`, an array or a vector is `QUERY_EXPR_TYPE` |
+| `offset` | integer, or a `param` node | `0` | Rows to skip. `≥ 0`; above 0 needs `orderBy` and excludes `after` (`QUERY_STAGE_INVALID`) |
+| `limit` | integer, or a `param` node | `1000` | `1` to `10000`. `0`, a negative number and a larger value are refused, **never capped**: `400 QUERY_LIMIT_OUT_OF_RANGE` at `/limit`. `offset + limit` may not pass `Aouda:Query:MaxResultRows` (default 1 000 000; `QUERY_LIMIT_OUT_OF_RANGE` at `/offset`) |
+| `after` | string | none | The previous page's `nextCursor`. Needs `orderBy`; excludes `offset` above 0. See [Pages](#order-distinct-and-pages) |
+| `params` | object of scalars (and arrays for `in` / `nin`) | none | Values for the spec's `param` nodes. Every parameter referenced must be bound (`QUERY_PARAM_UNBOUND`) and every value given must be referenced (`QUERY_PARAM_UNUSED`) |
+| `window`, `with`, `union` | — | — | **Reserved**: parsed, then refused `400 QUERY_FEATURE_RESERVED` with `path` at the member |
+
+A server whose `Aouda:Query:MaxResultRows` is set to a positive value below 1000 refuses a spec **without** a `limit`: the default of 1000 would pass the ceiling (`400 QUERY_LIMIT_OUT_OF_RANGE`, at `/limit`). Send a `limit` within the ceiling.
+
+**Sources.** A `Source` names where rows come from:
+
+| Member | Type | Meaning |
+|--------|------|---------|
+| `table` | string | A table, or a materialized query's result by its name. Names are exact: `orders` and `ORDERS` are two tables (`TABLE_NOT_FOUND`, 404, `path` at the member) |
+| `as` | string | The source's alias, `^[A-Za-z_][A-Za-z0-9_]{0,63}$` (no dot). Default: the table's name. Unique among the query's sources, compared ignoring case (`QUERY_SOURCE_ALIAS_DUPLICATE`), matched exactly. The same table twice is two sources with two aliases |
+| `filter` | `Expr` of type `Bool` | A predicate on this source alone, applied **before** any join. On the null-supplying side of an outer join it removes rows from the side, not from the result |
+| `crossPartitionAccess` | boolean | Waives the [partition guard](#the-partition-guard) for this source only. Default `false` |
+| `query`, `nearest`, `search`, `traverse`, `ref` | — | **Reserved** source kinds (`QUERY_FEATURE_RESERVED`) |
+
+**The partition guard.**
+{: #the-partition-guard}
+
+A source that is a partitioned table needs every partition-key column constrained by `eq` or `in` in the source's own predicates — its `filter`, and the `where` conjuncts that name that source alone — or `"crossPartitionAccess": true` on that source (the caller's row rule is not a filter the caller wrote and does not satisfy it): without either, the read is refused `400 PARTITION_FILTER_REQUIRED` with `path` at the source (`/from`, `/joins/0/source`). The guard is applied **per source** — a joined source is guarded as the first one is ([partition-filter rule](../guides/partitioning.md#partition-filter-rule-p40)). It is a **cost waiver and nothing else**: it never widens what the caller sees. A caller whose `read` statement has a `where` sees exactly the rows it admits, with the flag or without; one with no `read` statement on the table is still refused. The flag is honoured on the admin listener only; the data-plane listener serves no ad hoc spec, and on a named query's call it is ignored there (**BL-1227, 0.9.0**; [browser-tier rule](../guides/browser-tier-read-limits.md#crosspartitionaccess-on-the-data-plane-listener)).
+
+<!-- golden: cross-partition-access -->
+```json
+{
+  "database": "shop",
+  "from": { "table": "events", "crossPartitionAccess": true },
+  "select": [ { "expr": { "type": "colRef", "col": "id" } } ],
+  "orderBy": [ { "expr": { "type": "colRef", "col": "id" } } ]
+}
+```
+
+Without the flag, and with no filter on `tenant`, the same body is refused:
+
+<!-- golden: refuse-partition-filter -->
+```json
+{
+  "error": "Table 'events' is partitioned by tenant: filter on it, or set crossPartitionAccess on this source.",
+  "code": "PARTITION_FILTER_REQUIRED",
+  "path": "/from"
+}
+```
 
 **Where Clause:**
 {: #where-clause}
 
+(**Query-3, next train**) `where` — and a source's `filter`, `having`, a join's `on` and every other place a query tests a row — is an **expression** (`Expr`) of type `Bool`. A row is kept only when the predicate is **true**: unknown is not kept. An `Expr` is an object with a `type`:
+
+| `type` | Members (required in **bold**) | Meaning |
+|--------|--------------------------------|---------|
+| `literal` | **`value`** | A JSON scalar: string, number, boolean or `null`. An object or an array is never a value (`400 INVALID_REQUEST`) |
+| `colRef` | **`col`**, `source` | A column. `col` is matched exactly (case-sensitive); `source` is an alias, optional when the column is unique among the sources in scope |
+| `param` | **`name`** | A value from the spec's `params`; also the value of `limit` and `offset` |
+| `arithmetic` | **`op`** (`+` `-` `*` `/`), **`left`**, **`right`** | Arithmetic over numbers |
+| `coalesce` | **`args`** (at least 1) | The first argument that is not null |
+| `conditional` | **`when`** (an `Expr` of type `Bool`), **`then`**, **`else`** | `then` where `when` is true; `else` where it is false **or unknown** (SQL `CASE`) |
+| `call` | **`fn`**, **`args`**, `ignoreCase` | A function (below). Comparisons, logic and null tests are calls |
+| `ifParam` | **`param`**, **`then`** | An optional predicate: true when the parameter is not given, else `then`. Only in a [named query's](#named-queries) or a named mutation's definition, as a conjunct; anywhere else `400 NAMED_QUERY_OPTIONAL_PREDICATE_INVALID` |
+| `cellRef` | **`table`**, **`key`**, **`column`** | A [formula's](../guides/formulas.md#references) read of another cell. Anywhere else: `400 EXPR_CELLREF_NOT_ALLOWED` |
+
+An expression is at most 32 nodes deep, and a spec holds at most 4 096 nodes in all (`400 QUERY_EXPR_TOO_LARGE`). A function whose name is not in the table, or with the wrong number of arguments, is `400 SCHEMA_EXPR_UNKNOWN_FUNCTION` at the node's `fn`.
+
+One predicate, `in` over strings without regard to case:
+
+<!-- golden: where-in-ignore-case -->
 ```json
 {
-  "and": [{"column": "...", "op": "...", "value": ...}],
-  "or": [{"column": "...", "op": "...", "value": ...}],
-  "groups": [
-    {
-      "and": [{"column": "tenant_id", "op": "eq", "value": 42}]
-    }
-  ]
+  "database": "shop",
+  "from": { "table": "customers" },
+  "where": {
+    "type": "call", "fn": "in", "ignoreCase": true,
+    "args": [
+      { "type": "colRef", "col": "tier" },
+      { "type": "literal", "value": "GOLD" }
+    ]
+  },
+  "select": [ { "expr": { "type": "colRef", "col": "id" } } ],
+  "orderBy": [ { "expr": { "type": "colRef", "col": "id" } } ]
 }
 ```
 
-| Field | Type | Description |
-|-------|------|-------------|
-| `and` | Condition[] | All conditions must match (AND). |
-| `or` | Condition[] | Any condition must match (OR). |
-| `groups` | WhereClause[] | Nested sub-clauses. Each group is AND'd with the top-level conditions. Enables safe composition of independent filter layers (e.g., row conditions partition scope + row conditions row scope). Maximum nesting depth: **5** (`ProtocolConstants.MaxWhereClauseNestingDepth`). |
+**Functions** (`call.fn`; names are case-sensitive). An argument marked *literal* must be a `literal` node: a `param` or any other node there is `400 QUERY_EXPR_TYPE`.
 
-`groups` contains nested `WhereClause` objects that are AND-combined with the top-level `and`/`or`. Use `groups` to express nested boolean logic (e.g. `AND(OR(...))`). Each group can itself contain `and`, `or`, and nested `groups`.
+| `fn` | Arguments | Result |
+|------|-----------|--------|
+| `eq`, `ne`, `gt`, `gte`, `lt`, `lte` | 2 | `Bool`. `ignoreCase` on `eq` and `ne` over strings |
+| `and`, `or` | at least 2 `Bool` | `Bool` (three-valued) |
+| `not` | 1 `Bool` | `Bool` |
+| `isNull`, `isNotNull` | 1 | `Bool`; never unknown |
+| `in`, `nin` | at least 2: the probe, then the list (literals, or one `param` bound to an array) | `Bool`; `ignoreCase` over strings |
+| `like` | 2: String, String pattern | `Bool`; `ignoreCase` |
+| `upper`, `lower`, `trim` | 1 String | String |
+| `concat` | at least 1 | String; a null argument makes the result null |
+| `substring` | 2–3: String, Int start, Int length | String |
+| `round` | 2: number, *literal* Int digits | the input type |
+| `roundTo` | 2: number, *literal* number step | the input type |
+| `cast` | 2: value, *literal* type name — `Int32` `Int64` `Double` `Float32` `Byte` `Int16` `UInt16` `UInt32` `UInt64` `String` `Timestamp` `Date` or `Decimal(p,s)` | the named type |
+| `min`, `max` (scalar) | at least 2 numbers | the widened numeric type |
+| `abs` | 1 number | the input type |
+| `if` | 3: `Bool`, then, else | the branches' type |
+| `dateTrunc` | 2: *literal* unit, Timestamp or Date | the input type |
+| `dateBin` | 3–4: Timestamp, *literal* positive Int amount, *literal* fixed unit, *literal* Timestamp origin | Timestamp |
+| `datePart` | 2: *literal* part, Timestamp or Date | Int32 |
+| `dateAdd` | 3: Timestamp or Date, Int amount (any expression), *literal* unit | the input type |
+| `dateDiff` | 3: *literal* unit, start, end | Int64 |
+| `now` | 0 | Timestamp: the server's UTC clock, read **once per query** |
 
-**A `where` is read strictly.** The two rules below hold wherever a where clause is accepted: `POST …/query`
-and `…/query/count` (with `aggregates` and `groupBy` too), each `joins[].where`, `PATCH` and
-`DELETE …/tables/{name}/rows`, `POST …/rows/batch`, and a WebSocket or long-poll `subscribe` `filter` (below). Up to 0.16.0 a where the
-server could not read was not refused: it filtered less, or nothing.
+Units: `millisecond`, `second`, `minute`, `hour`, `day`, `week`, `month`, `quarter`, `year` (`dateBin`: `millisecond` to `week`). Parts: `year`, `quarter`, `month`, `week`, `day`, `dayOfWeek`, `dayOfYear`, `hour`, `minute`, `second`, `millisecond`. Weeks are ISO weeks, from Monday. Every date function works in UTC; a third argument naming a zone is reserved. `arrayContains`, `arrayLength`, `element` and window-function names are reserved (`QUERY_FEATURE_RESERVED`).
 
-- **A member a where clause or a condition does not have is `400`.** A where clause has only `and`, `or` and `groups`; a condition has
-  only `column`, `op`, `value`, `param`, `whenParamPresent` and `ignoreCase`. A condition written at the top level
-  (`"where": {"column": "v", "op": "gte", "value": 3}` instead of `"where": {"and": [{…}]}`), a misspelt list (`"ors"`) or a misspelt
-  member (`"vlaue"`, `"values"`, `"ignore_case"`) is refused before the request runs, and nothing is read or written: `400
-  REQUEST_MEMBER_UNKNOWN` naming the member and its JSON path (up to 0.17 the framework's validation body,
-  with no `code`):
+**Values and types.** A literal or a parameter takes the type of what it meets: `"2026-11-30T00:00:00Z"` compared with a `Timestamp` column is a `Timestamp`, `"12.50"` or `12.50` compared with a `Decimal(18,2)` column is a decimal. A `Timestamp` literal is ISO-8601 text (any offset; none means UTC), a `Date` is `yyyy-MM-dd`; text that is no time of its column's type is `400 QUERY_EXPR_TYPE` naming it. A literal with no typed operand is an `Int64` (an integral number), a `Double` (any other number), a `String` or a `Bool`. In a float context the strings `"NaN"`, `"Infinity"` and `"-Infinity"` are accepted. Arithmetic on two integers is `Int64` (an overflow is null), with a `Double` is `Double`, with a decimal is `Decimal(38,s)`; types that never compare are `QUERY_EXPR_TYPE`. Integers compare exactly at any width; strings by Unicode code point (ordinal, case-sensitive: `"Z"` sorts before `"a"`); `Guid` and `Bool` by equality only. A float compares in the order the sort uses: `NaN` equals `NaN` and is greater than every number.
 
-  ```json
-  {
-    "error": "The request body has a member 'column' this route does not take, at $.where.column.",
-    "code": "REQUEST_MEMBER_UNKNOWN",
-    "details": null,
-    "requestId": null,
-    "remedy": "Remove it, or spell it as one of: and, or, groups."
-  }
-  ```
+**Nulls (three-valued logic).** A comparison, `like`, `in` or `nin` with a null operand is **unknown**, not false: `eq`, `ne`, `gt`, `gte`, `lt`, `lte` and `nin` all leave out rows whose column is null. `and` is false if any argument is false, `or` is true if any is true, `not` keeps unknown. To select nulls write `isNull` / `isNotNull`: comparing with a `null` literal (or a parameter bound to `null`) is `400 QUERY_NULL_COMPARISON`, "use `isNull`". An error inside a row — a division by zero, an overflow, a cast that does not parse, a date out of range — makes that **value null** (a predicate that meets one is unknown for that row); it never refuses the query, and so can never tell a caller that a row it may not read exists.
 
-  A list or a member given twice (`"and": [...], "and": [...]`) is `400 REQUEST_MEMBER_DUPLICATE`: up to 0.17
-  the second list won, so a `DELETE` with two `and` lists deleted what the second alone selected. Up to 0.16.0 a condition at the top level left an empty where clause, and the read answered **every row**; a stray list
-  beside a valid one dropped those conditions, which widened what an update or a delete touched.
-- **A condition's `value` is a value**: a JSON object is never an operand, whatever the column's type
-  and whatever the operator (`like` and `ignoreCase` included); a JSON array is the operand of `in` / `nin` only, and a member of that
-  list is neither an object nor an array. It is `400 INVALID_REQUEST` naming the column, before anything is read or written: *Column
-  'name': a JSON object is not a filter operand — compare with a String value.* (*a JSON array in an in/nin list is not a filter
-  operand* for a member; *only in and nin take a list* for an array elsewhere). The same on every surface that takes a condition:
-  `…/query`, `…/query/count`, each `joins[].where`, `PATCH`, `DELETE`, `…/rows/batch`, a nested group, a `setExpr` or `selectExpr`
-  `conditional`'s `when` (an object or an array literal compared there — the `when` is an expression (**ADR 0076 D-4, next train**) —
-  `400 SCHEMA_EXPR_UNKNOWN_FUNCTION`), and a subscription's
-  `filter` (`INVALID_SUBSCRIPTION_FILTER`, structured or shorthand, before a snapshot). A named query's or mutation's parameter that a
-  condition reads, given an object, is `400 NAMED_QUERY_BIND_FAILED` naming the parameter; a named mutation's `values` / `set`
-  parameter for an `Expression` column is the formula, a JSON object, and is written as one. **A definition is refused at apply or create**: `schema/apply` (a dry
-  run too) refuses one in a check, a derived column's `when`, a route's or a tee's `when`, a named query's or mutation's `where`, a
-  `setExpr` / `selectExpr` `when` and a filter materialized query's `predicate`, and so does `POST …/materialized-queries`. Up to 0.17.1
-  the object was compared as its JSON text: on a `String` column `ne` and `lt` matched every row, `eq` and `gt` none, and
-  `DELETE … where name ne {"a":1}` deleted every row with a `200`; a check, a derived column or a filter result holding one was stored
-  and true for every row. Nothing converts a definition stored before: a `case when` or a check that holds one now fails where it is
-  evaluated (naming the column), and a filter result takes no row — apply the definition again without it.
-- **A where clause with no condition is `400 INVALID_REQUEST`** — `{}`, `{"and": []}`, `{"or": []}`, `{"groups": []}`, and any group
-  inside it or a join's `where` that holds none (`{"and": [{…}], "groups": [{}]}`). The `error` names where it is: *The where clause has
-  no condition at 'where.groups[0]': give at least one condition in "and", "or" or "groups", or omit "where" to read every row.* (the
-  path is `joins[0].where` for a join's). To read every row, omit `where` (or send `null`). Up to 0.16.0 an empty clause read every row
-  and an empty group was skipped. On `PATCH` / `DELETE …/rows` and `rows/batch`, an empty top-level `where` keeps its refusal
-  (*WHERE clause is required and must contain at least one condition.*, prefixed `Operation[i]` in a batch); an empty group inside a
-  mutation's `where` is now refused with the message above, where before it was skipped and the write ran on the other conditions.
-- **A `null` entry in a list is `400 INVALID_REQUEST`** (`"and": [null]`, `"groups": [null]`), naming where it is: *The where clause
-  holds a null at 'where.and[0]': …*; a subscription `filter` with one is `INVALID_SUBSCRIPTION_FILTER`. Up to 0.16.0 it answered
-  `500 INTERNAL_ERROR`.
-- **A condition's `param` or `whenParamPresent` is `400 INVALID_REQUEST` where nothing binds a parameter** —
-  every route above, a `param` node in a `selectExpr` or `setExpr` `conditional`'s `when` included (its path ends in the node's,
-  `setExpr.name.when.args[1]`), and a subscription `filter`
-  (`INVALID_SUBSCRIPTION_FILTER`). The `error` names the condition: *A condition at 'where.and[0]' has "param" or "whenParamPresent":
-  only a named query or mutation binds parameters; send "value".* Nothing is read or written. Up to 0.17 the server read only `value`
-  there, so `{"column": "name", "op": "ne", "param": "p"}` was `name ne null` — *is not null* — and a `DELETE` by it removed every row
-  with a name. A named query's or named mutation's `param` is bound from its `args` as before.
-- A **named query**'s definition already refused an unknown member at `schema/apply` (`SCHEMA_UNKNOWN_MEMBER`). A named query whose
-  conditions are all `whenParamPresent` and whose arguments are all absent still reads every row: the rule is about what a client
-  sends, not about a definition's bound clause.
-
-**Operators:**
-
-| Operator | Description | Example value |
-|----------|-------------|---------------|
-| `eq` | Equal | `"active"`, `true`, `42` |
-| `ne` | Not equal | `"deleted"` |
-| `gt` | Greater than | `100` |
-| `gte` | Greater than or equal | `18` |
-| `lt` | Less than | `65` |
-| `lte` | Less than or equal | `1000.0` |
-| `in` | Value in array (empty array is **400**) | `["admin", "owner"]` |
-| `nin` | Value not in array (empty array is **400**) | `["deleted", "archived"]` |
-| `like` | SQL LIKE pattern, **String columns only** | `"A%"`, `"%acme%"`, `"%985"` |
-
-**Nulls (**BL-729, 0.2.0**):** a comparison with a null cell is never true, so `eq`, `ne`, `gt`, `gte`, `lt` and
-`lte` all leave out rows whose column is null — `{"column": "qty", "op": "lt", "value": 5}` no longer returns rows with a
-null `qty` (they compared as `0`), and `ne` does not return them either — nor does `nin` (**BL-734**), which
-returned every null row. To select nulls, use `isNull`
-(`{"op": "eq", "value": null}`, below), which is a null test rather than a comparison.
-
-**Strings (**BL-750, 0.3.0**):** `gt`, `gte`, `lt` and `lte` accept a string value against a `String` column and
-compare by **ordinal UTF-8 byte order** — Unicode code-point order, no locale collation, case-sensitive (`"Z"` sorts before
-`"a"`, `"é"` after `"z"`). Before, the server rejected a string value for these operators (and in-process `ColumnRef.Gt(string)`
-matched nothing). An `orderBy` on a `String` column sorts in the same order, with or without a `limit` and in joins too,
-and so do `min` / `max` of one (**ColumnarRead, 0.3.0**); with a `limit` it followed the server's culture before, and
-without one UTF-16 code units, which put a character at U+E000–U+FFFF after an emoji.
-
-**Case-insensitive comparison (`ignoreCase`, server 0.1.24+):**
-
-`eq`, `ne`, `in`, `nin`, and `like` accept an optional `"ignoreCase": true` alongside `column`/`op`/`value`, **String columns only**:
-
+<!-- golden: where-is-null -->
 ```json
-{"column": "ticker", "op": "eq", "value": "nokr", "ignoreCase": true}
+{
+  "database": "shop",
+  "from": { "table": "customers" },
+  "where": { "type": "call", "fn": "isNull", "args": [ { "type": "colRef", "col": "tier" } ] },
+  "select": [ { "expr": { "type": "colRef", "col": "id" } } ],
+  "orderBy": [ { "expr": { "type": "colRef", "col": "id" } } ]
+}
 ```
 
-Default `false` — omitted, existing payloads and named-query hashes are unaffected. Matching then uses ordinal, case-insensitive comparison (`StringComparison.OrdinalIgnoreCase`), not a locale collation. Two things it deliberately does **not** change: primary-key/unique-column uniqueness stays always case-sensitive, so a case-insensitive `eq` against such a column can return more than one row if case-variant duplicates exist; and it never satisfies the [partition-filter rule](../guides/browser-tier-read-limits.md), the same treatment `like` already gets. A case-insensitive condition also skips zone-map/bloom-filter pruning for that predicate (full-page scan), same as `like`.
+**Case-insensitive comparison (`ignoreCase`).** `eq`, `ne`, `in`, `nin` and `like` take `"ignoreCase": true` on the `call`, **over strings only** (any other function, or a non-string operand, is `QUERY_EXPR_TYPE`). Default `false`. Matching is ordinal and case-insensitive (`StringComparison.OrdinalIgnoreCase`), not a locale collation. It does not change that primary-key and unique-column uniqueness stays case-sensitive, so a case-insensitive `eq` against such a column can return more than one row; it never satisfies the [partition-filter rule](../guides/browser-tier-read-limits.md); and it skips zone-map and bloom-filter pruning for that predicate.
 
 **`like` semantics:**
 {: #like-semantics}
 
 - `%` matches any sequence of characters, including none. `_` matches exactly one character.
-- `\` escapes `%`, `_`, or `\` itself. A pattern that ends in a lone `\`, or escapes anything else, is
-  rejected with `INVALID_REQUEST` (400) rather than treated as a literal.
-- Matching is **ordinal and case-sensitive** by default, the same as `eq` on a String column — add
-  `"ignoreCase": true` for a case-insensitive match (see above).
-- A **null** column value never matches — not even `"%"` — following SQL's `NULL LIKE x` is unknown.
-- The value is a *pattern*, not a comparand: a `like` condition against a non-String column is rejected
-  (`INVALID_REQUEST`, 400), and a named query that declares one is rejected at `schema/apply` with
-  `INVALID_OPERATOR`.
-- `like` does **not** satisfy the [partition-filter rule](../guides/browser-tier-read-limits.md), even for
-  a pure prefix pattern.
-- There is no index acceleration: a `like` predicate is a scan of the column.
+- `\` escapes `%`, `_`, or `\` itself. A pattern that ends in a lone `\`, or escapes anything else, is `400 QUERY_EXPR_TYPE`.
+- Matching is **ordinal and case-sensitive** by default, the same as `eq` on a String column — add `"ignoreCase": true` for a case-insensitive match.
+- A **null** value never matches — not even `"%"` (`NULL LIKE x` is unknown).
+- The pattern is a *pattern*, not a comparand: `like` over a non-String operand is `QUERY_EXPR_TYPE`.
+- `like` does **not** satisfy the [partition-filter rule](../guides/browser-tier-read-limits.md), even for a pure prefix pattern, and there is no index acceleration: it is a scan of the column.
 
-Encoding conventions:
-- `isNull` — encode as `{ "op": "eq", "value": null }`
-- `isNotNull` — encode as `{ "op": "ne", "value": null }`
-- `between` — encode as two conditions: `{ "op": "gte", "value": lower }` + `{ "op": "lte", "value": upper }`
-- Empty `in` / `nin` — **400** `INVALID_REQUEST` with `IN/NIN requires at least one value`. There is no empty-match 200.
+An `in` / `nin` list needs at least one item, and an item is never null (`QUERY_NULL_COMPARISON`).
 
-Unknown operator strings return `INVALID_OPERATOR` (400). The same set applies to ad-hoc `/query` and to
-`op` values inside a named-query definition; `schema/apply` rejects an unknown operator rather than
-storing a definition that could never execute.
+**Parameters.** A `param` node stands for any literal, and for the value of `limit` and `offset`; the spec's `params` binds it. A parameter is typed by its context as a literal is, and a JSON array is legal only as an `in` / `nin` list. A parameter binds **values**, never names: a column, an alias, a function or a table is never a parameter.
 
-**Order By Clause:**
-
-```json
-[
-  {"column": "columnName", "descending": false},
-  {"column": "anotherColumn", "descending": true}
-]
-```
-
-| Field | Type | Required | Description |
-|-------|------|----------|-------------|
-| `column` | string | Yes | Column name to sort by |
-| `descending` | boolean | No | Sort direction: `false` (default) = ASC, `true` = DESC |
-
-**Note:** Maximum 8 ORDER BY columns. First column is primary sort, subsequent columns are tie-breakers.
-
-**Join Clause:**
-
-| Field | Type | Required | Description |
-|-------|------|----------|-------------|
-| `table` | string | Yes | Right-side table name to join. |
-| `type` | string | No | Join type: `"inner"` (default), `"left"`, `"right"`, `"full"`, `"cross"`. |
-| `leftColumn` | string | No | Left key column for single-column joins. |
-| `rightColumn` | string | No | Right key column for single-column joins. |
-| `leftColumns` | string[] | No | Left key columns for multi-column joins. |
-| `rightColumns` | string[] | No | Right key columns for multi-column joins. |
-| `where` | object | No | A filter on the joined table, in the `where` format; its column names are that table's, and its values are read with that table's culture (a slash date on its `Date` column is read the way a `where` on that table reads it). It applies to the joined table's rows before they join (**BL-818, 0.3.0**). |
-
-For single-column equality joins, use `leftColumn` + `rightColumn`. For multi-column equality joins, use `leftColumns` + `rightColumns` (same length). `"cross"` join requires neither.
-
-**Join keys of two numeric types join by value**: an `Int32` key meets a `Double` `2.0`, an `Int64` a `Decimal(p,s)` `2.00`, an `Int64` a `UInt64` of the same value. Two key types that can never compare — a string with a number, a `Timestamp` with a `Date`, a `Guid` with a string, a `Bool` with a number, a `Double` / `Float32` with a `Decimal(p,s)` — are refused `400 JOIN_KEY_TYPE_MISMATCH`, naming both columns and their types, when the query is built and again when it runs. A key column that does not exist, or is not a visible column (an aggregate result's hidden state column), is refused as an unknown column. `selectExpr` cannot be combined with `joins` (`400 INVALID_REQUEST`): a joined query computes no column.
-
-**The query's `where` filters the base table; a join's `where` filters its joined table.** A joined row the join's `where`
-rejects takes part in no match: an inner or cross join drops it, a left join answers the base row with `null` in that table's
-columns.
-
-**Row conditions on a joined table (BL-818, 0.3.0; BL-1464, 0.16.0).** The caller's `read` statements for every joined
-table are applied on that join's side, exactly as on a direct read of the table: a join onto a table the caller may read only
-part of answers with that part, and one whose statements admit no row joins against no rows of it (an inner join answers nothing, a left join
-nulls). A joined table the caller has no `read` statement on at all is `403 AUTH_POLICY_DENIED`. `crossPartitionAccess` is not carried to a joined table. The same holds for `…/query/count`.
-A named query is different: its joined tables are read as the definition wrote them ([Execute](../auth/authorization.md#execute)).
-
-**Join example:**
+<!-- golden: params-ad-hoc -->
 ```json
 {
-  "database": "mydb",
-  "table": "orders",
-  "select": ["orders.id", "customers.name", "orders.total"],
+  "database": "shop",
+  "from": { "table": "customers" },
+  "where": {
+    "type": "call", "fn": "and",
+    "args": [
+      { "type": "call", "fn": "eq", "args": [ { "type": "colRef", "col": "tier" }, { "type": "param", "name": "t" } ] },
+      { "type": "call", "fn": "in", "args": [ { "type": "colRef", "col": "regionId" }, { "type": "param", "name": "rs" } ] }
+    ]
+  },
+  "select": [ { "expr": { "type": "colRef", "col": "id" } } ],
+  "orderBy": [ { "expr": { "type": "colRef", "col": "id" } } ],
+  "params": { "t": "silver", "rs": [1, 3] }
+}
+```
+
+**Select and output names.**
+{: #select-and-output-names}
+
+`select` is a list of `{ "expr", "as" }`: any expression is an output, including after a join, a group or `distinct`. `as` is 1 to 128 characters and may be left out only on a bare `colRef`, whose name is then the column's (any other expression without `as` is `400 QUERY_OUTPUT_NAME_REQUIRED`). Two outputs whose names are equal ignoring case are `400 QUERY_OUTPUT_NAME_DUPLICATE`. A computed output is nullable and typed from its expression; a column that does not exist is `400 COLUMN_NOT_FOUND` at its `col`.
+
+When `select` is absent the **default projection** answers: with one source, every column of it in catalog order under its own name; with joins, the columns of every source that contributes columns (not a `semi` or `anti` source), in source order then catalog order, each named **`<alias>.<column>`** (`c.id`, `r.name`: the alias is the table's name when none is given); with a `group`, its outputs in order (keys, then aggregates).
+
+<!-- golden: join-inner-default-projection -->
+```json
+{
+  "columns": ["c.id", "c.name", "c.regionId", "c.tier", "r.id", "r.name"],
+  "types": ["Int64", "String", "Int64", "String", "Int64", "String"],
+  "data": [
+    [1, 2, 3, 5],
+    ["Ada", "Bo", "Cy", "Ed"],
+    [1, 2, 1, 3],
+    ["gold", null, "silver", "silver"],
+    [1, 2, 1, 3],
+    ["North", "South", "North", "East"]
+  ],
+  "rowCount": 4
+}
+```
+
+That is the answer to an inner join of `customers as c` and `regions as r` on `c.regionId = r.id`, with no `select`. A [named query's](#named-queries) definition must write its `select`: it has no default projection.
+
+**Joins.**
+{: #joins}
+
+A `Join` adds a source to the rows so far:
+
+| Member | Type | Meaning |
+|--------|------|---------|
+| `type` | `inner` (default), `left`, `right`, `full`, `cross`, `semi`, `anti` | `asof` is reserved (`QUERY_FEATURE_RESERVED`) |
+| `source` | `Source` | The joined source, with its own `as`, `filter` and `crossPartitionAccess` |
+| `on` | `{ "left", "right" }[]`, at least 1 | The equality keys. Each pair's `left` is an expression over the sources **before** this join, its `right` an expression over the joined `source`; a pair that reads the wrong side is `400 QUERY_JOIN_KEY_SIDE`. A pair's `op` is reserved. Absent on a join that is not `cross`, or present on `cross`: `QUERY_STAGE_INVALID` |
+
+- `inner`, `left`, `right` and `full` are SQL's. `cross` pairs every row. `semi` keeps a left row that has at least one match, once, with the left columns only; `anti` keeps a left row that has none (including a row whose key is null: SQL's `NOT EXISTS`). A `semi` or `anti` source contributes **no columns**: it can be named only in its own `filter` and `on`.
+- Joins are **left-deep, in the order written**: `((from ⋈ j₁) ⋈ j₂) …`. At most **8** (`400 QUERY_TOO_MANY_JOINS` at `/joins`).
+- A **null key never matches**. An outer join answers the unmatched row with nulls for the other side.
+- **Join keys of two numeric types join by value**: an `Int32` key meets a `Double` `2.0`, an `Int64` a `Decimal(p,s)` `2.00`, an `Int64` a `UInt64` of the same value. Two key types that can never compare — a string with a number, a `Timestamp` with a `Date`, a `Guid` with a string, a `Bool` with a number, a `Double` / `Float32` with a `Decimal(p,s)`, an array or a vector — are refused `400 JOIN_KEY_TYPE_MISMATCH`, naming both columns and their types, with `path` at the pair. A key column that does not exist is `COLUMN_NOT_FOUND`.
+- A source's `filter` applies to its rows **before** they join: an inner or cross join drops a row the filter rejects, a left join answers the base row with nulls in that source's columns. The query's `where` applies after the joins, over every source that contributes columns.
+- A `cross` join may emit at most 10 000 000 pairs of rows the caller may read; past it the query is `400 QUERY_CROSS_JOIN_TOO_LARGE` (the message names no count: the number of rows a caller cannot read is not an answer).
+- A join's build state is held in memory and **spills to disk** when the memory grant is short, so a join is refused for size only by `STATEMENT_TOO_LARGE` or `MEMORY_BUDGET_EXCEEDED` ([Limits and memory](#limits-and-memory)). The bytes written are `stats.spilledBytes`; past `Aouda:Query:MaxSpillBytes` (default 16 GiB) the query is `400 QUERY_SPILL_LIMIT_EXCEEDED` at the join.
+
+Customers who placed an order since a date, as a `semi` join with a parameter in the joined source's `filter`:
+
+<!-- golden: join-semi -->
+```json
+{
+  "database": "shop",
+  "from": { "table": "customers", "as": "c" },
   "joins": [
     {
-      "table": "customers",
-      "type": "inner",
-      "leftColumn": "customer_id",
-      "rightColumn": "id"
+      "type": "semi",
+      "source": {
+        "table": "orders", "as": "o",
+        "filter": { "type": "call", "fn": "gte", "args": [ { "type": "colRef", "col": "placedAt" }, { "type": "param", "name": "weekStart" } ] }
+      },
+      "on": [
+        {
+          "left":  { "type": "colRef", "col": "id", "source": "c" },
+          "right": { "type": "colRef", "col": "customerId", "source": "o" }
+        }
+      ]
     }
   ],
-  "limit": 100
+  "select": [
+    { "expr": { "type": "colRef", "col": "id" } },
+    { "expr": { "type": "colRef", "col": "name" } }
+  ],
+  "orderBy": [ { "expr": { "type": "colRef", "col": "id" } } ],
+  "params": { "weekStart": "2026-11-30T00:00:00Z" }
 }
 ```
 
 #### Aggregates and GROUP BY
 
-(**ColumnarRead S16, 0.3.0.** Before this, `/query` had no aggregate except the `/query/count` route, and no GROUP BY.)
+(**Query-3, next train**) The `group` stage turns rows into groups. It has two forms, never both: `group.aggregates` computes one row of aggregates per group, `group.pick` keeps whole rows. (**ColumnarRead S16, 0.3.0** added aggregates to `/query`; the spec replaces the old `aggregates`, `groupBy` and `perKey` members and the `/query/count` route.)
 
+| `group` member | Type | Meaning |
+|---|---|---|
+| `by` | `{ "expr", "as" }[]` | The group keys: any expression (a column, or `dateTrunc("day", ts)`). `as` is the output name and may be left out only on a bare `colRef`. Absent or empty: **one group** over every row |
+| `aggregates` | `Aggregate[]`, at least 1 | The aggregates to compute. The output is the keys, then the aggregates, in the order written |
+| `pick` | `{ "orderBy", "n" }` | Instead of `aggregates`: keep the first `n` whole rows of each group in `orderBy` (`n` defaults to 1; `1` to `10000`, else `QUERY_STAGE_INVALID`). The output is the rows' columns, as without a group |
+
+`aggregates` and `pick` together, a `group` with neither, and a `having` with no `aggregates` are `400 QUERY_STAGE_INVALID`.
+
+An `Aggregate` is `{ "fn", "arg", "as", "orderBy", "fraction" }`:
+
+| Member | Meaning |
+|---|---|
+| `fn` | The function (case-sensitive), below. An unknown name is `400 QUERY_AGGREGATE_INVALID` |
+| `arg` | The expression aggregated (`sum(price * qty)` is an `arg` of `price * qty`). Needed by every function but `count`, whose absent `arg` counts rows |
+| `as` | The output name. **Required**: there is no name the server derives (`400 QUERY_OUTPUT_NAME_REQUIRED`) |
+| `orderBy` | `OrderItem[]`, only on `first` and `last` (which need it) |
+| `fraction` | A number in `[0, 1]`, only on `percentile` and `percentileDisc` (which need it) |
+
+| `fn` | `arg` | Result type | Notes |
+|---|---|---|---|
+| `count` | none (rows) or any | `Int64` | Never null. With an `arg`, its non-null values |
+| `countDistinct` | any but arrays and vectors | `Int64` | The distinct non-null values |
+| `sum` | integers up to `Int64` | `Int64` | Exact; a total outside `Int64` is `400 QUERY_AGGREGATE_OVERFLOW` |
+| `sum` | `UInt64` | `UInt64` | As above, checked to `UInt64` |
+| `sum` | `Decimal(p,s)` | `Decimal(38,s)` | Exact; past 38 digits `QUERY_AGGREGATE_OVERFLOW` |
+| `sum` | `Float32`, `Double` | `Double` | IEEE: a NaN input makes NaN |
+| `avg` | any number | `Double` | For a decimal, the exact sum ÷ 10^s ÷ count |
+| `min`, `max` | numbers, `String`, `Timestamp`, `Date` | the input type | `Bool` and `Guid` are `QUERY_AGGREGATE_INVALID`; NaN ignored |
+| `first`, `last` | any but arrays and vectors | the input type | The value at the least / greatest `orderBy` key; ties by the source's primary key. A row whose order key is null is no candidate |
+| `stddev` (sample), `stddevPop` | any number | `Double` | Null over fewer than 2 (`stddev`) or 1 (`stddevPop`) values |
+| `median` | any number | `Double` | `percentile` at 0.5 |
+| `percentile` | any number | `Double` | Continuous (linear interpolation); exact; NaN ignored |
+| `percentileDisc` | numbers, `String`, `Timestamp`, `Date` | the input type | The least value whose cumulative share reaches `fraction` |
+
+A null input is ignored by every aggregate. Over no non-null input `count` and `countDistinct` are `0` and every other aggregate is `null`; a grouped query over no row answers no row, and a query with no `by` answers **one row**. `sum`, `avg`, `stddev*`, `median` and `percentile` over a non-number, and any aggregate over an array or a vector, are refused when the query is built (`QUERY_AGGREGATE_INVALID`; an array column is `ARRAY_COLUMN_UNSUPPORTED`). A floating NaN or infinity is a value, not a null: `sum`, `avg` and `stddev` of a NaN are NaN. `min`, `max`, `median` and `percentile*` ignore a NaN.
+
+`having` is a predicate over the group's **outputs** (each key's name and each aggregate's `as`); `select` and `orderBy` read them too, and a `source` member there, or a source column that is not a key, is `400 QUERY_COLUMN_NOT_GROUPED`. Groups come in no defined order unless `orderBy` says one: a client that needs an order writes it. `limit` applies to the groups, **including its default of 1000**: a query that can make more groups than that sets `limit` (up to 10 000) and pages with `after`.
+
+Orders per customer with their count and total, kept when the total passes 100, largest first:
+
+<!-- golden: group-having -->
 ```json
 {
-  "database": "mydb",
-  "table": "trades",
-  "where": {"and": [{"column": "Ticker", "op": "eq", "value": "AAPL"}]},
-  "groupBy": [
-    {"column": "Source"},
-    {"column": "DateTime", "bucket": "day", "alias": "d"}
-  ],
-  "aggregates": [
-    {"func": "count"},
-    {"func": "sum", "column": "Volume", "alias": "vol"},
-    {"func": "min", "column": "Price"},
-    {"func": "avg", "column": "Price"},
-    {"func": "countDistinct", "column": "Venue"}
-  ],
-  "orderBy": [{"column": "vol", "descending": true}],
-  "limit": 30
+  "database": "shop",
+  "from": { "table": "orders" },
+  "group": {
+    "by": [ { "expr": { "type": "colRef", "col": "customerId" } } ],
+    "aggregates": [
+      { "fn": "count", "as": "orders" },
+      { "fn": "sum", "arg": { "type": "colRef", "col": "amount" }, "as": "total" }
+    ]
+  },
+  "having": {
+    "type": "call", "fn": "gt",
+    "args": [ { "type": "colRef", "col": "total" }, { "type": "literal", "value": 100 } ]
+  },
+  "orderBy": [ { "expr": { "type": "colRef", "col": "total" }, "descending": true } ]
 }
 ```
 
-| Field | Values |
-|---|---|
-| `aggregates[].func` | `count` (no `column`: the rows; with a `column`: its non-null values), `sum`, `min`, `max`, `avg`, `countDistinct` (the distinct non-null values). Case-insensitive. Every function but `count` needs a `column`. |
-| `aggregates[].alias` | The result column's name. Without it: `COUNT`, or `{FUNC}_{column}` — `COUNT_x`, `SUM_x`, `MIN_x`, `MAX_x`, `AVG_x`, `COUNT_DISTINCT_x`. |
-| `groupBy[].column` | The column grouped by. |
-| `groupBy[].bucket` | A time bucket of a `Timestamp` column: `minute`, `hour`, `day`, `week` (ISO, from Monday), `month`, `year`. The key is the bucket's start. |
-| `groupBy[].alias` | The key column's name (the column's name otherwise). |
-
-The answer is the ordinary query response (column arrays, or frames). It holds the group keys, then one column per
-aggregate in the order asked; without `groupBy` it is **one row**. `where` selects the rows aggregated, and `orderBy` (over the
-result's column names), `offset` and `limit` apply to the groups — **including `limit`'s default of 1000**, so a query that
-can make more groups than that sets `limit` (up to 10,000) and pages with `offset`. Groups come in key order (ascending, nulls
-last) unless `orderBy` says otherwise.
-
-**Types:** `count` / `countDistinct` are `Int64`. `sum` is an exact `Int64` over integers (overflow is an error, not a wrapped
-value), an exact `Decimal(18,s)` over a `Decimal(p,s)` column, and a `Double` over floating point. `min` / `max` keep the
-column's type (exact at its scale). `avg` is a `Double` (**LoadSpeed S13, 0.4.0**: for a `Decimal(p,s)`, the exact sum
-÷ 10^s ÷ count; it was divided in decimal first). (**LoadSpeed S13, 0.4.0**) A decimal `sum` of 18 digits or more is
-refused as an overflow — *A Decimal sum does not fit Decimal(18,s).* — the same as in a materialized query. Over no row,
-`count` is `0` and every other aggregate is `null`. A grouped query over no row answers no row.
-
-**Refused (`400 INVALID_REQUEST`):**
-
-- `groupBy` without `aggregates`;
-- `select`, `selectExpr`, `distinct` or `joins` together with either;
-- an unknown `func` or `bucket`, or a bucket of a non-`Timestamp` column;
-- `sum` / `avg` of a column that is not a number, or any vector column;
-- two result columns with the same name (give one an alias);
-- an `orderBy` that names no result column;
-- `/query/count` with either field.
-
-An unknown column is `400 COLUMN_NOT_FOUND`. A caller denied the table gets the zero-row answer with the aggregate result's
-columns. Named-query definitions do not carry these fields yet (**BL-796**): ⚠️ a definition that includes them is
-accepted at `schema/apply` and the fields are dropped, so it answers plain rows.
-
-**Response (column arrays):**
-
+<!-- golden: group-having -->
 ```json
 {
-  "columns": ["id", "customer", "total"],
-  "types": ["Int64", "String", "Double"],
-  "data": [
-    [1, 2, 3],
-    ["Alice", "Bob", "Charlie"],
-    [100.50, 200.75, 150.00]
+  "columns": ["customerId", "orders", "total"],
+  "types": ["Int64", "Int64", "Decimal(38,2)"],
+  "data": [[3, 1], [2, 2], ["233.25", "200.50"]],
+  "rowCount": 2
+}
+```
+
+A null key is a value: every row whose key is null forms **one** group. The count of rows is an aggregate with no `by`; it is the replacement of the retired `…/query/count` route:
+
+<!-- golden: group-global-count -->
+```json
+{
+  "database": "shop",
+  "from": { "table": "orders" },
+  "where": {
+    "type": "call", "fn": "eq",
+    "args": [ { "type": "colRef", "col": "status" }, { "type": "literal", "value": "paid" } ]
+  },
+  "group": { "aggregates": [ { "fn": "count", "as": "count" } ] }
+}
+```
+
+<!-- golden: group-global-count -->
+```json
+{ "columns": ["count"], "types": ["Int64"], "data": [[5]], "rowCount": 1 }
+```
+
+A time bucket is `dateTrunc("day", ts)` (units `minute` … `year`, ISO weeks from Monday) or `dateBin(ts, 15, "minute")` for any fixed width; the key is the bucket's start. Joins, a computed key and an aggregate over an expression compose in one query — volume-weighted average price by sector and day:
+
+<!-- golden: join-aggregate-vwap -->
+```json
+{
+  "database": "derive",
+  "from": { "table": "trades", "as": "t" },
+  "joins": [
+    {
+      "type": "inner",
+      "source": { "table": "instruments", "as": "i" },
+      "on": [
+        {
+          "left":  { "type": "colRef", "col": "instrumentId", "source": "t" },
+          "right": { "type": "colRef", "col": "id", "source": "i" }
+        }
+      ]
+    }
   ],
-  "rowCount": 3,
-  "stats": {
-    "rowsScanned": 1000,
-    "rowsReturned": 3,
-    "segmentsAccessed": 5,
-    "executionMs": 15
+  "where": {
+    "type": "call", "fn": "gte",
+    "args": [ { "type": "colRef", "col": "ts", "source": "t" }, { "type": "param", "name": "since" } ]
+  },
+  "group": {
+    "by": [
+      { "expr": { "type": "colRef", "col": "sector", "source": "i" }, "as": "sector" },
+      {
+        "expr": { "type": "call", "fn": "dateTrunc", "args": [ { "type": "literal", "value": "day" }, { "type": "colRef", "col": "ts", "source": "t" } ] },
+        "as": "day"
+      }
+    ],
+    "aggregates": [
+      {
+        "fn": "sum", "as": "notional",
+        "arg": { "type": "arithmetic", "op": "*", "left": { "type": "colRef", "col": "price" }, "right": { "type": "colRef", "col": "qty" } }
+      },
+      { "fn": "sum", "arg": { "type": "colRef", "col": "qty" }, "as": "volume" }
+    ]
+  },
+  "select": [
+    { "expr": { "type": "colRef", "col": "sector" } },
+    { "expr": { "type": "colRef", "col": "day" } },
+    {
+      "expr": { "type": "arithmetic", "op": "/", "left": { "type": "colRef", "col": "notional" }, "right": { "type": "colRef", "col": "volume" } },
+      "as": "vwap"
+    }
+  ],
+  "orderBy": [
+    { "expr": { "type": "colRef", "col": "day" } },
+    { "expr": { "type": "colRef", "col": "sector" } }
+  ],
+  "params": { "since": "2026-11-01T00:00:00Z" }
+}
+```
+
+<!-- golden: join-aggregate-vwap -->
+```json
+{
+  "columns": ["sector", "day", "vwap"],
+  "types": ["String", "Timestamp", "Decimal(38,6)"],
+  "data": [
+    ["Energy", "Tech", "Energy", "Tech", null],
+    ["2026-11-02T00:00:00Z", "2026-11-02T00:00:00Z", "2026-11-03T00:00:00Z", "2026-11-03T00:00:00Z", "2026-11-03T00:00:00Z"],
+    ["50.000000", "111.400000", "51.000000", "101.000000", "150.000000"]
+  ],
+  "rowCount": 5
+}
+```
+
+Every aggregate function in one answer (`avg`, `median`, `percentile`, `stddev` and `stddevPop` are `Double`; `min`, `max` and `percentileDisc` keep the column's type; the `sum` of a `Decimal(18,2)` is `Decimal(38,2)`):
+
+<!-- golden: aggregates-every-function -->
+```json
+{
+  "database": "shop",
+  "from": { "table": "orders" },
+  "where": {
+    "type": "call", "fn": "eq",
+    "args": [ { "type": "colRef", "col": "status" }, { "type": "literal", "value": "paid" } ]
+  },
+  "group": {
+    "aggregates": [
+      { "fn": "count", "as": "n" },
+      { "fn": "countDistinct", "arg": { "type": "colRef", "col": "customerId" }, "as": "customers" },
+      { "fn": "sum", "arg": { "type": "colRef", "col": "amount" }, "as": "total" },
+      { "fn": "avg", "arg": { "type": "colRef", "col": "amount" }, "as": "mean" },
+      { "fn": "min", "arg": { "type": "colRef", "col": "amount" }, "as": "lo" },
+      { "fn": "max", "arg": { "type": "colRef", "col": "amount" }, "as": "hi" },
+      { "fn": "median", "arg": { "type": "colRef", "col": "amount" }, "as": "med" },
+      { "fn": "percentile", "arg": { "type": "colRef", "col": "amount" }, "as": "p90", "fraction": 0.9 },
+      { "fn": "percentileDisc", "arg": { "type": "colRef", "col": "amount" }, "as": "p50d", "fraction": 0.5 },
+      { "fn": "stddev", "arg": { "type": "colRef", "col": "amount" }, "as": "sd" },
+      { "fn": "stddevPop", "arg": { "type": "colRef", "col": "amount" }, "as": "sdp" },
+      {
+        "fn": "first", "arg": { "type": "colRef", "col": "id" }, "as": "firstId",
+        "orderBy": [ { "expr": { "type": "colRef", "col": "placedAt" } } ]
+      },
+      {
+        "fn": "last", "arg": { "type": "colRef", "col": "id" }, "as": "lastId",
+        "orderBy": [ { "expr": { "type": "colRef", "col": "placedAt" } } ]
+      }
+    ]
   }
 }
 ```
 
-`columns` names the result's columns, `types` their types, and `data` holds **one array per column**, in the order of
-`columns`, all `rowCount` long: row *i* is index *i* of every array.
+**`pick`: whole rows per group.** `group.by` names the key; `pick.orderBy` ranks the rows within each key; the first `n` stay. A row whose first `pick.orderBy` key is null is no candidate. Ties are broken by each source's primary key, so the answer is deterministic. The latest order of each customer (`n` of 1 and a descending order is "latest per key"; `n` above 1, or a `pick` with no `by`, is "top *n*"):
+
+<!-- golden: group-pick-latest -->
+```json
+{
+  "database": "shop",
+  "from": { "table": "orders" },
+  "group": {
+    "by": [ { "expr": { "type": "colRef", "col": "customerId" } } ],
+    "pick": { "orderBy": [ { "expr": { "type": "colRef", "col": "placedAt" }, "descending": true } ], "n": 1 }
+  },
+  "select": [
+    { "expr": { "type": "colRef", "col": "id" } },
+    { "expr": { "type": "colRef", "col": "customerId" } }
+  ],
+  "orderBy": [ { "expr": { "type": "colRef", "col": "customerId" } } ]
+}
+```
+
+A `select` that follows a `group.aggregates` may name only the group's outputs; after a `pick` it names the picked rows' columns as without a group. A current [materialized query](../guides/materialized.md#routing-a-read-to-a-maintained-result) that holds the answer serves the read (`stats.routedTo`); the answer is the same either way.
+
+**Refused (`400`):** an unknown aggregate, or one given a member it does not take (`QUERY_AGGREGATE_INVALID`); an `as` that is missing (`QUERY_OUTPUT_NAME_REQUIRED`) or repeats a name (`QUERY_OUTPUT_NAME_DUPLICATE`); a `select` or `orderBy` that names a column the group does not output (`QUERY_COLUMN_NOT_GROUPED`); an unknown column (`COLUMN_NOT_FOUND`). A caller denied the table gets the zero-row answer with the group's output columns. Named-query definitions carry `group` like any spec (and `count` is refused beside it: `NAMED_QUERY_COUNT_UNBOUNDED`).
+
+#### Order, distinct and pages
+
+(**Query-3, next train**) **`distinct`** keeps one row per distinct `select` row; two nulls are equal. After a join or a group it is the last stage before the order. With `distinct`, `orderBy` may name only the `select` outputs (a key that is no output is `400 QUERY_COLUMN_NOT_GROUPED`: one distinct row can stand for source rows with different values of it).
+
+<!-- golden: distinct -->
+```json
+{
+  "database": "shop",
+  "from": { "table": "customers" },
+  "select": [ { "expr": { "type": "colRef", "col": "tier" } } ],
+  "distinct": true,
+  "orderBy": [ { "expr": { "type": "colRef", "col": "tier" } } ]
+}
+```
+
+**`orderBy`** is a list of `{ "expr", "descending" }` (`descending` defaults to `false`): any expression over what is in scope, or an output of `select` by its name. The first key is the primary sort, the next ones break its ties; at most 8. An output name that is also a source column must be the same column selected under its own name, else `400 QUERY_COLUMN_AMBIGUOUS`. Ordering rules:
+
+- **Nulls are the largest value**: last when ascending, first when descending.
+- Strings order by Unicode code point (ordinal, case-sensitive); a `Double` NaN orders above every number and below null; `false` before `true`. A `Guid`, an array or a vector cannot be a key (`400 QUERY_EXPR_TYPE`).
+- **Ties are broken for you.** After the keys you wrote the server appends, ascending, the primary key of each source that contributes columns (for a group, the group keys; after `distinct`, every output). So the order is total, and two reads of one snapshot answer one order. Without `orderBy` the order is **unspecified**.
+
+<!-- golden: order-by-nulls-ascending -->
+```json
+{
+  "database": "shop",
+  "from": { "table": "customers" },
+  "select": [
+    { "expr": { "type": "colRef", "col": "id" } },
+    { "expr": { "type": "colRef", "col": "tier" } }
+  ],
+  "orderBy": [ { "expr": { "type": "colRef", "col": "tier" } } ]
+}
+```
+
+<!-- golden: order-by-nulls-ascending -->
+```json
+{
+  "columns": ["id", "tier"],
+  "types": ["Int64", "String"],
+  "data": [[1, 4, 3, 5, 2], ["gold", "gold", "silver", "silver", null]],
+  "rowCount": 5
+}
+```
+
+**Pages.** `limit` defaults to 1000 and is `1` to `10000`; a `limit` of `0` is an error, never "all rows". There are two ways to the next page:
+
+- **`offset`**: skip rows. Needs `orderBy`, and `offset + limit` may not pass `Aouda:Query:MaxResultRows`. Each page is a fresh read, so pages are not consistent with each other.
+- **`after`** (a keyset cursor): pass the previous answer's **`nextCursor`** as `after`, with the same spec otherwise. It needs `orderBy`, excludes `offset` above 0, and has no row ceiling: this is how a result of more than 10 000 rows is read.
+
+A page's answer carries `nextCursor` **exactly when** more rows follow it and the spec can page (the server reads `limit + 1` rows and returns `limit`); on the last page it is absent, and an absent `nextCursor` always means "no more rows". It is an opaque string (base64url): do not parse it. In a frame answer it is the header `X-Aouda-Next-Cursor`.
+
+<!-- golden: page-after-1 -->
+```json
+{
+  "database": "shop",
+  "from": { "table": "regions" },
+  "select": [ { "expr": { "type": "colRef", "col": "name" } } ],
+  "orderBy": [ { "expr": { "type": "colRef", "col": "name" } } ],
+  "limit": 2
+}
+```
+
+<!-- golden: page-after-1 -->
+```json
+{
+  "columns": ["name"],
+  "types": ["String"],
+  "data": [["East", "North"]],
+  "rowCount": 2,
+  "nextCursor": "<cursor>"
+}
+```
+
+The same body with `"after"` set to that cursor answers the next page (`"<cursor>"` stands for the string the first answer returned):
+
+<!-- golden: page-after-2 -->
+```json
+{
+  "database": "shop",
+  "from": { "table": "regions" },
+  "select": [ { "expr": { "type": "colRef", "col": "name" } } ],
+  "orderBy": [ { "expr": { "type": "colRef", "col": "name" } } ],
+  "limit": 2,
+  "after": "<cursor>"
+}
+```
+
+<!-- golden: page-after-2 -->
+```json
+{
+  "columns": ["name"],
+  "types": ["String"],
+  "data": [["South", "West"]],
+  "rowCount": 2
+}
+```
+
+**Which specs can page.** A cursor continues "after a row", so the order must be unique and stable between two reads. A spec can page when it has an `orderBy` and every source that contributes columns has a primary key of `Strict` uniqueness (or the spec groups with `aggregates`, or is `distinct`, whose rows are unique by construction). A table with no primary key, or a `BestEffort` or `Recent` key, cannot page with `after`:
+
+- `after` on such a spec is `400 QUERY_STAGE_INVALID` at `/after`, naming the source;
+- a read that such a spec cuts at `limit` carries no `nextCursor`; the answer has the **warning** `QUERY_PAGE_CUT` instead (`"More rows matched than this page holds; page with an orderBy over keyed sources, or with offset."`) — it is how an unordered read learns that it is only a page. Page it with `offset`.
+
+<!-- golden: page-cannot-page -->
+```json
+{
+  "columns": ["id", "sym"],
+  "types": ["Int64", "String"],
+  "data": [[1, 2], ["A", "B"]],
+  "rowCount": 2,
+  "warnings": [
+    { "code": "QUERY_PAGE_CUT", "message": "More rows matched than this page holds; page with an orderBy over keyed sources, or with offset." }
+  ]
+}
+```
+
+(The answer of `ticks`, a table with a `BestEffort` key, ordered by `id` with a `limit` of 2.) The refusal of the same spec with an `after`:
+
+<!-- golden: refuse-stage-after-cannot-page -->
+```json
+{
+  "error": "This query cannot page with 'after': table 'ticks' has a BestEffort key, which may name two rows. Page with offset.",
+  "code": "QUERY_STAGE_INVALID",
+  "path": "/after"
+}
+```
+
+**The cursor** is sealed (encrypted and authenticated with a key derived from the server's key root; a server with no declared key root issues cursors that do not survive a restart): a client cannot read it, edit it or make one. It is bound to **the query it came from** — the spec without its page members, with its `params`; the route and database; the principal that read it; the row rule each source was read under; each source's table and the types of its columns; and, when the spec calls `now()`, the first page's value of `now()`. A cursor presented with any other binding, an expired one (`Aouda:Query:CursorLifetime`, default 24 hours), an `after` of more than 8 192 characters, or one that does not open is `400 QUERY_CURSOR_INVALID` at `/after`: start again from the first page. A page whose last row's order key — a very long string — is too long to seal is `400 QUERY_CURSOR_TOO_LARGE`, naming the key: order by a shorter key, or page with `offset`.
+
+**What a page sequence guarantees.** Each page is a read of the snapshot at its own time. A row that exists, and whose order keys do not change, from the first page to the last is shown **exactly once**. A row inserted after the cursor's position is shown, one inserted before it is not, a deleted row is not shown once the delete is visible; a row whose order key changes in between can be shown twice or never. A client that needs one consistent set reads it in one request (up to `limit` 10 000), or as a subscription's snapshot.
+
+A `limit` that is a `param`: the page size is the parameter's value.
+
+<!-- golden: limit-param -->
+```json
+{
+  "database": "shop",
+  "from": { "table": "regions" },
+  "orderBy": [ { "expr": { "type": "colRef", "col": "id" } } ],
+  "limit": { "type": "param", "name": "n" },
+  "params": { "n": 2 }
+}
+```
+
+A whole table too large for pages — an export of every row — is not a query: it is [`POST …/tables/{name}/export`](#post-apidatabasesdbtablesnameexport).
+
+#### The answer
+
+(**Query-3, next train**) The answer is a `QueryResult`: column arrays as JSON, or [column-batch frames](#column-batch-frame-response) when the request accepts them. Every output's type is **static** — it is known from the spec and the catalog before a row is read — so a read the caller may not see is still answered with the right columns and types (and no rows).
+
+| Member | Meaning |
+|--------|---------|
+| `columns` | The output names, in order |
+| `types` | Each output's type: `Int64`, `String`, `Boolean`, `Timestamp`, `Date`, `Guid`, an array as `Double[]`, and a decimal as **`Decimal(p,s)`** in full — a column keeps its declared `Decimal(18,2)`; a `sum` and every decimal arithmetic result is `Decimal(38,s)`; `min`, `max`, `first`, `last`, `percentileDisc` and `pick` keep the input's type |
+| `data` | **One array per column**, in the order of `columns`, all `rowCount` long: row *i* is index *i* of every array |
+| `rowCount` | Rows in this answer |
+| `totalMatches` | Only on a [named query](#named-queries) that declares `count`: the rows the query matches before its page, the same on every page |
+| `nextCursor` | The cursor of the next page, present exactly when more rows follow and the spec can page (see [Order, distinct and pages](#order-distinct-and-pages)); in frames, the header `X-Aouda-Next-Cursor` |
+| `stats` | `rowsScanned`, `rowsReturned`, `segmentsAccessed`, `executionMs`; `routedTo`, `windowCompletionRows` and `spilledBytes` when they apply (below) |
+| `warnings` | `QUERY_PAGE_CUT` when a page that cannot page was cut; a named query's `NAMED_QUERY_DEPRECATED` |
+| `token` | The consistency token, as on every response |
+
+**Values in an answer.** A decimal is a **string** holding the exact value with exactly its scale (`"187.5000"`, `"-0.000100"`; the `types` entry gives the scale). A `Timestamp` is ISO-8601 text in UTC with `Z`, with as many fraction digits as the value needs, at most seven (`"2026-11-30T15:30:00Z"`, `"2026-11-30T15:30:00.1234567Z"`). A `Date` is `yyyy-MM-dd`. A `Float32` / `Double` is a number, or — when it is not finite — the string `"NaN"`, `"Infinity"` or `"-Infinity"`. `Bool` is named `Boolean` in `types`. Integers are JSON numbers. A computed column is typed by its expression, and a `Decimal` or `Timestamp` an aggregate or arithmetic yields follows the same forms.
+
+A denied read — the caller's statements admit no row of a source — is an answer too: the `columns` and `types` of the spec, no `data` rows, `rowCount` 0 and zeroed `stats`.
+
+`stats.spilledBytes` is the bytes the query's joins wrote to temporary files when memory was short; it is omitted when nothing spilled.
 
 (**BL-035, 0.9.0**) **An [array column](../guides/array-columns.md)** is named in `types` by its array type (`"Double[]"`), and
 its cell in `data` is a JSON array, `null` for a null cell and `[]` for an empty one (a `Byte[]` cell is a base64 string, `""` when
@@ -1932,23 +2370,21 @@ is gone, and with it the `format` parameter: a request that still sends `format=
 arrays on the client (both SDKs do this for you); for the binary form, ask for frames with `Accept` (below).
 
 **`stats.routedTo` (**ColumnarRead S18, 0.3.0**):** the materialized query the answer was read from instead of the table,
-when it was — rows, columns, `aggregates` / `groupBy` and `…/query/count` are all routed to a current result that holds the
+when it was — a read of rows, columns, aggregates or a per-key `pick` is routed to a current result that holds the
 answer ([routing](../guides/materialized.md#routing-a-read-to-a-maintained-result)); omitted when the table was read. The
 answer is the same either way. It is in the frame response's end frame too (**Lead S09, 0.6.0**: it was the
 `X-Aouda-Stats` header).
 
 **`stats.windowCompletionRows` (**Horizon, 0.5.0**):** a read of a windowed materialized query's result that reached below
 its horizon — the number of source rows read to compute that part with the query's own build code. Omitted when nothing was
-computed. A read of a windowed result is complete for any range: groups at or after the horizon come from the result, the rest from
+computed. A read of a windowed result, through `POST …/query` or its own route, is complete for any range: groups at or after the horizon come from the result, the rest from
 the source ([Materialized Queries](../guides/materialized.md)).
 
-**JSON written from the columns (**ColumnarRead, 0.3.0**):** the JSON answer is now written straight from the
-query's columns into the response and sent as they are written (chunked), instead of being built whole first. The bytes are
-the same as before for every type. One case changes: a `Double` / `Float32` result cell that is `NaN` or infinite, which JSON
-cannot represent, is now a clean `500 INTERNAL_ERROR` naming the column before anything is sent. Before, the response broke
-after its headers. Ask for the frame response below, which carries these values.
+**JSON written from the columns (**ColumnarRead, 0.3.0**):** the JSON answer is written straight from the query's columns into the response and sent as they are written (chunked), instead of being built whole first. (**Query-3, next train**) A `Double` / `Float32` result cell that is `NaN` or infinite, which a JSON number cannot be, is the string `"NaN"`, `"Infinity"` or `"-Infinity"` — a finite value is a number and a null is `null`, and the column's `types` entry says the column is a float. Before, such a cell was a `500 INTERNAL_ERROR`. Column-batch frames carry these values as they are.
 
-**Column-batch frame response (**ColumnarRead, 0.3.0**; `ACB2` since **Lead S09, 0.6.0**):** a request whose `Accept`
+#### Column-batch frame response
+
+(**ColumnarRead, 0.3.0**; `ACB2` since **Lead S09, 0.6.0**) A request whose `Accept`
 header lists `application/vnd.aouda.column-batch-v2` gets the result as **column-batch frames**: the same binary format
 `POST …/rows` and bulk-load `:append` accept, described under [the column-batch frame](#the-column-batch-frame-acb2). Both SDKs
 ask for it by default. Send `Accept: application/vnd.aouda.column-batch-v2, application/json;q=0.5` and **branch on the
@@ -1970,29 +2406,14 @@ The same applies to `POST …/named-queries/{name}/query`; the named-query batch
   of 0 rows that still names every column. Every frame carries every column, in result order. A result that names a column twice
   is answered as JSON. The end frame's `rowCount` is the frames' rows, checked by the reader: a body cut anywhere — between two
   frames included — is an error, not a shorter answer.
-- **One query exports every row (**LoadScan, 0.5.0**; streamed from its first row since **Lead S09, 0.6.0**).** A
-  `POST …/query` asked for frames with **no page** (`limit: 0`, no `offset`) and no `orderBy`, `distinct`, grouping, aggregate,
-  join or computed column is **streamed**: the server writes the frames while it reads the table, a batch at a time (tens of MB,
-  sized to a quarter of the read path's memory ceiling), and states the row count and the statistics in the end frame. It no
-  longer holds the first batch, or reads the table a second time to count it, before the first byte. Such a read is **not
-  refused** at the read path's memory ceiling (`503 MEMORY_BUDGET_EXCEEDED`, or `400 STATEMENT_TOO_LARGE` for a result that alone
-  exceeds it) or at `Aouda:Query:MaxResultRows`
-  (`400 RESULT_TOO_LARGE`): both bound a result the server holds, and the same read answered as JSON — or as a named query — is
-  still held whole and still refused there. A batch is sized from what the rows' frames actually cost — the first is one row
-  group, so long strings are measured before they are batched — and the size only grows with what it meets: a table whose rows
-  become much wider partway through can still pass the ceiling in one batch, and that read then ends with an error end frame
-  (`STATEMENT_TOO_LARGE`, status 400, when that batch alone exceeds the ceiling — the same read meets it again;
-  `MEMORY_BUDGET_EXCEEDED`, status 503, when other work held the memory). Its frames are cut per row group (at most 65,536 rows, never past half the reader's 256 MB frame
-  budget) and come in the order the JSON answer's rows have. Its `stats.rowsScanned` is the rows the scan read (the rows of the row
-  groups no statistic ruled out) and `executionMs` the time to the last frame (**Lead S09, 0.6.0**: before, `rowsScanned`
-  repeated `rowsReturned` and `executionMs` was the time to the count). A string value over 16 MB fails a streamed read with an
-  error end frame where a held read is answered as JSON.
+- **A whole table is exported by its own route** (**Query-3, next train**). A `POST …/query` answers a page, held whole and bounded by `limit` (at most 10 000 rows), as JSON or as frames; it is no longer streamed from its first row, and `limit: 0` is `QUERY_LIMIT_OUT_OF_RANGE`. Every row of a table, streamed while it is read and refused by no ceiling, is [`POST …/tables/{name}/export`](#post-apidatabasesdbtablesnameexport).
 - **Headers** carry only what is known before the first frame (**Lead S09, 0.6.0**); the rest of the JSON envelope is the
   end frame's:
 
 | Header | Content |
 |---|---|
-| `X-Aouda-Column-Types` | JSON array of the logical type names, the JSON body's `types` (e.g. `["Int64","Decimal","Timestamp"]`) |
+| `X-Aouda-Column-Types` | JSON array of the logical type names, the JSON body's `types` (e.g. `["Int64","Decimal(18,2)","Timestamp"]`) |
+| `X-Aouda-Next-Cursor` | (**Query-3, next train**) The page's `nextCursor`, when the page can be continued: a frame has no JSON envelope to carry it. Absent on the last page |
 | `X-Aouda-Token` | The consistency token, as on every response |
 
 | End frame field | Content |
@@ -2019,40 +2440,295 @@ a browser read `Retry-After` as `null` on every 429 / 503).
 | `Boolean` | `Bool` (3) | Bitmap |
 | `String` | `String` (4) | A dictionary per frame |
 | `Guid` | `String` (4) | The `D` form (`0f8fad5b-d9cb-469f-a165-70867728950e`) |
-| `Timestamp` | `Timestamp` (5) | 100-ns ticks since the Unix epoch, UTC. The JSON body carries .NET ticks since `0001-01-01`, which is 621,355,968,000,000,000 more |
-| `Date` | `Int64` (1) | Days since the Unix epoch, as in JSON |
+| `Timestamp` | `Timestamp` (5) | 100-ns ticks since the Unix epoch, UTC. The JSON body carries ISO-8601 text in UTC |
+| `Date` | `Int64` (1) | Days since the Unix epoch. The JSON body carries `yyyy-MM-dd` text |
 | `Decimal` (`Decimal(p,s)`) | `ScaledDecimal` (8) | The unscaled value at the column's declared scale `s` |
 | `Double[]`, `Float32[]`, `Int32[]`, `Int64[]`, `Byte[]`, `String[]` (**BL-035, 0.9.0**) | `Array` (9) | The array, with the column's own element kind; **elements are not widened** |
 | A column with no value of its own (e.g. a vector column, which a table query reads as null) | `Null` (0) | — |
 
 (**LoadSpeed S13, 0.4.0**) A decimal column always goes out as `ScaledDecimal` at its declared scale; the 128-bit
-`Decimal` kind (6) is retired and never sent. (A computed decimal column — a `selectExpr` — goes at its largest value's
+`Decimal` kind (6) is retired and never sent. (A computed decimal column — a `select` expression — goes at its largest value's
 scale; one whose values no 64-bit integer holds at one scale goes as JSON.) Up to 0.3.x a decimal column's kind was chosen from the values it held, and
 an empty or all-null `Decimal(p,s)` column, or an undeclared `Decimal`, could come as kind 6.
 
-`X-Aouda-Column-Types` tells a reader how to narrow a cell back to its type: `Int32`, `UInt64`, `Float32`, `Date`, `Guid`. (**BL-035, 0.9.0**) It names an array column by its array type (`["Int64","Double[]","String[]"]`).
+`X-Aouda-Column-Types` tells a reader how to narrow a cell back to its type: `Int32`, `UInt64`, `Float32`, `Date`, `Guid`, and a decimal as `Decimal(p,s)` (**Query-3, next train**). (**BL-035, 0.9.0**) It names an array column by its array type (`["Int64","Double[]","String[]"]`).
 `GET /admin/capabilities` lists `queryColumnBatch: true`.
+
+#### Who reads which rows
+
+(**Query-3, next train**) Every source of a spec — `from` and each joined source, a `semi` or `anti` one included — is read under the caller's own rules for **that table**:
+
+- **Before the read**, the caller needs `read` on every source's table (a table the caller has no `read` statement on at all is `403 AUTH_POLICY_DENIED`). Table names are exact in every lookup.
+- **Rows**: each source is read under the `where` of the caller's `read` statements on that table ([row conditions](../auth/authorization.md#row-conditions)), together with its `filter` and the conjuncts of `where` that name it alone, **before** any join, group or page. A join onto a table the caller may read only in part answers with that part; one whose statements admit no row joins against no rows of it (an inner join answers nothing, a left join answers nulls). A source that admits nothing is not read.
+- **A row the caller may not read never changes an answer.** `where`, `having`, `select` and `orderBy` see only rows every source's rule admitted, and an expression error is a null, never an error. An outer join whose null-supplying side the caller reads only in part answers the rows it may not read as **unmatched**; an `anti` join therefore keeps a left row whose only matches the caller may not see, which is the answer the caller could compute from what it may read; a `cross` join's size limit counts only pairs of readable rows.
+- **A materialized result** is read under its own `read` statements; a caller whose only statements carry an embargo cannot read it (`AUTH_EMBARGO_UNSUPPORTED`).
+- An unconditional statement that admits a read of a row-scoped table is recorded as `unconditional_access` (`operation` `query`), once per source. A [named query](#named-queries) is different: its joined tables are read as the definition wrote them ([Execute](../auth/authorization.md#execute)).
+
+#### Limits and memory
+
+(**Query-3, next train**)
+
+| Limit | Value | Refusal |
+|-------|-------|---------|
+| `limit` | 1 to 10 000, default 1 000 | `400 QUERY_LIMIT_OUT_OF_RANGE` at `/limit` |
+| `offset + limit` | at most `Aouda:Query:MaxResultRows` (default 1 000 000) | `400 QUERY_LIMIT_OUT_OF_RANGE` at `/offset`, or at `/limit` when there is no offset |
+| joins | 8 (3 in a named query) | `QUERY_TOO_MANY_JOINS`, `NAMED_QUERY_TOO_MANY_JOINS` |
+| `orderBy` keys | 8 | `QUERY_STAGE_INVALID` |
+| an expression | 32 deep; 4 096 nodes in a spec | `QUERY_EXPR_TOO_LARGE` |
+| a `cross` join | 10 000 000 pairs of readable rows | `QUERY_CROSS_JOIN_TOO_LARGE` |
+| a query's spill files | `Aouda:Query:MaxSpillBytes`, default 16 GiB | `QUERY_SPILL_LIMIT_EXCEEDED`, `path` at the join |
+| a cursor | 24 hours (`Aouda:Query:CursorLifetime`); 8 192 characters | `QUERY_CURSOR_INVALID`, `QUERY_CURSOR_TOO_LARGE` |
+
+A page is bounded by `limit`, so a spec's answer never reaches `RESULT_TOO_LARGE`; that code now belongs only to the whole-result read of a [materialized query](#materialized-query-endpoints).
+
+**Memory.** One query is one memory grant, and every stage of it — each source's scan, a join's build side, a group's accumulators, a `distinct` set, a top-*k* sort, the rows of the result — is charged against it as it grows. A join that does not fit **spills to disk** and runs on; a group, a `distinct` or a sort that does not fit is refused, by why it was refused:
+
+- **`400 STATEMENT_TOO_LARGE`** — the stage alone is more than the most one request may hold on an idle server. No `Retry-After`: the same query is refused the same way. Narrow it (a tighter `where`, a smaller `limit`, fewer groups).
+- **`503 MEMORY_BUDGET_EXCEEDED`** with **`Retry-After`** — other work holds the memory now, and a retry can succeed. Ask again after `Retry-After`, as both SDKs do.
+
+Both carry `path` at the stage that was refused (`/group`, `/joins/0`). A group over every row of a table, while other work holds the memory:
+
+<!-- golden: refuse-memory-budget -->
+```json
+{
+  "error": "The server is short of memory for this query now; retry after the interval in Retry-After.",
+  "code": "MEMORY_BUDGET_EXCEEDED",
+  "path": "/group"
+}
+```
+
+#### Retired members
+
+(**Query-3, next train**) Protocol 4 reads one query shape. Each member of the shape protocol 3 used is refused **`400 QUERY_FORM_RETIRED`**, with `path` at the member and a message that names its replacement and protocol 4 — an old client is told what to send, not just that it failed. No retired member is read, kept as an alias or shimmed.
+
+| Surface | Retired member | Replacement |
+|---------|----------------|-------------|
+| `POST …/query`, the branch query, a materialized query's `spec` | top-level `table` | `from.table` |
+| | `selectExpr`; a `select` item that is a string | `select[i] = { "expr", "as" }` |
+| | top-level `aggregates` and `groupBy` (`func`, `column`, `alias`, `bucket`) | `group.aggregates`, `group.by`, `dateTrunc` |
+| | `perKey` | `group.pick` |
+| | top-level `crossPartitionAccess` | `from.crossPartitionAccess`, `source.crossPartitionAccess` |
+| | `joins[i].table`, `leftColumn`, `leftColumns`, `rightColumn`, `rightColumns`, `joins[i].where` | `joins[i].source`, `joins[i].on`, `source.filter` |
+| | a `where` (also `having`, a `filter`, an `on` side, a `conditional`'s `when`) written as `and` / `or` / `groups`, or as a condition (`column`, `op`, `value`, `param`, `whenParamPresent`, `ignoreCase`) | an `Expr`; `ifParam`; `call.ignoreCase` |
+| | `orderBy[i].column` | `orderBy[i].expr` |
+| `POST …/query/count` | the route: `404 QUERY_FORM_RETIRED`, no body is read, no `path` | `group.aggregates: [{ "fn": "count", "as": "count" }]` |
+| `subscribe` | `target`, `filter`; `cross_partition_access` together with `spec` | `spec`; `spec.from.crossPartitionAccess` |
+| `POST …/materialized-queries` | `sourceTable`, `type`, `config`, `configJson`, `version` | `spec` |
+| the declaration's `namedQueries.<name>` | `table`, `where`, `select`, `selectExpr`, `joins`, `orderBy`, `distinct`, `aggregates`, `groupBy`, `perKey`, `limit`, `offset`, `limitParam`, `offsetParam`; `params.<p>.serverTime` | `spec`; `spec.limit` / `spec.offset` as a `param`; `now()` with `dateAdd` |
+| the declaration's `materializedQueries.<name>` | `type`, `sourceTable`, `groupBy`, `orderBy`, `descending`, `select`, `aggregates`, `predicate`, `computed`, `n` | `spec` |
+| a write: `PATCH` / `DELETE …/rows`, a `rows/batch` operation, a named mutation | a `where` in the `and` / `or` / `groups` form; `orderBy[i].column` | an `Expr`; an `OrderItem` |
+
+A retired **member** is recognised by its name. A retired **form of a value** has no name of its own, so it is recognised by its shape, at the position of the value: an object with no `type` where an `Expr` is expected (`where`, `having`, a `filter`, an `on` side, a `conditional`'s `when`, a write's `where`) that has `and`, `or`, `groups`, `column` or `op` is the old where clause; a string where a `select` or an `orderBy` item is expected is the old string form. Any other object there is `400 INVALID_REQUEST`.
+
+What an old client sends, and what it gets:
+
+<!-- golden: refuse-form-retired-table -->
+```json
+{
+  "database": "shop",
+  "table": "orders",
+  "where": { "and": [ { "column": "status", "op": "eq", "value": "paid" } ] }
+}
+```
+
+<!-- golden: refuse-form-retired-table -->
+```json
+{
+  "error": "'table' belongs to the query shape retired in protocol 4; send 'from': {\"table\": ...} (ADR 0076).",
+  "code": "QUERY_FORM_RETIRED",
+  "path": "/table"
+}
+```
+
+A body that uses `from` but still the old `where` is refused at the `where`:
+
+<!-- golden: refuse-form-retired-where -->
+```json
+{
+  "error": "'where' is written as a WhereClause ('and' / 'or' / 'groups' / 'column'), the form retired in protocol 4; write an expression: {\"type\": \"call\", \"fn\": \"eq\", \"args\": [...]} (ADR 0076).",
+  "code": "QUERY_FORM_RETIRED",
+  "path": "/where"
+}
+```
+
+**The count route.** `POST /api/databases/{db}/query/count` is gone. A count is an aggregate (see [Aggregates and GROUP BY](#aggregates-and-group-by), the `group-global-count` example above). The old path answers by name, so an old client reads what to send:
+
+<!-- golden: refuse-form-retired-count-route -->
+```json
+{
+  "error": "POST /query/count is retired in protocol 4: send POST /query with group.aggregates [{\"fn\": \"count\", \"as\": \"count\"}].",
+  "code": "QUERY_FORM_RETIRED"
+}
+```
+
+A policy's, a check's, a transform's and a route's `when` keep the `where`-clause form (`{ "and": [{ "column", "op", "value" }] }`): they are declared conditions, not query surfaces.
+
+#### Restrictions per surface
+
+(**Query-3, next train**) A spec is the same document on every surface; a surface refuses the stages it cannot serve, with one code per restriction. The lists below are generated from the server's own restriction lists, so they are what the validator enforces.
+
+<!-- BEGIN GENERATED QUERY-SPEC-RESTRICTIONS -->
+<!-- Generated from Aouda.Protocol.Query.QuerySpecRestrictions (Query-2 S06, ADR 0076 D-16). Do not edit by hand: AOUDA_RESTRICTIONS_DOCS=write tools/dev/t QuerySpecRestrictionTests regenerates it. -->
+
+### `Named` — a named query's definition (declaration file, schema apply)
+
+Code: `NAMED_QUERY_*`.
+
+| Stage | Refused | Code |
+|---|---|---|
+| `joins` | at most 3 joins | `NAMED_QUERY_TOO_MANY_JOINS` |
+| `select` | required: a definition names its outputs (no default projection) | `NAMED_QUERY_PROJECTION_REQUIRED` |
+| `limit` | required: an integer in 1..10000, or a param whose declaration has a max in 1..10000 | `NAMED_QUERY_UNCAPPED_LIMIT` |
+| `offset` | a param offset's declaration has a max (the largest skip) | `NAMED_QUERY_UNCAPPED_LIMIT` |
+| `count` | only with one source, no group and no distinct (and, at apply, a covered partition key) | `NAMED_QUERY_COUNT_UNBOUNDED` |
+| `orderByChoices` | at most 32 lists, no two equal | `NAMED_QUERY_ORDER_BY_CHOICES_INVALID` |
+| `params` | no parameter named as an identity (userId, sub, …, or starting _aouda): a caller never chooses another principal | `NAMED_QUERY_IDENTITY_PARAM` |
+
+### `Live` — a subscription's spec (table or named query)
+
+Code: `QUERY_STAGE_NOT_SUBSCRIBABLE`.
+
+| Stage | Refused | Code |
+|---|---|---|
+| `joins` | a per-event join would be a second live evaluator (BL-170) | `QUERY_STAGE_NOT_SUBSCRIBABLE` |
+| `group` | aggregates are a materialized query's | `QUERY_STAGE_NOT_SUBSCRIBABLE` |
+| `having` | follows group | `QUERY_STAGE_NOT_SUBSCRIBABLE` |
+| `distinct` | a distinct row set is a materialized query's | `QUERY_STAGE_NOT_SUBSCRIBABLE` |
+| `offset` | a non-zero offset; the snapshot is the matching set (up to its limit) | `QUERY_STAGE_NOT_SUBSCRIBABLE` |
+| `after` | a subscription does not page | `QUERY_STAGE_NOT_SUBSCRIBABLE` |
+| `now()` | read once per query, so a standing subscription cannot keep it current | `QUERY_STAGE_NOT_SUBSCRIBABLE` |
+
+### `Maintainable` — a materialized query's spec (create body, declaration)
+
+Code: `QUERY_SHAPE_NOT_MAINTAINABLE`.
+
+| Stage | Refused | Code |
+|---|---|---|
+| `joins` | no join in a maintained result yet (BL-010) | `QUERY_SHAPE_NOT_MAINTAINABLE` |
+| `having` | a result maintains its groups, not a filter over them | `QUERY_SHAPE_NOT_MAINTAINABLE` |
+| `distinct` | not a maintained shape | `QUERY_SHAPE_NOT_MAINTAINABLE` |
+| `orderBy` | a result is read with its own order | `QUERY_SHAPE_NOT_MAINTAINABLE` |
+| `offset` | a result is the whole set; it is paged when read | `QUERY_SHAPE_NOT_MAINTAINABLE` |
+| `limit` | a result is the whole set; it is paged when read | `QUERY_SHAPE_NOT_MAINTAINABLE` |
+| `after` | a result is the whole set; it is paged when read | `QUERY_SHAPE_NOT_MAINTAINABLE` |
+| `params` | a result is maintained with no caller to bind a parameter | `QUERY_SHAPE_NOT_MAINTAINABLE` |
+| `now()` | read once per query, so a maintained result cannot keep it current | `QUERY_SHAPE_NOT_MAINTAINABLE` |
+| `the spec` | one of: Filter (where + select of columns); Aggregate (group.by of columns or dateTrunc(minute \| hour \| day \| week \| month \| year, column), aggregates count, sum, min, max, avg, first, last over columns, first / last ordered by one column); LatestPerKey / FirstPerKey (group.by of columns, pick n = 1 ordered by one column, descending / ascending); TopNPerGroup (pick n > 1 or no group.by, ordered by one column) | `QUERY_SHAPE_NOT_MAINTAINABLE` |
+
+### `Branch` — the branch route (POST …/branches/{name}/query)
+
+Code: `QUERY_STAGE_INVALID`.
+
+| Stage | Refused | Code |
+|---|---|---|
+| `joins` | one source | `QUERY_STAGE_INVALID` |
+| `group` | where, select, orderBy and a page only | `QUERY_STAGE_INVALID` |
+| `having` | where, select, orderBy and a page only | `QUERY_STAGE_INVALID` |
+| `distinct` | where, select, orderBy and a page only | `QUERY_STAGE_INVALID` |
+
+### `RowPredicate` — a write's where (update, delete, batch, named mutation)
+
+Code: `per line`.
+
+| Stage | Refused | Code |
+|---|---|---|
+| `colRef.source` | one table: a column reference names no source | `QUERY_SOURCE_NOT_IN_SCOPE` |
+| `param` | only in a named mutation | `QUERY_PARAM_UNBOUND` |
+| `ifParam` | only in a named mutation, and only as a conjunct | `NAMED_QUERY_OPTIONAL_PREDICATE_INVALID` |
+| `params` | a named mutation's parameter (declared or referenced) named as an identity (userId, sub, …, or starting _aouda) | `NAMED_QUERY_IDENTITY_PARAM` |
+
+<!-- END GENERATED QUERY-SPEC-RESTRICTIONS -->
+
+#### `POST /api/databases/{db}/tables/{name}/export`
+
+(**Query-3, next train**) Export **every row of one table** as column-batch frames, streamed while the scan reads them. A query never answers more than a page (`limit` is at most 10 000, and a whole result past `Aouda:Query:MaxResultRows` is refused); this route is where a whole table is read, and `aouda dump` reads it. It was `POST …/query` with `limit: 0` and frames.
+
+**Request body** (every member optional; the path names the database and the table, so the body has no `database`, and a member it does not take is `400 REQUEST_MEMBER_UNKNOWN`):
+
+<!-- no golden: the request type TableExportRequest (Aouda.Protocol) -->
+```json
+{
+  "columns": ["id", "name"],
+  "crossPartitionAccess": true
+}
+```
+
+| Member | Type | Meaning |
+|--------|------|---------|
+| `columns` | string[] | The columns to export, in this order. Absent or empty: every column of the table, in its order. A column the table does not have is `COLUMN_NOT_FOUND` |
+| `crossPartitionAccess` | boolean | Reads every partition of a partitioned table. Without it a partitioned table is refused `400 PARTITION_FILTER_REQUIRED`: the export has no `where` to satisfy the [partition guard](#the-partition-guard). Default `false` |
+
+**The answer is frames only.** The request must accept them — `Accept: application/vnd.aouda.column-batch-v2` — or it is refused `406 INVALID_FORMAT` (a JSON read is `POST …/query`, a page at a time). The frame format, its headers and its end frame are those of [the column-batch frame response](#column-batch-frame-response); the freshness parameters (`at_least`, `waitMs`, `onExceeded`) are read as on `POST …/query`.
+
+**The rows are the caller's.** The route needs `read` on the table, and exports the rows the caller's `read` statements admit ([row conditions](../auth/authorization.md#row-conditions)): a caller who may read none gets the columns it asked for and zero rows, built and never scanned. An unknown table is `404 TABLE_NOT_FOUND`.
+
+**It is streamed, not held.** The server writes the frames while it reads the table, a batch at a time (tens of MB, sized to a quarter of the read path's memory ceiling), and states the row count and the statistics in the end frame. Such a read is **not refused** at the read path's memory ceiling (`503 MEMORY_BUDGET_EXCEEDED`, or `400 STATEMENT_TOO_LARGE`) or at `Aouda:Query:MaxResultRows`: both bound a result the server holds. A batch is sized from what the rows' frames actually cost — the first is one row group, so long strings are measured before they are batched — and the size only grows with what it meets: a table whose rows become much wider partway through can still pass the ceiling in one batch, and the read then ends with an error end frame (`STATEMENT_TOO_LARGE`, status 400, when that batch alone exceeds the ceiling; `MEMORY_BUDGET_EXCEEDED`, status 503, when other work held the memory). Frames are cut per row group (at most 65 536 rows, never past half the reader's 256 MB frame budget). `stats.rowsScanned` in the end frame is the rows the scan read (the rows of the row groups no statistic ruled out) and `executionMs` the time to the last frame. A string value over 16 MB fails the streamed read with an error end frame. A column a streamed frame cannot carry makes the read **held** instead — written as frames, with the ceilings of a held read.
 
 ---
 
 ### Named queries
 
-Named queries are **server-authored `QueryMessage` templates** identified by the unique schema name (`^[A-Za-z][A-Za-z0-9_.]*$`). Browser-tier callers on the data-plane listener **cannot compose a query** — they send the name plus arguments. Identity is injected from the validated principal; it is never an argument. The closed list of what that surface cannot do is [What a browser-tier read cannot do](../guides/browser-tier-read-limits.md).
+Named queries are **server-authored [query specs](#post-apidatabasesdbquery) with holes** — a spec that carries `param` nodes (and optional `ifParam` predicates) — identified by the unique schema name (`^[A-Za-z][A-Za-z0-9_.]*$`). Browser-tier callers on the data-plane listener **cannot compose a query** — they send the name plus arguments. Identity is injected from the validated principal; it is never an argument. The closed list of what that surface cannot do is [What a browser-tier read cannot do](../guides/browser-tier-read-limits.md).
 
-There is **no HTTP route that registers a definition** and **no inventory list** besides `GET …/schema/export` (already name-keyed). Definitions deploy through declarative schema apply (`namedQueries` in `aouda.schema.json`). Clients send the name. Codegen (`npx @aouda/client generate` / `aouda generate`) is **optional** and emits Args/Row types only. See [Named queries](../guides/named-queries.md).
+There is **no HTTP route that registers a definition** and **no inventory list** besides `GET …/schema/export` (already name-keyed). Definitions deploy through declarative schema apply (`namedQueries` in `aouda.schema.json`) or the declaration file. Clients send the name. Codegen (`npx @aouda/client generate` / `aouda generate`) is **optional** and emits Args/Row types only. See [Named queries](../guides/named-queries.md).
 
-**Definition fields** (in `aouda.schema.json` `namedQueries` map) that this reference previously omitted:
+(**Query-3, next train**) **A definition** (a `namedQueries.<name>` entry) has these members; the older top-level query members — `table`, `where`, `select`, `selectExpr`, `joins`, `orderBy`, `distinct`, `aggregates`, `groupBy`, `perKey`, `limit`, `offset`, `limitParam`, `offsetParam` — are [retired](#retired-members) and refused by name:
 
 | Field | Notes |
 |---|---|
-| `distinct` | Boolean. Subscribe refuses it (`NAMED_QUERY_SUBSCRIBE_UNSUPPORTED`). A `distinct` over partition-key columns runs as a scan like any read (row groups the filter selects whole are answered from their statistics), so a deleted or truncated partition no longer appears; it was answered from the partition directories, which outlive their rows (**architecture review, 0.3.0**). The never-set `stats.distinctServedFromPartitionMetadata` flag is gone from the response (**ColumnarRead2 S04, 0.3.0**). |
-| `count` | Boolean. When true, execute returns `totalMatches`; subscribe snapshot returns `total_matches`. Apply rejects unbounded count (`NAMED_QUERY_COUNT_UNBOUNDED`). |
+| `spec` | The query: a [query spec](#post-apidatabasesdbquery) **without** `database` (it is the declaring database), without `params` values and without `after`. Holes are `{ "type": "param", "name": … }` nodes and `ifParam` predicates. A definition is held to the `Named` restriction ([Restrictions per surface](#restrictions-per-surface)): at most 3 joins; `select` required (there is no default projection); a `limit` that is an integer in 1–10 000 or a `param` whose declaration has a `max` in that range (`NAMED_QUERY_UNCAPPED_LIMIT`), and an `offset` parameter's `max` is the largest skip. `now()` with `dateAdd` is the server's clock for a one-shot read |
+| `params` | Per-argument constraints: `required`, `min` / `max`, `enum`, `maxLength`, `maxItems`. **`required` is `true` when omitted**, except for a parameter that only an `ifParam` names or that is the `limit` / `offset` parameter: write `"required": false` explicitly for any other optional argument. A parameter named as an identity (`userId`, `sub`, … or starting `_aouda`) is refused at apply (`NAMED_QUERY_IDENTITY_PARAM`): a caller never chooses another principal. The `serverTime` constraint is gone |
+| `count` | Boolean. When true, execute returns `totalMatches`. Apply rejects a count that is not bounded — one source, no `group`, no `distinct`, a covered partition key (`NAMED_QUERY_COUNT_UNBOUNDED`) |
+| `orderByChoices` | Up to 32 lists of `OrderItem[]`, no two equal (`NAMED_QUERY_ORDER_BY_CHOICES_INVALID` at apply). A call's `orderByIndex` picks one; it **replaces** `spec.orderBy` |
 | `freshness` | Declared on the named query: `readYourWrites`, `maxLagBytes`, `maxStalenessMs`, `waitMs`, `onExceeded`. See [Freshness](../guides/freshness.md). Budget-only edits do not fire `named_query_body_changed`. A name with no `freshness` block is fail-safe (primary-only + `readYourWrites`). |
-| `aggregates` / `groupBy` | As on `/query`: the definition answers its keys and aggregates (no `select` then). Applied under `/query`'s rules — a shape `/query` would refuse, an unknown column, `sum` / `avg` of a non-number, a bucket of a non-`Timestamp`, or `count: true` beside them fails `schema/apply`. Until now these keys were silently dropped and the query answered plain rows (**BL-796, 0.3.0**). Subscribe refuses them. |
-| `perKey` | As on `/query` (**BL-801, 0.3.0**). Subscribe refuses it. |
-| `joins[i].where` | A filter on the joined table, with `{ "param": … }` values bound like the base `where` (**BL-818, 0.3.0**). |
-| `params` | Per-argument constraints (`required`, `min` / `max`, `enum`, `maxLength`, `maxItems`, optional `serverTime`). **`required` defaults to `true` when omitted** — `"status": { "enum": […] }` alone is still required. Write `"required": false` for optional args. |
-| `whenParamPresent` | On a `where` (or join `where`) condition: skip the predicate when that param is absent. Requires `params.<name>.required: false`; omit or `true` fails apply with `NAMED_QUERY_OPTIONAL_PREDICATE_INVALID`. `and`-clause only. See [Optional predicates](../guides/named-queries.md#optional-predicates-whenparampresent). |
+| `version`, `deprecatedAt`, `sunsetAt` | The definition's version and its deprecation window |
+| `ifParam` (in `spec`) | `{ "type": "ifParam", "param": "status", "then": <predicate> }` is true when the parameter is not given, else `then`. It may stand only as a **conjunct** — the whole of a `where`, `filter` or `having`, or a direct argument of an `and` that is itself a conjunct — never under `or`, `not`, `conditional`, a join's `on` or a `select` (`NAMED_QUERY_OPTIONAL_PREDICATE_INVALID` at apply). See [Optional predicates](../guides/named-queries.md#optional-predicates-ifparam) |
+
+A definition applied through `schema/apply`:
+
+<!-- golden: named-apply -->
+```json
+{
+  "schema": {
+    "namedQueries": {
+      "ordersByCustomer": {
+        "spec": {
+          "from": { "table": "orders" },
+          "where": {
+            "type": "call", "fn": "and",
+            "args": [
+              { "type": "call", "fn": "eq", "args": [ { "type": "colRef", "col": "customerId" }, { "type": "param", "name": "cid" } ] },
+              {
+                "type": "ifParam", "param": "status",
+                "then": { "type": "call", "fn": "eq", "args": [ { "type": "colRef", "col": "status" }, { "type": "param", "name": "status" } ] }
+              }
+            ]
+          },
+          "select": [
+            { "expr": { "type": "colRef", "col": "id" } },
+            { "expr": { "type": "colRef", "col": "amount" } },
+            { "expr": { "type": "colRef", "col": "placedAt" } }
+          ],
+          "orderBy": [ { "expr": { "type": "colRef", "col": "placedAt" }, "descending": true } ],
+          "limit": { "type": "param", "name": "pageSize" }
+        },
+        "params": {
+          "cid": { "required": true },
+          "status": { "enum": ["paid", "open", "cancelled"] },
+          "pageSize": { "min": 1, "max": 2 }
+        },
+        "orderByChoices": [
+          [ { "expr": { "type": "colRef", "col": "placedAt" }, "descending": true } ],
+          [ { "expr": { "type": "colRef", "col": "amount" }, "descending": true } ]
+        ]
+      }
+    }
+  },
+  "options": { "dryRun": false }
+}
+```
+
+**A refused definition.** A definition the validator refuses is `400`, with `path` into the apply body (`/schema/namedQueries/<name>/spec/limit`); a definition that is well formed but names a column or table the catalog does not have is that entry's `Failed` result in the answer, its reason starting with the code. Only `NAMED_QUERY_*` apply refusals are listed in [Error Codes](#named-query-streaming-and-data-plane-errors).
 
 There is no `?alias=` / `X-Aouda-Named-Query-Alias` / body `alias`. Freshness is keyed by the path, batch, or subscribe **name**.
 
@@ -2063,7 +2739,7 @@ The execute and batch bodies are path-scoped. They do **not** require a `databas
 | Method | Path |
 |--------|------|
 | `POST` | `/api/databases/{db}/named-queries/{name}/query` |
-| `POST` | `/api/databases/{db}/named-queries/batch` with `{ "name", "args" }` |
+| `POST` | `/api/databases/{db}/named-queries/batch` with `{ "queries": [{ "name", "args" }, …] }` |
 | `POST` | `/api/databases/{db}/named-mutations/{name}/execute` |
 
 #### `POST /api/databases/{db}/named-queries/{name}/query`
@@ -2072,17 +2748,30 @@ Execute one named query by unique name.
 
 **Request body:**
 
+| Member | Type | Meaning |
+|---|---|---|
+| `args` | object | The arguments, by parameter name; names are matched without case. May be omitted or `{}` when the definition has no required parameter |
+| `orderByIndex` | integer | Picks `orderByChoices[i]` in place of the spec's `orderBy`. Out of range, or a definition with no choices: `400 NAMED_QUERY_ORDER_BY_INDEX` at `/orderByIndex` |
+| `after` | string | (**Query-3, next train**) The previous answer's `nextCursor`; continues the page |
+| `crossPartitionAccess` | boolean | Omit when `false`. See below |
+
+<!-- golden: named-execute -->
+```json
+{ "args": { "cid": 1 } }
+```
+
+(**Query-3, next train**) An argument is **typed by where its parameter stands**, as a literal is: a `Timestamp` column's argument is ISO-8601 text (a tick number is refused), a page-size argument is an integer (text is refused) — `400 NAMED_QUERY_BIND_FAILED` at `/args/<name>`. A required argument that is missing is `400 NAMED_QUERY_PARAM_REQUIRED` at `/args/<name>`. An argument is checked against its declaration (`min`, `max`, `enum`, `maxLength`, `maxItems`); an `ifParam` is its predicate when its argument was given (a JSON `null` is not given) and drops out when it was not. An optional argument that was not given and is compared by `eq` / `ne` reads as `isNull` / `isNotNull`. A `limit` parameter that is not given is its declared `max`; an `offset` parameter that is not given is `0`.
+
+<!-- golden: refuse-named-bind-failed -->
 ```json
 {
-  "args": {
-    "ticker": "AAPL"
-  }
+  "error": "Argument 'status' must be one of paid, open, cancelled.",
+  "code": "NAMED_QUERY_BIND_FAILED",
+  "path": "/args/status"
 }
 ```
 
-`args` may be omitted or `{}` when the definition has no required parameters.
-
-**`crossPartitionAccess`** (boolean, optional, camelCase, omit when `false`; **BL-1227, 0.9.0**). A named query whose definition binds no partition key on a partitioned table is refused `PARTITION_FILTER_REQUIRED` (the message ends `Named query '<name>' binds no partition key: pass crossPartitionAccess with the call, or bind the partition key in the definition's where clause. The flag waives this guard only — the rows are still the credential's grants.`). Send `"crossPartitionAccess": true` in the body of the call to waive that guard. It is per call: a definition cannot set it. It waives the guard only, so the rows are still the credential's access grants. It is honoured on the **admin listener only**; the data-plane listener ignores it and the guard decides ([the browser tier's rule](../guides/browser-tier-read-limits.md#crosspartitionaccess-on-the-data-plane-listener)).
+**`crossPartitionAccess`** (boolean, optional, camelCase, omit when `false`; **BL-1227, 0.9.0**). A named query whose definition binds no partition key on a partitioned table is refused `PARTITION_FILTER_REQUIRED` (the message ends `Named query '<name>' binds no partition key: pass crossPartitionAccess with the call, or bind the partition key in the definition's where clause. The flag waives this guard only — the rows are still the credential's grants.`). Send `"crossPartitionAccess": true` in the body of the call to waive that guard. It is per call: a definition cannot set it, and (**Query-3, next train**) it waives the guard for **every** source of the definition (a definition's own `source.crossPartitionAccess` is the author's standing waiver). It waives the guard only, so the rows are still the credential's access grants. It is honoured on the **admin listener only**; the data-plane listener ignores it and the guard decides ([the browser tier's rule](../guides/browser-tier-read-limits.md#crosspartitionaccess-on-the-data-plane-listener)).
 
 ```json
 { "args": { "ticker": "AAPL" }, "crossPartitionAccess": true }
@@ -2090,7 +2779,48 @@ Execute one named query by unique name.
 
 **Query parameters:** `readPreference` as on ad-hoc query. (**Lead S12, 0.6.0**) There is no `format` parameter any more: any `format=` is refused `400 INVALID_FORMAT`, and the result is always column arrays. Freshness: `at_least`, `waitMs`, `onExceeded`, `maxLagBytes`, `maxLagSeconds`, `maxStalenessMs`, `readYourWrites`. The named query’s declared `freshness` is keyed by `{name}`. A name with no `freshness` block is fail-safe: primary-only + `readYourWrites`. Loosening (call site weaker than the declared budget, or non-`Primary` on fail-safe) is 400 `FRESHNESS_LOOSENED`.
 
-**Success (200):** same column-array shape as `POST …/query` (`columns`, `types`, `data`, `rowCount`, `stats`, **`token`**). When the definition declared `count: true`, `totalMatches` is present (total matching rows, ignoring limit/offset — counted by the same read as the page, over the same snapshot (**ColumnarRead, 0.3.0**)). When the name is deprecated, `warnings` is present:
+**Success (200):** the [answer of `POST …/query`](#the-answer) (`columns`, `types`, `data`, `rowCount`, `stats`, **`token`**), run through the same entry. (**Query-3, next train**)
+
+- `nextCursor` is present when more rows follow the page and the definition can page (an ordered one over `Strict`-keyed sources); pass it as `after` to read the next page. `limit` is the definition's, or the `limit` parameter's argument, and may change from page to page. A definition's fixed `offset` applies to the **first page only**: with `after` it is not applied.
+- A cursor is bound to **the query, its definition and the caller**: another query's cursor, one of a definition that has changed since, another principal's, or `POST …/query`'s is `400 QUERY_CURSOR_INVALID` at `/after`.
+- When the definition declared `count: true`, `totalMatches` is present: the rows the bound spec answers **before** its page (`offset`, `limit` and `after` ignored), under the caller's rule — **the same number on every page**.
+- `types` name a decimal `Decimal(p,s)` and its values are strings at the scale; a joined output is named as the definition's `select` names it (a bare column by its `col`, not `table.col`).
+- When the name is deprecated, `warnings` is present.
+
+The first page of `ordersByCustomer` with `pageSize` 1, and the second with `after`:
+
+<!-- golden: named-execute-page-1 -->
+```json
+{ "args": { "cid": 1, "pageSize": 1 } }
+```
+
+<!-- golden: named-execute-page-1 -->
+```json
+{
+  "columns": ["id", "amount", "placedAt"],
+  "types": ["Int64", "Decimal(18,2)", "Timestamp"],
+  "data": [[102], ["80.50"], ["2026-11-30T15:30:00Z"]],
+  "rowCount": 1,
+  "nextCursor": "<cursor>"
+}
+```
+
+<!-- golden: named-execute-page-2 -->
+```json
+{ "args": { "cid": 1, "pageSize": 1 }, "after": "<cursor>" }
+```
+
+<!-- golden: named-execute-page-2 -->
+```json
+{
+  "columns": ["id", "amount", "placedAt"],
+  "types": ["Int64", "Decimal(18,2)", "Timestamp"],
+  "data": [[101], ["120.00"], ["2026-11-24T09:00:00Z"]],
+  "rowCount": 1
+}
+```
+
+With a deprecated name:
 
 ```json
 {
@@ -2105,29 +2835,42 @@ Execute one named query by unique name.
 }
 ```
 
-**Errors:**
+**Errors** (every one that names a member carries `path`):
 
 | Status | Code | When |
 |--------|------|------|
-| 404 | `NAMED_QUERY_NOT_FOUND` | No such named query, or the caller may not `execute` it on the data plane (the same answer). |
-| 400 | `NAMED_QUERY_BIND_FAILED` / `NAMED_QUERY_PARAM_REQUIRED` | Bind-time type or constraint failure |
+| 404 | `NAMED_QUERY_NOT_FOUND` | No such named query, or the caller may not `execute` it on the data plane (the same answer). No `path` |
+| 400 | `NAMED_QUERY_PARAM_REQUIRED` | A required argument is missing; `path` `/args/<name>` |
+| 400 | `NAMED_QUERY_BIND_FAILED` | An argument fails its declaration or its type; `path` `/args/<name>` |
+| 400 | `NAMED_QUERY_ORDER_BY_INDEX` | `orderByIndex` out of range; `path` `/orderByIndex` |
+| 400 | `QUERY_CURSOR_INVALID` | `after` is not a cursor of this query, definition and caller, or has expired; `path` `/after` |
+| 400 | `PARTITION_FILTER_REQUIRED` | A source needs a partition filter the definition does not bind |
+| 409 | `MATERIALIZED_QUERY_RESULT_SCHEMA_STALE` | A materialized result the definition reads is being rebuilt to a new schema; retry. No `path` |
 | 429 | `IDENTITY_QUOTA_EXCEEDED` | Data-plane quota |
 
-A named query runs under the caller's `execute` statement: there is no definer / `runAs` field. The statement's `where` is added to the
-definition's primary table. The tables it joins are read as the definition wrote them, whatever the caller's table statements say
-(**BL-1464, 0.16.0**; [Execute](../auth/authorization.md#execute)).
+<!-- golden: refuse-named-order-by-index -->
+```json
+{
+  "error": "orderByIndex 5 is out of range: the definition has 2 orderByChoices.",
+  "code": "NAMED_QUERY_ORDER_BY_INDEX",
+  "path": "/orderByIndex"
+}
+```
+
+A refusal that comes from inside the stored definition (a member the caller did not write) carries no `path`. A named query runs under the caller's `execute` statement: there is no definer / `runAs` field. The statement's `where` is added to the definition's primary table (`from`). The tables it joins are read as the definition wrote them, whatever the caller's table statements say (**BL-1464, 0.16.0**; [Execute](../auth/authorization.md#execute)).
 
 #### `POST /api/databases/{db}/named-queries/batch`
 
-Read-only batch envelope. Every element is evaluated against **one read snapshot**. HTTP **200 means the envelope was accepted** — a per-element policy deny or bind failure is a positional `{ code, error }` and does **not** fail the other slots.
+Read-only batch envelope. Every element is evaluated against **one read snapshot**. HTTP **200 means the envelope was accepted** — a per-element policy deny or bind failure is a positional `{ code, error, path }` and does **not** fail the other slots.
 
-**Request body:**
+**Request body:** `queries` is a list of `{ "name", "args", "orderByIndex", "crossPartitionAccess", "after" }`, each member as on a single execute.
 
+<!-- golden: named-batch -->
 ```json
 {
   "queries": [
-    { "name": "equity.quoteByTicker", "args": { "ticker": "AAPL" } },
-    { "name": "equity.stockOverview", "args": { "accountId": 42 } }
+    { "name": "ordersByCustomer", "args": { "cid": 3 } },
+    { "name": "ordersByCustomer", "args": { "cid": 3, "status": "open" } }
   ]
 }
 ```
@@ -2140,18 +2883,34 @@ Each element may also carry **`crossPartitionAccess`** (boolean, camelCase, omit
 
 **Cap:** 32 (`MaxNamedQueryBatchSize`). Named-mutation names are illegal in this envelope.
 
-**Success (200)** — positional `results` (same length as `queries`):
+**Success (200)** — positional `results` (same length as `queries`) and one `token`. (**Query-3, next train**) A slot that succeeded is the answer of a single execute, with its own `nextCursor` and `totalMatches`; a slot that was refused is `{ "code", "error", "path" }`, with `path` rooted at the **batch body** (`/queries/1/args/status`, `/queries/0/after`):
 
+<!-- golden: named-batch (its decimals as strings, as appendix 2.5 and the server have them; the golden file writes numbers) -->
 ```json
 {
   "results": [
     {
-      "columns": ["ticker", "qty"],
-      "types": ["String", "Int64"],
-      "data": [["AAPL"], [10]],
-      "rowCount": 1,
-      "stats": { "rowsScanned": 2, "rowsReturned": 1, "segmentsAccessed": 1, "executionMs": 1 }
+      "columns": ["id", "amount", "placedAt"],
+      "types": ["Int64", "Decimal(18,2)", "Timestamp"],
+      "data": [[107, 104], ["33.25", "200.00"], ["2026-12-01T06:00:00Z", "2026-11-29T23:59:00Z"]],
+      "rowCount": 2
     },
+    {
+      "columns": ["id", "amount", "placedAt"],
+      "types": ["Int64", "Decimal(18,2)", "Timestamp"],
+      "data": [[107], ["33.25"], ["2026-12-01T06:00:00Z"]],
+      "rowCount": 1
+    }
+  ],
+  "token": "<token>"
+}
+```
+
+A refused slot, beside an answered one:
+
+```json
+{
+  "results": [
     {
       "code": "NAMED_QUERY_NOT_FOUND",
       "error": "Named query 'equity.unknown' was not found."
@@ -2160,7 +2919,7 @@ Each element may also carry **`crossPartitionAccess`** (boolean, camelCase, omit
 }
 ```
 
-**Envelope 400** (no `results`). Same `ProtocolError` shape as other HTTP errors (`code` + `error`):
+**Envelope 400** (no `results`). Same `ProtocolError` shape as other HTTP errors (`code` + `error`, and `path` where it names a member):
 
 Empty `queries`:
 
@@ -2171,8 +2930,13 @@ Content-Type: application/json
 { "queries": [] }
 ```
 
+<!-- golden: refuse-named-batch-empty -->
 ```json
-{ "code": "NAMED_QUERY_BATCH_EMPTY", "error": "Named query batch requires a non-empty queries array." }
+{
+  "error": "A batch needs at least one query.",
+  "code": "NAMED_QUERY_BATCH_EMPTY",
+  "path": "/queries"
+}
 ```
 
 Over cap (33 names):
@@ -2198,6 +2962,27 @@ Do **not** reuse `POST …/tables/{name}/rows/batch` (`BatchMutationMessage`) �
 Named mutations are the write-side mirror: name-addressed insert/update/delete templates over ADR 0037 expressions. **Invoker rights only.** They are **not** members of the read batch.
 
 **`op`** is one of `insert`, `upsert` (**BL-637, 0.1.37**), `update`, `delete`.
+
+**An `update` or `delete` finds its rows with a `where` expression** (**Query-3, next train**): the definition's `where` is an [`Expr` of type `Bool`](#where-clause) over the target table (the `RowPredicate` restriction of a write), and a delete's `orderBy` is a list of order items (`{ "expr": { "type": "colRef", "col": "ts" }, "descending": true }`, the expression a bare column of the table). The definition's `limit` and `limitParam` keep their meaning. A `where` may hold:
+
+- **`param` nodes** — `{ "type": "param", "name": "id" }`, a value from `args` at execute, typed by the column it is compared with and checked against the parameter's declaration (`min`, `max`, `enum`, `maxLength`, `maxItems`) as a named query's argument is;
+- **`ifParam` conjuncts** — `{ "type": "ifParam", "param": "status", "then": <predicate> }`: the predicate when the argument is given, dropped when it is not; only as a conjunct (`NAMED_QUERY_OPTIONAL_PREDICATE_INVALID`). A `where` left with **no** conjunct at execute is refused `NAMED_MUTATION_BIND_FAILED`: the mutation would reach every row.
+
+<!-- no golden: the RowPredicate form of write-where, with a param hole -->
+```json
+{
+  "op": "update",
+  "table": "orders",
+  "where": {
+    "type": "call", "fn": "eq",
+    "args": [ { "type": "colRef", "col": "id" }, { "type": "param", "name": "id" } ]
+  },
+  "set": { "status": { "param": "status" } }
+}
+```
+
+A parameter named as an identity (`userId`, `sub`, … or starting `_aouda`) is refused at apply (`NAMED_QUERY_IDENTITY_PARAM`). The old `where` in the `and` / `or` / `groups` form, with `column` / `op` / `value` / `param` / `whenParamPresent` conditions, is `QUERY_FORM_RETIRED` in a declaration, and a definition stored in that form is refused when the catalog is loaded, by name: define the mutation again.
+
 
 **`insert` never overwrites.** An `op: "insert"` that names a primary key a live row already holds
 answers **`409 DUPLICATE_PRIMARY_KEY`** (**BL-636, 0.1.37**; before that it arrived as
@@ -2425,11 +3210,32 @@ The body is empty (`{}`); the answer is structural.
 
 #### `POST /api/databases/{db}/branches/{name}/query`
 
-Query one table on a branch (**BL-1161, BL-1298, 0.9.0**). The body is `{ "table" }`, and optionally `database`, which must equal the path's database (`400 INVALID_REQUEST` otherwise); any other property is `400 REQUEST_MEMBER_UNKNOWN` (it was ignored). The table name and the member names are case-sensitive.
+(**Query-3, next train**) Query a branch with a [query spec](#post-apidatabasesdbquery). The body is a `QuerySpec` (`database` is required and must equal the path's; any other member is `400 REQUEST_MEMBER_UNKNOWN`; names are exact), held to the **`Branch`** restriction: **one source** (no `joins`) and only `where`, `select`, `orderBy` and the page (`offset`, `limit`, `after`) and `params` — a `group`, `having`, `distinct` or `joins` is `400 QUERY_STAGE_INVALID` naming the stage ([Restrictions per surface](#restrictions-per-surface)). A branch answers a page like any other read: `limit` defaults to 1 000, so a read of a whole branch pages with `orderBy` and `after` (a branch of a table with a `Strict` primary key pages with `after`; any other pages with `offset`). A cursor is the branch's own: it is not `POST …/query`'s, nor another branch's.
 
-`200` is the same columnar body as [`POST …/query`](#post-apidatabasesdbquery): `columns`, `types`, `data`, `rowCount`, `stats`, `token`. The body has no `clrType`.
+<!-- golden: branch-query -->
+```json
+{
+  "database": "shop",
+  "from": { "table": "regions" },
+  "orderBy": [ { "expr": { "type": "colRef", "col": "id" } } ],
+  "limit": 2
+}
+```
 
-The caller is authorized for `read` on that table of the **parent** (a branch is not a resource of its own), then the rows are filtered as a `/query` of the same table with no `where`: the row condition, and the embargo cutoff on a base table. A table that requires a partition-key filter, and whose row condition does not supply one, is `400 PARTITION_FILTER_REQUIRED` — the body has no `crossPartitionAccess` field. A branch table whose partition key, or whether a key filter is required, differs from the live table's is `403 AUTH_POLICY_DENIED` with remedy `none`, and nothing is scanned: a guard turned on after the branch was cut is refused rather than full-scanned. A materialized result the live database has dropped or replaced is refused the same way. An unknown branch and an unknown table are `404 NOT_FOUND`. A caller who may not read the table is refused before the branch is opened.
+`200` is the [answer of `POST …/query`](#the-answer): `columns`, `types`, `data`, `rowCount`, `nextCursor`, `stats`, `token`. The body has no `clrType`.
+
+<!-- golden: branch-query -->
+```json
+{
+  "columns": ["id", "name"],
+  "types": ["Int64", "String"],
+  "data": [[1, 2], ["North", "South"]],
+  "rowCount": 2,
+  "nextCursor": "<cursor>"
+}
+```
+
+The caller is authorized for `read` on that table of the **parent** (a branch is not a resource of its own), then the rows are filtered as a `/query` of the same table: the row condition, and the embargo cutoff on a base table. A table that requires a partition-key filter, and whose row condition does not supply one, is `400 PARTITION_FILTER_REQUIRED` unless the source sets `crossPartitionAccess` (`from.crossPartitionAccess`), as on `/query`. A branch table whose partition key, or whether a key filter is required, differs from the live table's is `403 AUTH_POLICY_DENIED` with remedy `none`, and nothing is scanned: a guard turned on after the branch was cut is refused rather than full-scanned. A materialized result the live database has dropped or replaced is refused the same way. An unknown branch is `404 NOT_FOUND`, an unknown table `404 TABLE_NOT_FOUND` at `/from/table`. A caller who may not read the table is refused before the branch is opened.
 
 A branch's first query or insert moves the buffered rows its create copied into the branch's segments. If that copy cannot be read
 (a damaged file), both routes answer `500 EXACT_RESTORE_REFUSED` and keep the files; the remedy is to delete the branch and create it
@@ -2537,6 +3343,82 @@ Base path: `/api/databases/{db}/materialized-queries`
 
 **Who may read on `POST /{name}/query` (**BL-1464, 0.16.0**).** The caller needs a `read` statement on `<db>/table/<name>`, the result's own name, and gets the rows its `where` admits; statements on the source table play no part ([Who may read a result](../guides/materialized.md#232-who-may-read-a-result-its-own-statements)). An unconditional statement on a result other statements restrict is audited as `unconditional_access` with `operation` `materialized-query`.
 
+#### Create body: a query spec
+
+(**Query-3, next train**) `POST /api/databases/{db}/materialized-queries` takes the **query spec** the result is the answer of — not a type and a config:
+
+| Member | Type | Meaning |
+|--------|------|---------|
+| `name` | string | Required. Unique. It is the result table's name, so it follows the [table-name rule](#table-names), and it may not start with `_` or exceed 100 characters. A name that breaks either is `400 INVALID_REQUEST` and nothing is created; a retry answers the same (**BL-1468, 0.14.0; breaking**) |
+| `spec` | `QuerySpec` | Required. `database` is required in it and must equal the path's (`400 INVALID_REQUEST` at `/spec/database` otherwise). It is held to the `Maintainable` restriction ([Restrictions per surface](#restrictions-per-surface)): one source, no `joins`, `having`, `distinct`, `orderBy`, `offset`, `limit`, `after`, `params` or `now()`, and a shape the server can maintain. The server **derives the kind of result from the spec's shape** and the source from `from.table`; nothing of either is sent |
+| `window` | `{ "keep", "column"? }` | Optional (**Horizon, 0.5.0**). Keep only the result's groups whose window column lies within `keep` of the server's clock; older ones are computed from the source on read. Only an Aggregate with a time bucket (`dateTrunc` of `minute`, `hour`, `day` or `week`) or a TopNPerGroup grouped by a time column takes one; `keep` is a whole number of `m` / `h` / `d` / `w` and a whole multiple of the bucket; `column` names the bucket's output when there is more than one, and is required on a TopNPerGroup. Every other spec — a Filter, a LatestPerKey or FirstPerKey, no bucket, a month or year bucket, a source with retention — is `400` naming its reason, and nothing is created. Omitted: an unbounded query. See [Materialized Queries](../guides/materialized.md#windows) |
+| `currency` | string | Optional (**Lead S27b, 0.6.0**). How the result is kept: `"current"` (omitted: the default — maintained off each commit) or `"rebuild"` — never maintained incrementally: a change to a source leaves it behind (`current: false`, `isStale: true`, never routed to) until it is rebuilt, once its sources have been quiet for a moment (2 s), after a bulk load into them, or on `:refresh`. A token read (`?at_least=`) waits for the rebuild — give it a `waitMs` above the quiet period. Part of the definition: a change of level is a drop and a create. Any other name is a `400` naming the two |
+
+The shapes, and the kind each one derives:
+
+| The spec is | Kind | Golden |
+|---|---|---|
+| `where` + `select` of columns | Filter | `mq-filter` |
+| `group.by` of columns or `dateTrunc(minute … year, column)` + `aggregates` among `count`, `sum`, `min`, `max`, `avg`, `first`, `last` over columns (`first` / `last` ordered by one column) | Aggregate | `mq-aggregate` |
+| `group.by` of columns + `pick` with `n` 1, ordered by one column, descending | LatestPerKey | `mq-latest-per-key` |
+| the same, ascending | FirstPerKey | `mq-first-per-key` |
+| `pick` with `n` above 1, or with no `by`, ordered by one column | TopNPerGroup | `mq-top-n-per-group` |
+
+A spec of another shape — a `join`, a `having`, a `distinct`, a page, an order, an aggregate of another name, or a group key of a `Decimal` column wider than 18 digits where it would be the result's key — is refused `400 QUERY_SHAPE_NOT_MAINTAINABLE`, `path` at the first member that is not maintainable. The spec's own refusals (an unknown column, a retired member, a type that does not fit) are answered at `/spec/…`. `204` on success, with no body.
+
+<!-- golden: mq-latest-per-key -->
+```json
+{
+  "name": "latest_per_key",
+  "spec": {
+    "database": "shop",
+    "from": { "table": "orders" },
+    "group": {
+      "by": [ { "expr": { "type": "colRef", "col": "customerId" } } ],
+      "pick": { "orderBy": [ { "expr": { "type": "colRef", "col": "placedAt" }, "descending": true } ], "n": 1 }
+    },
+    "select": [
+      { "expr": { "type": "colRef", "col": "id" } },
+      { "expr": { "type": "colRef", "col": "customerId" } },
+      { "expr": { "type": "colRef", "col": "amount" } }
+    ]
+  }
+}
+```
+
+<!-- golden: refuse-not-maintainable -->
+```json
+{
+  "error": "A materialized query cannot maintain 'joins' yet (BL-010).",
+  "code": "QUERY_SHAPE_NOT_MAINTAINABLE",
+  "path": "/spec/joins"
+}
+```
+
+The members of the earlier create body — `sourceTable`, `type`, `config`, `configJson`, `version` — are refused `400 QUERY_FORM_RETIRED` by name (`path` at the member, a message that says to send `spec`); a member the body never had is `REQUEST_MEMBER_UNKNOWN`:
+
+<!-- golden: refuse-form-retired-mq-config -->
+```json
+{
+  "error": "'sourceTable' belongs to the materialized-query shape retired in protocol 4; send 'spec' (ADR 0076).",
+  "code": "QUERY_FORM_RETIRED",
+  "path": "/sourceTable"
+}
+```
+
+**The result's columns are fixed when the query is created.** A column added to the source later does not reach the result.
+
+**Reading the result.** The result is a table named as the query. Read it with `POST …/materialized-queries/{name}/query` (no body), or through [`POST …/query`](#post-apidatabasesdbquery) with `"from": { "table": "<the query's name>" }` and any `where`, `orderBy`, `limit` and `after` — a result is read with its own order, and paged when read. While a result is being rebuilt to follow a change of its source (a carried column dropped or retyped), **both reads answer `409 MATERIALIZED_QUERY_RESULT_SCHEMA_STALE`** (retry once the rebuild has published): on `POST …/query` its `path` is the source's `table` (`/from/table`, `/joins/0/source/table`); on the result's own route it carries no `path`.
+
+<!-- golden: refuse-result-schema-stale -->
+```json
+{
+  "error": "The materialized result 'filter' is being rebuilt to a new schema; retry when it is current.",
+  "code": "MATERIALIZED_QUERY_RESULT_SCHEMA_STALE",
+  "path": "/from/table"
+}
+```
+
 > **BL-419 (0.1.22).** Before this fix, `:refresh` sat under the server's global 30s
 > `Aouda:RequestTimeoutMs` default like every other endpoint, and that ambient deadline started
 > *before* — and could preempt — the endpoint's own `RefreshAwaitTimeout` wait (30s at the time, so
@@ -2600,21 +3482,7 @@ refusal (the server could not start the work at all) is `503` with `Retry-After`
 **Authorization** is `Alter`, as on `{name}:refresh`. With `sourceTable` the check is scoped to that
 table, so a caller with no grant on it can neither refresh nor enumerate its materialized queries.
 
-**Create body** (camelCase JSON):
-
-| Field | Type | Required | Description |
-|-------|------|----------|-------------|
-| `name` | string | Yes | Unique materialized query name. It is the result table's name, so it follows the [table-name rule](#table-names), and it may not start with `_` or exceed 100 characters. A name that breaks either is `400 INVALID_REQUEST` and nothing is created; a retry answers the same (**BL-1468, 0.14.0; breaking**: before, a name such as `a:b` or `x.` left the query registered in `Error` with no result table, and a retry answered that it already existed). |
-| `sourceTable` | string | Yes | Base table name. |
-| `type` | number | Yes | `1` LatestPerKey, `2` FirstPerKey (MIN of `orderBy`, not arrival order), `3` Aggregate, `4` Filter, `5` TopNPerGroup (N rows per group; source must have a PK). |
-| `configJson` | string | Yes* | Type-specific config JSON text (same as engine `MaterializedQueryDefinition.ConfigJson`). |
-| `config` | object | Yes* | Alternative: embedded object; server serializes to JSON if `configJson` omitted. |
-| `window` | object? | No | (**Horizon, 0.5.0**) `{ "keep": "7d", "column"? }`, beside `config`: keep only the result's groups whose window column lies within `keep` of the server's clock; older ones are computed from the source on read. Only an `aggregate` with a time bucket (`truncateToMinute` / `Hour` / `Day` / `Week`) or a `topNPerGroup` grouped by a time column takes one; `keep` is a whole number of `m` / `h` / `d` / `w` and a whole multiple of the bucket; `column` names the bucket's output when there is more than one, and is required on a `topNPerGroup`. Every other declaration — a `latestPerKey`, `firstPerKey` or `filter`, no bucket, a month or year bucket, a source with retention — is `400` naming its reason, and nothing is created. Omitted: an unbounded query. See [Materialized Queries](../guides/materialized.md). |
-| `currency` | string? | No | (**Lead S27b, 0.6.0**) How the result is kept: `"current"` (omitted: the default — maintained off each commit) or `"rebuild"` — never maintained incrementally: a change to a source leaves it behind (`current: false`, `isStale: true`, never routed to) until it is rebuilt, once its sources have been quiet for a moment (2 s), after a bulk load into them, or on `:refresh`. Under a steady stream of writes a rebuild also starts 60 s after the first change, but a commit during it leaves the query behind again: a source written more often than a rebuild takes keeps it behind (BL-1149; **Lead group 6 review, 0.6.0**). A token read (`?at_least=`) waits for the rebuild — give it a `waitMs` above the quiet period. Part of the definition: a change of level is a drop and a create. Any other name is a `400` naming the two; `"rebuild"` with `updateMode` sync or `maxCoalesceMs` is a `400` (a rebuild query applies no incremental batch). |
-
-`configJson` / `config` must provide valid **FilterConfig**, **LatestPerKeyConfig**, **AggregateConfig**, or **TopNPerGroupConfig** JSON for types `4`, `1`/`2`, `3`, and `5` respectively (see engine storage types under `Aouda.Engine.Storage.Materialized`). FirstPerKey uses LatestPerKeyConfig with `descending: false`. TopNPerGroupConfig adds required `n` (1..10000). AggregateConfig's `groupByColumns` entries are objects — `{ "column": "region" }`, or `{ "column": "time", "function": "TruncateToHour" }` for a time bucket. (**BL-980, 0.4.0**) The v1 plain-string form (`"groupByColumns": ["region"]`) is `400 INVALID_REQUEST`, and a stored definition in that form is refused when it is read; up to 0.3.x both were read. (**next train**) A member the type's config does not take — a misspelling (`descendng`), another case (`Descending`), a member of another type — is `400 REQUEST_MEMBER_UNKNOWN` at its path (`$.config.descendng`, `$.config.aggregates[0].sourceColum`; `$.configJson…` for the string form), and nothing is created; before, it was dropped and the query built without it (`"descendng": false` sorted descending).
-
-A **FilterConfig** condition on a `Timestamp` or `Date` column compares its `value` as a time of the column, as a `where` does: ISO-8601 text (an instant with any offset for a `Timestamp`, `yyyy-MM-dd` for a `Date`) or a number (100-ns ticks since 0001-01-01; days since 1970-01-01). Up to 0.17.1 an ISO value was compared with the stored ticks or days as a value of another type and the result held no row, with no error; a value that is no time of the column is refused at create (`400`, BL-1969). A result created before keeps the rows it held: refresh it once (`:refresh`).
+**Create body.** A materialized query is created from a query spec: `{ "name", "spec", "window"?, "currency"? }` — see [Create body: a query spec](#create-body-a-query-spec) (**Query-3, next train**). The members of the earlier body (`sourceTable`, `type`, `config`, `configJson`, `version`) are `400 QUERY_FORM_RETIRED`.
 
 **Query response** (`POST .../query`) — column arrays (**Lead S12, 0.6.0; breaking**: it was `"rows": [{…}]`, one object per
 row):
@@ -3813,10 +4681,9 @@ seed, and the embedded engine:
   `400 NAMED_QUERY_BIND_FAILED` naming the parameter (*"Parameter 'v' expected a scalar value for its String column, got Array
   …"*); on `stream_rows`, an `error` naming the row and the column. Until then a `String` column stored the value's JSON text or a
   type name (`System.Collections.Generic.List`1[System.Object]`), and `PATCH` of an array into a number column answered
-  `500 INTERNAL_ERROR`. A read filter follows the same rule: a JSON array as the operand of `eq`, `ne` or a range operator on a
-  `String` column is `400 INVALID_REQUEST` naming the column (it was compared with that type name, so `ne` matched every row);
-  `in` / `nin` take their list as before. A JSON object as a filter operand is refused too, on any column and
-  operator — see [Where Clause](#where-clause).
+  `500 INTERNAL_ERROR`. (**Query-3, next train**) A read follows the same rule: a `literal` that is an array or an object is never a value
+  (`400 INVALID_REQUEST` at the `literal`'s `value`), whatever it is compared with; `in` / `nin` take their list as arguments — see
+  [Where Clause](#where-clause).
 - **A scalar `-0` is stored as `0`** in a `Double` and a `Float32` column, whatever carried it: a JSON body always stored `0`; a
   frame's cell, a named mutation's parameter, literal or `setExpr`, a seed and the embedded engine kept the sign. An
   [array column](../guides/array-columns.md)'s element keeps its `-0`.
@@ -4005,7 +4872,23 @@ like every other error of this endpoint, and an empty body is `400 MISSING_DATAB
 
 #### `PATCH /api/databases/{db}/tables/{name}/rows`
 
-Update rows matching a WHERE filter.
+Update rows matching a `where` expression.
+
+**A write's `where` is an expression** (**Query-3, next train**). On `PATCH` and `DELETE …/rows`, on each `rows/batch` operation and in a named mutation, `where` is an [`Expr` of type `Bool`](#where-clause) over the target table's columns, the same expression a read takes — same functions, same three-valued logic, same literal typing — under the **`RowPredicate`** restriction: a `colRef` names no `source` (`400 QUERY_SOURCE_NOT_IN_SCOPE`), there is no aggregate, and `param` and `ifParam` exist only in a named mutation (`400 QUERY_PARAM_UNBOUND`, `400 NAMED_QUERY_OPTIONAL_PREDICATE_INVALID`). A `where` is required (`400 INVALID_REQUEST` at `/where`); the literal `{"type": "literal", "value": true}` is an explicit "every row". The rows a write reaches are exactly the rows the read of the same `where` returns, and a `where` the read refuses is refused the same way, with the same code and `path` (`/where/args/0/col`; `/operations/2/where` in a batch), **before any row is touched**. The old `{"and": […]}`, `{"or": […]}` and `{"column", "op", "value"}` forms are `400 QUERY_FORM_RETIRED` at `/where` ([Retired members](#retired-members)); `orderBy` is a list of `{ "expr", "descending" }` items, and `{"column": …}` is retired too.
+
+<!-- golden: write-where -->
+```json
+{
+  "database": "shop",
+  "where": {
+    "type": "call", "fn": "eq",
+    "args": [ { "type": "colRef", "col": "status" }, { "type": "literal", "value": "cancelled" } ]
+  }
+}
+```
+
+That body is the `DELETE …/tables/orders/rows` of the golden `write-where`: it deletes the cancelled orders — the rows a read of `orders` with the same `where` returns.
+
 
 **Request Body:**
 
@@ -4013,9 +4896,10 @@ Update rows matching a WHERE filter.
 {
   "database": "mydb",
   "where": {
-    "and": [
-      { "column": "status", "op": "eq", "value": "pending" },
-      { "column": "price", "op": "gt", "value": 100 }
+    "type": "call", "fn": "and",
+    "args": [
+      { "type": "call", "fn": "eq", "args": [ { "type": "colRef", "col": "status" }, { "type": "literal", "value": "pending" } ] },
+      { "type": "call", "fn": "gt", "args": [ { "type": "colRef", "col": "price" }, { "type": "literal", "value": 100 } ] }
     ]
   },
   "set": {
@@ -4031,7 +4915,7 @@ Update rows matching a WHERE filter.
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `database` | string | Yes (v2) | Database name; must match URL path `{db}` |
-| `where` | object | Yes | WHERE clause with at least one predicate. Uses same format as query endpoint. Server returns 400 if missing or empty. |
+| `where` | `Expr` | Yes | A `Bool` expression over the table's columns, the query spec's (see above and [Where Clause](#where-clause)). Missing: `400 INVALID_REQUEST` at `/where`. The old and/or form: `400 QUERY_FORM_RETIRED` |
 | `set` | object | Yes | Column values to update. Keys are column names, values are new values. Server returns 400 if missing or empty. Server validates column names exist in schema. |
 | `writeConcern` | string? | No | Write-concern override. Allowed: `"one"`, `"majority"`, `"all"`. Null/omitted = use table/database default. |
 
@@ -4052,14 +4936,15 @@ Update rows matching a WHERE filter.
 | `writeConcernStatus` | object? | Write-concern acknowledgement details. Null when `writeConcern` is `"one"`. Same structure as in insert response. |
 | `token` | string | The update's consistency token: its commit position, in the epoch that wrote it. (**Replication-Build-1, next train**) An update that matched no row answers the position the database had reached and, on a replica-set member, waits for its write concern there, as a delete that matched nothing does. It answered a token at position 0, which a reader takes for the database's first term, and waited for nothing. |
 
-**Note:** `where` is the compare. Returns `rowsUpdated: 0` with 200 status when the predicates match no rows, on the first scan or on the scan the update runs again after another writer changed a matched row (**BL-1120, 0.6.0**). That 0 is not an error: this call leaves the row unchanged. A predicate that matches N rows updates those N rows in the one transaction and returns N.
+**Note:** `where` is the compare. Returns `rowsUpdated: 0` with 200 status when the predicate matches no rows, on the first scan or on the scan the update runs again after another writer changed a matched row (**BL-1120, 0.6.0**). That 0 is not an error: this call leaves the row unchanged. A predicate that matches N rows updates those N rows in the one transaction and returns N.
 
 **Errors:**
 
 | Code | Status | When |
 |------|--------|------|
+| `QUERY_FORM_RETIRED`, `QUERY_EXPR_TYPE`, `COLUMN_NOT_FOUND`, `SCHEMA_EXPR_UNKNOWN_FUNCTION`, `QUERY_NULL_COMPARISON`, `QUERY_SOURCE_NOT_IN_SCOPE`, `QUERY_PARAM_UNBOUND` | 400 | (**Query-3, next train**) The `where` is refused as a read refuses it, with the same code and a `path` into it (`/where/args/0/col`); nothing is applied |
 | `TABLE_NOT_FOUND` | 404 | Table does not exist |
-| `INVALID_REQUEST` | 400 | Missing/empty WHERE, or a group inside it with no condition, missing/empty SET, or invalid column name in SET; a JSON array or object in SET for a scalar column — for a number column it was `500 INTERNAL_ERROR`, a `String` column stored it as a type name) |
+| `INVALID_REQUEST` | 400 | Missing `where`, missing/empty SET, or invalid column name in SET; a JSON array or object in SET for a scalar column — for a number column it was `500 INTERNAL_ERROR`, a `String` column stored it as a type name) |
 | `AUTH_ROW_DENIED` | 403 | (**BL-1464, 0.16.0**) The row a `set` or `setExpr` would commit is outside the `where` of the caller's `write` statements. Nothing is changed. A row the `where` does not admit to begin with is not matched, and is no refusal. See [Row conditions](../auth/authorization.md#row-conditions) |
 | `MEMORY_BUDGET_EXCEEDED` | 503 | The rows the WHERE matches do not fit the read budget now, as the same `SELECT` would not (**BL-817, 0.3.0**) — other work holds the memory they need. Nothing is changed; `Retry-After` is set. |
 | `STATEMENT_TOO_LARGE` | 400 | The rows the WHERE matches alone exceed the most the read path may hold on this database, so no retry can satisfy it (it was this `503` with a `Retry-After`, every time). Nothing is changed; no `Retry-After`. Narrow the predicate and mutate in pieces. |
@@ -4067,7 +4952,7 @@ Update rows matching a WHERE filter.
 
 #### `DELETE /api/databases/{db}/tables/{name}/rows`
 
-Delete rows matching a WHERE filter.
+Delete rows matching a `where` expression (the expression is [`PATCH`'s](#patch-apidatabasesdbtablesnamerows)).
 
 **Request Body (JSON body on DELETE):**
 
@@ -4075,9 +4960,10 @@ Delete rows matching a WHERE filter.
 {
   "database": "mydb",
   "where": {
-    "and": [
-      { "column": "status", "op": "eq", "value": "cancelled" },
-      { "column": "created_at", "op": "lt", "value": "2025-01-01" }
+    "type": "call", "fn": "and",
+    "args": [
+      { "type": "call", "fn": "eq", "args": [ { "type": "colRef", "col": "status" }, { "type": "literal", "value": "cancelled" } ] },
+      { "type": "call", "fn": "lt", "args": [ { "type": "colRef", "col": "created_at" }, { "type": "literal", "value": "2025-01-01" } ] }
     ]
   },
   "writeConcern": "majority"
@@ -4087,7 +4973,7 @@ Delete rows matching a WHERE filter.
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `database` | string | Yes (v2) | Database name; must match URL path `{db}` |
-| `where` | object | Yes | WHERE clause with at least one predicate. Uses same format as query endpoint. Server returns 400 if missing or empty. |
+| `where` | `Expr` | Yes | A `Bool` expression over the table's columns, as on `PATCH` (see above). Missing: `400 INVALID_REQUEST` at `/where`. The old and/or form: `400 QUERY_FORM_RETIRED` |
 | `writeConcern` | string? | No | Write-concern override. Allowed: `"one"`, `"majority"`, `"all"`. Null/omitted = use table/database default. |
 
 **Response:** `200 OK`
@@ -4107,14 +4993,15 @@ Delete rows matching a WHERE filter.
 | `writeConcernStatus` | object? | Write-concern acknowledgement details. Null when `writeConcern` is `"one"`. Same structure as in insert response. (**Replication-Build-1, next train**) On a replica-set member a delete now waits for its write concern at its own commit, as an insert and an update do, and reports it here; a `majority` or `all` that does not hold in time is `504 WRITE_CONCERN_TIMEOUT` by `onWriteConcernTimeout`. It never waited: the answer had no status and was sent before any replica held the delete, so an acknowledged `majority` delete could be lost in a failover. |
 | `token` | string | The delete's consistency token. (**Replication-Build-1, next train**) It names the delete's commit position, in the epoch that wrote it; it was at position 0. A delete that matched nothing answers the position the database had reached, as an update does. |
 
-**Note:** Returns `rowsDeleted: 0` with 200 status when WHERE predicates match no rows. This is not an error.
+**Note:** Returns `rowsDeleted: 0` with 200 status when the `where` matches no rows. This is not an error.
 
 **Errors:**
 
 | Code | Status | When |
 |------|--------|------|
 | `TABLE_NOT_FOUND` | 404 | Table does not exist |
-| `INVALID_REQUEST` | 400 | Missing or empty WHERE clause, or a group inside it with no condition |
+| `QUERY_FORM_RETIRED`, `QUERY_EXPR_TYPE`, `COLUMN_NOT_FOUND`, `SCHEMA_EXPR_UNKNOWN_FUNCTION`, `QUERY_NULL_COMPARISON`, `QUERY_SOURCE_NOT_IN_SCOPE`, `QUERY_PARAM_UNBOUND` | 400 | (**Query-3, next train**) The `where` is refused as a read refuses it, with the same code and a `path` into it; nothing is deleted |
+| `INVALID_REQUEST` | 400 | Missing `where` (`path` `/where`) |
 | `MEMORY_BUDGET_EXCEEDED` | 503 | The rows the WHERE matches do not fit the read budget now, as the same `SELECT` would not (**BL-817, 0.3.0**) — other work holds the memory they need. Nothing is changed; `Retry-After` is set. |
 | `STATEMENT_TOO_LARGE` | 400 | The rows the WHERE matches alone exceed the most the read path may hold on this database, so no retry can satisfy it (it was this `503` with a `Retry-After`, every time). Nothing is changed; no `Retry-After`. Narrow the predicate and mutate in pieces. |
 | `WRITE_CONFLICT` | 409 | (**BL-881, 0.3.0**) Other writers kept changing the matched rows through all 16 attempts. Nothing is deleted; retry with backoff. |
@@ -4124,14 +5011,17 @@ two ran one after the other: at its commit it re-checks every row it matched and
 again from its scan. One answer changes with it: a DELETE whose `WHERE` a concurrent upsert moved a row out of (`WHERE k = 'a'`, the
 upsert set `k = 'b'`) now **leaves that row**, where it used to delete it.
 
-**Deleting everything before a time (**Horizon, 0.5.0**).** A `DELETE` whose whole `where` is one condition, `lt` or `lte`,
-on the table's first cluster column (a `Timestamp` or `Date`) — with no `limit`, `orderBy` or `returning`, on a tabular table (an
+**Deleting everything before a time (**Horizon, 0.5.0**).** A `DELETE` whose whole `where` is one `lt` or `lte` comparison of
+the table's first cluster column (a `Timestamp` or `Date`) with a literal — with no `limit`, `orderBy` or `returning`, on a tabular table (an
 edge table takes the row path) with no vector column that no foreign key references — does not delete row by row:
 
 ```json
 {
   "database": "market",
-  "where": { "and": [ { "column": "Ts", "op": "lt", "value": "2026-07-01T00:00:00Z" } ] }
+  "where": {
+    "type": "call", "fn": "lt",
+    "args": [ { "type": "colRef", "col": "Ts" }, { "type": "literal", "value": "2026-07-01T00:00:00Z" } ]
+  }
 }
 ```
 
@@ -4144,7 +5034,7 @@ edge table takes the row path) with no vector column that no foreign key referen
   retired whole, mask bits for the matching rows of the segments that straddle it, the table's materialized queries rebuilt. It
   installs no horizon — a row written later with an older time is visible. A null time is not deleted.
 
-For `lte` the cutoff is the successor of `value` (one tick for a `Timestamp`, one day for a `Date`). `rowsDeleted` is exact. Any other
+For `lte` the cutoff is the successor of the literal (one tick for a `Timestamp`, one day for a `Date`). `rowsDeleted` is exact. Any other
 shape — a second condition, a `limit` — runs as before. Subscribers receive one `horizon` or `range_delete` message, not a `change`
 per row (see [`horizon`](#horizon) and [`range_delete`](#range_delete)). See [Retention](../guides/retention.md#deleting-everything-before-a-time).
 
@@ -4163,50 +5053,26 @@ answered 500).
 
 #### Expression node format
 
-Each value in `setExpr` is an expression node:
+(**Query-3, next train**) Each value in `setExpr` is an expression node: the **same `Expr`** a [query spec](#where-clause) takes in `where`, `select` and everywhere else — one grammar, one evaluator. It is evaluated server-side, per matched row, over the table's columns. A computed output of a read is a `select` item whose `expr` is such a node.
 
 ```json
 { "type": "arithmetic", "op": "+|-|*|/", "left": <node>, "right": <node> }
 { "type": "colRef", "col": "columnName" }
-{ "type": "literal", "value": <any> }
+{ "type": "literal", "value": <scalar or null> }
 { "type": "coalesce", "args": [<node>, ...] }
 { "type": "conditional", "when": <node of type Bool>, "then": <node>, "else": <node> }
-{ "type": "call", "fn": "<name>", "args": [<node>, ...] }
+{ "type": "call", "fn": "<name>", "args": [<node>, ...], "ignoreCase": <bool> }
 { "type": "cellRef", "table": "t", "key": { "col": { "type": "literal", "value": <v> }, ... }, "column": "c" }
 ```
 
-**A `conditional`'s `when` is an expression node of type `Bool`** (**ADR 0076 D-4, next train**): a comparison
-(`{"type":"call","fn":"gt","args":[{"type":"colRef","col":"score"},{"type":"literal","value":100}]}`, and `eq`, `ne`, `gte`, `lt`,
-`lte`), `and` / `or` (two or more arguments) and `not` over predicates, a `Bool` column or literal, or an `if` / `coalesce` that yields
-one. `then` is taken where it is TRUE; `else` where it is FALSE **or UNKNOWN** — a comparison with a null is unknown, and `and` / `or` /
-`not` are three-valued (SQL `CASE`). A `when` that is no predicate (a number, a string, arithmetic, `upper(…)`) is `400
-QUERY_EXPR_TYPE`; an unknown function in it is `400 SCHEMA_EXPR_UNKNOWN_FUNCTION`. Up to this train `when` was a where clause
-(`{"and":[{"column":"score","op":"gt","value":100}]}`); that form is now refused (`400 INVALID_REQUEST`: a node without a `type`), on
-every route and in a schema document; a data directory written before this train is refused at start whatever it holds (format 25,
-`aouda dump` / `aouda load` to cross it). `{"column":"x","op":"gt","value":1}` is `{"type":"call","fn":"gt","args":[{"type":"colRef","col":"x"},{"type":"literal","value":1}]}`;
-`in`, `nin`, `like`, `isNull` and `isNotNull` are not evaluated in an expression yet (`400 SCHEMA_EXPR_UNKNOWN_FUNCTION`), nor is
-`"ignoreCase": true` (refused with `QUERY_EXPR_TYPE`); write `in` as an `or` of `eq`s until they are. A derived column whose `when` is a
-column declared other than `Bool` is refused at apply (`QUERY_EXPR_TYPE`); a `when` whose value in a row is no Boolean fails that write
-(`400`).
+`call` takes every function of [the query spec's table](#where-clause): `upper`, `lower`, `trim`, `concat`, `substring`, `round`, `roundTo`, `cast`, `min`, `max`, `abs`, `if`, the comparisons `eq` `ne` `gt` `gte` `lt` `lte`, `and`, `or`, `not`, `isNull`, `isNotNull`, `in`, `nin`, `like` and the date functions. `if`, `and` and `or` evaluate only the operands they need. A `literal`'s `value` is a JSON scalar; an object or an array is never a value. Nothing binds a parameter on a table route: a `param` node in a `setExpr` is `400 INVALID_REQUEST`.
 
-(**next train**) A `conditional`'s `when` compares a `Timestamp` or `Date` column as a time, as the same predicate in a `where`
-does — in a `setExpr`, a `selectExpr`, a derived column, and a route's or a tee's `when`: the literal may be ISO-8601 text (an instant
-with any offset for a `Timestamp`, `yyyy-MM-dd` for a `Date`) or a number (100-ns ticks since 0001-01-01; days since 1970-01-01). A
-literal that is no time of the column's type (`"yesterday"`, `true`) is refused naming the column when the expression is evaluated
-(*Column 'at' is Timestamp; 'yesterday' is not a Timestamp value*). Up to 0.17.1 a stored value was compared with an ISO literal as
-text, so the `when` took the wrong branch. A definition that is stored — a derived column's `conditional`,
-a table's `checks`, a route's or a tee's `when` — is refused when it is applied, with the same message: `schema/apply` (and its dry
-run) answers `400 INVALID_REQUEST` and applies nothing, and the engine's own column and check changes refuse it before they change
-anything. Before, it was applied, and every later write of the table failed when the condition was evaluated. The
-same literal is refused **before any row is read** in a request's `selectExpr` and `setExpr` (`/query`, `PATCH …/rows`, the batch):
-`400`, naming the column. Before, it was refused at each row it reached, so the same request answered over a table with no matching
-row. It is refused in a named query's `where` (a join's too) and `selectExpr`, in a named mutation's `where` and `setExpr`, and in a
-filter query's predicate. When the document declares the table, `schema/apply` and its dry run answer `400` and apply nothing. When
-the definition binds to a table the document does not declare, its entry fails and is not applied. `POST …/materialized-queries`
-answers `400`. Before, a named definition failed every execute, and a filter result matched no row. A row policy's `where` is not
-checked when it is defined (its resource may be a wildcard), and a value there that is no time of its column matches no row.
+**A `conditional`'s `when` is an expression node of type `Bool`**: a comparison (`{"type":"call","fn":"gt","args":[{"type":"colRef","col":"score"},{"type":"literal","value":100}]}`, and `eq`, `ne`, `gte`, `lt`, `lte`), `and` / `or` (two or more arguments) and `not` over predicates, `isNull`, `isNotNull`, `in`, `nin` and `like` (`"ignoreCase": true` over strings), a `Bool` column or literal, or an `if` / `coalesce` that yields one. `then` is taken where it is TRUE; `else` where it is FALSE **or UNKNOWN** — a comparison with a null is unknown, and `and` / `or` / `not` are three-valued (SQL `CASE`). A `when` that is no predicate (a number, a string, arithmetic, `upper(…)`) is `400 QUERY_EXPR_TYPE`; an unknown function in it is `400 SCHEMA_EXPR_UNKNOWN_FUNCTION`; a comparison with a `null` literal is `400 QUERY_NULL_COMPARISON` (write `isNull`). A derived column whose `when` is a column declared other than `Bool` is refused at apply (`QUERY_EXPR_TYPE`); a `when` whose value in a row is no Boolean fails that write (`400`).
 
-(**ADR 0072, 0.14.0**) `cellRef` reads one value: the `column` of the row of `table` whose full strict primary key is `key` (literal values only). It is valid only in a [formula](../guides/formulas.md#references), the value of an `Expression` column; in a `setExpr`, a derived column, a named query or mutation, a `selectExpr` or a materialized query's output it is `400 EXPR_CELLREF_NOT_ALLOWED`, well-formed or not; in a formula, a malformed one is `400 FORMULA_REFERENCE_INVALID`. In a formula, `table` may be left out (or `""`: the formula's own table), a key column may be left out (the formula row's own primary-key value of that name), and a `colRef` reads a column of the formula's own row. (**ADR 0072, 0.14.0**) `call` also takes `min`, `max`, `abs`, `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `if`, `and`, `or`, `not` (listed in [Formulas](../guides/formulas.md#what-a-formula-may-contain)) beside `upper`, `lower`, `trim`, `concat`, `substring`, `round`, `roundTo`, `cast`. `if`, `and` and `or` evaluate only the operands they need.
+A `conditional`'s `when` compares a `Timestamp` or `Date` column as a time, as the same predicate in a `where` does: the literal is ISO-8601 text (an instant with any offset for a `Timestamp`, `yyyy-MM-dd` for a `Date`); text that is no time of the column's type (`"yesterday"`) is refused naming the column, **before any row is read** in a request's `setExpr` and `select` expression, and when a definition that holds it is applied — a derived column's `conditional`, a table's `checks`, a route's or a tee's `when`, a named query's or mutation's `where`, a filter materialized query's `where`: `schema/apply` (and its dry run) answers `400` and applies nothing, and `POST …/materialized-queries` answers `400`. A row policy's `where` is not checked when it is defined (its resource may be a wildcard), and a value there that is no time of its column matches no row.
+
+(**ADR 0072, 0.14.0**) `cellRef` reads one value: the `column` of the row of `table` whose full strict primary key is `key` (literal values only). It is valid only in a [formula](../guides/formulas.md#references), the value of an `Expression` column; in a `setExpr`, a derived column, a named query or mutation, a `select` expression or a materialized query's output it is `400 EXPR_CELLREF_NOT_ALLOWED`, well-formed or not; in a formula, a malformed one is `400 FORMULA_REFERENCE_INVALID`. In a formula, `table` may be left out (or `""`: the formula's own table), a key column may be left out (the formula row's own primary-key value of that name), and a `colRef` reads a column of the formula's own row. (**ADR 0072, 0.14.0**) A formula's `call` takes `min`, `max`, `abs`, `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `if`, `and`, `or`, `not` (listed in [Formulas](../guides/formulas.md#what-a-formula-may-contain)) beside `upper`, `lower`, `trim`, `concat`, `substring`, `round`, `roundTo`, `cast`.
+
 **Extended response when `returning` is set:**
 
 ```json
@@ -4237,7 +5103,7 @@ The following optional fields extend the standard delete request:
 | Field | Type | Description |
 |-------|------|-------------|
 | `limit` | `number?` | Maximum number of rows to delete. When set, engine selects the bounded row set first. |
-| `orderBy` | `object[]?` | Same format as query `orderBy`. Controls which rows are selected for deletion when `limit` is set. Omitting `orderBy` with a `limit` selects an arbitrary subset and emits a warning. |
+| `orderBy` | `OrderItem[]?` | The query spec's order items: `[{ "expr": <a column of the table>, "descending": false }]`. An item's `expr` must be a bare `colRef` of the table (another expression is `400 QUERY_STAGE_INVALID` at `/orderBy/<i>/expr`); `{"column": …}` is retired. Controls which rows are selected for deletion when `limit` is set. Omitting `orderBy` with a `limit` selects an arbitrary subset and emits a warning. |
 | `returning` | `string[]?` | List of column names (or `["*"]` for all) to return. Returns **pre-delete** values in columnar format under `rows`. |
 
 **Extended request with limit, orderBy, and returning:**
@@ -4246,9 +5112,10 @@ The following optional fields extend the standard delete request:
 {
   "database": "appdb",
   "where": {
-    "and": [{ "column": "createdAt", "op": "lt", "value": "2026-01-01T00:00:00Z" }]
+    "type": "call", "fn": "lt",
+    "args": [ { "type": "colRef", "col": "createdAt" }, { "type": "literal", "value": "2026-01-01T00:00:00Z" } ]
   },
-  "orderBy": [{ "column": "createdAt", "descending": false }],
+  "orderBy": [ { "expr": { "type": "colRef", "col": "createdAt" }, "descending": false } ],
   "limit": 1000,
   "returning": ["id", "userId"]
 }
@@ -4382,15 +5249,15 @@ before re-sending it). **A batch is still not one transaction.**
   "database": "appdb",
   "operations": [
     {
-      "where": { "and": [{ "column": "status", "op": "eq", "value": "pending" }] },
+      "where": { "type": "call", "fn": "eq", "args": [ { "type": "colRef", "col": "status" }, { "type": "literal", "value": "pending" } ] },
       "set":   { "status": "processing" }
     },
     {
-      "where": { "and": [{ "column": "status", "op": "eq", "value": "cancelled" }] },
+      "where": { "type": "call", "fn": "eq", "args": [ { "type": "colRef", "col": "status" }, { "type": "literal", "value": "cancelled" } ] },
       "delete": true
     },
     {
-      "where": { "and": [{ "column": "attempts", "op": "gte", "value": 5 }] },
+      "where": { "type": "call", "fn": "gte", "args": [ { "type": "colRef", "col": "attempts" }, { "type": "literal", "value": 5 } ] },
       "setExpr": {
         "attempts": { "type": "arithmetic", "op": "+", "left": { "type": "colRef", "col": "attempts" }, "right": { "type": "literal", "value": 1 } }
       }
@@ -4403,12 +5270,12 @@ before re-sending it). **A batch is still not one transaction.**
 |-------|------|----------|-------------|
 | `database` | string | Yes (v2) | Database name; must match URL path `{db}` |
 | `operations` | object[] | Yes | Ordered list of mutation operations |
-| `operations[].where` | object | Yes | WHERE clause for this operation |
+| `operations[].where` | `Expr` | Yes | The `Bool` expression of this operation, as on `PATCH` / `DELETE …/rows` (**Query-3, next train**): refused as a read refuses it, with `path` `/operations/<i>/where/…`. The old and/or form: `400 QUERY_FORM_RETIRED`. Every operation is checked before the first one runs |
 | `operations[].set` | object? | No | Literal SET values (UPDATE operation) |
 | `operations[].setExpr` | object? | No | Expression SET values (UPDATE operation) |
 | `operations[].delete` | bool? | No | `true` for a DELETE operation |
 | `operations[].limit` | number? | No | A DELETE operation only: delete at most this many matching rows (`0` deletes none; at most 10,000). `hasMore` in its result says rows were left |
-| `operations[].orderBy` | object[]? | No | A DELETE operation only: the order in which `limit` picks its rows (`[{ "column": "createdAt", "descending": false }]`, up to the `DELETE …/rows` limit of columns) |
+| `operations[].orderBy` | `OrderItem[]`? | No | A DELETE operation only: the order in which `limit` picks its rows (`[{ "expr": { "type": "colRef", "col": "createdAt" }, "descending": false }]`, up to the `DELETE …/rows` limit of columns) |
 
 Each operation must specify either (`set` or `setExpr`) or `delete: true`, not both. **An update operation takes no `limit` and no
 `orderBy`**: one with either (a non-empty `orderBy`) is `400 INVALID_REQUEST` — *Operation[i] update operation
@@ -4432,84 +5299,14 @@ changed every row its `where` matched with a `200`. A delete operation with `set
 
 | Code | Status | When |
 |------|--------|------|
-| `INVALID_REQUEST` | 400 | Empty operations list, or an operation missing both `set`/`setExpr` and `delete`, or missing WHERE, or a group inside one with no condition; a JSON array or object in a `set` for a scalar column; an update with `limit` or `orderBy`; a condition with `param` or `whenParamPresent`; a `set` that names one column in two spellings |
+| `INVALID_REQUEST` | 400 | Empty operations list, or an operation missing both `set`/`setExpr` and `delete`, or missing `where`; a JSON array or object in a `set` for a scalar column; an update with `limit` or `orderBy`; a `set` that names one column in two spellings |
+| `QUERY_FORM_RETIRED`, `QUERY_EXPR_TYPE`, `COLUMN_NOT_FOUND`, `SCHEMA_EXPR_UNKNOWN_FUNCTION`, `QUERY_NULL_COMPARISON`, `QUERY_SOURCE_NOT_IN_SCOPE`, `QUERY_PARAM_UNBOUND` | 400 | (**Query-3, next train**) An operation's `where` is refused as a read refuses it, with a `path` under `/operations/<i>/where`; the batch is refused whole, before its first operation runs |
 | `MEMORY_BUDGET_EXCEEDED` / `WAL_CAPACITY_EXCEEDED` | 503 | The first operation was refused for capacity; nothing was applied. `Retry-After` is set |
 | `STATEMENT_TOO_LARGE` | 400 | The first operation's matches alone exceed the read path's ceiling; nothing was applied. No `Retry-After`: narrow or split the operation. See [`STATEMENT_TOO_LARGE`](#request-validation-errors-4xx) |
 | `BATCH_PARTIALLY_APPLIED` | 503 | (**Lead group 3 review, 0.6.0**) Operation `k` ≥ 1 was refused for capacity (`MEMORY_BUDGET_EXCEEDED`, `WAL_CAPACITY_EXCEEDED`, `DISK_FULL`, `WAL_FAILED`); operations before it were applied. No `Retry-After`; re-send only the remaining operations. See [above](#post-apidatabasesdbtablesnamerowsbatch) |
 | `BATCH_ROW_DENIED_PREFIX_APPLIED` | 403 | (**BL-1303, 0.9.0**) Operation `k` ≥ 1 was refused by the row condition of the caller's statements; operations before it were applied. No `Retry-After`; do not re-send the batch as-is. See [above](#post-apidatabasesdbtablesnamerowsbatch) |
 | `WRITE_CONFLICT` | 409 | (**BL-881, 0.3.0**) One operation's matched rows kept changing; it and the later ones were not applied, the earlier ones were. `details` ends `failedOperation=k; appliedOperations=k; totalOperations=n`, as does every `400`, `409` and `500` an operation answers while the batch runs |
 | `WRITE_APPLIED_RESPONSE_FAILED` | 500 | (**Lead group 3 review, 0.6.0**) The batch was applied; the answer failed. Do not re-send |
-
----
-
-#### `POST /api/databases/{db}/query` — `selectExpr` extension (P27 S7)
-
-The query endpoint accepts an optional `selectExpr` field alongside (or instead of) the
-standard `select` field. Computed columns are evaluated server-side and appended to the
-result — they are never stored. Not with `joins`: the query is refused `400 INVALID_REQUEST`.
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `selectExpr` | `ComputedColumnDef[]?` | List of computed column definitions. Each entry has `alias` (string) and `expr` (expression node). Max 20 entries. |
-
-**`ComputedColumnDef` format:**
-
-```json
-{
-  "alias": "discountedPrice",
-  "expr": {
-    "type": "arithmetic",
-    "op": "*",
-    "left":  { "type": "colRef", "col": "price" },
-    "right": { "type": "literal", "value": 0.9 }
-  }
-}
-```
-
-**Extended query request:**
-
-```json
-{
-  "database": "shop",
-  "table":    "products",
-  "select":   ["id", "name", "price"],
-  "selectExpr": [
-    {
-      "alias": "discountedPrice",
-      "expr": { "type": "arithmetic", "op": "*", "left": { "type": "colRef", "col": "price" }, "right": { "type": "literal", "value": 0.9 } }
-    }
-  ],
-  "limit": 100
-}
-```
-
-A `colRef` names its column exactly as the table does — case-sensitively, as `where` and `select` do. A mis-cased name is
-`400 COLUMN_NOT_FOUND`; before, it read the column through the default (columnar) answer and `null` through `format=rows`
-(**BL-799, 0.3.0**).
-
-**Response** — computed columns appear at the end of `columns` and `types`:
-
-```json
-{
-  "columns": ["id", "name", "price", "discountedPrice"],
-  "types":   ["Int64", "String", "Decimal", "Decimal"],
-  "data":    [[1], ["Widget"], [99.00], [89.100]],
-  "rowCount": 1,
-  "stats": { "executionMs": 4 }
-}
-```
-
-With `price` a `Decimal(18,2)` column, `price * 0.9` is exact at scale 3, the sum of the two scales
-(a fractional JSON literal is a decimal at the scale it is written with, and a decimal expression is exact).
-
-Computed column types are inferred where the expression permits (`"Unknown"` otherwise) and are always nullable. See [browser-tier read limits](../guides/browser-tier-read-limits.md#selectexpr-result-types).
-
-**Errors for `selectExpr`:**
-
-| Code | Status | When |
-|------|--------|------|
-| `COLUMN_NOT_FOUND` | 400 | A `colRef` column does not exist in the table schema |
-| `INVALID_REQUEST` | 400 | Empty or null alias, alias collides with a physical column in `select`, duplicate alias, or more than 20 entries |
 
 ---
 
@@ -6480,10 +7277,9 @@ column and copy the values."*); a `schema apply` that asks for it answers `200` 
 
 The following features are not yet supported:
 
-1. **NULLS FIRST/LAST**: Custom null ordering is not supported. Nulls sort last for ASC, first for DESC — for every column type (**BL-755, 0.3.0**: a null in a numeric, `Date` or `Timestamp` sort column of an `orderBy` with a `limit` sorted as its type's default, `0`, so ascending pages began with the null rows; **ColumnarRead, 0.3.0**: without a `limit`, the default columnar response put a numeric, `Timestamp` or `Bool` null first ascending too).
-2. **Expression-based ORDER BY**: Only catalog column names of sortable types can be used for ordering, not expressions or `selectExpr` aliases. The sanctioned workaround is a stored [`derived`](../guides/insert-transforms.md#derived-columns) column. See [browser-tier read limits](../guides/browser-tier-read-limits.md#no-expression-orderby).
+1. **NULLS FIRST/LAST**: Custom null ordering is not supported. A null sorts as the largest value — last ascending, first descending — for every type and on every path, and ties break by the primary key ascending in both directions (ADR 0076 `D-10`; goldens `order-by-nulls-ascending`, `order-by-nulls-descending`; **Query-3, next train**). Up to Query-3 a numeric, `Date`, `Timestamp` or `Bool` null sorted as its type's default on some paths (**BL-755, 0.3.0**; **ColumnarRead, 0.3.0**).
 
-**Note — WhereClause nesting:** Earlier versions of this document stated that nested AND/OR was not supported. This is no longer accurate. The `groups` field in `WhereClause` supports up to **5** levels of nesting (`ProtocolConstants.MaxWhereClauseNestingDepth = 5`). Each group is AND'd with the top-level conditions, enabling safe composition of independent filter layers (e.g., partition scope + row scope). See the `groups` field description in the [`POST /api/databases/{db}/query`](#post-apidatabasesdbquery) section for details.
+An `orderBy` key is any sortable expression in the order scope — a column, an output name, a computed expression (**Query-3, next train**; [Order, distinct and pages](#order-distinct-and-pages)); a stored [`derived`](../guides/insert-transforms.md#derived-columns) column is no longer the only way to sort by a computed value. A `where` nests `and` / `or` / `not` calls to any depth within the expression size limit (`QUERY_EXPR_TOO_LARGE`); the retired `WhereClause` and its `groups` are refused `QUERY_FORM_RETIRED` ([Retired members](#retired-members)).
 
 Remaining limitations are tracked in the backlog for future enhancement.
 

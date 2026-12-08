@@ -17,7 +17,7 @@ _Repo: `aouda-client-ts`_
 
 `@aouda/client` is the official TypeScript client library for Aouda. It provides:
 
-- **Type-safe query builder** — fluent API for queries, joins, aggregates, filters
+- **Type-safe query builder** — one composable query spec (**Query-3, next train**): `client.query(...)` with `fx` expressions, `agg` aggregates, joins, paging and `subscribe()`
 - **CRUD operations** — insert, update, delete with full type safety
 - **Schema management** — create/alter tables, type generation CLI
 - **Branch operations** — create, delete, diff, merge via `client.branches.*`
@@ -34,14 +34,14 @@ _Repo: `aouda-client-ts`_
 | I want to... | Go to |
 |---|---|
 | Install and connect | §3 Getting Started |
-| Query data with filters | §4 Query Builder |
+| Query data with filters | §4 Query Builder (`client.query(...).where(...)`) |
 | Run joins across tables | §5 Joins |
 | Run aggregate queries | §6 Aggregates |
 | Insert/update/delete data | §7 CRUD |
 | Manage schemas | §8 Schema |
 | Work with branches | §9 Branches |
 | Stream real-time changes | §10 Streaming |
-| Execute named queries / batch | [Named queries](../guides/named-queries.md) — `client.namedQueries.execute(name, args)`, `.batch([{ name, args }])`, `subscribe(name)` |
+| Execute named queries / batch | §4 [Named queries](#named-queries-execute-page-and-batch) and the [guide](../guides/named-queries.md) — `client.namedQueries.execute(name, args, { after })`, `.batch([{ name, args, after }])`, `subscribe(name)` |
 | Execute named mutations | [Named queries](../guides/named-queries.md#named-mutations) — `client.namedMutations.execute(name, args)` |
 | Manage cluster via API | §11 Admin APIs |
 | Use MCP tools for AI | §12 MCP Tools |
@@ -123,7 +123,7 @@ const client = new AoudaClient({
 await client.connect();
 
 await client.table('orders').insert({ id: 1, status: 'open' });
-const rows = await client.table('orders').atLeast(store.get('mydb')!).execute();
+const rows = await client.query('orders').atLeast(store.get('mydb')!).execute();
 const current = await client.getConsistencyToken();
 
 // What the client holds for its own database, and a way to drop it
@@ -239,7 +239,7 @@ import { AUTH_SESSION_REPLACED, type Subscription } from '@aouda/client';
 let orders: Subscription | null = null;
 
 function bind(): void {
-  orders = client.table('orders').subscribe({
+  orders = client.query('orders').subscribe({
     onSnapshot: show,
     onChange: apply,
     onError: (err) => {
@@ -380,58 +380,225 @@ A write to an object the declaration file owns is refused `409 DECLARED_IN_CONFI
 
 ## 4) Query Builder
 
-### Basic Query
+(**Query-3, next train; breaking**) One composable query (ADR 0076):
+`client.query(...)` writes the one request every read takes, a **query spec**, and runs it. `execute()` reads one page, `pages()` reads
+every page, `subscribe()` opens a live view ([Real-Time Streaming](#10-real-time-streaming)). A builder is **immutable**: every method
+returns a new builder, so a base query can be branched, and `build()` gives the spec it would send. Nothing is evaluated in the client.
+The server validates the spec and refuses what it will not run with a code and the `path` of the member at fault (`error.path`; `error.errors`
+when it found more than one). Every member, rule and code of the spec: [HTTP API: `POST …/query`](../reference/http-api.md#post-apidatabasesdbquery)
+and the [query guide](../guides/query.md).
 
 ```typescript
-const users = await client.table('users')
-  .where('active', '=', true)
-  .orderBy('name', 'asc')
-  .limit(10)
-  .execute();
+import { createAoudaClient, agg, asc, desc, fx, on, source } from '@aouda/client';
 ```
+
+| Builder | Spec member |
+|---|---|
+| `client.query('orders')`, `client.query('orders', 'o')`, `client.query(source('orders', 'o'))` | `from` (`table`, `as`, `filter`, `crossPartitionAccess`) |
+| `.innerJoin(source, on(left, right), …)`, `.leftJoin`, `.rightJoin`, `.fullJoin`, `.semiJoin`, `.antiJoin`, `.crossJoin(source)` | `joins[]` |
+| `.where(expression)` (repeated calls are ANDed) | `where` |
+| `.groupBy(...keys)`, `.aggregate(...aggregates)`, `.pick(n, ...order)`, `.having(expression)` | `group.by`, `group.aggregates`, `group.pick`, `having` |
+| `.select(...items)`, `.distinct()` | `select`, `distinct` |
+| `.orderBy(...keys)` with `asc(e)` / `desc(e)` | `orderBy` |
+| `.offset(n)`, `.limit(n)`, `.after(cursor)` | `offset`, `limit`, `after` |
+| `.param(name, value)`, `.params({ … })` | `params` |
+| `.build(database?)` | the whole spec (`database` is the client's own by default) |
+| `.execute()`, `.pages()`, `.toColumnar()`, `.subscribe(options)` | the routes that take it |
+
+### Basic Query
+
+Expressions come from `fx`: a column is `fx.col('name')` (with an alias, `fx.col('name', 'c')`), a constant is `fx.lit(value)`, and a
+comparison is `fx.eq`, `ne`, `gt`, `gte`, `lt` or `lte`.
+
+```typescript
+const result = await client.query('customers')
+  .where(fx.isNull(fx.col('tier')))
+  .select(fx.col('id'))
+  .orderBy(fx.col('id'))
+  .execute();
+// result.rows: the page; result.stats; result.nextCursor when more rows follow; result.warnings; result.token
+```
+
+The request body `build()` writes, and the route sends:
+
+<!-- golden: where-is-null -->
+```json
+{
+  "database": "shop",
+  "from": {"table": "customers"},
+  "where": {"type": "call", "fn": "isNull", "args": [{"type": "colRef", "col": "tier"}]},
+  "select": [{"expr": {"type": "colRef", "col": "id"}}],
+  "orderBy": [{"expr": {"type": "colRef", "col": "id"}}]
+}
+```
+
+The answer:
+
+<!-- golden: where-is-null -->
+```json
+{"columns": ["id"], "types": ["Int64"], "data": [[2]], "rowCount": 1}
+```
+
+A query with no `select` answers the source's columns, in catalog order, under their own names. A query with no `limit` answers at most
+**1 000 rows**; the largest `limit` is 10 000 (`0`, a negative and a larger value are refused `QUERY_LIMIT_OUT_OF_RANGE`, not capped).
+Without an `orderBy` the order of the rows is unspecified. A read of more rows pages ([Pagination](#pagination)).
 
 ### Projection
 
-`select()` takes column names as rest arguments (not an array):
+`select()` takes expressions as rest arguments (not an array) and appends. A bare column keeps its name; **any other expression needs a
+name**, given with `.as(name)`:
 
 ```typescript
-const names = await client.table('users')
-  .select('name', 'email')
-  .execute();
+const rows = (await client.query('orders')
+  .where(fx.lte(fx.col('id'), fx.lit(103)))
+  .select(
+    fx.col('id'),
+    fx.sub(fx.col('amount'), fx.coalesce(fx.col('discount'), fx.lit(0))).as('net'),
+    fx.dateTrunc('week', fx.col('placedAt')).as('week'),
+  )
+  .orderBy(fx.col('id'))
+  .execute()).rows;
 ```
+
+An expression with no name is refused `QUERY_OUTPUT_NAME_REQUIRED` at its `path`, and two outputs whose names are equal ignoring case,
+`QUERY_OUTPUT_NAME_DUPLICATE`:
+
+<!-- golden: refuse-output-name-required -->
+```json
+{
+  "error": "An expression in select needs 'as': only a bare column takes its column's name.",
+  "code": "QUERY_OUTPUT_NAME_REQUIRED",
+  "path": "/select/0"
+}
+```
+
+`.distinct()` keeps one row per distinct `select` output row, and then `orderBy` may name only those outputs.
 
 ### Pagination
 
+`limit` and `offset` take an integer or `fx.param(name)`. An `offset` above 0 needs an `orderBy`.
+
 ```typescript
-const page2 = await client.table('users')
-  .orderBy('id', 'asc')
+const page2 = await client.query('orders')
+  .orderBy(asc(fx.col('id')))
   .limit(20)
   .offset(20)
   .execute();
 ```
 
-### Count
+An ordered read whose order is unique pages by **cursor**: a page that is followed by more rows carries `nextCursor`, and `after(cursor)`
+takes the page after it. `pages()` does this for you and ends at the first page with no `nextCursor`:
 
 ```typescript
-const count = await client.table('users')
-  .where('active', '=', true)
-  .count();
+for await (const page of client.query('orders').orderBy(fx.col('id')).limit(500).pages()) {
+  handle(page.rows);                 // each page's nextCursor is the next request's `after`
+}
 ```
 
-`count()` posts to `/query/count`: the server counts and returns only the number (**architecture review, 0.3.0**).
-
-### Reading across partitions — `withCrossPartitionAccess()`
-
-A table with a partition key refuses a read that names no partition (`PARTITION_FILTER_REQUIRED`), because it would scan every
-partition. `withCrossPartitionAccess()` asks the server to skip that guard for the query, and it works on `execute()`, on `count()`
-and on `subscribe()` (**BL-1227, 0.9.0**; until this train it reached `execute()` and `count()` only, and `subscribe()` had no way to send it).
+By hand, two region names a page:
 
 ```typescript
-// A trusted backend reads open orders across every partition
-const open = await client.table('orders')
-  .where('status', '=', 'open')
-  .withCrossPartitionAccess()
+const first = await client.query('regions').select(fx.col('name')).orderBy(fx.col('name')).limit(2).execute();
+const second = await client.query('regions').select(fx.col('name')).orderBy(fx.col('name')).limit(2)
+  .after(first.nextCursor!).execute();
+```
+
+The first request:
+
+<!-- golden: page-after-1 -->
+```json
+{
+  "database": "shop",
+  "from": {"table": "regions"},
+  "select": [{"expr": {"type": "colRef", "col": "name"}}],
+  "orderBy": [{"expr": {"type": "colRef", "col": "name"}}],
+  "limit": 2
+}
+```
+
+The first page, with its cursor:
+
+<!-- golden: page-after-1 -->
+```json
+{
+  "columns": ["name"],
+  "types": ["String"],
+  "data": [["East", "North"]],
+  "rowCount": 2,
+  "nextCursor": "<cursor>"
+}
+```
+
+and the second, which sends it back as `after`:
+
+<!-- golden: page-after-2 -->
+```json
+{
+  "database": "shop",
+  "from": {"table": "regions"},
+  "select": [{"expr": {"type": "colRef", "col": "name"}}],
+  "orderBy": [{"expr": {"type": "colRef", "col": "name"}}],
+  "limit": 2,
+  "after": "<cursor:page-after-1>"
+}
+```
+
+A frame answer carries the cursor in the header `X-Aouda-Next-Cursor`; `result.nextCursor` is the same either way. `after` needs an
+`orderBy` and excludes an `offset` above 0. A cursor the server did not write, one of another query or principal, or an expired one
+(`Aouda:Query:CursorLifetime`) is refused `QUERY_CURSOR_INVALID`. A read that cannot page (no `orderBy`, or a source whose primary key does
+not name one row) answers **no** `nextCursor` and, when `limit` cut the page, the warning `QUERY_PAGE_CUT` in `result.warnings`; page it
+with `offset`. `pages()` of such a read yields its one page.
+
+### Count
+
+There is no `count()`. A count is an aggregate:
+
+```typescript
+const { rows: [{ count }] } = await client.query('orders')
+  .where(fx.eq(fx.col('status'), fx.lit('paid')))
+  .aggregate(agg.count().as('count'))
   .execute();
+```
+
+<!-- golden: group-global-count -->
+```json
+{
+  "database": "shop",
+  "from": {"table": "orders"},
+  "where": {
+    "type": "call",
+    "fn": "eq",
+    "args": [{"type": "colRef", "col": "status"}, {"type": "literal", "value": "paid"}]
+  },
+  "group": {"aggregates": [{"fn": "count", "as": "count"}]}
+}
+```
+
+The server counts and returns only the number. `agg.count(expression)` counts the rows where the expression is not null.
+(**Query-3, next train**: `POST …/query/count` answers `404 QUERY_FORM_RETIRED`.)
+
+### Reading across partitions — `source(...).crossPartitionAccess()`
+
+A table with a partition key refuses a read that names no partition (`PARTITION_FILTER_REQUIRED`, with the `path` of the source),
+because it would scan every partition. `crossPartitionAccess()` on the **source** asks the server to skip that guard for that source. It
+works on `execute()`, `pages()` and `subscribe()` alike, and a join's source takes it on its own.
+
+```typescript
+// A trusted backend reads every partition of events
+const events = await client.query(source('events').crossPartitionAccess())
+  .select(fx.col('id'))
+  .orderBy(fx.col('id'))
+  .execute();
+```
+
+<!-- golden: cross-partition-access -->
+```json
+{
+  "database": "shop",
+  "from": {"table": "events", "crossPartitionAccess": true},
+  "select": [{"expr": {"type": "colRef", "col": "id"}}],
+  "orderBy": [{"expr": {"type": "colRef", "col": "id"}}]
+}
 ```
 
 **The flag is a cost waiver, not a grant.** It waives `PARTITION_FILTER_REQUIRED` and nothing else: what the query returns is what
@@ -442,175 +609,468 @@ The **data-plane** listener (the browser tier) ignores the flag. For subscriptio
 [A subscription that spans partitions](#a-subscription-that-spans-partitions) and
 [Named queries and the flag](#named-queries-and-the-flag).
 
-### All Filter Operators
+### Filters — `fx`
 
-`where(column, operator, value)` adds an AND predicate. All operators:
+`where(expression)` takes an expression of type Bool and adds an AND predicate: the spec's `where` is one `and` over every call, in call
+order (one call is written as itself). The comparison and logic functions:
 
 ```typescript
 // Equality / comparison
-.where('age', '>', 18)
-.where('age', '>=', 18)
-.where('age', '<', 65)
-.where('age', '<=', 65)
-.where('name', '=', 'Alice')
-.where('name', '!=', 'Bob')
+.where(fx.gt(fx.col('age'), fx.lit(18)))                    // gt, gte, lt, lte, eq, ne
+.where(fx.eq(fx.col('name'), fx.lit('Alice')))
+.where(fx.ne(fx.col('name'), fx.lit('Bob')))
 
-// Extended operators (P16)
-.where('role', 'in', ['admin', 'owner'])
-.where('status', 'notIn', ['deleted', 'archived'])
-.where('name', 'like', 'A%')
-.where('email', 'isNull')
-.where('email', 'isNotNull')
-.where('age', 'between', [18, 65])  // two-element [min, max] tuple
+// Sets, patterns, nulls
+.where(fx.in(fx.col('role'), fx.lit('admin'), fx.lit('owner')))
+.where(fx.nin(fx.col('status'), fx.lit('deleted'), fx.lit('archived')))
+.where(fx.like(fx.col('name'), fx.lit('A%')))
+.where(fx.isNull(fx.col('email')))                          // isNotNull
+
+// Logic: and, or, not (three-valued, as SQL's)
+.where(fx.or(fx.eq(fx.col('role'), fx.lit('admin')), fx.eq(fx.col('tier'), fx.lit('enterprise'))))
+.where(fx.ignoreCase(fx.eq(fx.col('name'), fx.lit('alice'))))   // ignoreCase: eq, ne, in, nin, like over strings
 ```
 
-Multiple `.where()` calls are combined with AND at the top level.
+There is no `between`: write `fx.and(fx.gte(c, lo), fx.lte(c, hi))`. Arithmetic is `fx.add`, `sub`, `mul`, `div`; the other functions are
+`fx.coalesce`, `cond`, `upper`, `lower`, `trim`, `concat`, `substring`, `round`, `roundTo`, `cast`, `min`, `max`, `abs` and the date
+functions `dateTrunc`, `dateBin`, `datePart`, `dateAdd`, `dateDiff` and `now`. The function list, each one's argument kinds and types:
+[HTTP API: `POST …/query`](../reference/http-api.md#post-apidatabasesdbquery).
 
-`in`, `notIn`, and `like` are wire operators the engine evaluates. `isNull`, `isNotNull`, and `between`
-are client-side spellings the builder desugars before the request leaves the process — `eq null`,
-`ne null`, and `gte` + `lte` respectively.
+**Nulls are three-valued.** A comparison with a null operand is unknown, and a `where` keeps only the rows where it is true, so
+`fx.not(fx.eq(fx.col('tier'), fx.lit('gold')))` does not keep a row whose `tier` is null. **A comparison with a `null` literal is refused**
+(`QUERY_NULL_COMPARISON`, at the literal's `path`): write `fx.isNull(...)` or `fx.isNotNull(...)`.
+
+<!-- golden: refuse-null-comparison -->
+```json
+{
+  "error": "eq with null is never true; use isNull / isNotNull.",
+  "code": "QUERY_NULL_COMPARISON",
+  "path": "/where/args/1"
+}
+```
 
 **`like`** takes a SQL `LIKE` pattern and works on **String columns only**:
 
 - `%` matches any sequence of characters including none; `_` matches exactly one.
-- `\` escapes `%`, `_`, or `\` itself. A pattern ending in a lone `\`, or escaping anything else, is a
-  `400` — it is never reinterpreted as a literal.
-- Matching is **ordinal and case-sensitive**, the same as `=` on a String column. Upper- or lower-case
-  both the column and the pattern if you need a case-insensitive search.
+- `\` escapes `%`, `_`, or `\` itself. A pattern ending in a lone `\`, or escaping anything else, is refused (`QUERY_EXPR_TYPE`) — it is
+  never reinterpreted as a literal.
+- Matching is **ordinal and case-sensitive**, the same as `eq` on a String column. Wrap the call in `fx.ignoreCase(...)` for a
+  case-insensitive search.
 - A null column value never matches, not even `'%'`.
 - Strip user-supplied wildcards before wrapping, or a search box lets callers write their own patterns:
 
 ```ts
 const safe = userInput.replace(/[%_\\]/g, '');
-const { rows } = await client.table('instruments').where('searchText', 'like', `%${safe}%`).toList();
+const { rows } = await client.query('instruments')
+  .where(fx.like(fx.col('searchText'), fx.lit(`%${safe}%`)))
+  .execute();
 ```
 
 `like` does not satisfy the partition-filter rule and is not index-accelerated — it scans the column.
 
-### Nested Groups (OR inside AND)
+A filter on a **source** (`source('orders').filter(...)`) is applied to that source's rows before they join: [Joins](#5-joins).
 
-Use `whereGroup(fn)` with a `WhereGroupBuilder` for nested boolean logic. Inside the group, `where()` ANDs predicates and `orWhere()` ORs them:
+### Parameters
 
-```typescript
-// Matches: active=true AND (role='admin' OR role='owner')
-const results = await client.table('users')
-  .where('active', '=', true)
-  .whereGroup(g => g
-    .where('role', '=', 'admin')
-    .orWhere('role', '=', 'owner')
-  )
-  .execute();
-```
-
-For deeper nesting, use `subgroup()` inside a `WhereGroupBuilder`:
+`fx.param(name)` stands for a literal anywhere in the spec, and for `limit` and `offset`. `.param(name, value)` (or `.params({ … })`) binds
+it. A `bigint` is sent exactly, a `Date` as its ISO text, and an array only where the parameter is an `in` / `nin` list. A parameter an
+expression names and no value binds is `QUERY_PARAM_UNBOUND`; a value no expression names is `QUERY_PARAM_UNUSED`, so a misspelt name never
+silently widens a query.
 
 ```typescript
-// Matches: status='active' AND ((role='admin' AND region='us') OR tier='enterprise')
-const results = await client.table('users')
-  .where('status', '=', 'active')
-  .whereGroup(g => g
-    .subgroup(inner => inner
-      .where('role', '=', 'admin')
-      .where('region', '=', 'us')
-    )
-    .orWhere('tier', '=', 'enterprise')
-  )
-  .execute();
+const rows = (await client.query('customers')
+  .where(fx.and(
+    fx.eq(fx.col('tier'), fx.param('t')),
+    fx.in(fx.col('regionId'), fx.param('rs')),
+  ))
+  .select(fx.col('id'))
+  .orderBy(fx.col('id'))
+  .param('t', 'silver')
+  .param('rs', [1, 3])
+  .execute()).rows;
 ```
+
+<!-- golden: params-ad-hoc -->
+```json
+{
+  "database": "shop",
+  "from": {"table": "customers"},
+  "where": {
+    "type": "call",
+    "fn": "and",
+    "args": [
+      {
+        "type": "call",
+        "fn": "eq",
+        "args": [{"type": "colRef", "col": "tier"}, {"type": "param", "name": "t"}]
+      },
+      {
+        "type": "call",
+        "fn": "in",
+        "args": [{"type": "colRef", "col": "regionId"}, {"type": "param", "name": "rs"}]
+      }
+    ]
+  },
+  "select": [{"expr": {"type": "colRef", "col": "id"}}],
+  "orderBy": [{"expr": {"type": "colRef", "col": "id"}}],
+  "params": {"t": "silver", "rs": [1, 3]}
+}
+```
+
+### When a query is refused
+
+A spec the server will not run is an `AoudaApiError` (an `AoudaValidationError` for a `400`) whose `code` names the refusal and whose
+`path` is a JSON pointer into the body at the member at fault, for example `QUERY_COLUMN_AMBIGUOUS` at `/select/0/expr`. When the
+validator found several, `error.errors` lists each as `{ code, error, path }`. **Reserved members** (a subquery source, a window, an
+`asof` join, a `with` or `union`) have no builder method; a body that names one is refused `QUERY_FEATURE_RESERVED`.
+
+### Named queries: execute, page and batch
+
+(**Query-3, next train**) A named query is a query spec with holes, declared in the schema document
+([below](#named-queries-named-mutations-and-materialized-queries-in-a-schema-document)) and run by name. There is no call that creates one.
+`client.namedQueries.execute(name, args, options?)` binds `args` to the definition's parameters; the options are `orderByIndex` (which of the
+definition's `orderByChoices` replaces its `orderBy`), `after`, `crossPartitionAccess`, `atLeast` and `signal`. The guide:
+[Named queries](../guides/named-queries.md).
+
+```typescript
+const first = await client.namedQueries.execute('ordersByCustomer', { cid: 1, pageSize: 1 });
+// first.rows, first.nextCursor, first.totalMatches (when the definition declares `count`)
+
+const second = await client.namedQueries.execute('ordersByCustomer', { cid: 1, pageSize: 1 }, { after: first.nextCursor });
+```
+
+<!-- golden: named-execute-page-1 -->
+```json
+{"args": {"cid": 1, "pageSize": 1}}
+```
+
+A definition whose order may page answers `nextCursor`, and `after` takes the same `args` and the page after it:
+
+<!-- golden: named-execute-page-1 -->
+```json
+{
+  "columns": ["id", "amount", "placedAt"],
+  "types": ["Int64", "Decimal(18,2)", "Timestamp"],
+  "data": [[102], ["80.50"], ["2026-11-30T15:30:00Z"]],
+  "rowCount": 1,
+  "nextCursor": "<cursor>"
+}
+```
+
+`client.namedQueries.batch(items)` runs up to **32** named queries in one request. Each item is `{ name, args?, orderByIndex?, after?,
+crossPartitionAccess? }`, and each answer is a slot: `{ isError: false, result }` (with the result's `nextCursor`) or `{ isError: true, code,
+error, path }` for the item the server refused. One slot failing does not fail the others.
+
+```typescript
+const slots = await client.namedQueries.batch([
+  { name: 'ordersByCustomer', args: { cid: 3 } },
+  { name: 'ordersByCustomer', args: { cid: 3, status: 'open' } },
+]);
+for (const slot of slots) {
+  if (slot.isError) console.error(slot.code, slot.path);
+  else handle(slot.result!.rows, slot.result!.nextCursor);
+}
+```
+
+<!-- golden: named-batch -->
+```json
+{
+  "queries": [
+    {"name": "ordersByCustomer", "args": {"cid": 3}},
+    {"name": "ordersByCustomer", "args": {"cid": 3, "status": "open"}}
+  ]
+}
+```
+
+`client.namedMutations.execute(name, args)` runs a named mutation.
+
+### What was removed (**Query-3, next train; breaking**)
+
+The fluent read on a table handle is gone: `client.table(name)` is a table's **writes** ([CRUD Operations](#7-crud-operations)), and its
+`where(column, operator, value)`, `whereGroup`, `orderBy`, `limit`, `select`, `selectExpr`, `join` and the other joins, `joinWhere`,
+`groupBy`, `sum` and the other aggregates, `latestPerKey`, `firstPerKey`, `count()`, `withCrossPartitionAccess()`, `execute()` and
+`toColumnar()` are replaced by the builder above. `QueryRequest`, `WherePredicate`, `JoinClause`, `QueryAggregate`, `QueryGroupKey`,
+`PerKeyClause`, `OrderByClause`, `ComputedColumnDef`, `buildSubscriptionFilter`, `MaterializedQueryDefinition` and the
+`FILTER_OPERATORS`, `AGGREGATE_FUNCTIONS` and `TIME_BUCKET_FUNCTIONS` vocabularies are gone with them. A table subscription's options
+`filter` and `crossPartitionAccess` throw an error that names the replacement (`filter was removed (aouda ADR 0076 D-16; a table
+subscription's options): …`). A server of this train refuses the old body of any other client with `400 QUERY_FORM_RETIRED`, naming the
+member, what replaces it and protocol 4; the `@aouda/client` of this train and the server of this train go together
+([SDK Compatibility](compatibility.md#the-protocol-version-one-rule)).
 
 ---
 
 ## 5) Joins
 
-All five join types are supported with full post-join operations.
+(**Query-3, next train**) Seven join types are supported: `innerJoin`, `leftJoin`, `rightJoin`, `fullJoin`, `semiJoin`, `antiJoin` and
+`crossJoin`. A source is a table name or `source(table, alias)`; the **alias** is how an expression says which source a column is of
+(`fx.col('name', 'c')`), and it is needed when two sources share a column name or a table is joined to itself. A join takes one or more
+`on(left, right)` pairs, **all of which must match**; `crossJoin` takes none. `left` is an expression over the sources before the join and
+`right` an expression over the joined source (the other way round is `QUERY_JOIN_KEY_SIDE`).
 
-Join methods take `(rightTable, leftColumn, rightColumn)` as positional string arguments. For multi-column keys, pass two string arrays instead.
+An ad hoc query joins at most **8** sources; a named query, 3. The joins associate in the order written. After a join the default
+projection names a column `<alias>.<column>` (`<table>.<column>` when the source has no alias); give `select` to name the outputs.
 
 ### Inner Join
 
 ```typescript
-const orders = await client.table('orders')
-  .join('customers', 'customerId', 'id')
-  .select('orders.id', 'customers.name', 'orders.total')
-  .where('orders.total', '>', 100)
-  .orderBy('orders.total', 'desc')
-  .limit(50)
-  .execute();
+const orders = (await client.query(source('customers', 'c'))
+  .innerJoin(source('regions', 'r'), on(fx.col('regionId', 'c'), fx.col('id', 'r')))
+  .orderBy(fx.col('id', 'c'))
+  .execute()).rows;     // columns c.id, c.name, …, r.id, r.name
+```
+
+<!-- golden: join-inner-default-projection -->
+```json
+{
+  "database": "shop",
+  "from": {"table": "customers", "as": "c"},
+  "joins": [
+    {
+      "type": "inner",
+      "source": {"table": "regions", "as": "r"},
+      "on": [
+        {
+          "left": {"type": "colRef", "col": "regionId", "source": "c"},
+          "right": {"type": "colRef", "col": "id", "source": "r"}
+        }
+      ]
+    }
+  ],
+  "orderBy": [{"expr": {"type": "colRef", "col": "id", "source": "c"}}]
+}
 ```
 
 ### Left Join
 
 ```typescript
-const all = await client.table('customers')
-  .leftJoin('orders', 'id', 'customerId')
+const all = await client.query(source('customers', 'c'))
+  .leftJoin(source('regions', 'r'), on(fx.col('regionId', 'c'), fx.col('id', 'r')))
+  .select(fx.col('name', 'c'), fx.col('name', 'r').as('region'))
+  .orderBy(fx.col('id', 'c'))
   .execute();
 ```
+
+<!-- golden: join-left -->
+```json
+{
+  "database": "shop",
+  "from": {"table": "customers", "as": "c"},
+  "joins": [
+    {
+      "type": "left",
+      "source": {"table": "regions", "as": "r"},
+      "on": [
+        {
+          "left": {"type": "colRef", "col": "regionId", "source": "c"},
+          "right": {"type": "colRef", "col": "id", "source": "r"}
+        }
+      ]
+    }
+  ],
+  "select": [
+    {"expr": {"type": "colRef", "col": "name", "source": "c"}},
+    {"expr": {"type": "colRef", "col": "name", "source": "r"}, "as": "region"}
+  ],
+  "orderBy": [{"expr": {"type": "colRef", "col": "id", "source": "c"}}]
+}
+```
+
+A customer with no region comes back with `null` as `region`; a null key never matches.
 
 ### Right Join
 
 ```typescript
-const result = await client.table('orders')
-  .rightJoin('products', 'productId', 'id')
+const result = await client.query(source('customers', 'c'))
+  .rightJoin(source('regions', 'r'), on(fx.col('regionId', 'c'), fx.col('id', 'r')))
+  .select(fx.col('name', 'r').as('region'), fx.col('name', 'c').as('customer'))
+  .orderBy(fx.col('id', 'r'))
   .execute();
 ```
 
 ### Full Outer Join
 
 ```typescript
-const result = await client.table('students')
-  .fullJoin('enrollments', 'id', 'studentId')
+const result = await client.query(source('orders', 'o'))
+  .fullJoin(source('customers', 'c'), on(fx.col('customerId', 'o'), fx.col('id', 'c')))
+  .select(fx.col('id', 'o').as('orderId'), fx.col('name', 'c').as('customer'))
+  .orderBy(fx.col('orderId'))
   .execute();
 ```
 
 ### Cross Join
 
+Every pair. A cross join that would emit more than 10 000 000 rows is refused `QUERY_CROSS_JOIN_TOO_LARGE`.
+
 ```typescript
-const result = await client.table('colors')
-  .crossJoin('sizes')
+const result = await client.query(source('regions', 'r'))
+  .crossJoin(source('regions', 'r2').filter(fx.eq(fx.col('id'), fx.lit(1))))
+  .select(fx.col('name', 'r').as('name'), fx.col('name', 'r2').as('other'))
+  .orderBy(fx.col('id', 'r'))
   .execute();
 ```
 
-### Multi-Column Join Keys
+<!-- golden: join-cross-self -->
+```json
+{
+  "database": "shop",
+  "from": {"table": "regions", "as": "r"},
+  "joins": [
+    {
+      "type": "cross",
+      "source": {
+        "table": "regions",
+        "as": "r2",
+        "filter": {
+          "type": "call",
+          "fn": "eq",
+          "args": [{"type": "colRef", "col": "id"}, {"type": "literal", "value": 1}]
+        }
+      }
+    }
+  ],
+  "select": [
+    {"expr": {"type": "colRef", "col": "name", "source": "r"}, "as": "name"},
+    {"expr": {"type": "colRef", "col": "name", "source": "r2"}, "as": "other"}
+  ],
+  "orderBy": [{"expr": {"type": "colRef", "col": "id", "source": "r"}}]
+}
+```
 
-Pass two parallel string arrays — left columns and right columns must have equal length:
+### Semi and anti joins
+
+A **semi** join keeps each left row that has at least one match, once, with the left columns only; an **anti** join keeps the rows that
+have none (a row whose key is null included). The joined source contributes no columns, so it is in scope only in its own `filter` and in
+`on`.
 
 ```typescript
-const result = await client.table('orders')
-  .join('shipments', ['orderId', 'warehouseId'], ['orderId', 'warehouseId'])
+const active = await client.query(source('customers', 'c'))
+  .semiJoin(
+    source('orders', 'o').filter(fx.gte(fx.col('placedAt'), fx.param('weekStart'))),
+    on(fx.col('id', 'c'), fx.col('customerId', 'o')))
+  .select(fx.col('id'), fx.col('name'))
+  .orderBy(fx.col('id'))
+  .param('weekStart', '2026-11-30T00:00:00Z')
   .execute();
 ```
 
-### Chained Joins (up to 8 tables)
+<!-- golden: join-semi -->
+```json
+{
+  "database": "shop",
+  "from": {"table": "customers", "as": "c"},
+  "joins": [
+    {
+      "type": "semi",
+      "source": {
+        "table": "orders",
+        "as": "o",
+        "filter": {
+          "type": "call",
+          "fn": "gte",
+          "args": [{"type": "colRef", "col": "placedAt"}, {"type": "param", "name": "weekStart"}]
+        }
+      },
+      "on": [
+        {
+          "left": {"type": "colRef", "col": "id", "source": "c"},
+          "right": {"type": "colRef", "col": "customerId", "source": "o"}
+        }
+      ]
+    }
+  ],
+  "select": [{"expr": {"type": "colRef", "col": "id"}}, {"expr": {"type": "colRef", "col": "name"}}],
+  "orderBy": [{"expr": {"type": "colRef", "col": "id"}}],
+  "params": {"weekStart": "2026-11-30T00:00:00Z"}
+}
+```
+
+`antiJoin` takes the same arguments (golden `join-anti`).
+
+### Several keys and chained joins
+
+Give several `on` pairs for a multi-column key, and chain joins in the order they associate:
 
 ```typescript
-const result = await client.table('orders')
-  .join('customers', 'customerId', 'id')
-  .join('products', 'orders.productId', 'id')
-  .join('categories', 'products.categoryId', 'id')
-  .select('orders.id', 'customers.name', 'products.name', 'categories.name')
+const result = await client.query(source('sales', 's'))
+  .innerJoin(source('stores', 'st'), on(fx.col('storeId', 's'), fx.col('id', 'st')))
+  .innerJoin(source('products', 'p'), on(fx.col('productId', 's'), fx.col('id', 'p')))
+  .select(fx.col('id', 's').as('sale'), fx.col('region', 'st'), fx.col('category', 'p'))
+  .execute();
+
+const shipped = await client.query(source('orders', 'o'))
+  .innerJoin(source('shipments', 'sh'),
+    on(fx.col('orderId', 'o'), fx.col('orderId', 'sh')),
+    on(fx.col('warehouseId', 'o'), fx.col('warehouseId', 'sh')))
   .execute();
 ```
 
-### Post-Join Operations
+### Post-join operations
 
-All standard operations work after joins:
-- `select('col1', 'col2', ...)` — project specific columns (rest args, not an array)
-- `where(column, op, value)` — filter on any column (use `'table.column'` for prefixed names)
-- `orderBy(column, direction)` — sort on any column
-- `limit(n)` / `offset(n)` — pagination
-- Aggregates — sum, min, max, count, groupBy
-
-### Filtering a joined table — `joinWhere` (**0.3.0**)
-
-`where()` filters the base table. `joinWhere(column, op, value)` filters the **last** join's table, by that table's column
-names, before it joins: a joined row it rejects takes part in no match (an inner join drops it, a left join answers the base
-row with nulls on that side). The server applies your row- and partition-level security for each joined table the same way,
-so a join onto a table you may read only part of is answered with that part.
+Everything the single-table builder does works on the joined rows: `where` over any contributing source (qualify a column two sources
+share, or the query is refused `QUERY_COLUMN_AMBIGUOUS`), `select`, `distinct`, `orderBy`, `limit` / `offset` / `after`, and
+`groupBy` / `aggregate` ([Aggregates](#6-aggregates)).
 
 ```typescript
-const euOrders = await client.table('orders')
-  .leftJoin('owners', 'ownerId', 'id')
-  .joinWhere('region', '=', 'EU')
+const paidGold = await client.query(source('customers', 'c'))
+  .innerJoin(source('orders', 'o'), on(fx.col('id', 'c'), fx.col('customerId', 'o')))
+  .where(fx.and(fx.eq(fx.col('status', 'o'), fx.lit('paid')), fx.eq(fx.col('tier', 'c'), fx.lit('gold'))))
+  .select(fx.col('name', 'c').as('customer'), fx.col('id', 'o').as('orderId'))
+  .orderBy(fx.col('orderId'))
+  .execute();
+```
+
+<!-- golden: where-after-join -->
+```json
+{
+  "database": "shop",
+  "from": {"table": "customers", "as": "c"},
+  "joins": [
+    {
+      "type": "inner",
+      "source": {"table": "orders", "as": "o"},
+      "on": [
+        {
+          "left": {"type": "colRef", "col": "id", "source": "c"},
+          "right": {"type": "colRef", "col": "customerId", "source": "o"}
+        }
+      ]
+    }
+  ],
+  "where": {
+    "type": "call",
+    "fn": "and",
+    "args": [
+      {
+        "type": "call",
+        "fn": "eq",
+        "args": [{"type": "colRef", "col": "status", "source": "o"}, {"type": "literal", "value": "paid"}]
+      },
+      {
+        "type": "call",
+        "fn": "eq",
+        "args": [{"type": "colRef", "col": "tier", "source": "c"}, {"type": "literal", "value": "gold"}]
+      }
+    ]
+  },
+  "select": [
+    {"expr": {"type": "colRef", "col": "name", "source": "c"}, "as": "customer"},
+    {"expr": {"type": "colRef", "col": "id", "source": "o"}, "as": "orderId"}
+  ],
+  "orderBy": [{"expr": {"type": "colRef", "col": "orderId"}}]
+}
+```
+
+### Filtering a joined source — `source(...).filter()`
+
+`where()` filters the joined rows. `source(table, alias).filter(expression)` filters **one source's own rows before they join**: a joined
+row it rejects takes part in no match (an inner join drops it, a left join answers the base row with nulls on that side). The server
+applies your row- and partition-level security to each joined source in the same way, so a join onto a table you may read only part of is
+answered with that part.
+
+```typescript
+const euOrders = await client.query(source('orders', 'o'))
+  .leftJoin(source('owners', 'w').filter(fx.eq(fx.col('region'), fx.lit('EU'))),
+    on(fx.col('ownerId', 'o'), fx.col('id', 'w')))
   .execute();
 ```
 
@@ -618,57 +1078,213 @@ const euOrders = await client.table('orders')
 
 ## 6) Aggregates
 
-(**ColumnarRead S16, 0.3.0.** Before this, `sum` / `min` / `max` / `groupBy` sent a field the server ignored, and
-`execute()` returned the table's plain rows. They now send the query message's `aggregates` / `groupBy`; see
-[`POST …/query`](../reference/http-api.md#post-apidatabasesdbquery).)
+(**Query-3, next train**) An aggregate is an entry of the spec's `group.aggregates`, and **every aggregate is named**: `agg.sum(e).as('total')`
+(an aggregate with no name is refused `QUERY_OUTPUT_NAME_REQUIRED`). The answer's columns are the group keys, then the aggregates, in the
+order written. Aggregates combine with `where`, joins, `having`, `select`, `distinct`, `orderBy` and the page.
 
 ### Simple Aggregates
 
-Without `groupBy` the answer is one row: one column per aggregate, named by its alias when given.
+Without `groupBy` the answer is one row: one column per aggregate.
 
 ```typescript
-const { rows: [totals] } = await client.table('orders')
-  .countRows('n')                 // COUNT(*)
-  .sum('amount', 'total')         // optional alias names the output column
-  .min('createdAt')
-  .max('price')
-  .avg('price')
-  .countValues('discount')        // COUNT(discount): non-null values
-  .countDistinct('customerId')
+const { rows: [totals] } = await client.query('orders')
+  .where(fx.eq(fx.col('status'), fx.lit('paid')))
+  .aggregate(
+    agg.count().as('n'),                         // COUNT(*)
+    agg.sum(fx.col('amount')).as('total'),
+    agg.min(fx.col('placedAt')).as('first'),
+    agg.max(fx.col('amount')).as('hi'),
+    agg.avg(fx.col('amount')).as('mean'),
+    agg.count(fx.col('discount')).as('discounted'),     // COUNT(discount): non-null values
+    agg.countDistinct(fx.col('customerId')).as('customers'),
+  )
   .execute();
 ```
+
+The functions are `agg.count`, `countDistinct`, `sum`, `avg`, `min`, `max`, `median`, `stddev`, `stddevPop`, `percentile(e, fraction)`,
+`percentileDisc(e, fraction)`, and `first(e, ...orderBy)` / `last(e, ...orderBy)`, which take the value in the first (last) row of the
+group in the order they are given. An aggregate's argument is any expression (`agg.sum(fx.mul(fx.col('price'), fx.col('qty')))`); an
+exact sum of integers or decimals that does not fit its type is refused `QUERY_AGGREGATE_OVERFLOW`. Result types and null rules:
+[HTTP API: aggregates](../reference/http-api.md#post-apidatabasesdbquery). Golden `aggregates-every-function` runs every one.
 
 ### Group By
 
-```typescript
-const { rows } = await client.table('trades')
-  .where('Ticker', '=', 'AAPL')
-  .groupBy('Source', { column: 'DateTime', bucket: 'day', alias: 'd' })  // keys; bucket: minute, hour, day, week, month, year
-  .sum('Volume', 'vol')
-  .countRows('n')
-  .orderBy('vol', 'desc')         // over the output's names (keys and aggregates)
-  .limit(30)
-  .execute();                     // rows: the group keys, then one column per aggregate
-```
-
-`where`, `orderBy`, `offset` and `limit` combine with aggregates; `select`, `selectExpr`, `distinct` and joins do not
-(the server answers `400`). `count()` returns the number of matching rows, not an aggregate column: it drops the
-aggregates and `groupBy` and posts the query to `/query/count`, so no row is transferred — the filter and joins
-count, `select`, `orderBy`, `limit`, `offset` and `distinct` do not (**architecture review, 0.3.0**; it used to
-download every matching row through `/query`).
-
-### The latest (or first) row per key — `latestPerKey` / `firstPerKey` (**0.3.0**)
+`groupBy()` takes expressions: a column, or any expression with its name, such as a date bucket.
 
 ```typescript
-// One row per ticker: the one with the greatest ts (ties: the lowest primary key).
-const latest = await client.table('quotes')
-  .latestPerKey('ts', 'ticker')
-  .select('ticker', 'price', 'ts')
+const { rows } = await client.query(source('trades', 't'))
+  .innerJoin(source('instruments', 'i'), on(fx.col('instrumentId', 't'), fx.col('id', 'i')))
+  .where(fx.gte(fx.col('ts', 't'), fx.param('since')))
+  .groupBy(fx.col('sector', 'i').as('sector'), fx.dateTrunc('day', fx.col('ts', 't')).as('day'))
+  .aggregate(
+    agg.sum(fx.mul(fx.col('price'), fx.col('qty'))).as('notional'),
+    agg.sum(fx.col('qty')).as('volume'))
+  .select(fx.col('sector'), fx.col('day'), fx.div(fx.col('notional'), fx.col('volume')).as('vwap'))
+  .orderBy(fx.col('day'), fx.col('sector'))
+  .param('since', '2026-11-01T00:00:00Z')
   .execute();
 ```
 
-`select`, `orderBy` and the page apply to the collapsed rows. A `LatestPerKey` materialized query of the same shape answers it
-when it is current (`stats.routedTo`). It does not combine with aggregates, `groupBy`, `distinct`, `selectExpr` or joins.
+<!-- golden: join-aggregate-vwap -->
+```json
+{
+  "database": "derive",
+  "from": {"table": "trades", "as": "t"},
+  "joins": [
+    {
+      "type": "inner",
+      "source": {"table": "instruments", "as": "i"},
+      "on": [
+        {
+          "left": {"type": "colRef", "col": "instrumentId", "source": "t"},
+          "right": {"type": "colRef", "col": "id", "source": "i"}
+        }
+      ]
+    }
+  ],
+  "where": {
+    "type": "call",
+    "fn": "gte",
+    "args": [{"type": "colRef", "col": "ts", "source": "t"}, {"type": "param", "name": "since"}]
+  },
+  "group": {
+    "by": [
+      {"expr": {"type": "colRef", "col": "sector", "source": "i"}, "as": "sector"},
+      {
+        "expr": {
+          "type": "call",
+          "fn": "dateTrunc",
+          "args": [{"type": "literal", "value": "day"}, {"type": "colRef", "col": "ts", "source": "t"}]
+        },
+        "as": "day"
+      }
+    ],
+    "aggregates": [
+      {
+        "fn": "sum",
+        "arg": {
+          "type": "arithmetic",
+          "op": "*",
+          "left": {"type": "colRef", "col": "price"},
+          "right": {"type": "colRef", "col": "qty"}
+        },
+        "as": "notional"
+      },
+      {"fn": "sum", "arg": {"type": "colRef", "col": "qty"}, "as": "volume"}
+    ]
+  },
+  "select": [
+    {"expr": {"type": "colRef", "col": "sector"}},
+    {"expr": {"type": "colRef", "col": "day"}},
+    {
+      "expr": {
+        "type": "arithmetic",
+        "op": "/",
+        "left": {"type": "colRef", "col": "notional"},
+        "right": {"type": "colRef", "col": "volume"}
+      },
+      "as": "vwap"
+    }
+  ],
+  "orderBy": [{"expr": {"type": "colRef", "col": "day"}}, {"expr": {"type": "colRef", "col": "sector"}}],
+  "params": {"since": "2026-11-01T00:00:00Z"}
+}
+```
+
+and its answer:
+
+<!-- golden: join-aggregate-vwap -->
+```json
+{
+  "columns": ["sector", "day", "vwap"],
+  "types": ["String", "Timestamp", "Decimal(38,6)"],
+  "data": [
+    ["Energy", "Tech", "Energy", "Tech", null],
+    [
+      "2026-11-02T00:00:00Z",
+      "2026-11-02T00:00:00Z",
+      "2026-11-03T00:00:00Z",
+      "2026-11-03T00:00:00Z",
+      "2026-11-03T00:00:00Z"
+    ],
+    ["50.000000", "111.400000", "51.000000", "101.000000", "150.000000"]
+  ],
+  "rowCount": 5
+}
+```
+
+`dateTrunc` takes `millisecond`, `second`, `minute`, `hour`, `day`, `week`, `month`, `quarter` or `year`. After a `groupBy` with aggregates,
+`select`, `having` and `orderBy` name the group's **outputs** (the keys' names and the aggregates' names) and nothing else; a source
+column that is not a key is refused `QUERY_COLUMN_NOT_GROUPED`. Without an `orderBy` the order of the groups is unspecified.
+
+### Having
+
+`having(expression)` filters the groups, over the outputs:
+
+```typescript
+const big = await client.query('orders')
+  .groupBy(fx.col('customerId'))
+  .aggregate(agg.count().as('orders'), agg.sum(fx.col('amount')).as('total'))
+  .having(fx.gt(fx.col('total'), fx.lit(100)))
+  .orderBy(desc(fx.col('total')))
+  .execute();
+```
+
+<!-- golden: group-having -->
+```json
+{
+  "database": "shop",
+  "from": {"table": "orders"},
+  "group": {
+    "by": [{"expr": {"type": "colRef", "col": "customerId"}}],
+    "aggregates": [
+      {"fn": "count", "as": "orders"},
+      {"fn": "sum", "arg": {"type": "colRef", "col": "amount"}, "as": "total"}
+    ]
+  },
+  "having": {
+    "type": "call",
+    "fn": "gt",
+    "args": [{"type": "colRef", "col": "total"}, {"type": "literal", "value": 100}]
+  },
+  "orderBy": [{"expr": {"type": "colRef", "col": "total"}, "descending": true}]
+}
+```
+
+`having` needs aggregates (`QUERY_STAGE_INVALID` otherwise).
+
+### The latest (or first) row per key — `pick`
+
+`pick(n, ...orderBy)` keeps the first `n` **whole rows** of each group in that order (`n` is 1 to 10 000; `pick(...orderBy)` is one row per
+group). It replaces `latestPerKey` and `firstPerKey`, and a top-N per group is the same call. It takes no aggregates and no `having`.
+
+```typescript
+// The latest order of each customer: the one with the greatest placedAt
+const latest = await client.query('orders')
+  .groupBy(fx.col('customerId'))
+  .pick(1, desc(fx.col('placedAt')))
+  .select(fx.col('id'), fx.col('customerId'))
+  .orderBy(fx.col('customerId'))
+  .execute();
+```
+
+<!-- golden: group-pick-latest -->
+```json
+{
+  "database": "shop",
+  "from": {"table": "orders"},
+  "group": {
+    "by": [{"expr": {"type": "colRef", "col": "customerId"}}],
+    "pick": {"orderBy": [{"expr": {"type": "colRef", "col": "placedAt"}, "descending": true}], "n": 1}
+  },
+  "select": [{"expr": {"type": "colRef", "col": "id"}}, {"expr": {"type": "colRef", "col": "customerId"}}],
+  "orderBy": [{"expr": {"type": "colRef", "col": "customerId"}}]
+}
+```
+
+`select`, `orderBy` and the page apply to the picked rows. A row whose first `pick` key is null is no candidate for its group. A
+`LatestPerKey` or `FirstPerKey` materialized query of the same shape answers it when it is current (`stats.routedTo`); a `groupBy` with a
+`pick` is also how such a query, or a top-N per group, is declared ([Materialized Queries](#13-materialized-queries)).
 
 ---
 
@@ -897,7 +1513,7 @@ await client.table('Samples').insert({
   S: ['a', '日本語'],
 });
 
-const { rows } = await client.table('Samples').where('Id', '=', 600).execute();
+const { rows } = await client.query('Samples').where(fx.eq(fx.col('Id'), fx.lit(600))).execute();
 rows[0].D;   // Float64Array [1.5, -0, 5e-324]  (the bits of -0 are kept: 8000000000000000)
 rows[0].L;   // BigInt64Array [9007199254740993n]
 ```
@@ -1041,7 +1657,7 @@ await client.table('readings').insert(
   { id: 1, at: new Date(), amount: 12.5 },
   { shape: { at: 'Timestamp', amount: 'Decimal(18,4)' } }
 );
-await client.table('readings').where('id', '=', 1).update({ flag: true }, { shape: { flag: 'Bool' } });
+await client.table('readings').update(fx.eq(fx.col('id'), fx.lit(1)), { flag: true }, { shape: { flag: 'Bool' } });
 const stream = await client.table('readings').openWriteStream({ shape: { at: 'Timestamp' } });
 await client.table('readings').bulkLoad(rows, { shape: { at: 'Timestamp' } }); // one table's columns, fixed at :begin
 ```
@@ -1072,40 +1688,51 @@ ended.aborted;
 ### Update
 
 ```typescript
-await client.table('users')
-  .where('id', '=', 123)
-  .update({ active: false });
+await client.table('users').update(fx.eq(fx.col('id'), fx.lit(123)), { active: false });
 ```
 
-An update acts on **every** row its conditions (`where`, `whereGroup`) match; nothing else of the query travels
-with it. A query that names fewer rows another way is refused before anything is sent: `update() cannot carry the query's limit(): …`. Up to
-0.17.0 the rest was dropped, and `.where(…).limit(1).update(…)` updated every match. What each call carries and refuses (the .NET client's
-rule):
+(**Query-3, next train; breaking**) **A write names its rows with an expression.** `update(where, values, options?)` takes the rows as an
+expression of type Bool over the table's own columns (a column reference names no source) and acts on **every** row it selects. A
+`where` that is not an expression throws a `TypeError` naming the call, sending nothing; the server refuses the retired where-clause object
+`QUERY_FORM_RETIRED`. `values` are the columns to set; an operator object such as `{ $inc: 1 }` is an expression. The options are `returning`
+and `shape`. A table handle has no fluent read, so there is no `limit` or `offset` to carry into an update: name the rows in the expression.
+
+What each call carries (the .NET client's rule is the same):
 
 | Call | Carries | Refuses, sending nothing |
 |---|---|---|
-| `update()` | the conditions | `limit`, `offset` > 0, `latestPerKey` / `firstPerKey`, a join, an aggregate, `groupBy`, `distinct` |
-| `delete()` | the conditions, `limit`, `orderBy` | `offset` > 0, `latestPerKey` / `firstPerKey`, a join, an aggregate, `groupBy`, `distinct` |
-| `truncate()` | — (it is the whole table) | any condition, `limit`, `offset` > 0, and the shapes above. Use `delete()` for some of the rows |
-| `batch()` | each operation's conditions, an update's values, a delete's `limit` and `orderBy` **members** | any state on the query it is called on; anything but conditions on a callback's query; `limit` / `orderBy` on an update; `update` beside `delete: true`; a member an operation does not have |
-| `subscribe()` | the conditions and [`options.filter`](#a-subscriptions-filter) | `latestPerKey` / `firstPerKey`, a join, an aggregate, `groupBy`, `distinct` |
+| `update(where, values, options?)` | the expression, the values, `returning`, `shape` | a `where` that is not an expression; empty `values` |
+| `delete(where, options?)` | the expression, and in the options `limit`, `orderBy` (`OrderItem`s: `asc(e)` / `desc(e)`), `returning` | a `where` that is not an expression |
+| `truncate()` | — (it is the whole table) | — use `delete(where)` for some of the rows |
+| `batch(operations)` | each operation's `where`, an update's values, a delete's `limit` and `orderBy` members | `update` beside `delete: true`; a member an operation does not have (an update's `limit`) |
 
-`select` and `selectExpr` (they shape an answer), an `orderBy` on an update (without a limit it names no rows), and `limit` / `offset` /
-`orderBy` on a subscription (a stream of changes, not a window) have no effect and are not refused — except in a `batch()`, which refuses
-all of them. `insert`, `insertMany`, `bulkLoad` and `openWriteStream` name their own rows and do not use the query's state.
+`insert`, `insertMany`, `bulkLoad` and `openWriteStream` name their own rows.
 
 ### Delete
 
 ```typescript
-await client.table('users')
-  .where('id', '=', 123)
-  .delete();
+await client.table('users').delete(fx.eq(fx.col('id'), fx.lit(123)));
 
 // The ten oldest
-await client.table('events').where('level', '=', 'debug').orderBy('at').limit(10).delete();
+await client.table('events').delete(
+  fx.eq(fx.col('level'), fx.lit('debug')),
+  { orderBy: [asc(fx.col('at'))], limit: 10 },
+);
 ```
 
-`limit` and `orderBy` are carried; the rest is refused as [Update](#update) says.
+`limit` and `orderBy` are carried; `orderBy` names the rows `limit` takes. The request body of a delete (golden `write-where`):
+
+<!-- golden: write-where -->
+```json
+{
+  "database": "shop",
+  "where": {
+    "type": "call",
+    "fn": "eq",
+    "args": [{"type": "colRef", "col": "status"}, {"type": "literal", "value": "cancelled"}]
+  }
+}
+```
 
 (**Horizon, 0.5.0**) A delete whose only condition is the table's first cluster column (a `Timestamp` or `Date`) `<` or `<=` a
 time — no `limit`, `orderBy` or `returning`, on a tabular table with no vector column that no foreign key references (an edge
@@ -1405,6 +2032,119 @@ seeded.tables.orders; // { insertedCount, skippedCount }
 (StudioControl S01; before, both were the union). `client.branches.diff(name)` answers the same `SchemaDiffResult` for a branch against
 its parent.
 
+#### Named queries, named mutations and materialized queries in a schema document
+
+(**Query-3, next train; breaking**) A schema document declares a named query, a named mutation or a materialized query on a **query spec**.
+`SchemaDocument.namedQueries.<name>` is a `NamedQueryDefinition`: `spec` (a `NamedSpec`: the members of a query with no `database`, no
+`params` values and no `after`), `params` (each parameter's `required`, `min`, `max`, `enum`, `maxLength`, `maxItems`), `count`,
+`orderByChoices` (lists of `OrderItem`), `freshness`, `version`, `deprecatedAt` and `sunsetAt`. The holes in a spec are `param` nodes and
+`ifParam` nodes (a predicate that holds when its parameter is unbound); a definition's `limit` and `offset` are `{ "type": "param", … }` nodes,
+and a `limit` parameter declares the `max` that caps it. The server's clock is `now()`, shifted with `dateAdd`. A named query's spec must
+select its outputs and cap its `limit`, and may join at most 3 sources (the `Named` restriction:
+[`NAMED_QUERY_*` codes](../reference/http-api.md#post-apidatabasesdbquery)). The `schema` member of the golden `named-apply`'s apply body, which `client.schema.apply(…)` takes as its document:
+
+<!-- golden: named-apply -->
+```json
+{
+  "namedQueries": {
+    "ordersByCustomer": {
+      "spec": {
+        "from": {"table": "orders"},
+        "where": {
+          "type": "call",
+          "fn": "and",
+          "args": [
+            {
+              "type": "call",
+              "fn": "eq",
+              "args": [{"type": "colRef", "col": "customerId"}, {"type": "param", "name": "cid"}]
+            },
+            {
+              "type": "ifParam",
+              "param": "status",
+              "then": {
+                "type": "call",
+                "fn": "eq",
+                "args": [{"type": "colRef", "col": "status"}, {"type": "param", "name": "status"}]
+              }
+            }
+          ]
+        },
+        "select": [
+          {"expr": {"type": "colRef", "col": "id"}},
+          {"expr": {"type": "colRef", "col": "amount"}},
+          {"expr": {"type": "colRef", "col": "placedAt"}}
+        ],
+        "orderBy": [{"expr": {"type": "colRef", "col": "placedAt"}, "descending": true}],
+        "limit": {"type": "param", "name": "pageSize"}
+      },
+      "params": {
+        "cid": {"required": true},
+        "status": {"enum": ["paid", "open", "cancelled"]},
+        "pageSize": {"min": 1, "max": 2}
+      },
+      "orderByChoices": [
+        [{"expr": {"type": "colRef", "col": "placedAt"}, "descending": true}],
+        [{"expr": {"type": "colRef", "col": "amount"}, "descending": true}]
+      ]
+    }
+  }
+}
+```
+
+`SchemaDocument.namedMutations.<name>` is a `NamedMutationDefinition` whose `where` is an **expression** of type Bool over the table's own
+columns (a `param` node is allowed there) and whose `orderBy` is a list of `OrderItem`; the rest of the definition is as before:
+
+```json
+{
+  "equity.adjustQty": {
+    "op": "update",
+    "table": "Position",
+    "limit": 1,
+    "where": {
+      "type": "call", "fn": "eq",
+      "args": [{ "type": "colRef", "col": "id" }, { "type": "param", "name": "id" }]
+    },
+    "set": { "qty": { "param": "qty" } },
+    "returning": ["id", "qty"],
+    "params": { "id": { "required": true }, "qty": { "required": true, "min": 0 } },
+    "version": "v1"
+  }
+}
+```
+
+`SchemaDocument.materializedQueries.<name>` is a `SchemaMaterializedQuery`: `spec` (the query, a `NamedSpec` the server can keep current),
+and how it is kept: `updateMode`, `storage`, `maxCoalesceMs`, `window`, `currency`. The query's type is derived from the spec, so there is no
+`type` or `sourceTable`:
+
+<!-- golden: mq-aggregate -->
+```json
+{
+  "aggregate": {
+    "spec": {
+      "from": {"table": "orders"},
+      "group": {
+        "by": [
+          {
+            "expr": {
+              "type": "call",
+              "fn": "dateTrunc",
+              "args": [{"type": "literal", "value": "day"}, {"type": "colRef", "col": "placedAt"}]
+            },
+            "as": "day"
+          },
+          {"expr": {"type": "colRef", "col": "customerId"}}
+        ],
+        "aggregates": [{"fn": "count", "as": "n"}, {"fn": "sum", "arg": {"type": "colRef", "col": "amount"}, "as": "total"}]
+      }
+    }
+  }
+}
+```
+
+An older declaration (a named query with a top-level `table` or `where`, a materialized query with `type` or `sourceTable`) is refused
+`QUERY_FORM_RETIRED`, naming the member and what replaces it.
+
 #### `DiffSummary` — shape and field reference
 
 `DiffSummary` is returned inside `SchemaDiffResult.summary`:
@@ -1526,7 +2266,7 @@ refused `400 ROW_OBJECTS_UNSUPPORTED` ([HTTP reference](../reference/http-api.md
 
 ## 9) Branches
 
-Branches are schema-level constructs managed via `client.branches`. `create` takes the parent as `from` (`main` when left out); `parentBranch`, a second name of it, is refused by name (**Operability S25b, next train**). Data operations always target the current database; branch-scoped data queries are not supported directly on `TableQuery`.
+Branches are schema-level constructs managed via `client.branches`. `create` takes the parent as `from` (`main` when left out); `parentBranch`, a second name of it, is refused by name (**Operability S25b, next train**). Data operations always target the current database; `client.branches` has no data read: a branch's query route (`POST …/branches/{name}/query`, a query spec under the `Branch` restriction) is not wrapped by the client.
 
 ```typescript
 // List branches (excludes implicit main)
@@ -1587,7 +2327,7 @@ subscription ends) — never a snapshot with rows missing.
 
 ```typescript
 // Callback style
-const subscription = client.table('events')
+const subscription = client.query('events')
   .subscribe({
     onSnapshot: (rows, version) => console.log('Initial rows:', rows),
     onChange: (event) => {
@@ -1611,44 +2351,29 @@ for await (const event of subscription) {
 await subscription.unsubscribe();
 ```
 
-Subscriptions can also be filtered using the query builder's `where()` predicates:
+(**Query-3, next train; breaking**) A table subscription **is** its query spec: `client.query(...).subscribe(options)` sends
+`{ type: "subscribe", id, spec }`, so the rows it delivers are selected by the spec's `where` and its source's `filter`:
 
 ```typescript
 // Subscribe only to events matching a filter
-const sub = client.table('events')
-  .where('severity', '=', 'error')
+const sub = client.query('events')
+  .where(fx.eq(fx.col('severity'), fx.lit('error')))
   .subscribe({
     onChange: (event) => console.log('Error event:', event.row),
   });
 ```
 
-A filter may use any operator the query builder has, `in` and `notIn` (the wire's `nin`) included
-(`.where('severity', 'in', ['error', 'fatal'])`). (**BL-1226, 0.9.0**) A server up to 0.8.0 refuses a subscription whose filter
-uses `in` or `notIn` with `INVALID_SUBSCRIPTION_FILTER` ("IN/NIN value must be an array"); the client's request was correct.
+A predicate may use any function the query builder has, `in` and `nin` included
+(`.where(fx.in(fx.col('severity'), fx.lit('error'), fx.lit('fatal')))`); repeated `where` calls are ANDed, and `source(table).filter(...)`
+is a predicate on the source itself. `select` shapes the columns of the snapshot and of every change's `row`; `orderBy` and `limit` shape the
+**snapshot** (its row cap, not a page). A subscription is a spec under the `Live` restriction: a join, a `groupBy`, a `having`, a `distinct`,
+a non-zero `offset`, an `after` and `now()` are refused `QUERY_STAGE_NOT_SUBSCRIBABLE` with the `path` of the stage
+(`AoudaSubscriptionServerError.path`, for example `/spec/group`), and a materialized query is the way to subscribe to an aggregate. The
+`filter` and `crossPartitionAccess` options of `subscribe()` are gone: they throw an error that names the spec member that replaces them.
 
-<a id="a-subscriptions-filter"></a>
-**The builder's conditions and `options.filter` together** (BL-1661). A row is delivered when **both** select it.
-`options.filter` takes the wire's two forms, with or without conditions on the query:
+**Two builders that write one spec share one server subscription** (see [One connection, many subscriptions](#one-connection-many-subscriptions)).
 
-```typescript
-client.table('events').where('level', '>=', 3)
-  .subscribe({ filter: { severity: { eq: 'error' }, region: { in: ['eu', 'us'] } } }); // shorthand: one operator per column, all must hold
-
-client.table('events').where('level', '>=', 3)
-  .subscribe({ filter: { or: [                                                        // structured: and / or / groups
-    { column: 'severity', op: 'eq', value: 'error' },
-    { column: 'severity', op: 'eq', value: 'fatal' } ] } });
-```
-
-Beside conditions on the query, the client throws, sending nothing, for an `options.filter` with no condition (`{}`, `{ and: [] }`) and for a
-shorthand column that is not exactly one operator with its value (use `{ and: [...] }` for two on one column). A structured filter's own
-mistake — an unknown member, an empty group — is the server's to refuse, `INVALID_SUBSCRIPTION_FILTER`, by name. The combination adds one
-`groups` level, and a filter nests at most five. Up to `@aouda/client` 0.17.0 the two were merged member by member: a structured
-`options.filter` **replaced** the query's lists of the same name, so the subscription saw rows its `where` excludes, and a shorthand one was
-refused. The server refuses a filter with no condition (`{}`) given alone: to subscribe to every row, give no filter. Given as `options.filter` with nothing on the query, `{}` is its own subscription, refused by the server; it used to share the
-whole table's subscription and receive every row.
-
-**Which listener takes this.** `client.table(t).subscribe(...)` is a **table subscription** (a table and a filter). It works on the
+**Which listener takes this.** `client.query(t).subscribe(...)` is a **table subscription** (a query spec). It works on the
 **admin** listener, for a principal with `read` on the table. The **data-plane** listener, the one browsers reach, refuses
 it with `NAMED_QUERY_SUBSCRIBE_REQUIRED`: its callers cannot compose a query, so they subscribe **by name**
 (`client.namedQueries.subscribe(name, args)`, see [Named queries](../guides/named-queries.md#subscribe-by-name)). A trusted backend that
@@ -1663,32 +2388,25 @@ database opens its socket too. How it works: [Real-time Streaming](../guides/rea
 #### A subscription that spans partitions
 
 On a partitioned table that requires a partition filter, a subscription that names no partition is refused with
-`PARTITION_FILTER_REQUIRED`, as the read would be. A trusted backend that really wants every partition's events asks for the waiver,
-either on the builder or in the options; if both ask, the subscription asks once, and neither cancels the other (**BL-1227, 0.9.0**).
+`PARTITION_FILTER_REQUIRED`, as the read would be. A trusted backend that really wants every partition's events asks for the waiver on
+the **source** of the query (**BL-1227, 0.9.0**; **Query-3, next train**: the waiver is a member of the spec, `from.crossPartitionAccess`, the only
+way to ask):
 
 ```typescript
-// On the query builder
-const sub = client.table('orders')
-  .withCrossPartitionAccess()
+const sub = client.query(source('orders').crossPartitionAccess())
+  .where(fx.eq(fx.col('status'), fx.lit('open')))
   .subscribe({
     onSnapshot: (rows, version) => console.log('Initial rows:', rows.length, version),
     onChange: (event) => console.log(event.op, event.row ?? event.key),
   });
-
-// Or in the subscribe options (SubscribeOptions.crossPartitionAccess)
-const sub2 = client.table('orders')
-  .where('status', '=', 'open')
-  .subscribe({
-    crossPartitionAccess: true,
-    onChange: (event) => console.log(event.op, event.row),
-  });
 ```
 
-The SDK sends `cross_partition_access: true` on the `subscribe` message, only when you ask, and sends it again on every resubscribe after
-a reconnect. **It is a cost waiver, not a grant**: it waives `PARTITION_FILTER_REQUIRED` and nothing else, so the snapshot and the events
+The waiver travels with the spec on the `subscribe` message and again on every resubscribe after a reconnect. **It is a cost waiver, not a
+grant**: it waives `PARTITION_FILTER_REQUIRED` and nothing else, so the snapshot and the events
 are what the caller's `read` statements admit (a statement with no `where` admits every partition, those created
-later too; one whose `where` names the partition column, only the partitions it admits). The data-plane listener ignores it. An older server ignores the field and
-answers `PARTITION_FILTER_REQUIRED` ([compatibility](compatibility.md)). The wire rule:
+later too; one whose `where` names the partition column, only the partitions it admits). The data-plane listener ignores it. A
+`cross_partition_access` member next to a `spec` is the retired shape and is refused `QUERY_FORM_RETIRED`; a **named** subscription still takes
+`crossPartitionAccess` as an option. The wire rule:
 [A subscription that spans partitions](../guides/partitioning.md#a-subscription-that-spans-partitions).
 
 #### Named queries and the flag
@@ -1752,7 +2470,7 @@ On a `Date` column a row carries its day number (days since the Unix epoch); the
 import { applyNotice } from '@aouda/client';
 
 let rows: Trade[] = [];
-const sub = client.table<Trade>('trades').subscribe({
+const sub = client.query('trades').subscribe({
   onSnapshot: (snapshot, _version, _total, event) => { rows = applyNotice(snapshot, event); },
   onChange: (event) => { /* insert / update / delete, as before */ },
   onHorizon: (event) => { rows = applyNotice(rows, event); },
@@ -1785,7 +2503,7 @@ age. Nothing changes in the calls you make. Two error codes are exported for it:
 import { AoudaApiError, AUTH_EMBARGO_UNSUPPORTED } from '@aouda/client';
 
 try {
-  await client.table('latest_quote').execute(); // a materialized result
+  await client.query('latest_quote').execute(); // a materialized result
 } catch (err) {
   if (err instanceof AoudaApiError && err.code === AUTH_EMBARGO_UNSUPPORTED) {
     // This principal reads `latest_quote` on a delay only, and a result cannot be cut by one caller's delay.
@@ -1802,11 +2520,11 @@ presence feed — and they multiplex.
 
 **Identical subscribes share one server subscription** (**BL-1384, 0.11.0**). Every `subscribe`
 on one client — `client.namedQueries.subscribe(name, args, options)` and
-`client.table(name)…subscribe(options)` — is shared by *(name or table, arguments or filter,
+`client.query(...).subscribe(options)` — is shared by *(name, or query spec, arguments,
 options)*. The first opens the server subscription, later identical ones join it, and the last one
-to unsubscribe closes it. Arguments and filters are compared by content, not by the order of their
-keys; the options that count are `conflate`, `atLeast`, `waitMs`, `onExceeded`, `orderByIndex` and
-`crossPartitionAccess`. Twenty components binding the same view cost the server one subscription,
+to unsubscribe closes it. Arguments and specs are compared by content, not by the order of their
+keys (two builders that write one spec share a subscription); the options that count are `conflate`, `atLeast`, `waitMs`, `onExceeded`, `orderByIndex` and
+a named subscription's `crossPartitionAccess` (a table's waiver is part of its spec). Twenty components binding the same view cost the server one subscription,
 not twenty. This holds over the WebSocket and over the long-poll fallback alike. There is no opt-out:
 for an independent stream, use another client instance.
 
@@ -1885,7 +2603,7 @@ told it was current, and what it missed was lost.
 
 **Resuming a subscription you kept**. `subscription.resumePoint` is `{ stream, version }` — the stream the
 snapshot event names (`snapshot.stream`) and the last version seen — or `undefined` before a stream is known. Pass it as `resumeFrom` to
-continue from there: `table.subscribe({ resumeFrom: saved })` (and `namedQueries.subscribe(name, args, { resumeFrom: saved })`). It used to be
+continue from there: `client.query(...).subscribe({ resumeFrom: saved })` (and `namedQueries.subscribe(name, args, { resumeFrom: saved })`). It used to be
 a number (`resumeFrom: 41`), which no longer compiles.
 Subscription ids are stable for the life of the `Subscription` object and are reused across
 reconnects, which is what the server expects — see [the `id`
@@ -2359,22 +3077,82 @@ Documentation: `aouda-client-ts/docs/dev/MCP-Cluster-Tools.md`.
 
 ## 13) Materialized Queries
 
-```typescript
-import { MaterializedQueryType } from '@aouda/client';
+(**Query-3, next train; breaking**) A materialized query is created from a **query spec**: `create(name, spec, options?)` takes the spec
+`client.query(...).build()` writes and, as options, the query's `window` and `currency`. The server derives the query's type (Filter,
+Aggregate, LatestPerKey, FirstPerKey or TopNPerGroup) from the spec's shape, and a spec it cannot keep current is refused
+`QUERY_SHAPE_NOT_MAINTAINABLE` with the `path` of the stage (the `Maintainable` restriction: no join, `having`, `distinct`, `orderBy`,
+`offset`, `limit`, `after`, parameter or `now()`). There is no `type`, `sourceTable` or `config`, and `FILTER_OPERATORS`,
+`AGGREGATE_FUNCTIONS` and `TIME_BUCKET_FUNCTIONS` are gone. A result's columns are fixed when the query is created.
 
+```typescript
 // List materialized queries
 const queries = await client.materializedQueries.list();
 
-// Create — type and config are required
-await client.materializedQueries.create({
-  name: 'active_users_summary',
-  sourceTable: 'users',
-  type: MaterializedQueryType.Filter,         // 4 — only active rows
-  config: { where: [{ column: 'active', op: '=', value: true }] },
-});
+// Create — a name, then the spec: here a Filter (a where and a select of columns)
+await client.materializedQueries.create('filter',
+  client.query('orders')
+    .where(fx.eq(fx.col('status'), fx.lit('paid')))
+    .select(fx.col('id'), fx.col('amount'))
+    .build());
+```
 
+The request body this sends (golden `mq-filter`; the answer is `204`):
+
+<!-- golden: mq-filter -->
+```json
+{
+  "name": "filter",
+  "spec": {
+    "database": "shop",
+    "from": {"table": "orders"},
+    "where": {
+      "type": "call",
+      "fn": "eq",
+      "args": [{"type": "colRef", "col": "status"}, {"type": "literal", "value": "paid"}]
+    },
+    "select": [{"expr": {"type": "colRef", "col": "id"}}, {"expr": {"type": "colRef", "col": "amount"}}]
+  }
+}
+```
+
+An aggregate is the same call (golden `mq-aggregate`):
+
+```typescript
+await client.materializedQueries.create('aggregate',
+  client.query('orders')
+    .groupBy(fx.dateTrunc('day', fx.col('placedAt')).as('day'), fx.col('customerId'))
+    .aggregate(agg.count().as('n'), agg.sum(fx.col('amount')).as('total'))
+    .build());
+```
+
+<!-- golden: mq-aggregate -->
+```json
+{
+  "name": "aggregate",
+  "spec": {
+    "database": "shop",
+    "from": {"table": "orders"},
+    "group": {
+      "by": [
+        {
+          "expr": {
+            "type": "call",
+            "fn": "dateTrunc",
+            "args": [{"type": "literal", "value": "day"}, {"type": "colRef", "col": "placedAt"}]
+          },
+          "as": "day"
+        },
+        {"expr": {"type": "colRef", "col": "customerId"}}
+      ],
+      "aggregates": [{"fn": "count", "as": "n"}, {"fn": "sum", "arg": {"type": "colRef", "col": "amount"}, "as": "total"}]
+    }
+  }
+}
+```
+
+```typescript
 // Check status
-const status = await client.materializedQueries.status('active_users_summary');
+const status = await client.materializedQueries.status('filter');
 // status.state: 0=Building, 1=Ready, 2=Rebuilding, 3=Error
 // status.rowCount, status.lastUpdatedUtc, status.errorMessage
 
@@ -2395,13 +3173,13 @@ const status = await client.materializedQueries.status('active_users_summary');
 // stream runs, however promptly each commit is applied.
 
 // Query results (returns all rows; options reserved for future use)
-const results = await client.materializedQueries.query('active_users_summary');
+const results = await client.materializedQueries.query('filter');
 // results.columns / results.data: the column arrays the server sends (Lead S14, 0.6.0); results.rowCount
 // results.rows: Record<string, unknown>[] — the same cells as objects
 // results.stats: { rowsScanned, rowsReturned, executionMs }; results.token
 
 // Drop
-await client.materializedQueries.drop('active_users_summary');
+await client.materializedQueries.drop('filter');
 
 // Refresh (BL-419, 0.1.22): refresh() now resolves the outcome instead of void.
 // "complete" (200) only reaches you with await: true; "scheduled" (202) means the rebuild is
@@ -2409,34 +3187,33 @@ await client.materializedQueries.drop('active_users_summary');
 // is never cancelled. A 202 with an empty body (an already-deployed server hitting the
 // ambient-timeout race this fix closes server-side) also resolves "scheduled" rather than
 // throwing; a 200 with an empty body still throws — that's a real protocol violation.
-const outcome = await client.materializedQueries.refresh('active_users_summary', { await: true });
+const outcome = await client.materializedQueries.refresh('filter', { await: true });
 // outcome: "complete" | "scheduled"
 
 // refreshAndWait() (BL-419, 0.1.22) is the answer to "after a 202, how do I know it's done?"
 // — it issues the refresh and, on "scheduled", polls status() until the query leaves Rebuilding.
-const finished = await client.materializedQueries.refreshAndWait('active_users_summary', {
+const finished = await client.materializedQueries.refreshAndWait('filter', {
   timeoutMs: 5 * 60_000,   // optional caller deadline; default: none
   pollIntervalMs: 2000,    // optional; default 2000, floor 250
 });
 // Throws if the query reaches state 3 (Error), or if timeoutMs elapses.
 ```
 
-**Windows** (**Horizon, 0.5.0**): `create` takes `window: { keep, column? }` (`MaterializedQueryWindow`) on an `aggregate` with
-a time bucket or a `topNPerGroup` grouped by a time column; the result stores only its groups within `keep` of the server's clock, and
+A result is read with `materializedQueries.query(name)`, or through the query builder with the result's name as the source,
+`client.query('filter')`.
+
+**Windows** (**Horizon, 0.5.0**): `create` takes `window: { keep, column? }` (`MaterializedQueryWindow`) as its third argument, for an aggregate with
+a time bucket or a top-N per group grouped by a time column; the result stores only its groups within `keep` of the server's clock, and
 a read of an older range is computed from the source. `status()` reports `window` and `horizon` (ISO-8601 UTC). A window over a table
 with retention is refused. See [Materialized Queries](../guides/materialized.md).
 
 ```typescript
-await client.materializedQueries.create({
-  name: 'candles_1m',
-  sourceTable: 'trades',
-  type: MaterializedQueryType.Aggregate,
-  config: {
-    groupByColumns: [{ column: 'Ticker' }, { column: 'Ts', function: 'truncateToMinute', outputName: 'Minute' }],
-    aggregates: [{ function: 'count', outputName: 'n' }],
-  },
-  window: { keep: '7d' },
-});
+await client.materializedQueries.create('candles_1m',
+  client.query('trades')
+    .groupBy(fx.col('Ticker'), fx.dateTrunc('minute', fx.col('Ts')).as('Minute'))
+    .aggregate(agg.count().as('n'))
+    .build(),
+  { window: { keep: '7d' } });
 const candles = await client.materializedQueries.status('candles_1m');
 candles.window;  // { keep: '7d' }
 candles.horizon; // groups before it are computed from the source on read
@@ -2535,7 +3312,7 @@ await client.table("pnl").insertMany([
 async function readPeriod(): Promise<Record<string, unknown>[]> {
   for (let attempt = 0; ; attempt++) {
     try {
-      return (await client.table("pnl").where("Period", "=", 2026).execute()).rows;
+      return (await client.query("pnl").where(fx.eq(fx.col("Period"), fx.lit(2026))).execute()).rows;
     } catch (e) {
       if (!(e instanceof AoudaConflictError && e.code === "TOKEN_UNSATISFIED") || attempt >= 40) throw e;
       await new Promise((resolve) => setTimeout(resolve, 250));
@@ -2544,12 +3321,12 @@ async function readPeriod(): Promise<Record<string, unknown>[]> {
 }
 
 // Zero revenue makes Margin a division by zero: its value is null, and explain says why.
-await client.table("pnl").where("Field", "=", "Revenue").update({ value: 0 });
+await client.table("pnl").update(fx.eq(fx.col("Field"), fx.lit("Revenue")), { value: 0 });
 const why = await client.table("pnl").explain({ Field: "Margin", Period: 2026 }, "value");   // why.reason: "division by zero."
 
 // Only the server writes a formula row's value.
 try {
-  await client.table("pnl").where("Field", "=", "Profit").update({ value: 5 });
+  await client.table("pnl").update(fx.eq(fx.col("Field"), fx.lit("Profit")), { value: 5 });
 } catch (e) {
   if (!(e instanceof FormulaConflictError && e.kind === "valueWriteRefused")) throw e;
 }
@@ -2594,11 +3371,11 @@ try {
 
 ## 14) Columnar Output
 
-For high-performance data processing, bypass row conversion and get the raw columnar payload directly. `select()` takes rest args (not an array):
+For high-performance data processing, bypass row conversion and get the raw columnar payload directly. `select()` takes expressions as rest args (not an array):
 
 ```typescript
-const columnar = await client.table('events')
-  .select('timestamp', 'value')
+const columnar = await client.query('events')
+  .select(fx.col('timestamp'), fx.col('value'))
   .limit(10000)
   .toColumnar();
 
@@ -2641,10 +3418,10 @@ that range as a `bigint` (any other cell as `raw(r)` gives it), and a `bigint` i
 query's argument, an inserted value — is sent as its digits:
 
 ```typescript
-const result = await client.table('events').limit(100).execute();
+const result = await client.query('events').limit(100).execute();
 const id = result.typedColumns?.find((c) => c.name === 'id');
 const key = id?.exact(0) ?? result.rows[0].id;         // 9007199254740993n, not 9007199254740992
-await client.table('events').where('id', '=', key).delete();
+await client.table('events').delete(fx.eq(fx.col('id'), fx.lit(key)));
 ```
 
 A result read as JSON (an older server) has no `typedColumns`, so its keys past 2^53 cannot be recovered.
@@ -2668,13 +3445,14 @@ exactly (a `Timestamp` primary key with sub-millisecond ticks, which the millise
 | P5 | Core client, query builder, CRUD, schema, type generation CLI | Foundation |
 | P6 | Multi-database support | `new AoudaClient({ database: 'db2' })` |
 | P10 | WebSocket transport, streaming API | Real-time subscriptions |
-| P14 | Server-side count, WhereClause groups | `count()`, nested `whereGroup` |
-| P15 | All join types (inner/left/right/full/cross), chained joins, multi-column keys | `join()`, `leftJoin()`, `rightJoin()`, `fullJoin()`, `crossJoin()` |
-| P16 H.1 | Aggregate query builder | `sum()`, `min()`, `max()`, `groupBy()` |
-| P16 H.2 | Extended filter operators | `where(col, 'in', [...])`, `'notIn'`, `'like'`, `'isNull'`, `'isNotNull'`, `'between'` |
+| P14 | Server-side count, nested predicates | `agg.count()`, `fx.and` / `fx.or` (**Query-3, next train**) |
+| P15 | All join types (inner/left/right/full/cross, and semi/anti from Query-3), chained joins, multi-column keys | `innerJoin()`, `leftJoin()`, `rightJoin()`, `fullJoin()`, `semiJoin()`, `antiJoin()`, `crossJoin()` |
+| P16 H.1 | Aggregate query builder | `agg.sum()`, `agg.min()`, `agg.max()`, `groupBy()`, `aggregate()` |
+| P16 H.2 | Extended filter operators | `fx.in()`, `fx.nin()`, `fx.like()`, `fx.isNull()`, `fx.isNotNull()` |
 | P16 H.3 | Materialized queries client API | `client.materializedQueries.*` |
 | P16 H.4 | Columnar output API | `.toColumnar()` |
 | P16 H.5 | Schema seed CLI | `npx @aouda/client schema seed` |
 | P16 H.6 | Admin API coverage (cluster, backup, config, node) | `client.admin.cluster.*`, `client.admin.backup.*`, etc. |
 | P16 G.1–G.4 | MCP cluster tools + docs | `createAoudaClusterMcpToolSet()` |
 | BL-126b (0.1.6) | `DiffSummary.columnsAltered` field; `UpdateColumnAutoIncrement` schema change type surfaced in diffs | `diff.summary.columnsAltered` |
+| Query-3 (next train) | One composable query spec: `client.query(...)`, `fx`, `agg`, `source`, `on`, paging by cursor, expression writes, `materializedQueries.create(name, spec)` | `build()`, `execute()`, `pages()`, `subscribe()` |

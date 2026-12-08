@@ -7,7 +7,7 @@ parent: "Guides"
 # How to build apps effortlessly with Aouda
 
 Document status: Complete (BL-183)  
-Last updated: 2026-08-20
+Last updated: 2026-12-08
 
 Most databases give you a place to put rows. To turn that into an application you then build a tier: a read gateway that translates HTTP into queries, a streaming relay that fans changes out to browsers, an auth proxy, an ingest worker that tidies incoming data, a rollup job, and an endpoint whose entire job is to return a total count. None of those hops add trust or make a decision. They exist because the database could not be spoken to safely from where the user is.
 
@@ -42,7 +42,7 @@ Each row below is a service you would normally write, deploy, monitor, and versi
 
 | The hop you would normally deploy | What it actually does | What you declare instead | Read |
 |---|---|---|---|
-| **Read gateway / BFF** — `GET /orders/:id/overview` forwards to a service that builds a query and maps the result back | Nothing. It does not change the data and it does not change the trust: the JWT is Aouda-issued and Aouda validates it | A **named query** in `aouda.schema.json`, identified by the SHA-256 of its canonical form and pinned into your bundle at build time. Adding a field becomes a schema PR that CI can diff for access widening | [Named queries](named-queries.md) |
+| **Read gateway / BFF** — `GET /orders/:id/overview` forwards to a service that builds a query and maps the result back | Nothing. It does not change the data and it does not change the trust: the JWT is Aouda-issued and Aouda validates it | A **named query** in `aouda.schema.json`, identified by its unique name (a query spec with parameters, **Query-3, next train**). Adding a field becomes a schema PR that CI can diff for access widening | [Named queries](named-queries.md) |
 | **Streaming relay** — a hub that holds one subscription and re-broadcasts rows over its own WebSocket | Fan-out, and it hides how many subscriptions you really have | **Subscribe by name** directly from the browser: paged snapshots ending in `snapshot_complete`, a server-emitted `gap` with `resume_from`, `re_auth` on token refresh, and fan-out that costs O(authorization classes) rather than O(subscribers) | [Subscribe by name](named-queries.md#subscribe-by-name) · [Real-time](real-time.md) |
 | **Auth proxy** — forwards sign-in, refresh, sign-out to the database's auth endpoints | Nothing, for the user-facing half | The data-plane **auth endpoints**, called directly from the browser with no key. Keep server-side only what needs a backend's key | [Auth setup](../auth/setup.md) · [Client integration](../auth/client-integration.md) |
 | **Ingest / normalization worker** — drops malformed rows, trims a string, rounds a price, derives a column, fans rows to two tables | Checks, derived values, and routing — all of which are pure functions of the row | `checks`, `derived`, and `route` / `tee` **on the table**, evaluated at insert time. Keep the worker for anything needing a lookup, a loop, or an outbound call | [Insert-time transforms](insert-transforms.md) |
@@ -93,14 +93,23 @@ aouda databases create --name tasks
   },
   "namedQueries": {
     "tasks.page": {
-      "table": "Task",
-      "select": ["id", "title", "done", "createdAt"],
-      "limit": 25,
-      "limitParam": "pageSize",
-      "offsetParam": "pageOffset",
+      "spec": {
+        "from": { "table": "Task" },
+        "where": {
+          "type": "call", "fn": "eq",
+          "args": [{ "type": "colRef", "col": "done" }, { "type": "param", "name": "done" }]
+        },
+        "select": [
+          { "expr": { "type": "colRef", "col": "id" } },
+          { "expr": { "type": "colRef", "col": "title" } },
+          { "expr": { "type": "colRef", "col": "done" } },
+          { "expr": { "type": "colRef", "col": "createdAt" } }
+        ],
+        "orderBy": [{ "expr": { "type": "colRef", "col": "createdAt" }, "descending": true }],
+        "offset": { "type": "param", "name": "pageOffset" },
+        "limit": { "type": "param", "name": "pageSize" }
+      },
       "count": true,
-      "orderBy": [{ "column": "createdAt", "descending": true }],
-      "where": { "and": [{ "column": "done", "op": "eq", "param": "done" }] },
       "params": {
         "done":       { "required": true },
         "pageSize":   { "min": 1, "max": 25 },
@@ -114,7 +123,10 @@ aouda databases create --name tasks
       "op": "update",
       "table": "Task",
       "limit": 1,
-      "where": { "and": [{ "column": "id", "op": "eq", "param": "id" }] },
+      "where": {
+        "type": "call", "fn": "eq",
+        "args": [{ "type": "colRef", "col": "id" }, { "type": "param", "name": "id" }]
+      },
       "set": { "done": { "param": "done" } },
       "returning": ["id", "done"],
       "params": { "id": { "required": true }, "done": { "required": true } },
@@ -124,7 +136,7 @@ aouda databases create --name tasks
 }
 ```
 
-Three things in that file are worth naming, because each one is a service you did not write. `checks` rejects an empty title at the database, so no caller can bypass it. `derived` normalizes `title` into a stored, indexable, **sortable** column at write time. `select` is the entire column exposure — `titleNorm` and `ownerId` are not in it, so a browser cannot read them.
+Three things in that file are worth naming, because each one is a service you did not write. `checks` rejects an empty title at the database, so no caller can bypass it. `derived` normalizes `title` into a stored, indexable, **sortable** column at write time. `spec.select` is the entire column exposure — `titleNorm` and `ownerId` are not in it, so a browser cannot read them. (**Query-3, next train**) A named query is a **query spec with holes**: the same `spec` `POST /query` takes, with `param` nodes where the caller's arguments go; `spec.limit` is a parameter capped by its declared `max`, and an unbound `pageSize` is that `max`.
 
 The fourth is in the other file. **Who may run these names, and on which rows, is in `aouda.json`**, the declaration:
 
@@ -330,7 +342,7 @@ Add the review **now**, on day one. Adding it after ten named queries exist mean
 
 ```bash
 # Verify, do not assume
-Q='{"database":"appdb","table":"Order","limit":1}'
+Q='{"database":"appdb","from":{"table":"Order"},"limit":1}'
 curl -s -o /dev/null -w '%{http_code}\n' -X POST https://data.example.com/api/databases/appdb/query \
   -H "Content-Type: application/json" -d "$Q"   # expect 404
 curl -s -o /dev/null -w '%{http_code}\n' -X POST https://admin.internal/api/databases/appdb/query \
@@ -375,25 +387,32 @@ MFA (TOTP) is available, and password-reset and OTP delivery are configurable th
 
 #### 5. Author every read as a named query
 
-**What you do.** For each screen, write a definition: the table, an explicit `select`, a capped `limit`, a `where` whose values are parameters, and constraints on those parameters.
+**What you do.** For each screen, write a definition: a `spec` with the table, an explicit `select`, a capped `limit`, a `where` whose values are parameters, and constraints on those parameters.
 
-**Why here.** The client sends a **name plus arguments**. It cannot name a table, a column, an operator, or a sort direction — so the set of queries your application can issue is a finite, reviewable list that CI can diff, and whose cost is checked when you apply the schema (`1 + joinCount`, capped at 3 joins).
+**Why here.** The client sends a **name plus arguments**. It cannot name a table, a column, a function, or a sort direction — so the set of queries your application can issue is a finite, reviewable list that CI can diff, and whose cost is checked when you apply the schema (`1 + joinCount`, capped at 3 joins).
 
 ```json
 "orders.page": {
-  "table": "Order",
-  "select": ["id", "reference", "status", "total", "createdAt"],
-  "limit": 25,
-  "limitParam": "pageSize",
-  "offsetParam": "pageOffset",
-  "count": true,
-  "orderBy": [{ "column": "createdAt", "descending": true }],
-  "where": {
-    "and": [
-      { "column": "tenantId", "op": "eq",  "param": "tenantId" },
-      { "column": "status",   "op": "in",  "param": "statuses" }
-    ]
+  "spec": {
+    "from": { "table": "Order" },
+    "where": {
+      "type": "call", "fn": "and", "args": [
+        { "type": "call", "fn": "eq", "args": [{ "type": "colRef", "col": "tenantId" }, { "type": "param", "name": "tenantId" }] },
+        { "type": "call", "fn": "in", "args": [{ "type": "colRef", "col": "status" }, { "type": "param", "name": "statuses" }] }
+      ]
+    },
+    "select": [
+      { "expr": { "type": "colRef", "col": "id" } },
+      { "expr": { "type": "colRef", "col": "reference" } },
+      { "expr": { "type": "colRef", "col": "status" } },
+      { "expr": { "type": "colRef", "col": "total" } },
+      { "expr": { "type": "colRef", "col": "createdAt" } }
+    ],
+    "orderBy": [{ "expr": { "type": "colRef", "col": "createdAt" }, "descending": true }],
+    "offset": { "type": "param", "name": "pageOffset" },
+    "limit": { "type": "param", "name": "pageSize" }
   },
+  "count": true,
   "params": {
     "tenantId":   { "required": true },
     "statuses":   { "required": true, "maxItems": 8 },
@@ -406,9 +425,10 @@ MFA (TOTP) is available, and password-reset and OTP delivery are configurable th
 
 The fields that make a real UI possible, each of which is often the reason a team keeps a BFF:
 
-- **`count: true`** → `totalMatches` on the same response, so a footer renders "1–25 of 412" in one round trip. Count ignores limit/offset. Apply **rejects** a count whose cost is not bounded (`NAMED_QUERY_COUNT_UNBOUNDED`) rather than quietly allowing a full scan.
-- **`limit` / `limitParam`, `offset` / `offsetParam`** — the cap is mandatory; `limitParam` lets the caller choose a *smaller* page; omitted `offsetParam` binds skip **0** (the cap is max skip, not the default). A non-zero offset disqualifies subscribe but HTTP paging still works.
-- **`distinct: true`** — and when every distinct column is a raw partition key and the predicate touches only partition keys, one constrained key is enough to pass the partition-filter rule. That is your "which values exist for this key?" filter dropdown. It is a scan pruned to that key, answered from row-group statistics where they hold the values (**architecture review, 0.3.0** — it used to be answered from the partition directories, which listed partitions whose rows had been deleted).
+- **`count: true`** → `totalMatches` on the same response, so a footer renders "1–25 of 412" in one round trip. Count ignores limit/offset and is the same on every page. Apply **rejects** a count whose cost is not bounded (`NAMED_QUERY_COUNT_UNBOUNDED`) rather than quietly allowing a full scan.
+- **`spec.limit` and `spec.offset` as parameters** (**Query-3, next train**) — the cap is mandatory: a `limit` that is a `param` node needs a `max` in its `params` entry, and that `max` is the page size when the caller sends none; the caller may choose a *smaller* page. An unbound `offset` parameter binds skip **0** (its `max` is the largest skip, not the default). A non-zero offset disqualifies subscribe but HTTP paging still works.
+- **`after` / `nextCursor`** (**Query-3, next train**) — a page with more rows after it carries `nextCursor`; send it back as `after` with the same arguments for the next page. Offset paging and cursor paging are both available.
+- **`distinct: true`** in the `spec` — and when every distinct column is a raw partition key and the predicate touches only partition keys, one constrained key is enough to pass the partition-filter rule. That is your "which values exist for this key?" filter dropdown. It is a scan pruned to that key, answered from row-group statistics where they hold the values (**architecture review, 0.3.0** — it used to be answered from the partition directories, which listed partitions whose rows had been deleted).
 - **`joins`** — up to three, so a detail page is one request instead of a waterfall.
 - **The batch envelope** — up to **32** named queries in one request, from **one read snapshot**, costing **one** rate-limit permit. A dashboard's ten independent panels cannot disagree with each other, and burn one permit instead of ten. A batch needs a credential: a signed-in user has one, `anonymous` does not, so a public page executes its queries one by one.
 
@@ -422,13 +442,40 @@ const [summary, recent, alerts] = await client.namedQueries.batch([
 
 Use **joins** when one panel's filter comes from another panel's data; use **batch** when the panels are genuinely independent. Full authoring reference, execute/batch/subscribe, and the error table: [Named queries and mutations](named-queries.md).
 
-**Alternatives.** A trusted backend whose principal has `read` statements can still run **ad-hoc queries** on the admin listener with the full builder — filters, joins, grouped aggregates, `selectExpr` — see [Query execution](query.md). Use that for reporting, internal tools, and anything where the query genuinely cannot be enumerated ahead of time. Pre-aggregation belongs in step 8.
+**Alternatives.** A trusted backend whose principal has `read` statements can still run **ad-hoc queries** on the admin listener with the full query builder — filters, joins, grouped aggregates, select expressions — see [Query execution](query.md). The builder writes the same spec a definition holds, with a `database` and without the holes (**Query-3, next train**). Use that for reporting, internal tools, and anything where the query genuinely cannot be enumerated ahead of time.
+
+```typescript
+import { agg, desc, fx } from "@aouda/client";
+
+// a backend holding a key, on the admin listener
+const { rows } = await client.query("Order")
+  .where(fx.eq(fx.col("tenantId"), fx.lit("acme")))
+  .groupBy(fx.col("status").as("status"))
+  .aggregate(agg.count().as("n"), agg.sum(fx.col("total")).as("revenue"))
+  .orderBy(desc(fx.col("revenue")))
+  .execute();
+```
+
+```csharp
+using Aouda.Abstractions.Query;
+using static Aouda.Abstractions.Query.Ex;
+
+var result = await client.QueryAsync(
+    Query.From("Order")
+        .Where(Eq(Col("tenantId"), Literal("acme")))
+        .GroupBy(Col("status").As("status"))
+        .Aggregate(Agg.Count().As("n"), Agg.Sum(Col("total")).As("revenue"))
+        .OrderBy(Col("revenue").Desc())
+        .Build());
+```
+
+Pre-aggregation that must stay current belongs in step 8.
 
 #### 6. Author every write as a named mutation, and push validation into the table
 
 **What you do.** Declare `namedMutations` for the writes a client may perform, and move row-shaped validation and normalization onto the table itself.
 
-**Why here.** A `check` cannot be bypassed by a new caller, a forgotten code path, or a bulk import. A `derived` column is computed once, at write time, stored, indexed, and — importantly — **sortable**, which read-time expressions are not.
+**Why here.** A `check` cannot be bypassed by a new caller, a forgotten code path, or a bulk import. A `derived` column is computed once, at write time, stored, indexed, and — importantly — **sortable** from its stored value.
 
 ```json
 "transforms": [
@@ -480,9 +527,9 @@ Do not hand-roll the frames. Both SDKs return the same subscription object as ta
 | Send-buffer high-water mark | 1 MiB | close with `SLOW_CONSUMER` |
 | Other requests per identity | 60 permits / 60 s | `429 IDENTITY_QUOTA_EXCEEDED` + `Retry-After` |
 
-So: **make subscriptions collection-shaped, not item-shaped.** A named query taking a list parameter (`{ "column": "id", "op": "in", "param": "ids" }`, capped with `maxItems`) lets one subscription cover a whole grid. A query taking a single id, subscribed once per row with a different id each time, is one distinct subscription per row and hits 32 at 32 rows; SDK sharing does not merge those, because the arguments differ. And measure real permit usage against `Aouda:IdentityQuota:PermitLimit` before cutover — do not raise the limit first and measure afterwards. A subscribe attempt costs no permit (**BL-1383, 0.11.0**); it is bounded by the subscribe-rate bucket instead.
+So: **make subscriptions collection-shaped, not item-shaped.** A named query taking a list parameter (`in(colRef id, param ids)`, capped with `maxItems`) lets one subscription cover a whole grid. A query taking a single id, subscribed once per row with a different id each time, is one distinct subscription per row and hits 32 at 32 rows; SDK sharing does not merge those, because the arguments differ. And measure real permit usage against `Aouda:IdentityQuota:PermitLimit` before cutover — do not raise the limit first and measure afterwards. A subscribe attempt costs no permit (**BL-1383, 0.11.0**); it is bounded by the subscribe-rate bucket instead.
 
-> **Be honest about `conflate`.** It holds only a **value update** to a row that is visible before *and* after. On an **insert-only** stream — a tick feed, an event log, an audit table — it reduces the event rate by **zero**, and `values_skipped` never fires. Conflation never collapses an insert, a delete, or a row leaving your visibility scope, because a client that misses one of those has a permanently wrong grid. For last-value-per-key, model it as a `latestPerKey` materialized query (step 8) and subscribe to that. Be precise about what that buys you: the MQ result table holds one row per key, so the grid stays bounded no matter how many ticks arrive — but MQ upserts do not carry `prev` today, so a subscribe over the MQ does not throttle the **event rate** either. It is the correct catalog shape, not a rate limiter. If you need a hard cap on messages per second right now, that belongs in a service that owns the fan-out. Details and the current caveats: [conflate is a no-op on insert-only streams](browser-tier-read-limits.md#conflate-is-a-no-op-on-insert-only-streams).
+> **Be honest about `conflate`.** It holds only a **value update** to a row that is visible before *and* after. On an **insert-only** stream — a tick feed, an event log, an audit table — it reduces the event rate by **zero**, and `values_skipped` never fires. Conflation never collapses an insert, a delete, or a row leaving your visibility scope, because a client that misses one of those has a permanently wrong grid. For last-value-per-key, model it as a latest-per-key materialized query (a `group.pick` of one row; step 8) and subscribe to that. Be precise about what that buys you: the MQ result table holds one row per key, so the grid stays bounded no matter how many ticks arrive — but MQ upserts do not carry `prev` today, so a subscribe over the MQ does not throttle the **event rate** either. It is the correct catalog shape, not a rate limiter. If you need a hard cap on messages per second right now, that belongs in a service that owns the fan-out. Details and the current caveats: [conflate is a no-op on insert-only streams](browser-tier-read-limits.md#conflate-is-a-no-op-on-insert-only-streams).
 
 **Alternatives, in descending order of preference.** WebSockets blocked by a proxy? The client falls back to **HTTP long-poll** automatically (`streaming.enableLongPollFallback`, on by default). Need to disable streaming entirely? Poll a named query on an interval — you keep name identity, reviewability, and `totalMatches`; you lose latency and you spend more permits. Genuinely need fan-out to more clients than the caps allow, or a wire protocol Aouda does not speak? Keep a relay, and let it hold **one** subscription per authorization class. That is a real answer for a real constraint. Streaming internals, wire modes, and reconnect playbooks: [Real-time streaming](real-time.md).
 
@@ -492,37 +539,50 @@ So: **make subscriptions collection-shaped, not item-shaped.** A named query tak
 
 **Why here.** A rollup job you deploy recomputes on a schedule and is wrong between runs. A materialized query is maintained incrementally as the source changes, is a real catalog table under its own name, and can be subscribed to.
 
+<!-- the form of golden mq-latest-per-key and mq-aggregate, as a declaration; the fixture of examples/p40-browser-tier (latest_quote, candles_bid_1h) -->
 ```json
 "materializedQueries": {
   "latest_quote": {
-    "type": "latestPerKey",
-    "sourceTable": "Quote",
-    "groupBy": ["ticker"],
-    "orderBy": "ts",
-    "descending": true,
-    "select": ["ticker", "price", "ts"]
+    "spec": {
+      "from": { "table": "Quote" },
+      "group": {
+        "by": [{ "expr": { "type": "colRef", "col": "ticker" } }],
+        "pick": { "orderBy": [{ "expr": { "type": "colRef", "col": "ts" }, "descending": true }], "n": 1 }
+      },
+      "select": [
+        { "expr": { "type": "colRef", "col": "ticker" } },
+        { "expr": { "type": "colRef", "col": "price" } },
+        { "expr": { "type": "colRef", "col": "ts" } }
+      ]
+    }
   },
   "candles_1h": {
-    "type": "aggregate",
-    "sourceTable": "Quote",
-    "groupBy": ["ticker", { "column": "ts", "function": "TruncateToHour", "outputName": "hour" }],
-    "aggregates": [
-      { "function": "max",   "sourceColumn": "price", "outputName": "high" },
-      { "function": "min",   "sourceColumn": "price", "outputName": "low" },
-      { "function": "first", "sourceColumn": "price", "outputName": "open" },
-      { "function": "last",  "sourceColumn": "price", "outputName": "close" }
-    ]
+    "spec": {
+      "from": { "table": "Quote" },
+      "group": {
+        "by": [
+          { "expr": { "type": "colRef", "col": "ticker" } },
+          { "expr": { "type": "call", "fn": "dateTrunc", "args": [{ "type": "literal", "value": "hour" }, { "type": "colRef", "col": "ts" }] }, "as": "hour" }
+        ],
+        "aggregates": [
+          { "fn": "max",   "arg": { "type": "colRef", "col": "price" }, "as": "high" },
+          { "fn": "min",   "arg": { "type": "colRef", "col": "price" }, "as": "low" },
+          { "fn": "first", "arg": { "type": "colRef", "col": "price" }, "as": "open",  "orderBy": [{ "expr": { "type": "colRef", "col": "ts" } }] },
+          { "fn": "last",  "arg": { "type": "colRef", "col": "price" }, "as": "close", "orderBy": [{ "expr": { "type": "colRef", "col": "ts" } }] }
+        ]
+      }
+    }
   }
 }
 ```
 
-Three declarable types: `latestPerKey`, `aggregate`, and `filter`. Aggregate functions are `count`, `sum`, `min`, `max`, `average`, `first`, `last`. You read the result by its **`outputName`** — `high`, `open` — on every read path, and a named query over the result with an `execute` statement is what makes a browser-tier chart possible without an imperative admin call.
+(**Query-3, next train**) A materialized query is `{ "spec", "updateMode"?, "storage"?, "maxCoalesceMs"?, "window"?, "currency"? }`: a query spec under the `Maintainable` restriction, and nothing else to say about its type. The server **derives** the maintained shape from the spec: a `where` plus a `select` of columns is a **filter**; a `group` of columns (or `dateTrunc` of one) with `aggregates` is an **aggregate**; a `group.pick` of one row per key is a **latest-per-key** result (descending) or a **first-per-key** one (ascending); a `pick` of more rows, or with no `by`, is a **top-N**. Aggregate functions are `count`, `sum`, `min`, `max`, `avg`, `first`, `last`. A shape the maintainer cannot keep current (a join, `having`, `distinct`, `orderBy`, `limit`, `params`, `now()`) is refused `QUERY_SHAPE_NOT_MAINTAINABLE` at its member. You read the result by its **`as`** name — `high`, `open` — on every read path, and a named query over the result with an `execute` statement is what makes a browser-tier chart possible without an imperative admin call. A result's column list is **fixed when the query is created**.
 
 > **The map is desired state.** `"materializedQueries": { … }` **drops anything live that is not listed**, and `{}` drops all of them. Omitting the key entirely leaves them unmanaged. On an existing database, always `schema export` first rather than hand-adding a partial map.
 
 Lifecycle, refresh, incremental maintenance, and auto-routing (an ad-hoc query can be answered from a matching MQ without naming it): [Materialized queries](materialized.md).
 
-**Leader boards.** Declare `topNPerGroup` (`orderBy` + `n`, optional `groupBy`) so the result table is size N, not universe size. `firstPerKey` is MIN of `orderBy`, not arrival order. Top-N holds every observed source row in maintainer memory — use a compact per-key source. Query the result table by name (no planner auto-route). The source must have a primary key. Grouped aggregates on the data plane remain absent: an MQ is the sanctioned mechanism.
+**Leader boards.** Declare a `group.pick` of `n` rows (`orderBy` + `n`, optional `by`) so the result table is size N, not universe size. A first-per-key result is the minimum of its `orderBy`, not arrival order. Top-N holds every observed source row in maintainer memory — use a compact per-key source. Query the result table by name (no planner auto-route). The source must have a primary key. A caller cannot build a grouped aggregate on the data plane: an MQ, or a `group` in a named query, is the sanctioned mechanism.
 
 ### Phase 4 — Feed, ship, and run it
 
@@ -591,17 +651,17 @@ The showcase, and the table to check your feature list against. If something you
 
 | I need to build… | Use | Read |
 |---|---|---|
-| A paged table with "1–25 of 412" | Named query with `limit`/`limitParam`, `offsetParam`, `count: true` | [Paging, distinct, and count](named-queries.md#paging-distinct-and-count) |
-| A filter panel with several optional facets | One definition with `whenParamPresent: true` on each optional condition — omitting the arg skips the predicate entirely | [Optional predicates](browser-tier-read-limits.md#optional-predicates-whenparampresent) |
+| A paged table with "1–25 of 412" | Named query with `spec.limit` / `spec.offset` as parameters (each with a `max`), `count: true`; continue with `after` / `nextCursor` | [Paging, distinct, and count](named-queries.md#paging-distinct-and-count) |
+| A filter panel with several optional facets | One definition with an `ifParam` around each optional conjunct — omitting the arg skips the predicate entirely | [Optional predicates](named-queries.md#optional-predicates-ifparam) |
 | A filter dropdown of "values that exist" | Named query with `distinct: true` — one constrained key is enough when the columns are partition keys | [Paging, distinct, and count](named-queries.md#paging-distinct-and-count) |
 | Search-as-you-type over a name | A stored `derived` normalized column plus a prefix/`in` predicate. There is **no full-text search** | [Derived columns](insert-transforms.md#derived-columns) |
-| A sortable grid | Declare `orderByChoices` in the definition; caller picks with `orderByIndex`. Cursor paging is **not shipped** (BL-182) — use `offsetParam` | [Bounded sort choices](named-queries.md#bounded-sort-choices-orderbychoices--orderbyindex) |
+| A sortable grid | Declare `orderByChoices` in the definition; caller picks with `orderByIndex`. Page with `after` / `nextCursor`, or with an `offset` parameter | [Bounded sort choices](named-queries.md#bounded-sort-choices-orderbychoices--orderbyindex) |
 | A live-updating grid or ticker | `namedQueries.subscribe` by name, collection-shaped, list parameter capped with `maxItems` | [Subscribe by name](named-queries.md#subscribe-by-name) |
-| A "latest value per key" board | `latestPerKey` materialized query, subscribed. **Not** the raw table plus `conflate` | [Materialized queries](materialized.md) |
-| A chart over hourly/daily buckets | `aggregate` MQ with `TruncateToHour`, a named query over its result, read by `outputName` | [Materialized queries](materialized.md) |
+| A "latest value per key" board | A materialized query with a `group.pick` of one row per key, subscribed. **Not** the raw table plus `conflate` | [Materialized queries](materialized.md) |
+| A chart over hourly/daily buckets | An aggregate MQ grouped by `dateTrunc('hour', ts)`, a named query over its result, read by the aggregates' `as` names | [Materialized queries](materialized.md) |
 | A dashboard of N independent panels | The batch envelope — up to 32, one snapshot, one permit | [Batch](named-queries.md#batch-one-snapshot) |
 | A detail page joining several tables | One named query with `joins` (≤ 3). The caller's `execute` condition scopes the primary table; the joined tables are read as the query wrote them | [Named queries](named-queries.md) |
-| Ranking by a computed value ("top gainers by %") | A `computed` output on an `aggregate` MQ — physically stored and orderable. Or a `derived` column on a base table. Expression `orderBy` on runtime columns is **not shipped** (BL-183) | [No expression orderBy](browser-tier-read-limits.md#no-expression-orderby) |
+| Ranking by a computed value ("top gainers by %") | A computed `select` output on an aggregate MQ — physically stored and orderable. Or a `derived` column on a base table. An `orderBy` key may also be an expression the definition writes (**Query-3, next train**) | [Ordering by an expression](browser-tier-read-limits.md#ordering-by-an-expression) |
 | A record create/edit/delete form | Named mutations with `set`, `returning`, and capped `limit`; `checks` on the table | [Named mutations](named-queries.md#named-mutations) |
 | Server-side validation nobody can bypass | `checks`, `unique`, `references` — all enforced on write | [Insert-time transforms](insert-transforms.md) |
 | A bulk import or a migration | Bulk load, multi-table atomic, idempotency keys, identity-insert | [Bulk load](bulk-load.md) |
@@ -617,7 +677,7 @@ The showcase, and the table to check your feature list against. If something you
 | Semantic search / recommendations | `Vector` / `MdVector` columns and nearest-neighbour search — **engine and .NET only**, not in `@aouda/client` | [Graph and vector](graph-vector.md) |
 | Relationship traversal (who follows whom) | Edge tables, traverse / k-hop / shortest-path — **engine and .NET only** | [Graph and vector](graph-vector.md) |
 | Market data, quotes, OHLC candles | The end-to-end worked use case | [Market data and stock quotes](market-data.md) |
-| Reporting and ad-hoc analysis | Ad-hoc queries with joins and grouped aggregates from a **trusted** caller on the admin listener | [Query execution](query.md) |
+| Reporting and ad-hoc analysis | Ad-hoc query specs (`client.query(...)`, `Query.From(...)`) with joins and grouped aggregates from a **trusted** caller on the admin listener | [Query execution](query.md) |
 | A data export | Ad-hoc query or bulk read from a service; paged named query for a user-facing export | [Query execution](query.md) |
 | Soft deletes and history | A `deleted`/`validFrom` column plus a `filter` MQ for the live view | [Materialized queries](materialized.md) |
 | Reading your own writes off a replica | Read preference (`Primary` is the default) | [Replication](replication.md) |
@@ -639,7 +699,7 @@ The path above is the one that removes the most work. It is not the only support
 | No credential may ever reach the browser | **Pattern C**: your backend holds a key and calls the same named queries | The BFF stays. You keep name identity, reviewability, and bounded cost | [Pattern C](../auth/architecture.md#pattern-c--a-backend) |
 | Users must sign in with your corporate IdP | Backend authenticates against the IdP and holds a key; or use Aouda email/password + MFA | A hosted OAuth authorization server (login page, social login, consent) and token introspection are **not shipped** | [Authentication that exists](direct-client-access.md#authentication-that-exists) |
 | Pure Node/JS CI, cannot add .NET | `npx @aouda/client schema diff` on the schema; review `aouda.json` in the pull request | `aouda plan` and `policy explain` before the merge | [Schema CI/CD](schema-cicd.md) |
-| Your team needs SQL | A trusted service using the fluent query builder; ad-hoc queries on admin | There is **no SQL surface** | [Query execution](query.md) |
+| Your team needs SQL | A trusted service using the query builder (`client.query(...)`, `Query.From(...)`); ad-hoc queries on admin | There is **no SQL surface** | [Query execution](query.md) |
 | Regulated: the database may not be internet-reachable | Gateway pattern — but still author reads as named queries and review both files | The extra hop. You keep every reviewability property | [Division of responsibility](division-of-responsibility.md) |
 | Native mobile or desktop app, not a browser | Identical to the browser path for data — same data-plane listener, no key, same names. Sign-in: email/password in the app, or **native sign-in through the browser** — the signed-in web front issues a PKCE code, the app redeems it for its own session, MFA carried (**NativeClients, 0.4.0**). Persist the rotated refresh token (`onTokensChanged`) | Nothing | [Native apps](../clients/typescript.md#with-authentication) · [Direct client access](direct-client-access.md) |
 | Edge / serverless functions | Treat them as trusted services with a key; mind connection lifetime and that subscriptions want a long-lived socket | Streaming from a short-lived function | [Direct client access](direct-client-access.md) |
@@ -708,18 +768,18 @@ If you are an AI agent writing an application against Aouda, this section is you
 | Use the batch envelope for independent panels, joins for dependent ones | Fire N independent executes on page load |
 | Push row validation into `checks` and normalization into `derived` | Validate only in the client, or in one of several callers |
 | State that `conflate` is a no-op on insert-only streams | Recommend `conflate` for a tick feed or event log |
-| Read an aggregate MQ by its `outputName` (`high`, `open`) | Read internal state columns (`_max_bid`, `_first_open_val`) |
+| Read an aggregate MQ by its aggregates' `as` names (`high`, `open`) | Read internal state columns (`_max_bid`, `_first_open_val`) |
 | Run `aouda plan` and `policy explain` before declaring done | Widen a `select` or a statement without reading its diff |
-| Say "not shipped" and link the alternative | Invent cursor paging, expression `orderBy`, a SQL surface, a hosted OAuth login page, or full-text search. (`whenParamPresent`, `orderByChoices`, `collapse_inserts`, `computed` MQ outputs, `topNPerGroup`, `firstPerKey`, and a named query's declared `aggregates` / `groupBy` / `perKey` (**BL-796, 0.3.0**) **are** shipped — do not list them as absent) |
+| Say "not shipped" and link the alternative | Invent a SQL surface, a hosted OAuth login page, or full-text search. (`ifParam`, `orderByChoices`, cursor paging with `after`, an expression in `orderBy`, `collapse_inserts`, computed MQ outputs, `group.pick` results, and a named query's declared `group` **are** shipped — do not list them as absent) |
 
 ### Per-screen decision procedure
 
 For each screen or feature, in order:
 
 1. **Is the data already in a table?** If not, step 1 of the build sequence.
-2. **Can the read be expressed as one definition** — one table plus ≤ 3 joins, an explicit `select`, a capped `limit`, values as parameters? If yes, write a named query. If it needs a groupBy, declare `aggregates` / `groupBy` in the definition (**BL-796, 0.3.0**); if the rollup must stay current as rows arrive, or be subscribed to, write a materialized query and read *that*. If it needs a lookup, a loop, or an outbound call, it is a service.
+2. **Can the read be expressed as one definition** — one table plus ≤ 3 joins, an explicit `select`, a capped `limit`, values as parameters? If yes, write a named query. If it needs a grouped aggregate, declare a `group` in the definition (**BL-796, 0.3.0**); if the rollup must stay current as rows arrive, or be subscribed to, write a materialized query and read *that*. If it needs a lookup, a loop, or an outbound call, it is a service.
 3. **Does the screen need a total?** Add `count: true`. If apply rejects it with `NAMED_QUERY_COUNT_UNBOUNDED`, the definition's cost is not bounded — cover the partition keys or drop the count. Do not add a count endpoint.
-4. **Does it need to update live?** Subscribe by name, collection-shaped. If the table is insert-only, do not reach for `conflate` — it holds value updates only. Model a `latestPerKey` MQ and subscribe to that: it bounds the grid to one row per key, which is the shape you want, though it does not throttle the event rate today.
+4. **Does it need to update live?** Subscribe by name, collection-shaped. If the table is insert-only, do not reach for `conflate` — it holds value updates only. Model a latest-per-key MQ (a `group.pick` of one row) and subscribe to that: it bounds the grid to one row per key, which is the shape you want, though it does not throttle the event rate today.
 5. **Is the data user-scoped?** Put the condition in the `where` of the `execute` statement and verify with `policy explain`. Never filter by identity through a parameter — identity is read from the principal and is never an argument. Stamp it with `"derived": { "identity": "subject" }` and, when read scope and write scope differ, write one statement per action.
 6. **Does it write?** Named mutation, with the row rules as `checks` on the table.
 7. **Re-run the checks.** `schema validate`, `schema diff`, `aouda plan`, `policy explain`.
@@ -741,14 +801,14 @@ Branch on `error`; on a refusal of the credential or the policy, show its [`reme
 | Code | It means | Do |
 |---|---|---|
 | `NAMED_QUERY_SUBSCRIBE_REQUIRED` | You called table subscribe on the data plane | Use `namedQueries.subscribe(name, args)` |
-| `NAMED_QUERY_SUBSCRIBE_UNSUPPORTED` | The definition has joins, `selectExpr`, `distinct`, or an offset | Split the view, or poll it — HTTP execute still works |
+| `QUERY_STAGE_NOT_SUBSCRIBABLE` (**Query-3, next train**) | The definition holds a stage a standing result cannot: `joins`, `group`, `distinct`, a non-zero offset, `now()` | Split the view, or poll it — HTTP execute still works |
 | `SUBSCRIPTION_LIMIT_EXCEEDED` | Item-shaped subscriptions | Make the definition take a capped list parameter |
 | `IDENTITY_CONNECTION_LIMIT_EXCEEDED` (**BL-1383, 0.11.0**) | The identity already holds the maximum number of connections | Close unused sockets; do not retry in a loop |
 | `SUBSCRIBE_RATE_EXCEEDED` (**BL-1383, 0.11.0**) | Subscribing faster than the per-identity bucket refills | Wait `retry_after_ms`; pace a reconnect replay |
 | `429 IDENTITY_QUOTA_EXCEEDED` | Too many requests for one identity | Batch; honour `Retry-After`; then size the quota from measurement |
 | `PARTITION_FILTER_REQUIRED` | The predicate does not pin every partition key | Add `eq`/`in` on each one — [the exact rule](browser-tier-read-limits.md#partition-filter-rule) |
-| `NAMED_QUERY_UNCAPPED_LIMIT` | Missing `limit` at apply | Add a numeric cap |
-| `NAMED_QUERY_IDENTIFIER_PARAM` | You parameterized a table, column, operator, or direction | Not permitted, ever. Parameters are values only |
+| `NAMED_QUERY_UNCAPPED_LIMIT` | Missing `limit` at apply, or a `limit` parameter with no `max` | Add a numeric cap, or a `max` on the parameter |
+| `QUERY_EXPR_TYPE` on a `param` | You parameterized a unit, a column, a function, or a direction | Not permitted, ever. Parameters are values only |
 | `TRANSFORM_ROUTE_UNMATCHED` | A row matched no `route` | Declare a catch-all route to a quarantine table |
 | `401 AUTH_CREDENTIAL_MISSING` | No credential on the admin listener, or on a subscription | A browser calls the data-plane; a backend sends its key to admin; sign in before subscribing |
 
@@ -780,7 +840,7 @@ Before reporting the work complete:
 | A key in a frontend bundle | Anyone who reads the bundle holds it, and the admin listener is reachable if it ever escapes your network | No key: `anonymous`'s statements, then the user's session |
 | One subscription per row, each with its own id | 32 per connection is reached at 32 rows; SDK sharing does not merge distinct arguments | A capped list parameter, one subscription per view |
 | Ten independent executes on page load | Ten permits, and ten snapshots that can disagree | The batch envelope: one permit, one snapshot |
-| `conflate` on a tick feed | Zero reduction, and a false sense that throttling is handled | A `latestPerKey` MQ, subscribed — it bounds rows per key, not yet the event rate |
+| `conflate` on a tick feed | Zero reduction, and a false sense that throttling is handled | A latest-per-key MQ, subscribed — it bounds rows per key, not yet the event rate |
 | Raising `PermitLimit` because of a 429 | You have hidden the design problem and will find it again at scale | Measure, batch, then size the quota from the measurement |
 | A five-way join in one definition | The cost cap is not a tuning knob; a view needing it is telling you to split | Split the view, or pre-aggregate with an MQ |
 | A lookup table encoded as a `conditional` tree in `derived` | Unmaintainable, and it will outgrow the expression substrate | Keep the service — this is the case where a hop earns its place |
@@ -821,21 +881,22 @@ Before reporting the work complete:
 |---|---|---|
 | `404 NAMED_QUERY_NOT_FOUND` for a query you can see in Studio | The browser-tier caller has no `execute` statement for it | Write the statement; `whoami?database=` shows what the caller holds |
 | `401 AUTH_CREDENTIAL_MISSING` | No credential sent to the admin listener, or a subscribe before sign-in | Browser → data-plane; backend → admin with its key |
-| `NAMED_QUERY_SUBSCRIBE_REQUIRED` | `client.table(t).subscribe(...)` sends a target | `client.namedQueries.subscribe(name, args)` |
-| `NAMED_QUERY_SUBSCRIBE_UNSUPPORTED` | The definition has joins, `selectExpr`, `distinct`, or an offset | Only the live path is restricted; HTTP execute still works. Split the view or poll it |
+| `NAMED_QUERY_SUBSCRIBE_REQUIRED` | A subscribe that carries a query spec (`client.query(t)…subscribe(...)`) reached the data plane | `client.namedQueries.subscribe(name, args)` |
+| `QUERY_STAGE_NOT_SUBSCRIBABLE` (**Query-3, next train**) | The definition has joins, a `group`, `distinct`, a non-zero offset, or `now()` | Only the live path is restricted; HTTP execute still works. Split the view or poll it |
 | `SUBSCRIPTION_LIMIT_EXCEEDED` | Item-shaped subscriptions (distinct arguments per row) × N clients | A capped list parameter, one subscription per view |
 | `429 IDENTITY_QUOTA_EXCEEDED` on page load | N independent executes | Batch, honour `Retry-After`, then size `PermitLimit` from measurement |
 | Socket closed with `SLOW_CONSUMER` | 1 MiB send buffer exceeded — the client cannot keep up | Conflate value updates, narrow the projection, or reduce the subscription's scope |
 | `PARTITION_FILTER_REQUIRED` | The predicate does not pin every partition key. `in` **does** satisfy it; ranges and prefixes do not | Add `eq`/`in` on each partition key — [the exact rule](browser-tier-read-limits.md#partition-filter-rule) |
 | `NAMED_QUERY_COUNT_UNBOUNDED` at apply | `count: true` on a join, a `distinct`, or uncovered partition keys | Cover every partition key with a required `eq`/`in`, or drop the count |
-| `NAMED_QUERY_UNCAPPED_LIMIT` at apply | No numeric `limit` | Add the cap; `limitParam` does not replace it |
-| `NAMED_QUERY_IDENTIFIER_PARAM` at apply | A table, column, operator, or direction was parameterized | Not permitted. Write one definition per shape |
+| `NAMED_QUERY_UNCAPPED_LIMIT` at apply | No numeric `limit`, or a `limit` parameter with no `max` | Add the cap: an integer, or a `max` on the parameter |
+| `QUERY_EXPR_TYPE` at apply, at a `param` | A unit, column, function, or direction was parameterized | Not permitted. Write one definition per shape |
+| `QUERY_FORM_RETIRED` at apply or on `/query` (**Query-3, next train**) | A member of the earlier query shape (`table`, `selectExpr`, `limitParam`, a `WhereClause` `where`, …) | Write the spec form the message names |
 | `SCHEMA_EXPR_UNKNOWN_FUNCTION` at apply | Unknown `call` fn, wrong arity, or a non-literal cast type | Names are lowercase and the list is closed — [call functions](insert-transforms.md#call--string-and-rounding-functions) |
 | Every MQ disappeared after an apply | `materializedQueries` present but incomplete — the map is desired state | `schema export` first; omit the map entirely to leave MQs unmanaged |
 | Rows silently vanished after adding `route` | Change events follow storage, not the request | Query the target table, or use `tee` if you meant to keep both |
 | A whole batch was rejected for one bad row | A failed `check` fails the batch, by design | Pre-validate, or route suspect rows to quarantine. The row index is not on the error today |
-| `conflate` changed nothing | Insert-only stream — it holds value updates only | A `latestPerKey` MQ, subscribed. Expect fewer rows, not yet a lower event rate |
-| Aggregate MQ columns are `_max_bid`, not `high` | Reading internal state columns | Read by `outputName`; re-apply if the result schema is stale |
+| `conflate` changed nothing | Insert-only stream — it holds value updates only | A latest-per-key MQ, subscribed. Expect fewer rows, not yet a lower event rate |
+| Aggregate MQ columns are `_max_bid`, not `high` | Reading internal state columns | Read by the aggregate's `as` name; re-apply if the result schema is stale |
 | Studio shows a connect error | Studio is pointed at the data-plane listener | Studio and Hub use the **admin** URL |
 | Ingest throughput fell after adding transforms | Write amplification on small batches | Batch size is the tuning parameter; avoid stacking tees on a hot path |
 | `MEMORY_BUDGET_EXCEEDED` / 503 with `Retry-After` | The RSS ceiling is doing its job | [Sizing memory and WAL](sizing.md); raise the budget deliberately or demote a table. If the message says **refused by the server-level budget** (**BL-737, 0.2.0**), the database's own budget had room — raising it will not help; the message lists what holds the server's budget by category. Honour `Retry-After` either way |
@@ -853,15 +914,13 @@ Two lists. The first is *not yet*; the second is *not ever*, on purpose.
 
 | Not shipped | Do this instead |
 |---|---|
-| Cursor / keyset paging (BL-182) | `offset` / `offsetParam` for page-by-offset today |
-| Expression `orderBy` on runtime columns (BL-183) | A `computed` output on an `aggregate` MQ, or a stored `derived` column — both are physically stored and orderable |
-| `topNPerGroup` / `firstPerKey` materialized queries | Shipped — declare them in `materializedQueries` or HTTP create. `firstPerKey` is MIN(`orderBy`), not arrival order. Top-N working set is in-memory; query the result by name |
-| Ad-hoc aggregates built by the caller on the data plane | Declare `aggregates` / `groupBy` in the named query (**BL-796, 0.3.0**), or an aggregate MQ read through a named query when it must be live or subscribed |
-| Subscribe by name for definitions using joins, `selectExpr`, or `distinct` | HTTP execute plus polling, or split the view |
+| A caller-chosen sort expression on the data plane | The definition lists the permitted orders (`orderByChoices`); the caller picks an index |
+| Ad-hoc aggregates built by the caller on the data plane | Declare a `group` in the named query (**BL-796, 0.3.0**), or an aggregate MQ read through a named query when it must be live or subscribed |
+| Subscribe by name for definitions using joins, a `group`, or `distinct` | HTTP execute plus polling, or split the view |
 | The failing row index on a rejected batch | The error names the check; pre-validate or quarantine |
 | A hosted OAuth 2.0 authorization server (login page, social login, third-party consent); token introspection | Aouda email/password (+ MFA); for native apps, native sign-in through the browser (PKCE, **NativeClients, 0.4.0**); or a backend holding a key |
 | Password reset / MFA methods on the client SDKs | The HTTP endpoints exist — call them directly |
-| A SQL query surface | The fluent query builder, or named queries |
+| A SQL query surface | The query builder (`client.query(...)`, `Query.From(...)`), or named queries |
 | Full-text search | A stored `derived` normalized column plus prefix/`in` predicates |
 | Graph traversal and vector search from `@aouda/client` | The .NET client or the engine API |
 | Server-side MCP data tools | `@aouda/client` does ship cluster MCP tool types |
@@ -882,7 +941,7 @@ Files and images (use object storage, keep the key in a column). Background jobs
 - [Direct client access](direct-client-access.md) — listeners, key types, quotas, thin-edge topology
 - [What a browser-tier read cannot do](browser-tier-read-limits.md) — the generated refusal list
 - [Insert-time transforms](insert-transforms.md) — `derived`, `checks`, `route` / `tee`, failure semantics
-- [Materialized queries](materialized.md) — `latestPerKey`, `aggregate`, `filter`, incremental maintenance
+- [Materialized queries](materialized.md) — latest-per-key, aggregate, filter and top-N results derived from a spec, incremental maintenance
 - [Division of responsibility](division-of-responsibility.md) — the hop test
 
 **Schema and governance**
