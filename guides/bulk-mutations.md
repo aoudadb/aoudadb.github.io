@@ -295,6 +295,8 @@ await client.table('auditLog').truncate();
 package refuse it on a handle narrowed by a condition, a `limit` or any other narrowing (`InvalidOperationException`; before, an
 embedded narrowed `TruncateAsync()` emptied the table). Use `delete()` with a `where` for some of the rows.
 
+(**Query-3, next train**) A committed `TRUNCATE` is one **`truncated`** notice in the table's change stream, between the changes around it: a subscriber's SDK drops every row it holds and goes on with the changes that follow. Before, a subscriber was told nothing and kept showing the rows that were gone. See [Real-time streaming](real-time.md).
+
 ```csharp
 // .NET
 await client.GetTable("auditLog").TruncateAsync();
@@ -561,6 +563,28 @@ all columns:
 ```json
 { "returning": ["*"] }
 ```
+
+**Values in `rows`** (**Query-3, next train**). A `returning` cell is written in the forms an answer of `POST …/query` uses, and `types` names each
+column as that answer does: a `Decimal(p,s)` column is `"Decimal(18,2)"` (never the bare `Decimal`) and its cells are **strings at the
+column's scale**, a `Timestamp` is ISO text in UTC with a `Z`, a `Date` is `yyyy-MM-dd`, and a `Float32` / `Double` that is not finite is
+`"NaN"`, `"Infinity"` or `"-Infinity"`. Before, a decimal was a JSON number and a `Timestamp` was a number of ticks, which a reader had to
+know how to turn back. For example, raising an order's amount:
+
+```json
+{
+  "rowsUpdated": 1,
+  "executionMs": 4,
+  "rows": {
+    "columns": ["id", "amount", "placedAt"],
+    "types":   ["Int64", "Decimal(18,2)", "Timestamp"],
+    "data":    [[7], ["1250.00"], ["2026-12-01T06:00:00Z"]],
+    "rowCount": 1
+  }
+}
+```
+
+The SDKs read these forms by `types`: the C# client gives a `decimal` (a `Decimal128` for a column of more than 28 digits) and a `DateTime`, and `@aouda/client` gives a decimal as a
+string, never a `number`. An **embedded** engine hands back its own values (a `decimal`, a `DateTime`) and names the same `Decimal(p,s)` in its types.
 
 ### When RETURNING returns 0 rows
 

@@ -234,16 +234,31 @@ gone: what bounds the map is the memory budget itself.
 
 ### Declared decimals are half the size (**ColumnarCore S13, 0.2.0**)
 
-An undeclared `Decimal` costs 16 bytes per value in the write buffer, the hot tier and every materialized result
-that carries it, and compresses poorly on disk. A `Decimal(p,s)` column (`"precision"` / `"scale"`, p ≤ 18 — see the
-[schema guide](schema.md)) is a scaled 64-bit integer: 8 bytes in memory, and encoded like an `Int64` in
-segments — frame-of-reference or delta bit-packing chosen per 2,048-row vector (**ColumnarRead, 0.3.0**) (a price column of cents typically takes 2–3 bytes per value on disk). Declare prices, amounts and rates
+A `Decimal(p,s)` column (`"precision"` / `"scale"`, p ≤ 18 — see the [schema guide](schema.md)) is a scaled 64-bit integer: 8 bytes
+in memory, and encoded like an `Int64` in segments — frame-of-reference or delta bit-packing chosen per 2,048-row vector
+(**ColumnarRead, 0.3.0**) (a price column of cents typically takes 2–3 bytes per value on disk). Declare prices, amounts and rates
 that have a fixed number of places this way.
 
-(**LoadSpeed S13, 0.4.0**) It is the only decimal: the undeclared 16-byte `Decimal` is retired and refused, so every
-decimal column now costs 8 bytes a value in memory. A decimal also travels as 8 bytes a value in a column-batch frame and
-loads without a per-value allocation: a bulk load's decimal column takes as much of the ingest buffer as an `Int64`
-column.
+(**LoadSpeed S13, 0.4.0**) It is the only decimal: the undeclared 16-byte `Decimal` is retired and refused. A decimal with p ≤ 18
+travels as 8 bytes a value in a column-batch frame and loads without a per-value allocation: a bulk load's decimal column takes as
+much of the ingest buffer as an `Int64` column.
+
+#### A wide decimal costs 16 bytes a value (**Query-3, next train**) {#wide-decimals}
+
+(**Query-3, next train**) A `Decimal(p,s)` column with **19 ≤ p ≤ 38** is a scaled 128-bit integer. The 8-byte rule above holds only
+for p ≤ 18; a column pays the width only when it declares the digits.
+
+| Where a wide decimal value sits | Bytes |
+|---|---|
+| the write buffer, the WAL, the snapshot, a hot segment | **16** a value |
+| a column-batch frame | a `scale` byte, then **16** a row (frame kind 10) |
+| a cold page | what its values need: a 2,048-row vector whose every value fits 64 bits is stored narrow, exactly as an `Int64` vector of the same values would be (plus one mode byte), and a vector with one value past 64 bits is stored plain at 16 bytes a value. A `Decimal(38,4)` of prices and notionals is narrow in practice |
+
+Size memory for 16 bytes a value; size disk for what the values need. A decimal that a query **computes** (`a * b`, `round`, a
+decimal `sum`, …) is `Decimal(38, s)` whatever it was computed from, so it travels as kind 10. It is stored only in a materialized
+query's result: a `sum` over a decimal column is a `Decimal(38,s)` result column (and its `_sum_x` state), 16 bytes a value in the
+tiers above where it was 8 for a `Decimal(18,s)` source. A wide decimal column cannot be a primary-key, unique, cluster or
+partition column; see [Schema](schema.md#decimalps-a-decimal-stored-as-a-scaled-integer-columnarcore-s13-020).
 
 ### Array columns: what a value costs (**BL-035, 0.9.0**) {#array-columns-what-a-value-costs}
 
@@ -709,14 +724,28 @@ database's budget as before.
 
 `storage.storageTemperature` on the query's schema entry:
 
+<!-- form of golden: mq-aggregate, as a declaration (no `database`) -->
 ```json
-"candles_bid_1m": {
-  "type": "aggregate",
-  "sourceTable": "quotes",
-  "groupBy": [ { "column": "ticker" },
-               { "column": "time", "function": "TruncateToMinute", "outputName": "time" } ],
-  "aggregates": [ /* … */ ],
-  "storage": { "storageTemperature": "ColdPreferred" }
+"materializedQueries": {
+  "candles_bid_1m": {
+    "spec": {
+      "from": { "table": "quotes" },
+      "group": {
+        "by": [
+          { "expr": { "type": "colRef", "col": "ticker" } },
+          {
+            "expr": {
+              "type": "call", "fn": "dateTrunc",
+              "args": [ { "type": "literal", "value": "minute" }, { "type": "colRef", "col": "time" } ]
+            },
+            "as": "time"
+          }
+        ],
+        "aggregates": [ /* … */ ]
+      }
+    },
+    "storage": { "storageTemperature": "ColdPreferred" }
+  }
 }
 ```
 
@@ -829,6 +858,47 @@ the budget as memory already held.
 budget or a full heap do not shrink it (the 512 MB host-availability floor and "tightening" are gone). Give the server a
 container memory limit and it derives its budget from that grant.
 
+## A query's memory: a join spills, the other stages refuse (**Query-3, next train**) {#query-memory}
+
+(**Query-3, next train**) One `/query` (a named query, a batch slot, a materialized-query read) is **one grant**: every stage of its
+plan charges the same read budget, so the stages add up. A client read runs in the `Interactive` work class. What a stage does when its
+next step does not fit the grant depends on the stage:
+
+| Stage | What it holds | When its step is refused |
+|---|---|---|
+| a **join's build side** (and the key set of a `semi` / `anti` join) | the build input's projected key and payload columns, and the hash index over the keys. Held until the probe ends | **it spills to disk and still answers.** A join is never refused for its size |
+| a `cross` join's held side | that side's columns | spills block by block; refused `400 QUERY_CROSS_JOIN_TOO_LARGE` past 10 000 000 emitted row pairs (a count of the rows the caller may read) |
+| `group`, `distinct` | the groups or the distinct rows seen | refused (below); no spill |
+| `orderBy` with a page | `offset + limit` rows | refused (below) |
+| the result | the page's rows | refused (below) |
+
+**A join spills while it reads, not after.** When the build side's charge would pass what the query is granted, the join switches to a
+partitioned (Grace) join: it splits the build rows into 64 partitions by the hash of the key, writes them to files, and does the
+same for the probe rows; then it joins one partition pair at a time. A partition that still does not fit is split again (at most three
+levels) and one key's rows that do not fit are joined block by block, the other side read past each block. A join therefore **answers
+under a small grant**; the cost is disk I/O, not an error, and the answer is the one a join that never spilled gives (every join
+type, `inner` to `anti`).
+
+- **The files** are under the database's `tmp/query/<query id>/` directory, are not synced, and are deleted when the query ends
+  (an answer, a refusal or a cancellation) and when the engine opens.
+- **`stats.spilledBytes`** in the answer is the bytes the query's joins wrote to those files; it is absent when nothing spilled.
+  A query that reports it is paying I/O for a grant too small for its build side: narrow the build side (a `filter` on the joined
+  source, a `where`, fewer `select` columns), or give the server more memory.
+- **`Aouda:Query:MaxSpillBytes`** (default 16 GiB) bounds what **one query** writes. Past it the query is refused
+  `400 QUERY_SPILL_LIMIT_EXCEEDED`, naming the join and the setting; the same data spills as much again, so a retry does not help.
+  Plan the disk for the bound times the number of queries you let spill at once: the bound is per query, not shared.
+  See the [defaults reference](defaults-reference.md#query-limits).
+- **A batch is bounded** in rows and in bytes of variable-width values (`Aouda:Query:MaxBatchBytes`, default 4 MiB, at least 64 KiB).
+  The plan lowers it, and then the degree of parallelism, until the batches in flight are at most a quarter of what the request
+  may hold, so a small grant makes a join slower, not larger.
+
+**A stage that cannot spill is refused with one of two codes**, by why: `400 STATEMENT_TOO_LARGE` (no `Retry-After`) when the stage's
+state alone passes the most one request may hold on an idle server, so the same query is refused the same way on any retry;
+`503 MEMORY_BUDGET_EXCEEDED` with `Retry-After` when other work holds the memory and a retry can succeed. A client that honours
+`Retry-After` retries the second and fixes the first (a narrower `where`, a smaller `limit`, fewer `group.by` keys, or more memory).
+The embedded engine's `Advisory` enforcement refuses nothing: it charges and counts every stage, and a join still spills at the
+point a step would have been refused.
+
 ## What happens when the GC heap gets tight
 
 Aouda watches the managed heap separately from its own memory ledger, because they are different
@@ -900,7 +970,7 @@ threshold you choose; a log line is gone from a polling system the moment it scr
 Writes that do not fit **wait** for memory — before they take any lock, for up to one 10-second sampling tick — and then return **HTTP 503** with `MEMORY_BUDGET_EXCEEDED` and a `Retry-After` estimated from the queue they waited in (**WorkloadCore S06, 0.3.0**), or `WAL_CAPACITY_EXCEEDED` and `Retry-After` from the WAL. Retry; the process stays up. Small writes (≤ 64 KiB) and sign-ins are admitted from a held reserve whatever else holds the memory. **How large one write may be:** no write larger than the database's memory room — its budget less the reserve held for small writes (`max(32 MB, 3 %)` of it, at most an eighth: 10 MB of a 128 MiB server's 80 MB budget) — can ever be admitted, and one that is (a column body is estimated at 256 bytes a row, so about 275,000 rows on a 128 MiB server) is refused at once with `400 STATEMENT_TOO_LARGE` and no `Retry-After`: send it in smaller requests, or give the database more memory. It waited 10 s and was `503` + `Retry-After` for ever. A body that carries rows is charged to the same budget before it is parsed — its buffer, and a JSON body's parse by its tokens — so a body too large for the memory free now is `503` + `Retry-After` before it is decoded rather than parsed whole first. An insert into a table with [insert transforms](insert-transforms.md) asks for the ingress **and an upper bound of every copy its transforms can make** before it takes any lock: a table that tees is 1 plus the sum of its tee targets' bounds, a table that routes is its largest route target's bound, a table with no transform is 1 (a chain `A → B → C` of tees asks for three times the body). A write that lands as a tee's copy or a route's target is inside that admission and is not asked again. A request whose copies do not fit is refused whole, before anything is written, with the `503` above ([Insert transforms](insert-transforms.md#failure-semantics-the-batch-fails-the-row-does-not-skip) has the rest). After flush and checkpoint, WAL segments below every consumer slot are deleted. The local point-in-time-recovery window is that same bound — **write volume** since the last backup (`MaxSlotWalKeepBytes`), not a number of days; enable WAL archiving to recover further back. Studio Inspect shows bytes on disk versus reclaimable, and `earliestRecoverablePitrPosition`. A database that cannot open (including leftover `insert.wal`) is **quarantined** — inspect it, then drop it if you do not need it (**BL-934, 0.4.0**: `aouda wal convert` is removed; restore from a backup or delete the leftover `insert.wal`). The rest of the server keeps serving.
 (**WorkloadCore S06, 0.3.0**) A refusal no longer names a **class** that hit its own share: the per-class ceilings and `Aouda:Memory:PerClassAdmissionEnabled` are removed. A refusal now says how long the request waited, what was queued ahead of it, and the budget less the held reserve it was measured against. `reservedByClass` on `GET /api/server/memory` still says who was holding the budget, and `grants` what was waiting.
 
-Two refusals are new in this release and are worth knowing before you meet them. A query whose result exceeds `Aouda:Query:MaxResultRows` (default 1 000 000) is refused rather than materialised (**LoadScan, 0.5.0**: a `/query` with no page that asks for column-batch frames is streamed and holds one batch of frames, so neither this nor the read budget refuses an export of a whole table in the cases measured; but the server's read-path ceiling, a fraction of the memory it governs, still refused one: a dump of a 15.3 million-row table failed on a server with 2 GB and passed on one with 4 GB, **BL-1763**, [Dump and load](dump-load.md#memory-time-and-secrets)); and a `POST …/named-queries/batch` whose results genuinely exceed its read budget (the transient pool `T15`, less what other reads hold — the class ceiling it was measured against is gone, **WorkloadCore S06, 0.3.0**) is refused, where it previously succeeded while holding far more memory than it had reserved. The batch's refusal is the typed
+Two refusals are new in this release and are worth knowing before you meet them. (**Query-3, next train**: a `/query` is held to the ceiling before it runs: `offset + limit` past `Aouda:Query:MaxResultRows` is `400 QUERY_LIMIT_OUT_OF_RANGE` at `/offset`, and `RESULT_TOO_LARGE` below is now the answer of a whole-result materialized-query read alone; see the [defaults reference](defaults-reference.md#query-limits).) A query whose result exceeds `Aouda:Query:MaxResultRows` (default 1 000 000) is refused rather than materialised (**LoadScan, 0.5.0**: a `/query` with no page that asks for column-batch frames is streamed and holds one batch of frames, so neither this nor the read budget refuses an export of a whole table in the cases measured; but the server's read-path ceiling, a fraction of the memory it governs, still refused one: a dump of a 15.3 million-row table failed on a server with 2 GB and passed on one with 4 GB, **BL-1763**, [Dump and load](dump-load.md#memory-time-and-secrets)); and a `POST …/named-queries/batch` whose results genuinely exceed its read budget (the transient pool `T15`, less what other reads hold — the class ceiling it was measured against is gone, **WorkloadCore S06, 0.3.0**) is refused, where it previously succeeded while holding far more memory than it had reserved. The batch's refusal is the typed
 retryable `503`; the result ceiling is the client's to fix and answers `400 RESULT_TOO_LARGE` with no `Retry-After` (**release
 blockers, 0.3.0**; it was the same `503`, and a client that honoured its `Retry-After` was refused the same way every time). The result ceiling does not hold the server's own reads of who is asking — a credential, a principal's standing, the principal store — so a value below the number of principals or roles locks no one out. An authenticated request is not refused for the reads that check its credential and its policy: those are charged to the budget and never refused.
 (**ColumnarRead, 0.3.0**) A large scan's decode buffers and a GROUP BY's, top-K's or `DISTINCT`'s growing state are now

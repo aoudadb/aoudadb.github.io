@@ -1234,6 +1234,12 @@ A `DateTime` of kind `Local` or `Utc` is written with its offset, and a `DateTim
 read as UTC; a `Timestamp` is the instant and a `Date` is the calendar day on the value, on every machine. See
 [Timestamp — time zones](../reference/timestamp.md#which-instant-which-day-time-zones-bl-1225-090) (**BL-1225, 0.9.0**).
 
+**Read back** (**Query-3, next train**), the SDKs give every value exactly, on every transport, a query and a subscription alike. In C#: a `Timestamp` is a UTC `DateTime` (to the 100-ns tick), a `Date` a
+`DateOnly`, and a `Decimal(p,s)` a `decimal` up to 28 digits and a `Decimal128` past that (a `Decimal128` into a `decimal` property is exact or an `OverflowException` that names the column, never rounded). In
+TypeScript: a decimal is a `string` at its scale (`"187.50"`), a `Timestamp` is its ISO 8601 text in UTC (`"2026-11-30T15:30:00.1234567Z"`), a `Date` is `"yyyy-MM-dd"`, and an `Int64` past 2^53 − 1 is a `bigint`; the client's
+`dates` option turns the text into `Date` or `Temporal` objects on request. A live subscription tells you about a TRUNCATE (`truncated`) and a bulk load (`loaded`, which ends it: the SDK subscribes again and a new snapshot
+follows). The forms: [.NET values](../clients/dotnet.md#values-in-an-answer), [TypeScript values](../clients/typescript.md#values-in-an-answer).
+
 > **⚠️ An enum is `Int32` unless you say otherwise.**
 >
 > A C# enum declared the ordinary way —

@@ -483,6 +483,8 @@ carries a query `spec`, the same form a read takes, held to its [`Live` restrict
 { "type": "auth", "token": "aouda_…", "database": "finance" }
 ```
 
+The server answers `{ "type": "auth_ok", … }` (`auth_error` otherwise); the `subscribe` that follows takes the form below.
+
 <!-- golden: subscribe-table (the form; the page's own table and filter) -->
 ```json
 { "type": "subscribe", "id": "retail-2026",
@@ -504,14 +506,17 @@ curl -s -X PATCH "$AOUDA/api/databases/finance/tables/pnl/rows" "${A[@]}" -d '{
 }'
 ```
 
-Each `change` message carries the row and, for an update, `prev`; its `formula` is the JSON object and a decimal is a string at its
-scale, as in a read:
+The server sends a `snapshot` of the rows as they are (`columns` and `data`, one array per column) and a `snapshot_complete`, then a
+`change` for each row that settles. A `change` carries the row and, for an update, `prev`; its `formula` is the JSON object and a decimal is a
+string at its scale, as in a read. **`column_types` names the columns whose values do not say their type**: here `amount` as
+`Decimal(18,2)` (its values are strings) and `formula` as `Expression` (its values are objects). Members that do not apply are omitted:
 
 ```json
 { "type": "change", "id": "retail-2026", "op": "update",
   "row":  { "dept": "Retail", "line": "Margin", "year": 2026, "amount": "20.00", "formula": { "type": "call", "fn": "round", … } },
   "prev": { "dept": "Retail", "line": "Margin", "year": 2026, "amount": "16.67", "formula": { "type": "call", "fn": "round", … } },
-  "version": 142, "token": "01…", … }
+  "version": 142, "token": "01…",
+  "column_types": { "amount": "Decimal(18,2)", "formula": "Expression" } }
 ```
 
 **C#**

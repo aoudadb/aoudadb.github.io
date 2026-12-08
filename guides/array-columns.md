@@ -341,11 +341,23 @@ A subscription's `snapshot` and `change` messages carry a **`column_types`** obj
 ```
 
 **The rule for a client: a column named in `column_types` with an array type holds an array of that type; a column not named holds a scalar.**
-A `snapshot` also names its `Timestamp` columns (`"Timestamp"`, value in .NET ticks — see the
-[Timestamp semantics](../reference/http-api.md#timestamp-semantics); **IR quote report, 0.10.0**) and its `Date` columns (`"Date"`, days since the Unix epoch; **BL-1391, 0.11.0**); a `change` names them too, for what it carries (it named array columns only).
-`column_types` is left out when the message holds neither, so a table without arrays or timestamps is unchanged. The materialized
-query endpoint (`POST …/materialized-queries/{name}/query`) answers `columnTypes` the same way (and, **BL-1402, 0.11.0**, names its `Timestamp` and `Date` columns too). MessagePack keeps `-0`; long-poll
-carries the same fields. A `latestPerKey` subscription delivers array payload columns like any other.
+(**Query-3, next train**) `column_types` also names every other type that a value's form does not make clear, in a `snapshot` and in a `change` alike,
+and the values themselves are the [answer forms](../reference/http-api.md#data-types), never ticks or day numbers:
+
+| `column_types` entry | The column's values in that message |
+|---|---|
+| `"Timestamp"` | ISO-8601 text in UTC with `Z`, the fraction as long as the value needs and at most seven places (`"2026-11-09T15:30:32.625Z"`); it was a number of .NET ticks |
+| `"Date"` | `yyyy-MM-dd` text (`"2026-11-09"`); it was a number of days since the Unix epoch |
+| `"Decimal(18,4)"`, `"Decimal(38,6)"` | a string at the type's scale (`"187.5000"`) |
+| `"Double"`, `"Float32"` | named only when the message holds a non-finite value, which is the string `"NaN"`, `"Infinity"` or `"-Infinity"` (MessagePack carries the same strings) |
+| `"Int64"`, `"UInt64"` | named only when the message holds a value outside ±(2⁵³ − 1), which a reader then takes from the value's text, not through a `double` |
+| an array type (`"Double[]"`, …) | the array, as above |
+
+A column of any other type is not named, and `column_types` is left out of a message that holds none of these, so a table without arrays,
+timestamps, decimals or such values is unchanged. A client reads the value by its entry: a column named `Timestamp` holds text, one named
+with an array type holds an array, one not named holds a scalar. The materialized query endpoint (`POST …/materialized-queries/{name}/query`)
+answers `columnTypes` the same way. MessagePack keeps `-0`; long-poll carries the same fields. A `latestPerKey` subscription delivers array
+payload columns like any other.
 
 ### The data-plane listener
 
@@ -375,7 +387,7 @@ ARRAY_COLUMN_UNSUPPORTED: column 'Samples.D' is Double[]; an array column cannot
 | `/query`: `where` (**`isNull` included**), `group.by` (and `group.pick`'s key), an aggregate's `arg`, a `distinct` output, a computed `select` expression (**BL-035, 0.9.0**; **Query-3, next train**) | the request | `400 ARRAY_COLUMN_UNSUPPORTED`, with `path` at the `colRef` (`/where/args/0`, `/group/by/0/expr`, `/group/aggregates/0/arg`, `/select/1`) |
 | `/query`: an `orderBy` key; a join key (**Query-3, next train**) | the request | `400 QUERY_EXPR_TYPE` at `/orderBy/0/expr`; `400 JOIN_KEY_TYPE_MISMATCH` at `/joins/0/on/0` |
 | an ad-hoc `PATCH …/rows` with a `setExpr` on one; a `DELETE …/rows` or a `POST …/rows/batch` delete with an `orderBy` on one (**BL-035, 0.9.0**) | the request | `400 ARRAY_COLUMN_UNSUPPORTED`, nothing deleted |
-| a subscription `filter`, or a `conflate.key` (**BL-035, 0.9.0**) | `subscribe` | an `error` message with code `ARRAY_COLUMN_UNSUPPORTED` |
+| a subscription's `spec` `where` or `group` (it was the `filter`; **Query-3, next train**), or a `conflate.key` (**BL-035, 0.9.0**) | `subscribe` | an `error` message with code `ARRAY_COLUMN_UNSUPPORTED`, at a `/spec/where…` path for the spec |
 | a route or tee under `applyTransforms` that copies an array column into a column of another type, or a scalar into an array column (**BL-035, 0.9.0**) | bulk-load `:begin` | `400 ARRAY_COLUMN_UNSUPPORTED` |
 | an edge table's **source, destination or label** column (from 0.9.0 to 0.16.0, every column of an edge table) | the engine's `CreateEdgeTableAsync`, and adding a column of that name | `400 ARRAY_COLUMN_UNSUPPORTED`, nothing created or added |
 | a `filter` materialized query over a table **without a primary key**, selecting an array column (**BL-035, 0.9.0**) | `schema apply` | that entry is `Failed` |

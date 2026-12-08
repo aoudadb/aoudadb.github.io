@@ -8,7 +8,7 @@ parent: "Guides"
 
 Document status: Complete
 Primary owner: Engineering
-Last updated: 2026-10-22
+Last updated: 2026-12-08
 
 Coverage phases: P20, BL (Post20-S1, Post20-S3), P31, P46
 Primary task folders: `docs/tasks/P20/`, `docs/tasks/BL-COMPLETION.md`, `docs/tasks/P31/`, `docs/tasks/P46/`
@@ -182,7 +182,7 @@ a warning for the first failed retry and every tenth after it, naming the job.
 - **Materialized Query auto-refresh after bulk-load (P31 / ADR 0036, ingest-fed path P46):**
   - `PostLoadMqBehavior` option on `BulkLoadOptions`: `Auto` (default) accumulated, until **WorkloadCore S10** (next bullet), every affected MQ of all four types **during** the load's own pass and published at commit — except (**BatchFirst S12, 0.1.40**) when every query over the table is an `Aggregate` or `LatestPerKey`/`FirstPerKey` the engine can fold: then the load writes only the table, and the table's pass (the one a `Deferred` load waits for) starts at the commit and folds the load into every query at once. (**ColumnarCore S12, 0.2.0**) Such a load was maintained **in its own commit**: its queries, and the queries built on them, were written before the load returned, with `mqRebuildStatus` already `completed`. (**WorkloadCore S09, 0.3.0**) That is gone: the load still folded its rows as its segments were written, but the table's pass wrote its queries from that fold **after** the commit, in the background, as for every other `Auto` load (**WorkloadCore S10, 0.3.0**: the load no longer folds anything; see the next bullet). What you see: the handle (and the `:commit` response) comes back with `mqRebuildStatus` `pending` or `inProgress`; the server's `:commit` waits for the queries up to `mqWaitMs` (`MqWait` in `Aouda.Client`; default 30 s in 0.3.0, **0 — no wait — from the 0.4.0**, LoadSpeed M.2) and says in `mqStatus` whether they were current by then. `MqRebuildCompleted` still resolves only when the queries **and the queries built on them** are current; until then each reports `isStale`, a reason naming the pending load, `currentLagMs` and `pendingDeferredJobs`. Loads that commit while a pass runs are taken together by the next one. A table with any other query (a filter, a direct top-N) kept the accumulate-during-the-load path until **WorkloadCore S10** (next bullet); `Skip` creates no sinks and leaves existing results as they were — and marks every affected query **stale**, so `staleOnly` finds them and a restart before you refresh rebuilds them rather than reattaching a result missing this load's rows (BL-474). See [What a `Skip` load leaves behind](materialized.md#what-a-skip-load-leaves-behind). `Deferred` (**BatchFirst S08, 0.1.40**) is `Skip` with a record: the load writes only the table, the queries are marked behind, and the job is kept as pending so the engine can bring every query on the table current in one pass over the load's segments — see [Deferred loads and the table's pass](#deferred-loads-and-the-tables-pass) below and [Deferred loads](materialized.md#deferred-loads). (**LoadSpeed K31, 0.4.0**) `Deferred` is gone: folded into `Auto`, which now leaves a loading table's pass to the quiet period the same way; `"deferred"` is refused `400`.
   - (**WorkloadCore S10, 0.3.0**) **One maintenance path.** Every load into a table with materialized queries, except a `Skip` load, records a pending job, and the table's pass is its maintenance: a fold of the job's segments for every query the fold can plan, the job's rows applied as inserts for any other query directly over the table, a rebuild for the rest (**WorkloadCore S17, 0.3.0**: by a background rebuild job after the pass, so the table's other queries are not held behind it). `Auto` starts each written table's pass as soon as the load commits — multi-table and transform loads included — and `:commit` waits for it up to `mqWaitMs` and answers `mqStatus` as before; `Deferred` leaves the pass to the quiet period (2 s quiet, at most 60 s) — until **LoadSpeed K31** (0.4.0), which folds it into `Auto`. A load does no materialized-query work while its rows stream, so its segment writes cost what they cost on a table without queries, and it is no longer paced to a materialized-query drain. The accumulate-during-the-load ("ingest-fed") path is gone, and with it the fold built inside the load's segment writes, the merging of waiting publishes, the heap-pressure deferral and the drain pacer. `:refresh`, restore and a fallback rebuild read the table, as before. Until its pass has run, a query the load reaches is readable and behind — `isStale: true`, `pendingDeferredJobs` ≥ 1, `current: false` — but not marked stale: the load owes it work, it does not leave a hole.
-  - (**Lead S27b, 0.6.0**) A query whose `currency` is `rebuild` is never folded or replayed into: the load's pass rebuilds it (one scan of the table with the table's other rebuilds). And a load emits **no change events** on the table it loads — a subscriber to the table sees none of its rows (see [Real-time](real-time.md#27-core-concepts-and-mental-model)); a subscriber to a query's result sees the result's changes.
+  - (**Lead S27b, 0.6.0**) A query whose `currency` is `rebuild` is never folded or replayed into: the load's pass rebuilds it (one scan of the table with the table's other rebuilds). And a load emits **no `change` event per row** on the table it loads. (**Query-3, next train**) It is announced instead: each subscription to a table the load wrote rows into receives one `loaded` notice, published before the load's write-concern wait, and ends ([below](#a-load-ends-its-tables-subscriptions-loaded-query-3-next-train); [Real-time](real-time.md#notices-truncated-loaded-and-ended)); a subscriber to a query's result sees the result's changes.
     (**BL-980, 0.4.0**) A pending-job record without its commit time (only an older build wrote one) is set aside as
     corrupt when the database opens, and every materialized query of the database is rebuilt rather than caught up from it.
   - (**LoadSpeed M.3, 0.4.0**) **`auto` coalesces while a table is loading.** An `auto` load whose table is busy — another load
@@ -378,6 +378,7 @@ difference is *when* the work is paid — per load, or once for many — not how
   A bulk load into a table at `memory` (the old `MemoryOnly`) is refused, naming the level: "Bulk load is not supported for table
   '…' at durability 'memory'" — a load writes segment files, which a memory table never has.
 - **Job-level atomicity:** query visibility is tied to closing-frame commit completion.
+- **Subscribers** (**Query-3, next train**): a committed load is announced to the subscribers of each table it wrote with one `loaded` notice, which ends their subscriptions: they subscribe again and read a fresh snapshot ([below](#a-load-ends-its-tables-subscriptions-loaded-query-3-next-train)).
 - **Replica catch-up model:** replicas consume WAL events and fetch segment files out-of-band. ⚠️ (**Lead S18a, 0.6.0**) A replica that has not fetched every segment of a committed load does not cover that load's token, or any later one, until it has: a read presenting the token waits or is answered `TOKEN_UNSATISFIED` / `TOKEN_FETCH_PRIMARY`, and `GET /admin/replication/status` names the load (`bulkLoadHold`) — (**BL-945, next train**) no longer: a replica holds tokens only at an **accepted** load it has not catalogued yet (`bulkLoadHold`'s `position` is the head the load was accepted at), and a committed load is catalogued by the replica's apply as it applies the closing frame. Today no server wires the replica-side fetch (**BL-1116**), so a replicated database's bulk loads are on its replicas only after a checkpoint re-bootstrap — read them with a token, which sends the read to the primary, or from the primary. ⚠️ (**Lead S20, 0.6.0**) **Bulk-loaded rows are not yet replicated** (**BL-1116**): a replica does not receive a load's segments as it is committed. Load into the primary and read the loaded rows there until this is done.
 
 ### Invariants
@@ -415,6 +416,32 @@ gives each number the kind its JSON text would have, a `DateTime` that is not UT
 `DateTimeOffset` travel as their JSON text, and a value a frame would have to change is sent as JSON
 instead (**BatchFirst S03, 0.1.40**). A load that mixes the two formats mid-stream is still one load,
 with one resume cursor.
+
+### Decimal columns in a load: frame kinds 8 and 10, and JSON (**Query-3, next train**)
+
+A `Decimal(p,s)` column holds up to 38 digits (precision `p` 1–38, scale `s` 0–min(p, 18)); a column with `p` above 18 is **wide**. A load writes
+a decimal in any of three forms, and the table ends up with the same value whichever form carried it:
+
+| Form | What it carries |
+|---|---|
+| **A frame column of kind 8**, `ScaledDecimal` | `scale:u8` for the column (0–18), then 8 bytes a row: the unscaled value `v × 10^scale` as a signed 64-bit integer. What a `Decimal(p ≤ 18, s)` column is stored as |
+| **A frame column of kind 10**, `ScaledDecimal128` | `scale:u8` for the column (0–18), then **16 bytes a row, little-endian two's complement**: the unscaled value `v × 10^scale`. A null or absent row is marked by the frame's bitmaps, as in every kind. What a `Decimal(p > 18, s)` column is stored as; a read answers a wide column and every computed decimal in it too ([the frame](../reference/http-api.md#the-column-batch-frame-acb2)) |
+| **A JSON column array** | each decimal a JSON number, read from its **text** and so exact whatever its magnitude (never through a double), or a string of the same grammar (`"187.5000"`) |
+
+**Into a wide column, kinds 1, 4, 8 and 10 bind exactly.** A signed integer column (kind 1) is the logical value (`5` is `5.00`); a string
+column (kind 4) is the decimal's text; a column of kind 8 or kind 10 is rescaled exactly to the column's scale, whatever scale the frame
+named. Any other kind is converted a value at a time, as its JSON text would be. A value with more places than the column's scale (trailing
+zeros aside) is refused with the scale error, and one with `|v| ≥ 10^(p − s)` with the overflow error, as for a `Decimal(18,s)` column.
+
+**Into a `String` column**, a frame's scaled decimal (kind 8 or kind 10) is stored as the value's **shortest text** — no trailing zero places,
+no exponent — so `1.50` stores `1.5`. A frame column has one scale, so a value's own is not kept, and the shortest text is what a JSON writer
+sends for it. A JSON column array stores a number as it is written.
+
+The SDKs choose the kind for you. `Aouda.Client` writes a decimal column of a row or object load as kind 8 while every value fits 64 bits at
+the column's scale, and as kind 10 from the first value that does not, every earlier row of the column widened exactly — never as a double;
+a value that no common scale holds within 38 digits is sent as JSON, where the server binds it exactly. `ColumnBatchColumn.FromScaledDecimals128(name, Int128[], scale)`
+builds a kind 10 column. `@aouda/client` has `column.scaledDecimal(name, unscaled, scale)` for kind 8 and `column.scaledDecimal128(name, unscaled, scale)`
+for kind 10.
 
 ### Array columns (**BL-035, 0.9.0**) {#array-columns}
 
@@ -826,6 +853,37 @@ const handle = await client.table('trades').bulkLoad(batches, { validation: 'str
 - The level is `validation`, and only `validation`: `:begin`'s options take no other key check, and a member they do not have is
   `400 REQUEST_MEMBER_UNKNOWN` naming it. The CLI's `--pk-uniqueness` is refused naming `--validation coerce|strict`.
 
+### A load ends its tables' subscriptions: `loaded` (**Query-3, next train**)
+
+A bulk load emits no `change` event per row on the table it loads: millions of events for one job would evict every other subscriber's resume
+window, and a notice that left subscriptions open would leave a client that does not handle it holding a silently incomplete set. The load is
+announced instead. **Each subscription to a table the load wrote rows into receives one `loaded` notice, and the server ends the
+subscription**:
+
+```json
+{ "type": "loaded", "id": "sub-1", "table": "trades", "job": "6f1c0b9e8a7d4c5b9a3e2d1c0b9a8f7e", "version": 47, "token": "01a1b2c3d4e5f60708090a0b0c0d0e0f10111213", "ended": true }
+```
+
+- **One per job and table.** A load into three tables sends one `loaded` on each; a table it wrote no row into gets none; an aborted job sends
+  nothing; an idempotent retry answered from the journal commits nothing and sends nothing. A load that arrives as several jobs (a file per
+  day, [pipelined](#several-jobs-into-one-table-pipelined-lead-s18b-060)) sends one per job: **every job's commit ends the table's
+  subscriptions again**, so a table with many subscribers is better loaded in fewer, longer jobs ([Sizing a session](#sizing-a-session-fewer-longer-one-commit)).
+- **Published before the write-concern wait.** The notice goes out first thing past the commit point — the closing frame durable and the rows
+  visible to a read — and **before** the commit waits for its write concern and before `:commit` answers. A load whose write-concern wait
+  then times out (`WriteConcernTimedOut`) has already told its subscribers, and its idempotent retry tells them nothing more. (A committed load
+  whose catalog registration is still being retried publishes when its record lands, because its rows are not visible before.)
+- **No row count.** The notice reaches every subscriber not denied the table, whatever its row rule, so a count would tell one tenant's
+  subscriber how many rows every tenant loaded. `job` is the job id `:begin` answered (`jobId`), an identifier only.
+- **What a client does:** discard the rows it holds and subscribe again, fresh, with **no `resume_from`**; the new snapshot is read after the load
+  is visible and holds its rows. An ended notice's `version` is not a resume point. Both SDKs do it for you.
+- **The cost:** every subscriber of a loaded table takes a fresh snapshot after a job. Each snapshot is bounded by
+  `Aouda:WebSocket:MaxSnapshotRows` and the read governor, paged, and the subscribe rate limit (`SUBSCRIBE_RATE_EXCEEDED`, which the SDKs retry after)
+  spreads a burst.
+- A subscriber to a **materialized query's result** is not sent `loaded`; it sees the result's changes as ordinary `change` events when the
+  load's pass folds the load in or a rebuild publishes.
+
+The messages, with the TRUNCATE notice and `ended`: [Real-time Streaming — Notices](real-time.md#notices-truncated-loaded-and-ended).
+
 ### Sizing a session: fewer, longer, one commit
 
 > **Fewer, longer sessions produce well-sized segments. Many short sessions do not.**
@@ -1040,7 +1098,7 @@ Tests: `BulkLoadWatchdogLifecycleTests`, `BulkLoadListRouteTests` (`force-abort`
 |---|---|---|---|---|---|
 | `BulkLoadOptions.ReplicationMode`, `ForceSingleNodeReplicationBypass` | — | — | — | — | (**BL-1724, next train**) Removed from the engine API and both SDKs; over HTTP refused `400 BULK_LOAD_OPTION_REMOVED`. |
 | `BulkLoadOptions.WriteConcern` | enum | `One` | `One`, `Majority`, `All` | Client (the HTTP commit request) | (**BL-1724, next train**) Waited for by the server as an ordinary write's; the engine's own option is removed. A timeout does not roll back the committed load. |
-| `BulkLoadOptions.WriteConcernTimeout` | `TimeSpan` | `5m` | positive duration | Client | Sent as `writeConcernTimeoutMs`, which the server does not read: the table's or database's timeout bounds the wait. |
+| `BulkLoadOptions.WriteConcernTimeout` | `TimeSpan` | `5m` | positive duration | Client | **Has no effect today** (BL-2096, open). It is sent as `:commit`'s `writeConcernTimeoutMs`, which the server never reads: a load waits the write-concern timeout of its **table**, else of its **database** (`writeConcernTimeoutMs`, default `5000`, at least `100`), whatever the client asks. A client that needs a longer wait sets the table's or the database's timeout ([Write durability](write-durability.md)). |
 | `BulkLoadOptions.AdditionalTables` | list | `null` | table names | Engine/API/client | Enables multi-table atomic load. |
 | `BulkLoadOptions.DeferIndexBuild` | bool | `true` | `true/false` | Engine/API/client | Deferred work reported in progress DTO. |
 | `BulkLoadOptions.EmbeddingModelVersion` | string? | `null` | any non-empty string for vector tables | Engine/API/client | Required for vector-bearing tables: refused at `:begin` with `400 BULK_LOAD_INVALID_OPTIONS` when missing (it failed the job at its first `:append` and `:commit` before). |
@@ -1078,7 +1136,7 @@ policy re-sends an `:append` on its own. Before Lead S21a the server applied eve
 
 Precedence notes:
 - Begin-time options (`BulkLoadOptionsDto`) set per-job ingest behavior ((**BL-1724, next train**): no replication behavior — every load replicates with the log).
-- Commit-time body carries write-concern request (`BulkLoadCommitRequest.WriteConcern`).
+- Commit-time body carries write-concern request (`BulkLoadCommitRequest.WriteConcern`). Its `writeConcernTimeoutMs` is not read (BL-2096): the wait is the table's or the database's write-concern timeout.
 
 ---
 
@@ -1400,7 +1458,8 @@ Both thresholds are configurable (`Aouda:BulkLoad:JobShapeWarnSegmentThreshold`,
 | `503` on `:append` and a keyed `:begin` that answers a **new** job | The job's load ended for capacity after `:begin` (its memory wait ran out); the job has failed and nothing of it was committed | Wait `Retry-After`, then run the load again from its first row, as after a `:commit` refused for capacity. Both SDKs throw that `503` (`AoudaCapacityException` in .NET, an `AoudaApiError` coded `MEMORY_BUDGET_EXCEEDED` / `WAL_CAPACITY_EXCEEDED` in TypeScript) and abort the new job. |
 | `409 BULK_LOAD_COMMIT_QUEUED` on a committing `:append` (**Lead group 5 review, 0.6.0**) | The job is still queued behind another load on its tables; the body's frames were applied | Send `:commit` for the job; send no row again. Both SDKs do it themselves. |
 | `503` on `:commit` (`MEMORY_BUDGET_EXCEEDED` / `WAL_CAPACITY_EXCEEDED`) | The commit was refused for capacity — (**BL-831, BL-928, 0.3.0**) its spill merge running out of heap included; nothing was applied | Wait `Retry-After`, then run the load again from `:begin`. A `500` that says the load committed is the opposite case: do not resend. |
-| Commit reports timed-out write concern | Replica barrier not achieved in timeout window | Inspect replica lag, then decide retry/read policy. |
+| Commit reports timed-out write concern | The replica barrier was not achieved within the **table's or database's** write-concern timeout (default 5 s) — not the `writeConcernTimeoutMs` the request names, which is not read (BL-2096) | The load is committed and its subscribers were already notified (`loaded`). Inspect replica lag, then decide retry/read policy; to wait longer, raise the table's or the database's timeout. |
+| A table's subscribers all receive `loaded` and subscribe again, and some meet `SUBSCRIBE_RATE_EXCEEDED` (**Query-3, next train**) | Every subscription of a loaded table ends with the job, and each client takes a fresh snapshot | Retry after `retry_after_ms` (the SDKs do); load in fewer, longer jobs |
 
 ---
 

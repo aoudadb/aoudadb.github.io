@@ -412,6 +412,36 @@ parameter is bound to the column of the same name (**BL-1390, 0.11.0**; see [Get
 Query results arrive as column-batch frames and are read into typed columns; the values are the ones the JSON answer would
 give.
 
+### Values in an answer (**Query-3, next train; breaking**) {#values-in-an-answer}
+
+`Aouda.Client` reads **every value at its SDK type, by the answer's `types`, on every transport**: a query page (JSON or frames), a named execute, a batch slot, a materialized-query read, a
+`returning` row and a [subscription's](#8a-subscriptions-which-listener-takes-which) snapshot and changes (WebSocket JSON, MessagePack and long-poll). The server's forms are in
+[HTTP API: Data Types](../reference/http-api.md#data-types).
+
+| Server type | C# value | Notes |
+|---|---|---|
+| `Int64`, `UInt64` | `long`, `ulong` | exact |
+| `Float32`, `Double` | `float`, `double` | the strings `"NaN"`, `"Infinity"` and `"-Infinity"` in a float column are `NaN`, `PositiveInfinity` and `NegativeInfinity` (and nowhere else); a `Float32` is read from the server's shortest text with **one** rounding |
+| `Decimal(p,s)` | `decimal` when `p ≤ 28`, **`Decimal128`** when `p ≥ 29` | read from the string the server writes (`"187.5000"`), never through a `double`: a 20-digit decimal is no longer rounded. A decimal `sum` or arithmetic result is `Decimal(38,s)`, so it is a `Decimal128` |
+| `Timestamp` | `DateTime`, kind `Utc` | read from the ISO 8601 text with up to seven places, exact to the 100-ns tick; **a tick number is refused** |
+| `Date` | `DateOnly` | read from `yyyy-MM-dd`; before, an untyped `Date` cell was a UTC-midnight `DateTime` (a typed `DateTime` or `DateTimeOffset` property still takes it) |
+| `Boolean`, `String`, `Guid` | `bool`, `string`, `Guid` | |
+
+A cell that is **not its type's form** (a tick number in a `Timestamp` column, a number in a `Decimal(p,s)` column) is an `InvalidDataException` that names the column.
+
+`Decimal128` (namespace `Aouda.Protocol`) is an exact decimal of up to 38 digits: `Unscaled` (an `Int128`) × 10^−`Scale`, with a scale of 0–18. It compares by value across scales (`1.0` equals
+`1.00`), and its `ToString()` writes exactly `Scale` places, which is also what it writes into JSON (`System.Text.Json` serializes it as that string). **Narrowing is exact or it throws**:
+`(decimal)value` and a `Decimal128` read into a `decimal` property by `QueryAsync<T>` or `ToObjects<T>` convert only when `System.Decimal` holds the value (at most 2^96 − 1 as an unscaled integer, trailing
+zero places dropped); otherwise an `OverflowException` that names the column. It never rounds. `TryToDecimal(out decimal)` is the version that does not throw. Map a wide column to a `Decimal128` property.
+
+```csharp
+public sealed record DayVwap(string Sector, DateTime Day, Decimal128 Vwap);   // golden: join-aggregate-vwap — a Decimal(38,6)
+
+IReadOnlyList<DayVwap> rows = await client.QueryAsync<DayVwap>(vwapSpec);   // vwapSpec: that golden's request
+// rows[1].Vwap.ToString() == "111.400000". Into a `decimal Vwap` property the same value is exact; a value of 38 digits
+// would throw an OverflowException that names the column.
+```
+
 ### Materialized and named queries
 
 A materialized query is created from a spec: `client.MaterializedQueries.CreateAsync(name, spec, window, currency)`. The server derives the
@@ -536,7 +566,9 @@ default, and an explicit `null` is stored as null.
 
 Rows go to the server as one binary column-batch frame once the server has advertised that it reads one, and as JSON column
 arrays before that (see [the insert endpoint](../reference/http-api.md#post-apidatabasesdbtablesnamerows)). Nothing about the call
-changes.
+changes. (**Query-3, next train**) A `decimal`, a `Decimal128` or a decimal's string is accepted for a decimal column and goes **exactly**: a frame's decimal column is kind 8
+(`ScaledDecimal`, a 64-bit integer at one scale) while every value fits, and kind 10 (`ScaledDecimal128`, 16 bytes a row, up to 38 digits, scale 0–18) past that. A value that no common scale holds
+within 38 digits is declined by the frame and its rows go as JSON, where the server binds it exactly: it is never rounded and never goes through a `double`.
 
 For rows that arrive one at a time, `orders.CreateBatchWriter()` buffers them and sends them as batched inserts (by default
 every 1,000 rows or 20 ms). Its `AddAsync` returns once the row is buffered; a failure surfaces on a later call, on
@@ -614,13 +646,16 @@ static factory on `ColumnBatchColumn`, then the batch with `ColumnBatch.Of(...)`
 | `FromTimestamps(name, DateTime[] values, nullBits, absentBits)` | instants. A `DateTimeKind.Local` value is converted to UTC; an `Unspecified` one is taken as UTC. | `Timestamp` |
 | `FromTimestampTicks(name, long[] unixTicks, nullBits, absentBits)` | instants as 100-nanosecond ticks since the Unix epoch, UTC (`ColumnBatchTime.ToUnixTicks` converts a `DateTime` or `DateTimeOffset`) | `Timestamp` |
 | `FromDecimals(name, decimal[] values, byte scale, nullBits, absentBits)` | decimals at one scale (0–18), each sent as its unscaled 64-bit integer (`123.45` at scale 2 is `12345`). A value with more decimal places than `scale`, or one whose unscaled value does not fit a `long`, throws `ArgumentException` naming the column and row; nothing is rounded. | `ScaledDecimal` |
-| `FromScaledDecimals(name, long[] unscaled, byte scale, nullBits, absentBits)` | unscaled values you already have (`12345` at scale 2 is `123.45`) | `ScaledDecimal` |
+| `FromScaledDecimals(name, long[] unscaled, byte scale, nullBits, absentBits)` | unscaled values you already have (`12345` at scale 2 is `123.45`) | `ScaledDecimal` (kind 8) |
+| `FromScaledDecimals128(name, Int128[] unscaled, byte scale, nullBits, absentBits)` (**Query-3, next train**) | unscaled 128-bit values (below 10^38 in magnitude), scale 0–18: each is `v / 10^scale`. For a `Decimal(p > 18, s)` column | `ScaledDecimal128` (kind 10: `scale:u8`, 16 bytes a row, little-endian two's complement) |
 | `FromStrings(name, string?[] values, byte[]? absentBits = null)` | strings, dictionary-encoded for you (each distinct value stored once); a `null` element is a null row | `String` |
 | `FromDictionary(name, string[] dictionary, int[] codes, nullBits, absentBits)` | a string column you already hold encoded (a Parquet or Arrow dictionary column): the distinct values and one index per row. A null or absent row's code is ignored, and the dictionary may hold values no row uses. | `String` |
 | `FromNulls(name, int rows, byte[]? absentBits = null)` | a column whose every row is null (or, with `absentBits`, absent) | `Null` |
 
-A `Decimal(p,s)` column stores a scaled 64-bit integer, so `FromDecimals` at the column's scale (or `FromScaledDecimals`) sends
-exactly what it stores. See [`Decimal(p,s)`](../guides/schema.md#decimalps-a-decimal-stored-as-a-scaled-integer-columnarcore-s13-020).
+A `Decimal(p ≤ 18, s)` column stores a scaled 64-bit integer, so `FromDecimals` at the column's scale (or `FromScaledDecimals`) sends
+exactly what it stores. (**Query-3, next train**) A `Decimal(p > 18, s)` column stores 128 bits: send it with `FromScaledDecimals128` (kind 10); a `decimal` whose unscaled value does not fit a `long` is
+refused by `FromDecimals` (it names the column and row), never rounded. A decimal cell of a frame that is stored into a `String` column is the value's **shortest text** (`1.50` stores `1.5`), unlike a JSON column array, which stores the
+number as written. See [`Decimal(p,s)`](../guides/schema.md#decimalps-a-decimal-stored-as-a-scaled-integer-columnarcore-s13-020).
 
 **Nullable overloads.** `FromInt64s`, `FromDoubles`, `FromBools`, `FromTimestamps` and `FromDecimals` also take a nullable array
 (`long?[]`, `double?[]`, `bool?[]`, `DateTime?[]`, `decimal?[]`, plus `scale` for decimals, then an optional `absentBits`). A
@@ -674,7 +709,8 @@ ColumnBatch batch = builder.Build();   // the builder is reset for the next batc
 ```
 
   The builder decides each column's kind from its values: an integer column that meets a fraction becomes a decimal at the
-  largest scale it meets. Values that disagree otherwise, and `SetObject`, make an object column, which no frame can carry: a
+  largest scale it meets. (**Query-3, next train**) `SetDecimal128(Decimal128)` and `SetExactDecimal(decimal)` mark the column as one of decimal values, which widens to kind 10 when a value is past 64 bits
+  at the common scale (every earlier row exactly, an integer set later included); a double's text keeps the JSON rule and is never widened. Values that disagree otherwise, and `SetObject`, make an object column, which no frame can carry: a
   batch with one is sent as JSON column arrays instead (§7).
 
 ### Checking a batch
@@ -781,7 +817,8 @@ var rows = (await client.QueryAsync(Query.From("Samples").Where(Eq(Col("Id"), Li
   mark them `[AoudaIgnore]`. In 0.9.0 every typed write of such a POCO threw `unsupported type 'Int32[]'`.
 - **Writes** take the same arrays: dictionary rows (as JSON; a row whose only array values are `byte[]` may go in a frame, as base64 text, with the same result), `UpdateAsync`, named-mutation arguments and
   `batchParam` rows. A NaN or infinity element is refused by the server (`AoudaRequestException`, status 400), and locally
-  (`ArgumentException`, before sending) in a `batchParam` row and on the write stream:
+  (`ArgumentException`, before sending) in a `batchParam` row and on the write stream (array elements stay finite; a **scalar** `Double` or `Float32` column does read `NaN` and `±Infinity`,
+  **Query-3, next train**):
 
   ```text
   AoudaRequestException: Column 'D': Element 0 of the Double[] value is NaN; array elements must be finite numbers (NaN and ±Infinity are refused).
@@ -946,7 +983,7 @@ await foreach (var handle in client.BulkLoadJobsAsync("trades", days, new BulkLo
 | `WaitForDeferredWork` | `false` | `true` waits for deferred work (CSC mirror, RaBitQ, PK reconcile) before returning; otherwise watch `handle.DeferredWorkCompletion`. |
 | `MqWait` | `null` (no wait) | How long `:commit` waits for the materialized queries the load reaches to be current; at most 10 minutes. The answer is `handle.MqStatus`. Keep `RequestTimeout` above it. |
 | `PostLoadMqBehavior` | `ClientPostLoadMqBehavior.Auto` | `Skip` leaves the load's materialized queries behind until you refresh them. |
-| `WriteConcern` / `WriteConcernTimeout` | `Acknowledged` / 5 minutes | Replica acknowledgement at commit. |
+| `WriteConcern` / `WriteConcernTimeout` | `Acknowledged` / 5 minutes | Replica acknowledgement at commit. **`WriteConcernTimeout` has no effect today** (BL-2096): the server never reads `:commit`'s `writeConcernTimeoutMs`, so a load waits the **table's or the database's** write-concern timeout (the database's default is 5 seconds) whatever you ask. Set the timeout on the table or the database. |
 | `IdentityInsert` | `false` | Store explicit `autoIncrement` values as they are; every row must give them. |
 | `Durability` | `null` (the database's level for a load) | (**Lead S26c, 0.6.0**) `BulkLoadDurability.Strict` or `Os`. `null` is `Os` in a database at `os` (`Strict` when every table of the job names `strict`), `Strict` everywhere else. A multi-table job, or one into an edge or vector table, needs `Strict` in an `os` database. `Os` skips the fsync before the commit: a power loss before the server has synced the job drops it whole, and its status reads `lost`. See [A load's durability](../guides/bulk-load.md#a-loads-durability-strict-or-os-lead-s26c-060). |
 | `ApplyTransforms` / `PreTransformed` | `false` / `false` | A table with derived columns, checks or transforms needs exactly one of them. |
@@ -1022,14 +1059,36 @@ A `CreateBatchWriter` writer inherits the insert rule: a batch whose answer was 
 
 ## 8a) Subscriptions: which listener takes which
 
-`client.GetTable(name).SubscribeAsync()` sends a **table subscription**: a `target` table and an optional filter (`Where(...)`, including
-`In` / `Nin`; a server up to 0.8.0 refuses those two on a subscription with `INVALID_SUBSCRIPTION_FILTER`, **BL-1226, 0.9.0**). The server accepts it on the **admin listener** only. A client that builds the query on the caller's behalf is composing
+(**Query-3, next train; breaking**) A **table subscription is a query spec** (ADR 0076 `D-16`): `client.SubscribeAsync(spec)` takes the spec
+`Query.From(…)…Build()` writes and sends `{ type: "subscribe", id, spec }`. The rows it delivers are the rows the spec's `where` (and its source's `filter`) admit, shaped
+by its `select`; its `orderBy` and `limit` shape the **snapshot** only. The server holds the spec to its **`Live` restriction**: a join, a `group`, a `having`, a `distinct`, a
+non-zero `offset`, an `after` and `now()` are refused `QUERY_STAGE_NOT_SUBSCRIBABLE` with the `Path` of the stage (`/spec/group`), and a
+[materialized query](../guides/materialized.md) is the way to subscribe to an aggregate. A spec that names no database is sent as the client's; one naming another is refused
+(`DATABASE_NOT_FOUND`, `Path` `/database`). The server accepts a table subscription on the **admin listener** only. A client that builds the query on the caller's behalf is composing
 a query, and the **data-plane listener** (the one browsers reach) refuses that by design, whatever the credential: its callers send a
 named-query name and arguments, nothing else ([Direct client access](../guides/direct-client-access.md); ADR 0040 C-2).
 
+```csharp
+using Aouda.Abstractions.Query;
+using Aouda.Abstractions.Streaming;
+using static Aouda.Abstractions.Query.Ex;
+
+var spec = Query.From("orders")
+    .Where(Eq(Col("status"), Literal("open")))
+    .Build();
+await foreach (var evt in client.SubscribeAsync(spec, ct: ct))
+{
+    Console.WriteLine($"{evt.Type} v{evt.Version}");
+}
+```
+
+The table handles subscribe too: `client.GetTable("orders").SubscribeAsync()` is the whole table, and the typed handle's filter is the subscription's `where`:
+`client.GetTable<Order>().Where(Eq(Col("Status"), Literal("open"))).SubscribeAsync()` sends `{database, from: {table}, where}` (and the waiver in `from`, below). A handle's
+`Select`, `OrderBy` and `Limit` shape its reads, not its subscription: subscribe to a spec for a projection or a snapshot order.
+
 | You are | Subscribe with | Listener |
 |---|---|---|
-| A trusted backend: a principal with a key and `read` on the table | `client.GetTable(t).Where(...).SubscribeAsync()`, or a named query | **Admin**, or either with a named query |
+| A trusted backend: a principal with a key and `read` on the table | `client.SubscribeAsync(spec)`, `client.GetTable<T>().Where(…).SubscribeAsync()`, or a named query | **Admin**, or either with a named query |
 | An application end user (a session; a subscription needs a credential, so `anonymous` does not subscribe) | `client.NamedQueries.SubscribeAsync(name, args)`; the principal needs `execute` on the query | **Data-plane** |
 
 A table subscription sent to the data-plane listener fails with `NAMED_QUERY_SUBSCRIBE_REQUIRED`
@@ -1042,41 +1101,81 @@ admit, as an HTTP query by the same credential does. `SubscribeAsync` is authori
 query `execute` on it), and the server re-reads the principal's statements on every subscribe. Every credential that works over HTTP on
 the database, a `_serverauth` principal's included, opens its socket too. Details: [Real-time Streaming](../guides/real-time.md#who-may-subscribe-and-what-a-subscription-sees).
 
-### Timestamp columns in a subscription
+### Values in a subscription (**Query-3, next train; breaking**) {#values-in-a-subscription}
 
-(**BL-1381, 0.11.0**) A `Timestamp` cell is a `DateTime` of kind `Utc` on every subscription surface (table, named query, typed),
-with the 100 ns tick kept, in the snapshot rows and in each change's `Row`, `PreviousRow` and `Key`. The server names a `Timestamp`
-column in each message that carries it — a snapshot page and a change alike — and the SDK reads each message by
-its own names: a change after a resume (no snapshot) is typed, and a column dropped and made again as a number is a number. (Up to 0.17.1
-the server named it in the snapshot only, and the SDK kept those names for the life of the subscription.) A null stays null; a value that is not a tick count ends
-the subscription with an `InvalidDataException` naming the column. No converter or option is needed. Wire detail:
-[Real-time Streaming](../guides/real-time.md) (Timestamp columns in a subscription).
+A subscription's rows have the SDK types of a query's ([Values in an answer](#values-in-an-answer)), on every subscription surface (table, named query, typed) and on every
+wire (JSON, MessagePack, long-poll), in the snapshot rows and in each change's `Row`, `PreviousRow` and `Key`:
+
+- a `Timestamp` is a `DateTime` of kind `Utc`, exact to the 100-ns tick, read from the ISO 8601 text the server writes;
+- a `Date` is a **`DateOnly`** (an untyped `Date` cell was a UTC-midnight `DateTime`; a typed `DateTime` or `DateTimeOffset` property still takes it, at UTC midnight);
+- a `Decimal(p,s)` is a `decimal` when `p ≤ 28` and a `Decimal128` past that, read from its string and never through a `double`;
+- `"NaN"`, `"Infinity"` and `"-Infinity"` in a `Double` or `Float32` column are those values: a non-finite change no longer ends a subscription.
+
+The server names a `Timestamp`, `Date`, `Decimal(p,s)` and array column in each message that carries it (and a 64-bit integer column when a value in it is past ±(2^53 − 1)), and the SDK reads
+each message by its own names: a change after a resume (no snapshot) is typed, and a column dropped and made again as a number is a number. A null stays null; **a cell that is not its type's
+form ends the subscription** with an `InvalidDataException` naming the column — a tick number in a `Timestamp` column, a day number in a `Date` column, a number in a decimal column are the
+shapes older servers sent. No converter or option is needed. Wire detail:
+[Real-time Streaming](../guides/real-time.md).
+
+### Notices: `truncated`, `loaded` and `Ended` (**Query-3, next train**) {#subscription-notices}
+
+Besides snapshot and changes, a subscription delivers **notices** that name no row (ADR 0020 `CS-1` to `CS-6`): `horizon` and `range_delete` (a table with retention or a delete before a
+time), and now `truncated` and `loaded`. A `SubscriptionEvent` has `IsHorizon`, `IsRangeDelete`, `IsTruncated` and `IsLoaded`, and on every notice `Ended`; a `truncated` and a `loaded` event
+carry `Table`, and a `loaded` one the bulk load's `Job` id. A notice is sequenced and tokened like a change and replayed by a resume.
+
+- **`truncated`**: a TRUNCATE committed. Every row you hold for the subscription is gone; the subscription goes on, and a later change applies as usual.
+- **`loaded`**: a bulk-load job committed rows into `Table` (one notice per table the job wrote). No change event is sent for the rows, and the notice carries no row count: the subscription **ends**
+  (`Ended` is always `true`), and the new snapshot holds the loaded rows.
+- **`Ended`**: the server could not leave the subscription open (`loaded` always; `horizon` and `range_delete` when the subscription's `select` does not carry the notice's column under its own name;
+  `truncated` is applied in place). It unregistered the subscription after the notice. **The SDK subscribes again on its own, fresh** — no `resume_from`, no stream: an ended
+  notice's `Version` is not a point to resume from, and a reconnect before the new snapshot resumes from nothing. Your enumerator yields the notice first, and the next event is the new
+  `snapshot`: discard every row you hold when you see `Ended`. The shared subscriptions drop their snapshot (a joiner waits for the fresh one) and empty their held rows on a `truncated`.
+- **`evt.Removes(row)`** says whether a held row is gone: true for every row on a `truncated` notice and on any notice that `Ended` the subscription; for a `horizon` or `range_delete` that did not end
+  it, true for a row whose `Column` lies below `Horizon` (or is null there) or below `Before` (a null time was not deleted). A notice's time is the column's value form: a `Timestamp`
+  notice carries a UTC `DateTime`, a `Date` column's notice (`ColumnType` is `"date"`) the first day at or after the cutoff.
+
+```csharp
+var held = new List<IReadOnlyDictionary<string, object?>>();
+await foreach (var evt in client.SubscribeAsync(spec, ct: ct))
+{
+    if (evt.IsSnapshot) held = evt.Rows!.ToList();                    // replaces what you held, after an ended notice too
+    else if (evt.IsTruncated || evt.IsLoaded || evt.IsHorizon || evt.IsRangeDelete)
+        held.RemoveAll(row => evt.Removes(row));                      // a truncate or an ended notice removes every row
+    else ApplyChange(held, evt);                                      // insert, update, delete, upsert
+}
+```
 
 ### Subscribing across partitions
 
 On a partitioned table that requires a partition filter, a subscription that names no partition is refused with
-`PARTITION_FILTER_REQUIRED`. `RemoteTableQuery.WithCrossPartitionAccess()` reaches
-`SubscribeAsync` as well as the query methods (**BL-1227, 0.9.0**; until this train a subscription had no way to send it), and
-`SubscribeOptions.CrossPartitionAccess` asks for the same. Either asks; **neither cancels the other**. The client sends
-`cross_partition_access: true` on the `subscribe` message only when asked, and sends it again on every resubscribe after a reconnect.
+`PARTITION_FILTER_REQUIRED`. (**Query-3, next train; breaking**) The waiver is a member of the spec, **`from.crossPartitionAccess`**, the only way to ask on a table
+subscription: `Source.Table(t).WithCrossPartitionAccess()` in a spec, `RemoteTableQuery.WithCrossPartitionAccess()` on a table handle, or
+`SubscribeOptions.CrossPartitionAccess` on any of them (the client writes it into the spec's `from`). Any of them asks; **none cancels another**. The waiver travels with the spec on the `subscribe` message and
+again on every resubscribe after a reconnect (**BL-1227, 0.9.0**). A `cross_partition_access` member next to a `spec` is the retired shape and is refused
+`QUERY_FORM_RETIRED`; only a **named** subscription still sends `cross_partition_access`.
 
 ```csharp
+using Aouda.Abstractions.Query;
 using Aouda.Abstractions.Streaming;
 using Aouda.Client;
+using static Aouda.Abstractions.Query.Ex;
 
-// On the query builder
-await foreach (var evt in client.GetTable("orders")
-    .WithCrossPartitionAccess()
-    .SubscribeAsync(ct))
+// On the source of the spec
+var spec = Query.From(Source.Table("orders").WithCrossPartitionAccess())
+    .Where(Eq(Col("status"), Literal("open")))
+    .Build();
+await foreach (var evt in client.SubscribeAsync(spec, ct: ct))
 {
     Console.WriteLine($"{evt.Type} v{evt.Version}");
 }
 
-// Or in the options
+// On a table handle, or in the options
+await foreach (var evt in client.GetTable("orders").WithCrossPartitionAccess().SubscribeAsync(ct))
+{
+    Console.WriteLine($"{evt.Type} v{evt.Version}");
+}
 var options = new SubscribeOptions { CrossPartitionAccess = true };
-await foreach (var evt in client.GetTable("orders")
-    .Where("status", "eq", "open")
-    .SubscribeAsync(options, ct))
+await foreach (var evt in client.SubscribeAsync(spec, options, ct))
 {
     Console.WriteLine(evt.Type);
 }
@@ -1084,8 +1183,8 @@ await foreach (var evt in client.GetTable("orders")
 
 **It is a cost waiver, not a grant.** It waives `PARTITION_FILTER_REQUIRED` and nothing else: the snapshot and every event are what the
 rows the caller's `read` statements admit (a statement with no `where` admits every partition, those created later too; one whose
-`where` names the partition column, only the partitions it admits). The data-plane listener ignores it. An older server ignores the field and
-answers `PARTITION_FILTER_REQUIRED` ([compatibility](compatibility.md)). The flag itself writes nothing to the audit log; an
+`where` names the partition column, only the partitions it admits). The data-plane listener ignores it. A server that has not taken Query-3 does not take
+the `spec` form of a subscription at all ([compatibility](compatibility.md)). The flag itself writes nothing to the audit log; an
 unconditional statement on a table other statements restrict is audited once per subscription
 ([Audit](../auth/authorization.md#audit)).
 
@@ -1128,7 +1227,7 @@ needs no flag and works on the data-plane listener, where the flag is ignored
 
 Every `SubscribeAsync` on one `AoudaClient` shares by **(name, canonical arguments, options)**: the first opens the server subscription,
 the next ones read the same stream, and the last one disposed closes it (one `unsubscribe`). A table subscribe shares by its canonical
-filter (the same `Where` in another property order is the same filter). The options are part of the identity: `Conflate`,
+spec (the same filter written with its members in another order is the same spec; the waiver is part of the spec). The options are part of the identity: `Conflate`,
 `OrderByIndex`, `AtLeast` / `WaitMs` / `OnExceeded` and `CrossPartitionAccess`. There is **no opt-out**; for an independent stream, build
 another `AoudaClient`. A subscribe with an explicit `SubscribeOptions.ResumeFrom` never shares.
 
@@ -1220,6 +1319,11 @@ Console.WriteLine($"{client.ActiveConsumers} consumers on {client.ActiveServerSu
   subscribe refused `MQ_NOT_READY` (the query is still building) or `MQ_RESULT_REPLACED` (its result was replaced while the snapshot was
   starting; nothing was read) is sent again, fresh, after 250, 500, 1000, 2000 and 4000 ms — five times for each code between two
   snapshots that land —, then the `AoudaRequestException` with the code ends it. Before, the first refusal ended the subscription.
+- **A subscription that an `Ended` notice closed subscribes again** (**Query-3, next train**): the server unregisters the subscription before it sends the notice, so its place under
+  the per-connection and per-identity caps is free and the new subscribe cannot meet `SUBSCRIPTION_LIMIT_EXCEEDED` for its own sake. It is sent fresh (no `resume_from`), and
+  a consumer that joins the shared subscription meanwhile waits for the new snapshot. See [Notices](#subscription-notices).
+- **A stream's refusal carries the `Path`** of the spec member at fault, as an HTTP one does: an `AoudaRequestException` with the server's `ErrorCode` and `Path`
+  (`QUERY_STAGE_NOT_SUBSCRIBABLE` at `/spec/group`). A subscription's filter is checked by the spec's own rules, so a bad operand is the spec's code.
 - **A long-poll reconnect never stalls on its own resubscribe**: when the session the reconnect opened is gone
   again before a subscription is resubscribed (the server restarted, or released it), the transport reconnects once more and resubscribes it
   there. Before, that resubscribe waited for a reconnect only the waiting transport could make, and every subscription and write stream on
@@ -1374,9 +1478,11 @@ var profit = Formula.FromValue(rows.Single(r => (string)r["Field"]! == "Profit")
 - **Why a cell has the value it has:** `await pnl.ExplainAsync("value", ("Field", "Margin"), ("Period", 2026L))` (or with a key dictionary,
   on a typed table too) re-evaluates the cell and returns a `FormulaExplainResponse`: its `Kind`, `Formula`, each of its `References` with
   its resolved key and current value, the `Value` or the `Reason` it has none, the `StoredValue`, and the cells that read it (`ReadBy`) —
-  only what the caller may read.
+  only what the caller may read. (**Query-3, next train**) These values are handed on as the server sent them, and a decimal is its **string at the column's scale** (`"0.00"`, `"-830.00"`),
+  never a number; a read through `QueryAsync` gives a `Decimal(18,2)` value as a `decimal`, and a driven column typed wider than 28 digits as a `Decimal128` (see [Values in an answer](#values-in-an-answer)).
 - **Subscribing** is the ordinary `SubscribeAsync` on the table: after an input edit it yields the input's change and then each formula row
-  that changed, once. A subscription row's values are `JsonElement`s.
+  that changed, once. A subscription row's `Timestamp`, `Date` and decimal cells are typed as a query's are ([Values in a subscription](#values-in-a-subscription)); its other cells, a formula's JSON
+  object included, are `JsonElement`s.
 
 **Typed errors** (namespace `Aouda.Client`). Each derives from the exception its status already mapped to, so an existing handler keeps
 catching it:
@@ -1497,6 +1603,8 @@ handles (namespace `Aouda.Client` unless noted):
 | `AoudaException` | Any other status — a `500`, a `413`, a `429` other than `SERVER_AT_CAPACITY`, a `507 DISK_FULL` (the write was not applied; the client does not re-send it) — with `StatusCode` set. |
 | `CircuitBreakerOpenException` | The circuit breaker is open; the call was not attempted. |
 | `ArgumentException` | A column batch failed `Validate()` (§6), or a factory refused its input (a decimal with too many places, a bitmap too short), or a row held a `byte[]` for a column that is neither `Byte[]` nor `String` (§6). Nothing was sent for that batch or row. |
+| `InvalidDataException` (`System.IO`) (**Query-3, next train**) | A cell is not its type's form, so the answer is not read: a tick number in a `Timestamp` column, a day number in a `Date` column, a number in a decimal column, a string in a float column other than `"NaN"`, `"Infinity"` or `"-Infinity"`. The message names the column. In a subscription it ends the stream ([Values in a subscription](#values-in-a-subscription)). |
+| `OverflowException` (**Query-3, next train**) | A `Decimal128` read into a `decimal` property holds more than `System.Decimal` can hold exactly; the message names the column. Nothing is rounded: map the column to `Decimal128` ([Values in an answer](#values-in-an-answer)). |
 
 Bulk load adds its own (namespace `Aouda.Client.Exceptions`):
 

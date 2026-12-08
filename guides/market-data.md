@@ -355,7 +355,22 @@ Response includes `totalMatches` (from `count: true`), `columns`, `types`, `rowC
   "args": { "tickers": ["AAPL", "MSFT"], "source": "nasdaq" } }
 ```
 
-The server sends snapshot rows then a `snapshot_complete` message, followed by incremental `change` events on tick inserts.
+(**Query-3, next train**) The server sends the snapshot, then `snapshot_complete`, then a `change` for each tick inserted into the watchlist's partitions. The snapshot has the columns of the definition's `select`, in the answer's value forms (a decimal a string at its scale, a `Timestamp` ISO text in UTC), and `snapshot_complete` carries `total_matches` because `quotes.watchlist` declares `count: true` (it counts every row the watchlist matches, not the page):
+
+```json
+{ "type": "snapshot", "id": "wl",
+  "columns": ["ticker", "source", "time", "bid", "ask"],
+  "data": [
+    ["AAPL", "AAPL", "MSFT", "MSFT", "AAPL", "AAPL"],
+    ["nasdaq", "nasdaq", "nasdaq", "nasdaq", "nasdaq", "nasdaq"],
+    ["…"],
+    ["153.00", "152.00", "300.00", "299.00", "151.00", "150.00"],
+    ["…"]
+  ] }
+{ "type": "snapshot_complete", "id": "wl", "row_count": 6, "total_matches": 6 }
+```
+
+A `change` carries `op` (`insert`, `update`, `delete`), a `row` (and, for an update, a `prev`) holding the same columns, and `column_types` where a column's values do not say their type (a `Timestamp`). A `Timestamp` arrives as text in every case. `@aouda/client` keeps a `Timestamp` and a `Date` as text by default and takes a `dates` option (`'text'`, `'date'` or `'temporal'`) for reads, frames and streams alike (**Query-3, next train**).
 
 {: .note }
 A prefix of the composite partition key is not sufficient. `ticker in ["AAPL"]` alone — without `source eq "nasdaq"` — is refused on the data-plane with a partition-filter error. Both columns must be covered. See [browser-tier read limits — partition filter rule](browser-tier-read-limits.md#partition-filter-rule).
@@ -368,7 +383,7 @@ Default `conflate` does not throttle an insert-only tick table. When new ticks a
 
 ### Pattern A — `latestPerKey` MQ + named-query subscribe (recommended)
 
-Declare a latest-per-key MQ over `quotes` (a `pick` of one row per key; the engine derives the type `latestPerKey` from the spec). The MQ maintains one row per `(ticker, source)` pair and emits `prev`/`next` on each upsert. Default `conflate` fires on the upsert event (not the raw tick), so the subscriber sees at most one update per new price, regardless of tick rate.
+Declare a latest-per-key MQ over `quotes` (a `pick` of one row per key; the engine derives the type `latestPerKey` from the spec). The MQ maintains one row per `(ticker, source)` pair, and a new tick for a pair **updates that row in place**: the subscriber's `change` is an `update` carrying `row` and `prev`. `conflate` holds a value `update` visible before and after, so the default `conflate` (key: the result's key `(ticker, source)`) holds each pair's updates for the interval and delivers the latest, whatever the tick rate; `values_skipped` counts the updates it held back.
 
 (**Query-3, next train**) The query is a `pick` of one row per `(ticker, source)`, the newest by `time`:
 
@@ -401,11 +416,11 @@ When you cannot change to an MQ (legacy schema, or you specifically want raw tic
 {
   "type": "subscribe", "id": "lp", "name": "quotes.lastPrice",
   "args": { "tickers": ["AAPL"], "source": "nasdaq" },
-  "conflate": { "collapse_inserts": true }
+  "conflate": { "interval_ms": 100, "collapse_inserts": true }
 }
 ```
 
-With `collapse_inserts: true`, the server collapses multiple in-flight tick inserts into a single notification. Without it, default `conflate` on an insert-only table is a no-op. See [browser-tier read limits — conflate is a no-op on insert-only streams](browser-tier-read-limits.md#conflate-is-a-no-op-on-insert-only-streams).
+With `collapse_inserts: true`, the server collapses multiple in-flight tick inserts into a single notification. `interval_ms` is required whenever `conflate` is sent (1 to 60 000; `CONFLATE_INVALID` otherwise), and `key` defaults to the table's primary key. Without `collapse_inserts`, default `conflate` on an insert-only table is a no-op. See [browser-tier read limits — conflate is a no-op on insert-only streams](browser-tier-read-limits.md#conflate-is-a-no-op-on-insert-only-streams).
 
 {: .warning }
 Do **not** rely on default `conflate` (no `collapse_inserts`) for last-price on an insert-only tick table. Each tick insert will deliver its own notification.
