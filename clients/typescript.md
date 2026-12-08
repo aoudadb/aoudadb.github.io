@@ -2063,30 +2063,37 @@ started has `role: "Unknown"`, one silent past the election timeout `role: "Fail
 
 ### Cluster Management (P16)
 
+(**Replication-Build-2, next train**) Membership is static: a replica set is `Aouda:ReplicaSet`, identical on every member, so there is no
+join, leave, drain or config patch (the server's routes are gone, and so are `join`, `leave`, `drain` and `patchConfig` here). What is
+left is the operator's promote, the planned switchover and the configuration as the node runs it:
+
 ```typescript
-// Join cluster
-await client.admin.cluster.join({
-  replicaSetName: 'my-cluster',
-  primaryAddress: '192.168.1.10:5000',
-  thisNodeAddress: '192.168.1.11:5001',
-});
+import { AoudaClusterRefusedError } from '@aouda/client';
 
-// Leave cluster
-await client.admin.cluster.leave();
+// Promote this member: an ordinary election started on it. In a set of two data-bearing members with no tie-breaker, name the
+// other member, stopped or cut off from its clients, as `down` (the by-hand promote).
+const promoted = await client.admin.cluster.promote({ down: 'node2:5433' });
+console.log(promoted.term, promoted.databases);   // the term won, and each database's ends
 
-// Promote secondary
-await client.admin.cluster.promote();
+// The planned switchover, on the primary: its writes stop, it waits for a replica to hold its every end, then steps down.
+const handedOver = await client.admin.cluster.failover();
+console.log(handedOver.term);
 
-// Failover primary
-await client.admin.cluster.failover();
+// Both throw AoudaClusterRefusedError (409 PROMOTE_REFUSED / STEP_DOWN_REFUSED) when they changed nothing; never retried.
+try {
+  await client.admin.cluster.failover();
+} catch (err) {
+  if (err instanceof AoudaClusterRefusedError) {
+    console.log(err.code, err.refusal.reason, err.refusal.databases);   // e.g. STEP_DOWN_REFUSED, "replica behind", ["orders"]
+  } else throw err;
+}
 
-// Drain node
-await client.admin.cluster.drain('192.168.1.12:5002');
-
-// Get/patch cluster config
+// The configuration as the node runs it (read only).
 const config = await client.admin.cluster.getConfig();
-await client.admin.cluster.patchConfig({ heartbeatIntervalMs: 2000 });
 ```
+
+The reasons and what to do about each are in [the HTTP API reference](../reference/http-api.md) (`POST /admin/cluster/promote`,
+`POST /admin/cluster/failover`) and [Replication](../guides/replication.md).
 
 ### Backup Management (P16)
 

@@ -190,9 +190,9 @@ instant** (`targetTime`).
 - **A point-in-time restore that did not finish is resumed** (**Durability-1, next train**). The replay runs at the database's next
   open. When that open is cut short — a crash, a kill, a flush that fails at its end — the next open continues from where the replay
   stopped (it saves its progress with each schema change it applies), and nothing needs to be run again: the database stays out of
-  service until the replay is done. The one state it cannot resume is a table without a primary key whose rows an earlier, interrupted
-  open had already flushed while their deletes were still unread: the open is refused with *The point-in-time restore cannot be
-  resumed … Run the restore again; it starts from the backup.* A restore killed in its last steps is repeated exactly: its control
+  service until the replay is done. Every table resumes, keyless ones included (**Replication-Build-2, next train**: a keyless
+  table's delete names its rows by identity, so a replay that already flushed them still finds them; the refusal *The point-in-time
+  restore cannot be resumed …* is gone). A restore killed in its last steps is repeated exactly: its control
   file (`PITR_TARGET`) is deleted durably, or the open is refused.
 - **A target at or before the backup** is refused (`BACKUP_TARGET_TIME_INVALID`, 400), naming both instants; so is a target in the future,
   and a set that is exact-restore-only (§4.1).

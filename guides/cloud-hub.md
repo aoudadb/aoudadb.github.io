@@ -437,37 +437,33 @@ Access is a principal's statements. The credential is an `aouda_` key or a sessi
 
 ### Cluster API Examples
 
-```bash
-# (**Replication-Build-2, next train**) join, leave and the config patch are removed (404 / 405): membership is static.
-# Join a node to a cluster
-curl -s -X POST http://localhost:5000/admin/cluster/join \
-     -H "Content-Type: application/json" \
-# an aouda_ key or a session. GET /api/auth/whoami names the principal.
-     -d '{"primaryAddress":"192.168.1.10:5000","replicaSetName":"prod-rs"}'
-# → 200 + { "message": "Joined cluster successfully", "replicaSetName": "prod-rs" }
+(**Replication-Build-2, next train**) Membership is static: a replica set is `Aouda:ReplicaSet`, identical on every member, so there is no
+join, leave or drain, and the configuration is read only (`POST join`, `DELETE leave` and `POST drain/{nodeAddress}` answer `404`,
+`PATCH config` `405`). A membership change is a configuration change and a restart of every member ([Replication](replication.md)).
 
-# Get cluster config
+```bash
+# Get cluster config (as the node runs it)
 curl -s http://localhost:5000/admin/cluster/config \
-# an aouda_ key or a session. GET /api/auth/whoami names the principal.
+     -H "Authorization: Bearer $AOUDA_KEY"
 # → 200 + { "mode": "cluster", "replicaSetName": "prod-rs", ... }
 
-# Patch mutable cluster config (heartbeatIntervalMs, electionTimeoutMs)
-curl -s -X PATCH http://localhost:5000/admin/cluster/config \
-     -H "Content-Type: application/json" \
-# an aouda_ key or a session. GET /api/auth/whoami names the principal.
-     -d '{"heartbeatIntervalMs":3000}'
-# → 200 + updated config
-
-# Trigger failover (primary steps down)
+# The planned switchover, on the primary: its writes stop, it waits for a replica to hold every database's end, then steps down
 curl -s -X POST http://localhost:5000/admin/cluster/failover \
-# an aouda_ key or a session. GET /api/auth/whoami names the principal.
-# → 200 + { "message": "Primary stepped down; election triggered" }
+     -H "Authorization: Bearer $AOUDA_KEY"
+# → 200 + { "term": 4, "message": "This node stepped down from term 4; its replica holds every database's end and stands for the next term." }
+# → 409 STEP_DOWN_REFUSED, details.reason "not primary" or "replica behind" (nothing changed)
 
-# Leave cluster (revert to standalone)
-curl -s -X DELETE http://localhost:5000/admin/cluster/leave \
-# an aouda_ key or a session. GET /api/auth/whoami names the principal.
-# → 200 + { "message": "Left cluster, now running as standalone" }
+# Promote this member (an ordinary election started on it). A set of two data-bearing members with no tie-breaker:
+# name the other member, stopped or cut off from its clients, as "down".
+curl -s -X POST http://localhost:5000/admin/cluster/promote \
+     -H "Authorization: Bearer $AOUDA_KEY" \
+     -H "Content-Type: application/json" \
+     -d '{"down":"node2:5433"}'
+# → 200 + { "term": 5, "databases": [ ... ], "message": "..." }
+# → 409 PROMOTE_REFUSED, details.reason as the HTTP API reference lists them (nothing changed)
 ```
+
+`$AOUDA_KEY` is an `aouda_` key (or a session) of a principal allowed to manage the server; `GET /api/auth/whoami` names the principal.
 
 ### Backup API Examples
 
