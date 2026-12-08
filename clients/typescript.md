@@ -2596,13 +2596,183 @@ try {
 
 | Code (status) | Error |
 |---|---|
-| `FORMULA_COLUMN_INVALID`, `FORMULA_INVALID`, `FORMULA_REFERENCE_INVALID`, `FORMULA_REFERENCE_NOT_PRIMARY_KEY`, `FORMULA_CYCLE`, `FORMULA_DEPTH_EXCEEDED`, `FORMULA_LIMIT_EXCEEDED` (400) | `FormulaValidationError` (an `AoudaValidationError`); `kind` is `columnInvalid`, `invalid`, `referenceInvalid`, `referenceNotPrimaryKey`, `cycle`, `depthExceeded` or `limitExceeded`. Nothing was written. |
-| `FORMULA_VALUE_WRITE_REFUSED`, `FORMULA_TABLE_REFERENCED` (409) | `FormulaConflictError` (an `AoudaConflictError`); `kind` is `valueWriteRefused` or `tableReferenced` |
+| `FORMULA_COLUMN_INVALID`, `FORMULA_INVALID`, `FORMULA_REFERENCE_INVALID`, `FORMULA_REFERENCE_NOT_PRIMARY_KEY`, `FORMULA_CYCLE`, `FORMULA_DEPTH_EXCEEDED`, `FORMULA_LIMIT_EXCEEDED`, `FORMULA_OVERRIDE_INVALID`, `FORMULA_EVALUATE_TOO_LARGE`, `SCENARIO_TABLE_INVALID` (**BL-2063, next train**) (400) | `FormulaValidationError` (an `AoudaValidationError`); `kind` is `columnInvalid`, `invalid`, `referenceInvalid`, `referenceNotPrimaryKey`, `cycle`, `depthExceeded`, `limitExceeded`, `overrideInvalid`, `evaluateTooLarge` or `scenarioTableInvalid` (**BL-2063, next train**). Nothing was written. |
+| `FORMULA_VALUE_WRITE_REFUSED`, `FORMULA_TABLE_REFERENCED`, `SCENARIO_LIVE_LIMIT` (**BL-2063, next train**) (409) | `FormulaConflictError` (an `AoudaConflictError`); `kind` is `valueWriteRefused`, `tableReferenced` or `scenarioLiveLimit` (**BL-2063, next train**) |
 | `FORMULA_REFERENCE_NOT_READABLE` (403) | `FormulaReferenceNotReadableError`; `kind` is `referenceNotReadable` |
 | `FORMULA_TOKEN_REQUIRES_PRIMARY` (421) | `FormulaTokenRequiresPrimaryError` |
-| `FORMULA_NOT_MAINTAINED` (503) | `FormulaNotMaintainedError`: a node whose formula maintainer is not running; **never retried** and never counted toward the circuit breaker |
+| `FORMULA_NOT_MAINTAINED` (503) | `FormulaNotMaintainedError`: a node whose formula maintainer is not running; **never retried** and never counted toward the circuit breaker. (**BL-2063, next train**) Also what a replica answers to `evaluate` |
 
 `isFormulaError(e)` tests for all five, and `FORMULA_CODES` maps each server code to its status. Errors carry `code` and `statusCode`.
+
+### What-if evaluation (**BL-2063, next train**)
+
+`client.evaluate(…)` answers *what would change if these cells held these values?* and **writes nothing** — no row, no event, no consistency
+token moves ([the guide](../guides/formulas.md#what-if-evaluate-without-writing); the route and every field:
+[HTTP reference](../reference/http-api.md#evaluate-a-what-if-formula-cells)). It is a call of the client, not of a table: an override may name any
+table. On the `pnl` model above:
+
+```typescript
+// One draft (the keystroke): every override applies together, against the stored values.
+const answer = await client.evaluate(
+  [{ table: "pnl", key: { Field: "Revenue", Period: 2026 }, column: "value", value: 1500, basedOn: 1000 }],
+);
+for (const cell of answer.changed) {          // every formula cell whose value, or reason for none, would change
+  console.log(cell.table, cell.key, cell.stored, "->", cell.value, cell.reason);   // Profit 400 -> 900, Tax 88 -> 198
+}
+for (const o of answer.overrides) {           // one per override, in order
+  if (o.stale) console.log(`${o.column} moved under the draft: it was ${o.stored}`);
+}
+
+// Two drafts side by side, each changed cell explained as this evaluation computed it.
+const both = await client.evaluate({
+  sets: [
+    { name: "low", overrides: [{ table: "pnl", key: { Field: "Revenue", Period: 2026 }, column: "value", value: 900 }] },
+    { name: "typed", overrides: [{ table: "pnl", key: { Field: "Profit", Period: 2026 }, column: "value", value: 500 }] },   // typing over a formula
+  ],
+  explain: true,
+});
+const tax = both.sets[1].changed[0];          // Tax 88 -> 110, with tax.explain.references
+```
+
+- **One set or several.** `evaluate(overrides, { explain? })` is one draft and answers a `FormulaEvaluation`; `evaluate({ sets, explain? })` is
+  several and answers a `FormulaEvaluationResult` (`{ sets }`, one per set, in order). The types are `FormulaOverride`, `FormulaSet`,
+  `FormulaEvaluation`, `FormulaChangedCell`, `FormulaOverrideAnswer`.
+- **`value` is required; `null` is a value.** `basedOn` says what the stored value was when the draft began: the answer's `stale` is `true` when the
+  stored value is no longer that, `false` when it is, and **absent** when you gave none. `basedOn: null` says it was null; **`undefined` (or leaving
+  it out) says nothing**. A set with no override, a table or column with no name and a missing `value` are refused before anything is sent.
+- **Values** go as the column holds them, never rounded: a `number` for a `Decimal` column (a `string` is refused, and so is a value with
+  more decimals than the column's scale — `0.1 + 0.2` has too many: `round` it), a `bigint` for an `Int64` past 2^53, a `Date` as its ISO text. **`NaN`
+  and `±Infinity` are refused with a `RangeError` before sending** — JSON has no form for them, and they would otherwise go as `null`. An answer's
+  `stored`, `value` and keys are plain JSON values; `reason` is `null` unless the cell would have no value because something went wrong
+  (`"division by zero."`).
+- **Always the primary's call.** A replica refuses it (`FormulaNotMaintainedError`, 503, not retried). The client presents its stored
+  consistency token like a read, so the call **waits for the formula maintainer** to catch up with your last write (the server's default wait;
+  past it `409 TOKEN_UNSATISFIED`, an `AoudaConflictError`: read again). It resends on a transient failure, which is harmless: it writes nothing.
+- **Security is the server's.** A changed cell that reads a row the caller may not read comes back `withheld: true` with `null` `stored`, `value`
+  and `reason`, whether or not it would change; an override on a row the caller may not read is `FormulaValidationError` with `kind`
+  `"overrideInvalid"`, exactly as a missing row is; an override naming a **table** the caller may not read is that table's policy refusal (`403`,
+  `AUTH_POLICY_DENIED`), as a read of it is.
+
+### Stored scenarios (**BL-2063, next train**)
+
+`client.scenario(table, name)` is a draft the database keeps — the rows of a **scenario table** that carry one scenario's name — with four
+methods that map one to one onto the routes ([the guide](../guides/formulas.md#scenarios-a-draft-the-database-keeps); every field:
+[HTTP reference](../reference/http-api.md#scenarios-set-evaluate-discard-and-keep)). It is a name, not a connection: nothing is sent until you call
+one of them. The scenario table is created with `scenarios: true` and the seven fixed columns (`scenario`, `key`, `table`, `column`, `value`,
+`basedOn`, `basedOnKnown`); a table's schema reports `scenarios`:
+
+```typescript
+await client.tables.createTable({
+  database: "finance", name: "drafts", scenarios: true,
+  columns: [
+    { name: "scenario", type: "String", primaryKeyOrder: 1 }, { name: "key", type: "String", primaryKeyOrder: 2 },
+    { name: "table", type: "String", primaryKeyOrder: 3 }, { name: "column", type: "String", primaryKeyOrder: 4 },
+    { name: "value", type: "String" }, { name: "basedOn", type: "String", isNullable: true }, { name: "basedOnKnown", type: "Bool" },
+  ],
+});
+
+const plan = client.scenario("drafts", "plan");
+
+// set: each override is stored with the stored value, as you read it, recorded as its basedOn (you give none).
+const set = await plan.set([
+  { table: "pnl", key: { Field: "Revenue", Period: 2026 }, column: "value", value: 1500 },
+  { table: "pnl", key: { Field: "Profit", Period: 2026 }, column: "value", value: 700 },   // typing over a formula: set.overrides[1].formulaCell
+  { table: "capex", key: { Item: "Pump" }, column: "value", value: 130000 },
+]);
+
+// evaluate the stored scenario, with an unsaved edit on top (it wins on the same cell). Nothing is written.
+const answer = await plan.evaluate([{ table: "pnl", key: { Field: "Cost", Period: 2026 }, column: "value", value: 640 }]);
+for (const o of answer.overrides) if (o.fromScenario && o.stale) console.log(`${o.table}.${o.column} moved under the draft`);
+for (const gone of answer.invalid ?? []) console.log(gone.table, gone.key, gone.reason);   // stored overrides that name no cell today
+
+// low and plan side by side: a set that names a scenario.
+const both = await client.evaluate({
+  sets: [
+    { name: "low", scenarioTable: "drafts", scenario: "low" },
+    { name: "plan", scenarioTable: "drafts", scenario: "plan" },
+  ],
+});
+
+// keep: one conditional write per override, as you. NOT ATOMIC: read every answer.
+const kept = await plan.keep();
+for (const o of kept.overrides) console.log(o.table, o.column, o.outcome, o.formulaRemoved ? "(formula removed)" : "", o.code, o.reason);
+for (const gone of kept.invalid) console.log(gone.table, gone.key, "no longer names a cell:", gone.reason);
+
+await client.scenario("drafts", "low").discard();   // deletes that scenario's rows only; answers { rowsDeleted }
+```
+
+- **`set(overrides)`** takes overrides **without** `basedOn` (a `RangeError` before anything is sent, `null` and `undefined` included: the server
+  records the stored value, so the draft knows what it started from). One call is one write: any refused override writes nothing. Setting a cell
+  again re-bases it and replaces its row. It answers a `ScenarioSetResult`: each override with its `basedOn` (`null` is a stored null) and
+  `formulaCell`.
+- **`evaluate(unsaved?, { explain? })`** is the [what-if](#what-if-evaluation-bl-2063-next-train) of the stored scenario: `fromScenario: true` marks
+  the stored overrides, `stale` follows the recorded `basedOn`, `invalid` lists stored overrides that name no cell today (absent when none). A
+  `FormulaSet` that names `scenarioTable` **and** `scenario` (both or neither: a `RangeError`) is the several-scenarios form of
+  `client.evaluate({ sets })`; a set that names none still holds at least one override.
+- **`keep()` is not atomic.** There is no transaction: each override is its own conditional write, answered on its own in a `ScenarioKeepResult` —
+  `overrides` (`outcome` `"kept"`, `"stale"` or `"refused"`; `stored`, `written`, `formulaRemoved`, `unconditional`, `code`, `reason`) and
+  `invalid`. A `"stale"` or `"refused"` override **stays in the scenario**; others may read figures computed from a partly kept scenario; a Keep that
+  fails midway leaves the overrides it kept kept. **Keep again continues** and never writes a value twice. Check the answer: a Keep that resolves
+  has not necessarily kept everything. A Keep that **fails after some of its writes landed** is `500 WRITE_APPLIED_RESPONSE_FAILED` (an `AoudaServerError`; **BL-2063, next train**):
+  the earlier writes are applied, it is **not** re-sent for you — call `keep()` again. One that fails before any write is a capacity refusal the SDK re-sends.
+- **Writes are never re-sent after an outcome that proves nothing** (a timeout, a connection lost after the request went out, a plain 503): the
+  call rejects, and you call it again. That is safe for `keep` and `discard`, by the design above; **not blindly for `set`**: a set that
+  landed and is sent again re-bases each override on the value stored *then*, so a change another writer made in between becomes what the draft
+  "started from" and Keep would overwrite it. Read the scenario's rows (an ordinary query) to see whether the set landed before setting again. A
+  capacity refusal the server did not apply is retried. An evaluation writes nothing and is re-sent on a transient failure as before.
+- **Security is the server's:** the scenario is the rows of the table *you* may read, written and deleted under *your* statements; **two callers'
+  private drafts with the same scenario name share each cell's row**, so the second caller's `set` of a held cell is `403 AUTH_ROW_DENIED`
+  (name private drafts apart); a table that is not a scenario table is `FormulaValidationError` with `kind` `"scenarioTableInvalid"` from
+  `set`, `discard` and `keep`, and `"overrideInvalid"` from `evaluate` (the evaluation's refusal of a set).
+
+### Live scenarios (**BL-2063, next train**)
+
+A **live** scenario table is one whose scenarios the formula maintainer keeps **computed**, in a values table you read and subscribe to like any table
+([the guide](../guides/formulas.md#live-scenarios-the-values-table); every wire fact is in the [HTTP reference](../reference/http-api.md#live-scenario-tables)). The handle above is
+unchanged — `set`, `evaluate`, `discard`, `keep` — and the SDK adds the declaration, the values table's typed row and one typed refusal. Create the values table first, then declare the scenario
+table live with it:
+
+```typescript
+import { scenarioValueOf } from "@aouda/client";
+import type { ScenarioValueRow } from "@aouda/client";
+
+await client.tables.createTable({
+  database: "finance",
+  name: "casevalues",
+  columns: [
+    { name: "scenario", type: "String", primaryKeyOrder: 1 },
+    { name: "key", type: "String", primaryKeyOrder: 2 },
+    { name: "table", type: "String", primaryKeyOrder: 3 },
+    { name: "column", type: "String", primaryKeyOrder: 4 },
+    { name: "value", type: "String", isNullable: true },
+    { name: "reason", type: "String", isNullable: true },
+  ],
+});
+await client.tables.createTable({
+  database: "finance",
+  name: "cases",
+  scenarios: { live: true, values: "casevalues" },
+  columns: [/* the seven columns of a scenario table, as above */],
+});
+
+await client.scenario("cases", "low").set([{ table: "pnl", key: { Field: "Revenue", Period: 2026 }, column: "value", value: 900 }]);
+
+// the read carries the client's consistency token from the set, so it waits for the maintainer
+const result = await client.table("casevalues").where("scenario", "=", "low").execute();
+for (const row of result.rows as unknown as ScenarioValueRow[]) // only the cells that differ from the stored value
+  console.log(row.table, row.column, row.key, scenarioValueOf(row), row.reason);
+```
+
+- **`scenarios`** is `ScenariosDeclaration` — `true` (a stored scenario table) or `{ live: true, values }` — on `createTable` and on a table's schema, which reads the object back. A malformed object
+  (`live` not `true`, an empty or missing `values`, another member) is a `TypeError` before anything is sent. **`ScenarioValueRow`** is the values table's row: `scenario`, `key` (the cell's key text,
+  **opaque**), `table`, `column`, `value` (the cell's value as canonical JSON text, `null` when the value is null in the scenario) and `reason`; `scenarioValueOf(row)` parses `value` (a whole number past
+  2^53 is a `bigint`; read the text for a decimal's exact digits). Subscribe with the table's `subscribe` (a grid on `scenario = "low"`).
+- **Only the maintainer writes the values table.** Any other write is `FormulaConflictError` with `kind` `"valueWriteRefused"` (409).
+- **A live value is eventual**, as a formula's is: the maintainer computes it after the write. A read that carries the client's token waits (`409 TOKEN_UNSATISFIED` if the wait runs out: read again);
+  a replica refuses the token (`FormulaTokenRequiresPrimaryError`); a read without one may be a step behind.
+- **A database keeps 16 live scenarios.** A `set` that would open a 17th is `FormulaConflictError` with `kind` `"scenarioLiveLimit"` (409, **never retried**: discard one, or keep the draft in a scenario
+  table that is not live). A `set` into a live table is also `FormulaReferenceNotReadableError` (403) when you may not read a row the override's formulas read; it names the override, never the row.
+- A discard empties the scenario's values rows (and frees its place under the cap once the maintainer has computed it); a Keep takes out the overrides it kept, and an override it leaves keeps its figures. **`keep()` is still not atomic**. A live table needs a formula table to compute from.
 
 ## 14) Columnar Output
 
