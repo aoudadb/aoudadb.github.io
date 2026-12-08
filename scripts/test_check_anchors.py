@@ -80,6 +80,10 @@ class CheckAnchorsTests(unittest.TestCase):
         self.assertEqual(0, check_anchors.main([self.site]))
         self.assertEqual(2, check_anchors.main([os.path.join(self.site, "missing")]))
 
+    def test_a_directory_with_no_page_is_not_a_pass(self):
+        with tempfile.TemporaryDirectory() as empty:
+            self.assertEqual(2, check_anchors.main([empty]))
+
 
 if __name__ == "__main__":
     unittest.main()
