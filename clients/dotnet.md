@@ -1439,8 +1439,8 @@ await client.Auth.RemoveFactorAsync(enrolment.FactorId);          // needs an aa
 ```
 
 An `aal1` session's `EnrollTotpFactorAsync` or `RemoveFactorAsync` throws `AoudaAuthenticationException` with `ErrorCode`
-`AUTH_MFA_STEP_UP_REQUIRED`. `RequestPasswordResetAsync(email)` asks for a code by e-mail and returns whether the address is known or
-not; `ResetPasswordAsync(email, code, newPassword)` sets the password, ends every session of the user and adopts the new one (an `aal1`
+`AUTH_MFA_STEP_UP_REQUIRED`. `RequestPasswordResetAsync(email)` asks for a code by e-mail and completes the same way whether or not the address
+is known; `ResetPasswordAsync(email, code, newPassword)` sets the password, ends every session of the user and adopts the new one (an `aal1`
 session when the user holds an active factor: check `ListFactorsAsync()` and step up). A wrong or spent code throws with
 `AUTH_RESET_TOKEN_INVALID`, `AUTH_RESET_TOKEN_EXPIRED` or `AUTH_RESET_TOKEN_EXHAUSTED`. These seven calls are for an app's users: a
 client built with a key, and a client of the server's own auth, throw `InvalidOperationException` before any request. No exception they

@@ -209,7 +209,7 @@ await client.auth.removeFactor(factorId);              // needs an aal2 session 
 ```
 
 An `aal1` session's `enrollTotpFactor` or `removeFactor` rejects with `AoudaApiError` code `AUTH_MFA_STEP_UP_REQUIRED`.
-`client.auth.requestPasswordReset(email)` asks for a code by e-mail and resolves whether the address is known or not;
+`client.auth.requestPasswordReset(email)` asks for a code by e-mail and resolves the same way whether or not the address is known;
 `client.auth.resetPassword(email, code, newPassword)` sets the password, ends every session of the user and adopts the new one (an
 `aal1` session when the user holds an active factor: check `listFactors()` and step up). A wrong or spent code rejects with
 `AUTH_RESET_TOKEN_INVALID`, `AUTH_RESET_TOKEN_EXPIRED` or `AUTH_RESET_TOKEN_EXHAUSTED`. These seven calls are for an app's users: a
