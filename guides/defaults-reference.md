@@ -298,6 +298,7 @@ That is worth stating plainly, because **a line the documentation says exists an
 | Everything, unless listed below | `Warning` | A production server should be quiet. A chatty default costs disk and buries the lines that matter |
 | Startup narration (`Aouda.Server.Startup.*`) | `Information` | The memory and CPU budget derivations, the database inventory, and the readiness transition. You cannot diagnose a sizing problem from a log that does not say what was derived |
 | The bulk-load commit line | `Information` | `BulkLoad :commit completed …` is how a loader confirms a session landed, and it is documented as such in [Bulk Load](bulk-load.md) |
+| The engine's own lines (`Aouda.EngineTrace`) | `Warning` | The storage engine's warnings and errors — a materialized query's failed apply, a refused or abandoned rebuild, a compaction or checkpoint failure — each one line at its own level. (**MqConverge, next train**: before it, an engine warning or error that carried values was written at `Information`, as two lines, and the default filtered it out) |
 
 ### The log format
 
