@@ -463,6 +463,7 @@ Full rules and the exact refusals: [Development admin](development-admin.md).
 | Formula cells per database | 100 000 (`FORMULA_LIMIT_EXCEEDED`) |
 | A chain of formulas, each reading the next | 16 (`FORMULA_DEPTH_EXCEEDED`) |
 | `waitMs` on a token read of a table with an Expression column | default 250 ms, cap 30 000 ms; the SDKs use the default and do not retry `409 TOKEN_UNSATISFIED` |
+| Live scenarios (**BL-2063, next train**) | 16 a database, across all its live scenario tables, a name in two live tables counting twice (`SCENARIO_LIVE_LIMIT`, 409) — a named constant, **not a setting**. Each is recomputed whole whenever a commit reaches its cells: about 35 ms a scenario at a 1 000-cell closure, 100–155 ms at 5 000 (a measurement, [not a promise](formulas.md#the-cap-and-the-cost)) |
 
 ## Schema evolution (**BL-1179, next train**) {#schema-evolution}
 

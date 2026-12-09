@@ -85,6 +85,15 @@ and of [Replication and Clustering](replication.md). The steps are:
    process.
 4. After reopen: replication streaming starts for that database.
 
+(**Replication-Build-2, next train**) The order matters, and membership is configured, not joined:
+
+1. Set `ReplicationMode: Replicate` on each database that should replicate **while the node is still standalone** (steps 2–3 above). On a
+   replica-set member a database's mode cannot change — `409 REPLICATION_MODE_CHANGE_REFUSED`; drop the database and create it again in the
+   mode you want. A `DoNotReplicate` database, and `_settings`, stay node-local.
+2. Configure `Aouda:ReplicaSet` — identical on every member, with mutual TLS — and restart this node with it; start the other members on
+   **empty** data directories: they receive every replicated database from the primary. There is no join call. See
+   [Replication and failover](replication.md#set-up-a-replica-set).
+
 There is no data migration step — this is a configuration change, not a schema or storage change.
 Existing data is unaffected either way.
 

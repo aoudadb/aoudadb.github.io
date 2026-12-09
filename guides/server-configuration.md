@@ -23,7 +23,7 @@ Aouda settings come from several layers. Think of them as separate concerns:
 | **Install bootstrap** | Where data lives and which port to listen on | Setup / install scripts | Written into the **service command line**, not a config file |
 | **Optional operator config** | `appsettings.json`, `appsettings.{Environment}.json` | Developers, Docker/K8s operators | **No** — not included in Windows release publish |
 | **Environment variables** | `AOUDA_*` overrides for containers and CI | DevOps | Set on the service, container, or pod |
-| **CLI flags** | `--data-path`, `--port`, `--join`, etc. | Install scripts, manual starts, service `binPath` | Highest precedence at startup |
+| **CLI flags** | `--data-path`, `--port`, `--bind`, etc. | Install scripts, manual starts, service `binPath` | Highest precedence at startup |
 | **Data-directory files** | `cluster-state.json` | Runtime / API / Studio | Created under `{DataPath}` when changed. The backup schedule, destination and retention policy are not files: they live in the server's `_settings` database |
 | **Runtime API** (`PATCH /admin/config`) | Memory budgets, backup schedule, log level | Studio, automation | See §4 — not all fields persist |
 | **Declaration file** (`aouda.json`; **BL-1463, 0.16.0**) | The databases, their schema files and their roles: what exists | Developers, DevOps | **No** — you write it and name it with `Aouda:Declaration` |
@@ -48,7 +48,7 @@ When the server process starts, `AoudaServerOptions` and related host settings a
 5. Environment variables       (unprefixed ASP.NET / hosting vars)
 6. Command-line arguments      (generic host args from CreateBuilder)
 7. AOUDA_* environment variables   (mapped into Aouda: section — see §2.1)
-8. Mapped CLI flags              (--data-path, --port, --bind, --join, …)
+8. Mapped CLI flags              (--data-path, --port, --bind, …)
 ```
 
 **Practical rule:** for production service installs, bootstrap values come from the **service command line** (layer 8). For Docker/Kubernetes, use **`AOUDA_*` env vars** (layer 7) — see §2.1 for naming rules. For local `dotnet run` / `aouda start` from a dev tree, an optional **`appsettings.json` beside the project** (layers 2–3) is convenient.
@@ -134,7 +134,7 @@ CLI flag mappings include:
 | `--data-path` / `--data-dir` / `-d` | `Aouda:DataPath` |
 | `--port` / `-p` | `Aouda:Port` |
 | `--bind` | `Aouda:Bind` |
-| `--join` | `Aouda:Join` |
+| `--join` | `Aouda:Join` (**Replication-Build-2, next train**) Removed: refused at start, `SETTING_REMOVED` (membership is static; so is `--role`, `Aouda:Role`) |
 | `--max-memory` / `-m` | `Aouda:Memory:MaxTotalRamBytes` |
 | `--trusted-proxies-enabled` | `Aouda:ForwardedHeaders:Enabled` |
 | `--trusted-proxies` | `Aouda:ForwardedHeaders:KnownProxies` |
@@ -183,8 +183,8 @@ To change data path or port after install, update the **service command line** (
 | **Memory budgets** (`memory.*`) | `PATCH /admin/config` | **Yes** — saved in the server's `_settings` database (`server.memory`) before it is applied (**BL-1016, 0.4.0**) and applied again at start. A saved `0` cap is "not set": the startup configuration's value stands | Yes |
 | **Log levels** (`logging.level`, `logging.categories`) | `PATCH /admin/config`, Studio | **Yes** — saved in `_settings` (`server.logging`) before they are applied, and applied again at start (**next train**; before it a saved level was restored and echoed but reached no logger, and a level saved then is not applied: set it again). Remove them with `null` to return to the startup levels | Yes |
 | **Backup schedule, destination and retention policy** | `PUT /admin/backup/schedule`, `PUT /admin/backup/retention`, `aouda backup retention`, `PATCH /admin/config`, Studio | **Yes** — saved in the server's `_settings` database (`server.backup`) before it is applied (**BL-1016, 0.4.0**) and restored by a backup of that database. **No retention policy is set by default: nothing is pruned** | Yes |
-| **Cluster topology** | `POST /admin/cluster/join` etc. | **Yes** — `{DataPath}/cluster-state.json` | Yes |
-| **Drain flags** | `PATCH /admin/cluster/...` | **No** — in-memory only | Lost on restart |
+| **Cluster topology** | `POST /admin/cluster/join` etc. (**Replication-Build-2, next train**) Removed: `Aouda:ReplicaSet` only, identical on every member | **Yes** — `{DataPath}/cluster-state.json` (**Replication-Build-2, next train**) Not read: a saved cluster record is ignored (`CLUSTER_RECORD_IGNORED`) | Yes |
+| **Drain flags** | `PATCH /admin/cluster/...` (**Replication-Build-2, next train**) Removed (`POST /admin/cluster/drain/…` answers `404`) | **No** — in-memory only | Lost on restart |
 | **Database data, WAL, catalogs** | Engine | Yes (under `{DataPath}`) | Yes |
 | **Auth users, API keys** | Engine (in data dir) | Yes | Yes |
 | **Env vars / CLI on service** | OS service, container, K8s manifest | Yes | Yes until manifest changed |
@@ -235,7 +235,11 @@ A reload refuses as a whole, changing nothing, when any finding is an error (`42
 
 ## 5) Cluster configuration overlay
 
-Replica-set membership follows a **separate** priority chain at startup (see `ReplicationHostedService`):
+(**Replication-Build-2, next train**) **Membership is static.** A replica set is `Aouda:ReplicaSet` in the startup configuration (appsettings / env / CLI), configured
+identically on every member; a change of members or timings is a configuration change and a restart of every member. The overlay chain
+below is removed with the join, leave, drain and config-patch routes and `--join`: a server started with `--join` / `--role`
+(`Aouda:Join`, `Aouda:Role`) is refused (`SETTING_REMOVED`), and a cluster record an older build saved is not read
+(`CLUSTER_RECORD_IGNORED` at start). Before this train:
 
 ```
 1. In-memory ActiveConfig     (same process — restart API)
@@ -244,8 +248,6 @@ Replica-set membership follows a **separate** priority chain at startup (see `Re
 4. Aouda:ReplicaSet in startup config (appsettings / env / CLI — static operator config)
 5. Standalone mode            (no replica set)
 ```
-
-If `cluster-state.json` exists, it **overrides** static `Aouda:ReplicaSet` from appsettings or env on every restart until deleted via the cluster API.
 
 ---
 

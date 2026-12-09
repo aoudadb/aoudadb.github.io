@@ -130,6 +130,20 @@ Exit `0`, `1` (undeclared principal or version, no root, a root that does not re
 
 Exit `0`, `77` (the credential was refused: the code, message and remedy are printed), `69` (unreachable or `5xx`), `1`, `64`. A body that is not the refusal payload is not echoed.
 
+## `cluster`
+
+(**Replication-Build-2, next train**) A replica set's operator actions over the admin API. Each takes `--server URL` (also `AOUDA_SERVER`
+/ `AOUDA_URL`), `--token TOKEN` (an operator's key; also `AOUDA_TOKEN`) and `--json` (the server's body, unchanged).
+
+| Command | What it does |
+|---|---|
+| `cluster promote [--down <address>]` | Make this member the primary ([`POST /admin/cluster/promote`](http-api.md#post-adminclusterpromote)). In a set of two data-bearing members with no tie-breaker: by hand when the other member does not answer and `--down` names it — **stop it, or cut it off from its clients, first**; an answer from it makes the promote an ordinary election instead. In any other set: an election started on this member, `--down` refused. Prints the term and each database's end and the primary's end it last heard. A member promoted by hand that restarts while the other is still down needs the promote again. |
+| `cluster step-down` | The planned switchover, on the primary ([`POST /admin/cluster/failover`](http-api.md#post-adminclusterfailover)): its writes stop, it waits (`ElectionTimeoutMs` at most) for a replica to hold its every database's end, then steps down and the replica is elected. `STEP_DOWN_REFUSED reason=replica behind`: the replica did not catch up in time; `reason=check failed`: the primary could not read its logs' ends. The printed line says what the node is then: the writer of its term again, or a replica and why. |
+| `cluster status` | This member's replication status (`GET /admin/replication/status`): role, term, primary, the write-majority line, each database. |
+
+Exit `0`, `1` (refused — `PROMOTE_REFUSED` / `STEP_DOWN_REFUSED` printed with its reason — or any other answer), `69` (unreachable or `5xx`),
+`77` (the credential was refused), `64`.
+
 ## `login --oidc`
 
 Exchanges an identity token for a session. `aouda login --oidc` is the only login.
@@ -305,6 +319,7 @@ concluding nothing was written.
 | `databases` (`db`) | `list`, `get`, `create`, `drop`, `quarantine`, `unquarantine`, `inspect`. |
 | `table backfill` | Offline backfill. Takes the data-directory lock. Refused on a replica-set member's data directory (`MEMBER_DATA_DIRECTORY_REFUSED`, exit 1) (**IR-M3, next train**). |
 | `replication clear-member --data-dir <dir>` | Clear the member mark of a stopped member's data directory, so an offline tool, the embedded engine or a server with no replica-set configuration may write on it. Refused while a server holds the directory. The directory must not rejoin its set as it is: start a member on an empty data directory. Exit 0, 1, 64 (**IR-M3, next train**). |
+| `replication adopt-term --data-dir <survivor> --from <dir or file>` | A tie-breaker lost for good (a set of two data members and an arbiter or a lease, the primary and the tie-breaker lost together): persist on the stopped survivor the last term the tie-breaker knew — `--from` is the arbiter's data directory, its `replication/election.state`, or the lease object of the set's highest generation (`<key>.g<n>`, downloaded from the store) — so every by-hand term it takes after you reconfigure it to the two-member shape is above every term the old pair could have used. Offline (it takes the data directory's lock); it never lowers a term and changes nothing else. A source this build does not read is refused by name (`FILE_FORMAT_REFUSED: kind=election-state …`, `TIEBREAKER_LEASE_REFUSED reason=…`), and so is a tie-breaker's state that was never seeded: then follow [the runbook](../guides/replication.md)'s re-root branch. Exit 0 (adopted, or nothing to adopt), 1, 64 (**Replication-Build-2, next train**). |
 | `table bulk-load` | Load one table from JSONL. |
 | `bulk-load` | Load several tables from JSONL, one commit. |
 | `mq refresh` | Refresh a materialized query. |
