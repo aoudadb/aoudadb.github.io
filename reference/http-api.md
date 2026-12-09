@@ -214,7 +214,7 @@ Prefix `/api/auth/{authDatabase}` on the admin listener. `{authDatabase}` is com
 
 - `{attr}` is the attribute's exact name, `^[a-z][a-z0-9_]{0,62}$`. It is never folded: `Region` is `400 INVALID_REQUEST`, as it is in a `PATCH`'s `attributes`. It is not echoed.
 - `add` and `remove` are arrays of strings and numbers. At least one is given. An empty array changes nothing.
-- The values are a set. Adding a present value or removing an absent one (or a value of an attribute the principal does not have) changes nothing. A string equals a string of the same text, with case (`"EU"` is not `"eu"`). A number equals a number of the same value (`1` is `1.0`). A string never equals a number (`"1"` is not `1`).
+- The values are a set. Adding a present value or removing an absent one (or a value of an attribute the principal does not have) changes nothing. A string equals a string of the same text, with case (`"EU"` is not `"eu"`). A number is compared **as written** when it is added and **by value** when it is removed: `add: [1]` beside a stored `1.0` adds `1` (a statement binds a number as written — against a `String` column `1.0` is `"1.0"` and `1` is `"1"` — so the two open different rows), and `remove: [1]` takes `1`, `1.0` and `1e0` alike, so no equal spelling is left behind. A string never equals a number (`"1"` is not `1`).
 - Kept values keep their order. Added values follow, in the order given. An attribute left with no value is removed; it is not stored as `[]`.
 - The caps are checked on the result: `400 AUTH_ATTRIBUTE_CAP`, and nothing is written.
 - The answer is `200 { "attributes": { … } }`: the principal's attributes after the change.
