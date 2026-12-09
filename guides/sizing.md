@@ -864,6 +864,17 @@ room, in commit order. It used to be refused when rebuilds held the read budget,
 whose scans refused the next apply. Only a commit whose apply would need more than any grant here can hold is still marked stale and
 rebuilt.
 
+(**MqConverge, next train**) **Applies have a reserve of their own.** Below the small-write reserve, the next
+**`min(max(8 MiB, 0.5 %), 64 MiB, 1/16)` of the budget** is kept from `Background` and `Maintenance` grants and steps — a
+materialized query's rebuild, a deferred pass — so rebuilds holding the room never keep an apply waiting: a queued apply that
+finds no room is served its minimum from that reserve and gives it back when it is done. Everything else (reads, writes, the
+other classes' grants) is admitted against the full room, as before. On a 512 MB budget the reserve is 8 MiB, on 4 GB about
+20 MiB, from about 13 GB up 64 MiB. Size for it: a background grant can take at most the budget less both reserves.
+
+(**MqConverge, next train**) **A rebuild's growth is charged, not refused.** A materialized query's rebuild that has its grant
+no longer reserves its scan's growth outside it: a step that does not fit yields to waiting work of a higher class and is then
+charged on the budget and counted, so a rebuild finishes instead of failing and starting over.
+
 **The budget is the deployment's.** It is never lowered in-process any more: a host running short of memory, RSS above the
 budget or a full heap do not shrink it (the 512 MB host-availability floor and "tightening" are gone). Give the server a
 container memory limit and it derives its budget from that grant.
