@@ -964,7 +964,7 @@ When to use:
 Steps:
 1. Give the job's principal a `read` statement on the table with no `where` (or the built-in role `reader`), and a key.
 2. Send the query with `"crossPartitionAccess": true` on its source (`from.crossPartitionAccess`; **Query-3, next train**). The statement decides whose rows the caller may see; the flag lifts the partition-filter guard.
-3. Read the audit rows: action `unconditional_access` in the `_audit_log` table of the auth database that governs the database.
+3. Read the audit rows: action `unconditional_access` in the `_audit_log` table of the auth database that governs the database. Reading it takes a `read` statement that **names** that auth database (`<auth>/table/_audit_log`); `*`, `*/table/*` and the built-in `reader` and `admin` do not reach an auth database's tables (**BL-2107, next train**).
 
 Expected result checks:
 - Every partition's rows come back. Without the flag the same query is `PARTITION_FILTER_REQUIRED`; with the flag but without a `read` statement it is `403 AUTH_POLICY_DENIED`, and with a conditional one only the admitted partitions come back.
