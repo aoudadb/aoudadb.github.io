@@ -361,16 +361,20 @@ On the [model above](#the-model-on-one-screen):
 ```json
 { "sets": [ { "name": "growth", "position": "02eab762…8af9c15c29dbbca40eb",
   "changed": [
-    { "table": "pnl", "key": { "Field": "Profit", "Period": 2026 }, "column": "value", "stored": 400.00, "value": 900.00,
+    { "table": "pnl", "key": { "Field": "Profit", "Period": 2026 }, "column": "value", "stored": "400.00", "value": "900.00",
       "reason": null, "withheld": false, "explain": null },
-    { "table": "pnl", "key": { "Field": "Tax", "Period": 2026 }, "column": "value", "stored": 88.00, "value": 198.00,
+    { "table": "pnl", "key": { "Field": "Tax", "Period": 2026 }, "column": "value", "stored": "88.00", "value": "198.00",
       "reason": null, "withheld": false, "explain": null } ],
   "overrides": [
-    { "table": "pnl", "key": { "Field": "Revenue", "Period": 2026 }, "column": "value", "value": 1500.00, "stored": 1000.00,
+    { "table": "pnl", "key": { "Field": "Revenue", "Period": 2026 }, "column": "value", "value": "1500.00", "stored": "1000.00",
       "stale": false, "formulaCell": false } ] } ] }
 ```
 
-Profit and Tax would change; each says what it holds now (`stored`) and what it would hold (`value`). The override says what it replaces
+Profit and Tax would change; each says what it holds now (`stored`) and what it would hold (`value`). Every value is written by its cell's declared type,
+as [`explain`](#a-cell-that-cannot-be-computed-null-and-explain) writes it (**Query-3 S03o, next train**): a decimal is a **string at the
+column's scale** — `"900.00"`, and every digit of a `Decimal(38,4)` — a number a number, a timestamp its ISO text. An override or a
+`basedOn` you send may be a JSON number or that same string, so a value read from an answer can be sent back as it is. The scenario answers below
+(set, evaluate, Keep) write their values the same way. The override says what it replaces
 (`stored`) and, because the call gave `basedOn`, whether that is still the value you started from (`stale`). The route and every field are in
 the [HTTP reference](../reference/http-api.md#evaluate-a-what-if-formula-cells); the SDKs' calls are below.
 
@@ -393,7 +397,7 @@ the [HTTP reference](../reference/http-api.md#evaluate-a-what-if-formula-cells);
 - **What may be overridden.** Any column a formula may read — an input, a formula row's driven column, any other column except an
   `Expression` column. A changed formula, a new row and a new column are **not** answered: a row that does not exist, an `Expression`
   column, a column or table that does not exist, a key that is not the full primary key, a value the column cannot hold **unchanged** (a
-  `Decimal` given as a JSON string, or with more decimals than the column's scale — it is never rounded; `null` for a column that is not
+  `Decimal` with more decimals than the column's scale — it is never rounded; `null` for a column that is not
   nullable, which a write refuses too), or the same cell twice in a set is `400 FORMULA_OVERRIDE_INVALID`, naming the override; nothing is
   evaluated.
 - **A check on a driven column** is judged on the computed value as a write would judge it. **Not predicted:** a unique key or a foreign key
@@ -436,7 +440,7 @@ A viewer who may read the Retail and Group rows of a table, not Online's, overri
   { "table": "fin", "key": { "dept": "Group", "line": "Total" }, "column": "amount",
     "stored": null, "value": null, "reason": null, "withheld": true, "explain": null },
   { "table": "fin", "key": { "dept": "Retail", "line": "Double" }, "column": "amount",
-    "stored": 2000.00, "value": 3000.00, "reason": null, "withheld": false, "explain": null } ]
+    "stored": "2000.00", "value": "3000.00", "reason": null, "withheld": false, "explain": null } ]
 ```
 
 `Total` reads Online's revenue, so it is withheld; `Online/Mirror` is on a row the viewer may not read, so it is not there; the administrator,
@@ -526,9 +530,9 @@ server reads each cell's stored value *as you* and records it, so the draft know
 
 ```json
 {"overrides":[
-  {"table":"pnl","key":{"Field":"Revenue","Period":2026},"column":"value","value":1500.00,"basedOn":1000.00,"formulaCell":false},
-  {"table":"pnl","key":{"Field":"Profit","Period":2026},"column":"value","value":700.00,"basedOn":400.00,"formulaCell":true},
-  {"table":"capex","key":{"Item":"Pump"},"column":"value","value":130000.00,"basedOn":120000.00,"formulaCell":false}],"token":"02eab762…435b"}
+  {"table":"pnl","key":{"Field":"Revenue","Period":2026},"column":"value","value":"1500.00","basedOn":"1000.00","formulaCell":false},
+  {"table":"pnl","key":{"Field":"Profit","Period":2026},"column":"value","value":"700.00","basedOn":"400.00","formulaCell":true},
+  {"table":"capex","key":{"Item":"Pump"},"column":"value","value":"130000.00","basedOn":"120000.00","formulaCell":false}],"token":"02eab762…435b"}
 ```
 
 `Profit` is a formula cell: typing over it is allowed here as in an evaluation (`formulaCell: true`). One call is **one write** — when any override
@@ -558,13 +562,13 @@ row of the `low` case (the crane) was deleted:
 
 ```json
 {"sets":[
-  {"name":"plan","position":"02eab762…","changed":[{"table":"pnl","key":{"Field":"Tax","Period":2026},"column":"value","stored":88.00,"value":154.00,"reason":null,"withheld":false,"explain":null}],
+  {"name":"plan","position":"02eab762…","changed":[{"table":"pnl","key":{"Field":"Tax","Period":2026},"column":"value","stored":"88.00","value":"154.00","reason":null,"withheld":false,"explain":null}],
    "overrides":[
-    {"table":"capex","key":{"Item":"Pump"},"column":"value","value":130000.00,"stored":125000.00,"stale":true,"formulaCell":false,"fromScenario":true},
-    {"table":"pnl","key":{"Field":"Profit","Period":2026},"column":"value","value":700.00,"stored":400.00,"stale":false,"formulaCell":true,"fromScenario":true},
-    {"table":"pnl","key":{"Field":"Revenue","Period":2026},"column":"value","value":1500.00,"stored":1000.00,"stale":false,"formulaCell":false,"fromScenario":true}]},
+    {"table":"capex","key":{"Item":"Pump"},"column":"value","value":"130000.00","stored":"125000.00","stale":true,"formulaCell":false,"fromScenario":true},
+    {"table":"pnl","key":{"Field":"Profit","Period":2026},"column":"value","value":"700.00","stored":"400.00","stale":false,"formulaCell":true,"fromScenario":true},
+    {"table":"pnl","key":{"Field":"Revenue","Period":2026},"column":"value","value":"1500.00","stored":"1000.00","stale":false,"formulaCell":false,"fromScenario":true}]},
   {"name":"low","position":"02eab762…","changed":[ … Profit 400 → 300, Tax 88 → 66 … ],
-   "overrides":[{"table":"pnl","key":{"Field":"Revenue","Period":2026},"column":"value","value":900.00,"stored":1000.00,"stale":false,"formulaCell":false,"fromScenario":true}],
+   "overrides":[{"table":"pnl","key":{"Field":"Revenue","Period":2026},"column":"value","value":"900.00","stored":"1000.00","stale":false,"formulaCell":false,"fromScenario":true}],
    "invalid":[{"table":"capex","key":"s:Crane","column":"value","reason":"no row of 'capex' has the key (Crane): an override names a cell that exists (a new row is a structural what-if)."}]}]}
 ```
 
@@ -591,10 +595,10 @@ The pump moved while the plan was a draft, so its override is stale. The answer,
 
 ```json
 {"overrides":[
-  {"table":"capex","key":{"Item":"Pump"},"column":"value","value":130000.00,"outcome":"stale","basedOn":120000.00,"stored":125000.00,"written":false,
+  {"table":"capex","key":{"Item":"Pump"},"column":"value","value":"130000.00","outcome":"stale","basedOn":"120000.00","stored":"125000.00","written":false,
    "reason":"the stored value of 'capex.value' moved since the override was set; nothing was written and the override stays in the scenario. Set it again to re-base it, or delete it."},
-  {"table":"pnl","key":{"Field":"Profit","Period":2026},"column":"value","value":700.00,"outcome":"kept","basedOn":400.00,"stored":400.00,"written":true,"formulaRemoved":true},
-  {"table":"pnl","key":{"Field":"Revenue","Period":2026},"column":"value","value":1500.00,"outcome":"kept","basedOn":1000.00,"stored":1000.00,"written":true}],
+  {"table":"pnl","key":{"Field":"Profit","Period":2026},"column":"value","value":"700.00","outcome":"kept","basedOn":"400.00","stored":"400.00","written":true,"formulaRemoved":true},
+  {"table":"pnl","key":{"Field":"Revenue","Period":2026},"column":"value","value":"1500.00","outcome":"kept","basedOn":"1000.00","stored":"1000.00","written":true}],
  "invalid":[],"token":"02eab762…435b"}
 ```
 

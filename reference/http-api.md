@@ -3376,7 +3376,7 @@ is not an `Expression` column. A call is refused whole, `400 FORMULA_OVERRIDE_IN
 no formula may read (an edge table, an engine-owned table, a materialized query's result over a formula table, a result's maintenance
 column); a row that does not exist (a new row is not answered either) **or that the caller may not read**; a key that is not the table's full primary key;
 a value the column cannot hold unchanged (too many decimals, out of range, a string with an unpaired surrogate) or `null` for a column that is not
-nullable (a write refuses it, so a set and a Keep would too); the same cell twice in one set. A `Decimal` column takes a JSON **number**: a JSON string is refused (`a String is not a Decimal value`).
+nullable (a write refuses it, so a set and a Keep would too); the same cell twice in one set. A `Decimal` override or `basedOn` is a JSON number, read from its text exactly at any width, or a string of the same grammar (`"1500.00"`), as an answer writes it — so a value read from an answer is sent back as it is (**Query-3 S03o, next train**; a JSON string was refused).
 
 **Response:** `200`
 
@@ -3388,13 +3388,13 @@ nullable (a write refuses it, so a set and a Keep would too); the same cell twic
       "position": "02eab762a03fd979a0000000000000000100000000000008af41d4571d125343c1",
       "changed": [
         { "table": "pnl", "key": { "Field": "Profit", "Period": 2026 }, "column": "value",
-          "stored": 400.00, "value": 300.00, "reason": null, "withheld": false, "explain": null },
+          "stored": "400.00", "value": "300.00", "reason": null, "withheld": false, "explain": null },
         { "table": "pnl", "key": { "Field": "Tax", "Period": 2026 }, "column": "value",
-          "stored": 88.00, "value": 66.00, "reason": null, "withheld": false, "explain": null }
+          "stored": "88.00", "value": "66.00", "reason": null, "withheld": false, "explain": null }
       ],
       "overrides": [
         { "table": "pnl", "key": { "Field": "Revenue", "Period": 2026 }, "column": "value",
-          "value": 900.00, "stored": 1000.00, "stale": false, "formulaCell": false }
+          "value": "900.00", "stored": "1000.00", "stale": false, "formulaCell": false }
       ]
     },
     {
@@ -3402,11 +3402,11 @@ nullable (a write refuses it, so a set and a Keep would too); the same cell twic
       "position": "02eab762a03fd979a0000000000000000100000000000008af41d4571d125343c1",
       "changed": [
         { "table": "pnl", "key": { "Field": "Tax", "Period": 2026 }, "column": "value",
-          "stored": 88.00, "value": 110.00, "reason": null, "withheld": false, "explain": null }
+          "stored": "88.00", "value": "110.00", "reason": null, "withheld": false, "explain": null }
       ],
       "overrides": [
         { "table": "pnl", "key": { "Field": "Profit", "Period": 2026 }, "column": "value",
-          "value": 500.00, "stored": 400.00, "formulaCell": true }
+          "value": "500.00", "stored": "400.00", "formulaCell": true }
       ]
     }
   ]
@@ -3426,8 +3426,9 @@ nullable (a write refuses it, so a set and a Keep would too); the same cell twic
 | `invalid[]` | (**BL-2063, next train**) A scenario set's stored overrides that name **no cell today** — their table or column was dropped, their row deleted or **a row the caller may not read** (one text for both) — each `table`, `key` (the scenario row's key **text**, as stored: the table may be gone), `column` and `reason`. They were not evaluated; the rest were. Absent when there are none. |
 | `overrides[].stale` | Present only when the override gave `basedOn`: `true` when the stored value differs from it — the saved value moved under the draft — and `false` when it is equal. Absent otherwise. A `basedOn` the column cannot hold is `stale: true`, not an error. |
 
-Values are plain JSON: a `Decimal` is a number with its scale (`400.00`), a `Date` its ISO text (`"2026-12-31"`), a `Timestamp` and a
-`Guid` their text. An override of a `Date` or a `Timestamp` column is its text, as a write takes it.
+Every value is written by its cell's declared type, as [`explain`](#explain-a-formula-cell) writes it (**Query-3 S03o, next train**; a decimal was a JSON
+number): a `Decimal` is a **string at the column's scale** (`"400.00"`, every digit of a `Decimal(38,4)`), a `Date` its ISO text
+(`"2026-12-31"`), a `Timestamp` and a `Guid` their text, a number a number. The scenario routes' answers (set, Keep) write theirs the same way. An override of a `Date` or a `Timestamp` column is its text, as a write takes it.
 
 **The same computation as a write.** An evaluation runs the formula maintainer's own steps — the cells that read an overridden cell, in
 dependency order, each computed by the evaluator `explain` uses — up to the point where the maintainer would write. For a set of overrides
@@ -3484,10 +3485,10 @@ cell that reads Online's revenue is withheld and Online's own cell is left out:
       { "table": "fin", "key": { "dept": "Group", "line": "Total" }, "column": "amount",
         "stored": null, "value": null, "reason": null, "withheld": true, "explain": null },
       { "table": "fin", "key": { "dept": "Retail", "line": "Double" }, "column": "amount",
-        "stored": 2000.00, "value": 3000.00, "reason": null, "withheld": false, "explain": null }
+        "stored": "2000.00", "value": "3000.00", "reason": null, "withheld": false, "explain": null }
     ],
     "overrides": [ { "table": "fin", "key": { "dept": "Retail", "line": "Revenue" }, "column": "amount",
-      "value": 1500.00, "stored": 1000.00, "stale": false, "formulaCell": false } ] } ]
+      "value": "1500.00", "stored": "1000.00", "stale": false, "formulaCell": false } ] } ]
 }
 ```
 
@@ -3628,9 +3629,9 @@ whole (a note column goes back to its default; an owner column is stamped again)
 
 ```json
 { "overrides": [
-    { "table": "pnl",   "key": { "Field": "Revenue", "Period": 2026 }, "column": "value", "value": 1500.00, "basedOn": 1000.00, "formulaCell": false },
-    { "table": "pnl",   "key": { "Field": "Profit",  "Period": 2026 }, "column": "value", "value": 700.00,  "basedOn": 400.00,  "formulaCell": true },
-    { "table": "capex", "key": { "Item": "Pump" },                      "column": "value", "value": 130000.00, "basedOn": 120000.00, "formulaCell": false } ],
+    { "table": "pnl",   "key": { "Field": "Revenue", "Period": 2026 }, "column": "value", "value": "1500.00", "basedOn": "1000.00", "formulaCell": false },
+    { "table": "pnl",   "key": { "Field": "Profit",  "Period": 2026 }, "column": "value", "value": "700.00",  "basedOn": "400.00",  "formulaCell": true },
+    { "table": "capex", "key": { "Item": "Pump" },                      "column": "value", "value": "130000.00", "basedOn": "120000.00", "formulaCell": false } ],
   "token": "02eab762…0e44" }
 ```
 
@@ -3663,7 +3664,7 @@ request's — and the staleness of each stored override **from the `basedOn` rec
 ```json
 { "name": "low", "position": "02eab762…", "changed": [ … ],
   "overrides": [ { "table": "pnl", "key": { "Field": "Revenue", "Period": 2026 }, "column": "value",
-                   "value": 900.00, "stored": 1000.00, "stale": false, "formulaCell": false, "fromScenario": true } ],
+                   "value": "900.00", "stored": "1000.00", "stale": false, "formulaCell": false, "fromScenario": true } ],
   "invalid": [ { "table": "capex", "key": "s:Crane", "column": "value",
                  "reason": "no row of 'capex' has the key (Crane): an override names a cell that exists (a new row is a structural what-if)." } ] }
 ```
@@ -3700,13 +3701,13 @@ of the scenario as **ordinary writes, as the caller**, one conditional write per
 
 ```json
 { "overrides": [
-    { "table": "capex", "key": { "Item": "Pump" }, "column": "value", "value": 130000.00, "outcome": "stale",
-      "basedOn": 120000.00, "stored": 125000.00, "written": false,
+    { "table": "capex", "key": { "Item": "Pump" }, "column": "value", "value": "130000.00", "outcome": "stale",
+      "basedOn": "120000.00", "stored": "125000.00", "written": false,
       "reason": "the stored value of 'capex.value' moved since the override was set; nothing was written and the override stays in the scenario. Set it again to re-base it, or delete it." },
-    { "table": "pnl", "key": { "Field": "Profit", "Period": 2026 }, "column": "value", "value": 700.00, "outcome": "kept",
-      "basedOn": 400.00, "stored": 400.00, "written": true, "formulaRemoved": true },
-    { "table": "pnl", "key": { "Field": "Revenue", "Period": 2026 }, "column": "value", "value": 1500.00, "outcome": "kept",
-      "basedOn": 1000.00, "stored": 1000.00, "written": true } ],
+    { "table": "pnl", "key": { "Field": "Profit", "Period": 2026 }, "column": "value", "value": "700.00", "outcome": "kept",
+      "basedOn": "400.00", "stored": "400.00", "written": true, "formulaRemoved": true },
+    { "table": "pnl", "key": { "Field": "Revenue", "Period": 2026 }, "column": "value", "value": "1500.00", "outcome": "kept",
+      "basedOn": "1000.00", "stored": "1000.00", "written": true } ],
   "invalid": [],
   "token": "02eab762…9e" }
 ```
