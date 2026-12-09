@@ -94,6 +94,11 @@ Expressions are `ScalarExprNode` (same substrate as bulk-mutation `setExpr`). Th
 
 Apply rejects unknown ops and caller-supplied values for derived columns (`TRANSFORM_DERIVED_READONLY`). Derived columns re-evaluate on update/upsert of their inputs.
 
+A derived expression is typed and evaluated as a query's `select` of the same expression is:
+
+- **Its comparisons are typed as a query's** (**Query-3 S03m, next train**). A literal the column it is compared with cannot hold — a fraction beside an integer in `eq`, a number past the exact reader — is refused at schema apply, `400 QUERY_EXPR_TYPE` at `/tables/<t>/columns/<c>/derived/…`, not stored as a value that never matches.
+- **Its value is the value the query answers, stored into the column's type** (**Query-3 S03n, next train**). `i * 1.1` with `i = 3` is the `Double` `3.3000000000000003` and is stored so in a `Double` column (it stored `3.3`); `i / 2.0` truncates, as the integer division a query makes of it. A derived integer column over a floating expression refuses a row whose product is not whole, and is never rounded. The definition's text is unchanged; only the value written differs.
+
 ### Identity stamp (`{ "identity": "subject" }`)
 
 `derived` is either a `ScalarExprNode` **or** `{ "identity": "subject" }` — a sibling, not `type: "identity"`. The engine stamps the validated principal (`ClaimTypes.NameIdentifier` / JWT `sub`) on insert/upsert/bulk-load `applyTransforms`.
@@ -226,6 +231,8 @@ A null makes a comparison unknown, as in a query. A check rejects a row only whe
 check such as `amount gt 0`; declare the column `nullable: false` (or add `{ "column": "amount", "op": "ne", "value": null }`)
 to refuse nulls. `eq null` and `ne null` test IS NULL / IS NOT NULL. (**BL-1337, 0.15.0**)
 
+A condition's number is read exactly beside an integer or decimal column, and a condition a query would refuse is refused at schema apply (**Query-3 S03n, next train**): a number with an exponent past ±1000, or a fraction of more than 18 places beside a `Decimal(p,18)`, is `400 QUERY_EXPR_TYPE` at `/tables/<t>/checks/<c>/…`, where it was stored and compared inexactly. The same holds for a `route` or `tee` `when` ([below](#route-and-tee)).
+
 ```json
 {
   "checks": {
@@ -289,6 +296,8 @@ An unmatched row is an **error**, not a fallback — it does not stay on the ing
 
 A `when` selects a row only when its predicate is true: a null compared is not selected, so a route with no other match refuses
 the row (`TRANSFORM_ROUTE_UNMATCHED`) and a tee does not copy it; a `case when` over a null takes its `else`.
+
+A `when`'s number is read exactly, and one a query would refuse is refused at schema apply, `400 QUERY_EXPR_TYPE` at `/tables/<t>/transforms/<i>/when/…` (**Query-3 S03n, next train**; the rules are those of [check constraints](#check-constraints)).
 
 ---
 

@@ -91,6 +91,8 @@ which reads the sealed and the still-buffered vectors, each with the embedding-m
 (before, it first flushed every edge and vector buffer of the database, and `load` flushed the target's
 between two versions of one partition). The server's declaration is exported beside the data (`declaration/`) with its notes.
 
+**A dump of 0.18.0 or older does not load into this release's server** (**Query-3, next train**). Its schema holds materialized queries as a `type` with a typed config and named queries in the retired `from` / `where` / `select` shape, and the new server refuses both at the apply: `400 QUERY_FORM_RETIRED`, naming the member and protocol 4 (a materialized query is defined by a `spec`, a named query is a spec with holes). Dump and load carry no conversion of a query's definition: a database that has materialized or named queries is moved by writing each one again as a spec, in the schema the load applies; a database without them is not affected.
+
 **Not carried**:
 
 - **Passwords** (a person's own; `EXPORT_PASSWORDS_OMITTED`).
