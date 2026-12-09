@@ -854,6 +854,16 @@ it is never refused part-way through an apply. A load's maintenance that cannot 
 starts, and its queries are left behind and rebuilt. A query's update backlog (up to 64 MiB an update lane) is charged on
 the budget as memory already held.
 
+(**MqConverge, next train**) **An apply's reads are in its grant.** A queued apply's grant now covers what the apply will read, not
+only its batch: the prior result rows its query reads back for the commit (one window of a result segment where a key has to be
+found by a scan), and, for a top-N over another query's result, the one-off read of that result it keeps in memory. Everything the
+apply reads is charged to that grant and is never refused, whatever the rest of the server holds; a read that goes past it is charged
+on the budget and counted, not refused. Applies always run in the `Streaming` class. Under a full budget an apply waits for its grant
+in the queue — before it takes its query's lock, so a rebuild's publication is never stuck behind it — and is applied once there is
+room, in commit order. It used to be refused when rebuilds held the read budget, which marked the query stale and started a rebuild
+whose scans refused the next apply. Only a commit whose apply would need more than any grant here can hold is still marked stale and
+rebuilt.
+
 **The budget is the deployment's.** It is never lowered in-process any more: a host running short of memory, RSS above the
 budget or a full heap do not shrink it (the 512 MB host-availability floor and "tightening" are gone). Give the server a
 container memory limit and it derives its budget from that grant.
