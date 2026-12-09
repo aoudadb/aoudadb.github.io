@@ -22,6 +22,10 @@ A principal is who is acting. There is no type field. A person is a principal wh
 | `disabled` | `true` refuses every credential. Open sessions end. | `false` |
 | `source` | `declared` (owned by `aouda.json`), `runtime` (created through the API), `signup` (self-signup), or `builtin` (`anonymous`). | Set by how it was created |
 
+### Finding a principal
+
+(**BL-2102, next train**) `GET /api/auth/{authDatabase}/principals` answers one page of at most `limit` principals (default 100, at most 1 000), in the order of the name compared without regard to case, with the `total` the filters select and a `nextCursor` for the next page. It filters by `q` (name or description, a substring, without regard to case), `id` (repeatable, at most 100), `role`, `source` and `disabled`. To turn a principal id into its name, ask for that `id`; do not list everyone. A caller without `manage` on `<auth>/principal/*` is refused whatever it asks, and learns nothing about which principals exist. The parameters and refusals are in the [HTTP API](../reference/http-api.md#principal-list); the SDKs' calls are `principals.list(options)` (TypeScript) and `client.Access.ListPrincipalsAsync(authDatabase, options)` (.NET).
+
 ## Auth databases
 
 Each auth database holds one list of principals and one set of roles. The server auth database is `_serverauth`. An application auth database is one you declare with `"kind": "auth"`.

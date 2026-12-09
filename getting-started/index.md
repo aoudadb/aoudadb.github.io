@@ -1717,7 +1717,7 @@ All server auth endpoints are under `/api/auth/...` and resolve to the internal 
 | `/api/auth/admin/sessions` | GET | `manage` on `_serverauth/principal/*` | List sessions |
 | `/api/auth/admin/sessions/{id}` | DELETE | `manage` on `_serverauth/principal/*` | End a session |
 | `/api/auth/admin/audit-log` | GET | `manage` on `_serverauth/principal/*` | Read the server auth database's audit rows |
-| `/api/auth/_serverauth/principals` | GET/POST | `manage` on `_serverauth/principal/*` | List/create principals |
+| `/api/auth/_serverauth/principals` | GET/POST | `manage` on `_serverauth/principal/*` | List a page of principals ([filters and cursor](../reference/http-api.md#principal-list), **BL-2102, next train**) / create one |
 | `/api/auth/_serverauth/principals/{name}` | GET/PATCH/DELETE | `manage` on the principal | Get, update (roles, statements, `disabled`) or delete one |
 | `/api/auth/_serverauth/principals/{name}/keys` | POST | `manage` on the principal | Mint a key |
 | `/api/auth/_serverauth/credentials/{id}` | DELETE | `manage` on its owner | Delete a credential |

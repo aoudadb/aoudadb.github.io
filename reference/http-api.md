@@ -191,7 +191,7 @@ Prefix `/api/auth/{authDatabase}` on the admin listener. `{authDatabase}` is com
 
 | Method | Path | Asks | Body | Result |
 |---|---|---|---|---|
-| `GET` | `…/principals` | `manage` on `<auth>/principal/*` | | The list |
+| `GET` | `…/principals` | `manage` on `<auth>/principal/*` | | A page: [Principal list](#principal-list) (**BL-2102, next train**) |
 | `POST` | `…/principals` | `manage` on `<auth>/principal/*` | `{ "name", "description"?, "roles"?, "statements"?, "attributes"?, "password"? }` | `201`. `password` only when `name` is an email. `description` is a string or null. `roles` is an array of names or null. |
 | `GET` | `…/principals/{name}` | `manage` on `<auth>/principal/<name>` | | The principal |
 | `PATCH` | `…/principals/{name}` | the same | The members it names, replaced | A rename keeps the id. A refused rename writes nothing. `anonymous` takes `statements` and `attributes` only. |
@@ -208,6 +208,42 @@ Prefix `/api/auth/{authDatabase}` on the admin listener. `{authDatabase}` is com
 | `PUT` | `…/signup` | the same | `{ "enabled", "roles"?, "statements"?, "oidc"? }` | The whole setting. `enabled` is required. `oidc`: [`signup.oidc` entries](../reference/declaration.md#signupoidc): `400 AUTH_SIGNUP_OIDC_UNPINNED`, `409 AUTH_OIDC_TRUST_OVERLAP`, `409 AUTH_OIDC_JWKS_CONFLICT`. |
 
 Store refusals: `403 AUTH_POLICY_DENIED` when `manage` or coverage fails; `400 AUTH_PUBLIC_UNRESTRICTED` for public reach; `400 AUTH_POLICY_INVALID` for a strict-reader problem, the governance rule, or an unknown role; `400 AUTH_ATTRIBUTE_CAP` for an attribute cap; `409 AUTH_NAME_TAKEN` when the name is taken without regard to case; `404 AUTH_PRINCIPAL_NOT_FOUND`, `AUTH_ROLE_NOT_FOUND`, or `AUTH_CREDENTIAL_NOT_FOUND`. A path segment that fails its grammar is `400` and is not echoed. A `2xx` that wrote a statement naming a column its table lacks carries `warnings: [{ "code": "AUTH_STATEMENT_COLUMN_UNKNOWN" | "AUTH_STATEMENT_ARRAY_COLUMN", "pointer", "message" }]`.
+
+<a id="principal-list"></a>
+
+#### Principal list
+
+(**BL-2102, next train**) `GET /api/auth/{authDatabase}/principals?q=&id=&role=&source=&disabled=&limit=&cursor=`
+
+Asks `manage` on `<auth>/principal/*`, for `_serverauth` and an application auth database alike. Every parameter is optional; they are ANDed.
+
+| Parameter | Meaning |
+|---|---|
+| `q` | Matches the name or the description, without regard to case, as a substring. Empty is no filter. |
+| `id` | A principal id (a GUID). Repeatable, at most 100. How a client resolves an id without listing. An id no principal has is simply not in the page. |
+| `role` | The holders of this role. The name is compared without regard to case. An unknown role answers an empty page. |
+| `source` | `declared`, `runtime`, `signup` or `builtin`. |
+| `disabled` | `true` or `false`. |
+| `limit` | 1 to 1 000. Default 100. |
+| `cursor` | The previous page's `nextCursor`. Opaque. It is a position, not bound to the filters. |
+
+`200`:
+
+```json
+{
+  "principals": [
+    { "id": "6f1c2b9e-4d1a-4c3e-9b7a-2f0e8d5c1a3b", "name": "ann@example.com", "description": null, "source": "runtime", "disabled": false, "roles": ["viewer"] }
+  ],
+  "total": 1312,
+  "nextCursor": "MTo2ZjFjMmI5ZTRkMWE0YzNlOWI3YTJmMGU4ZDVjMWEzYjphbm5AZXhhbXBsZS5jb20"
+}
+```
+
+The order is the name compared without regard to case (the principal's name key), then the id. Each principal appears exactly once across a walk of `nextCursor`. `nextCursor` is `null` on the last page. `total` counts every principal the filters select, on every page, whatever the cursor. `anonymous` is listed (`source: builtin`). A summary carries no statement, attribute, credential or secret; `GET …/principals/{name}` has those.
+
+Refusals, in this order: an unknown auth database `404 NOT_FOUND`; `403 AUTH_POLICY_DENIED` without `manage` on `<auth>/principal/*`, whatever the parameters; then `400 INVALID_REQUEST` for `limit` outside 1 to 1 000 or not a number, more than 100 `id` values, an `id` that is not a GUID, a `cursor` this route did not answer, `disabled` other than `true` / `false`, an unknown `source`, or any parameter other than `id` given twice. The message names the parameter and never repeats its value.
+
+There is no unpaged form. Before **BL-2102** the route answered an array of every principal; that answer is gone, and a client that reads an array (`@aouda/client` 0.18 and earlier, Studio pinned to 0.16) breaks against a server with this change.
 
 <a id="stored-keys"></a>
 
