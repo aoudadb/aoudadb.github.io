@@ -61,8 +61,10 @@ X-Aouda-Token: 021c168adb00d208e40000000000000007000000000001e2405e1f0c2a9b8d4c7
 POST /api/databases/appdb/query?at_least=021c168adb00d208e40000000000000007000000000001e2405e1f0c2a9b8d4c7e HTTP/1.1
 Content-Type: application/json
 
-{ "database": "appdb", "table": "orders" }
+{ "database": "appdb", "from": { "table": "orders" } }
 ```
+
+(**Query-3, next train**) The body is a query spec; the token travels in the query string and the header, as before.
 
 Empty `at_least` or `X-Aouda-Token` is `TOKEN_MALFORMED`. This is **not** the fencing header `X-Aouda-Current-Token` (an integer on writes in a replica set). (**BL-1442, next train**) No longer true: the fencing header is removed — a write in a replica set carries no fencing token.
 
@@ -132,13 +134,22 @@ On the **primary** a token that is already covered is a no-op. `Standalone` serv
 
 The budget lives on the named query. A name with no `freshness` block is fail-safe: `readYourWrites: true`, primary-only. Changing a budget does not fire `named_query_body_changed` (that finding is for the query body).
 
+(**Query-3, next train**) A named query is a `spec` (the query, without `database`) and its `params`; `freshness` sits beside them.
+
+<!-- golden: named-apply (the form) -->
 ```json
 "namedQueries": {
   "portfolio.positionsWithQuotes": {
-    "table": "Position",
-    "where": { "and": [{ "column": "accountId", "op": "eq", "param": "accountId" }] },
-    "select": ["symbol", "quantity", "lastPrice"],
-    "limit": 500,
+    "spec": {
+      "from": { "table": "Position" },
+      "where": { "type": "call", "fn": "eq",
+                 "args": [ { "type": "colRef", "col": "accountId" }, { "type": "param", "name": "accountId" } ] },
+      "select": [ { "expr": { "type": "colRef", "col": "symbol" } },
+                  { "expr": { "type": "colRef", "col": "quantity" } },
+                  { "expr": { "type": "colRef", "col": "lastPrice" } } ],
+      "limit": 500
+    },
+    "params": { "accountId": { "required": true } },
     "freshness": {
       "readYourWrites": true,
       "maxLagBytes": 4194304,
@@ -183,7 +194,7 @@ await client.connect();
 await client.table("orders").insert({ id: 1, status: "open" });
 // subsequent reads send X-Aouda-Token automatically
 
-const pinned = await client.table("orders").atLeast(store.get("appdb")!).execute();
+const pinned = await client.query("orders").atLeast(store.get("appdb")!).execute();
 const current = await client.getConsistencyToken();
 ```
 

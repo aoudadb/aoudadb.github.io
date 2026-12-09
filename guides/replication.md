@@ -173,8 +173,10 @@ POST https://db-b.example.net:5000/api/databases/market/query?readPreference=Sec
 X-Aouda-Token: <the insert's token>
 Content-Type: application/json
 
-{ "database": "market", "table": "quotes", "select": ["ticker", "time", "bid", "ask"],
-  "where": { "and": [{ "column": "ticker", "op": "eq", "value": "ACME" }] } }
+{ "database": "market", "from": { "table": "quotes" },
+  "select": [ { "expr": { "type": "colRef", "col": "ticker" } }, { "expr": { "type": "colRef", "col": "time" } },
+              { "expr": { "type": "colRef", "col": "bid" } }, { "expr": { "type": "colRef", "col": "ask" } } ],
+  "where": { "type": "call", "fn": "eq", "args": [ { "type": "colRef", "col": "ticker" }, { "type": "literal", "value": "ACME" } ] } }
 ```
 
 Common setup mistakes, each refused at start or by the peers: `ThisNode:Address` not written as in `Members`; a certificate whose SAN is not

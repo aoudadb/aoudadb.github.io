@@ -16,7 +16,7 @@ _Repo: `aouda` (`src/Aouda.Client/`)_
 
 `Aouda.Client` is the official .NET client for an Aouda server. It provides:
 
-- **Queries**: a fluent query builder over `client.GetTable(name)` (untyped) and `client.GetTable<T>()` (typed)
+- **Queries**: one query spec, built with `Query.From(…)` (shared with `Aouda.Embedded`) and read with `QueryAsync`, `QueryAsync<T>` or `QueryPagesAsync`; table handles over `client.GetTable(name)` (untyped) and `client.GetTable<T>()` (typed) for whole-table reads and writes (**Query-3, next train**)
 - **Inserts**: single rows, lists of rows, typed objects, batched writers, and column batches (**Lead S13, 0.6.0**)
 - **Bulk load**: the `:begin` / `:append` / `:commit` protocol behind one call, from rows or from column batches
   (**Lead S13, 0.6.0**), with resume after a failure
@@ -87,6 +87,7 @@ application.
 | `SubscriptionConsumerQueueCapacity` (**BL-1421, 0.12.0**) | `10_000` | The unread-event bound of every subscription consumer on this client (table and named-query subscribes, typed tables too). Validated `>= 1` when the client is built (`ArgumentOutOfRangeException`-style refusal at construction). `SubscribeOptions.ConsumerQueueCapacity` overrides it for one subscription. See §8a. |
 | `AutoCreateSchema` | `false` | Typed inserts create a missing table from the type, `inferred` (**BL-1179, next train**). The client changes no table otherwise: the `AutoReconcileSchema` and `ReconcilePolicy` options are deleted (**BL-1179, next train**; a configuration that still names them is ignored). A typed insert or update tells the server the types of the columns the table lacks (the write's `shape`), and the server adds them to an `inferred` or `open` table; a `declarative` table answers `409 SCHEMA_EVOLUTION_FORBIDDEN`. See [Schema § Writes add columns](../guides/schema.md#writes-add-columns). |
 | `TreatMissingAsEmpty` | `false` | A query on a missing table returns no rows instead of an error. |
+| `MaxResultRows` (**Query-3, next train**) | `1_000_000` | The most rows a table handle's read with no `Limit` returns: it follows the query's cursor page by page and fails `RESULT_TOO_LARGE` past this, never a silent cut. Set it to the server's `Aouda:Query:MaxResultRows` (the server does not publish it). A read with a `Limit`, `QueryAsync` and `QueryPagesAsync` are one page each and never reach it. See §4. |
 | `ConsistencyTokenStore` | in-memory, per client | Holds the read-your-writes token. Share one store between clients that must see each other's writes. See [Freshness](../guides/freshness.md). |
 
 ```csharp
@@ -187,9 +188,11 @@ AddAouda(this IServiceCollection services, Action<AoudaClientOptions> configure,
 
 ```csharp
 using Aouda.Abstractions;
+using Aouda.Abstractions.Query;
 using Aouda.Client;
 using Aouda.Protocol;
 using Microsoft.Extensions.DependencyInjection;
+using static Aouda.Abstractions.Query.Ex;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -203,12 +206,12 @@ var app = builder.Build();
 app.MapGet("/quotes/{ticker}", async (string ticker, QuoteReader reader) => await reader.LastAsync(ticker));
 app.Run();
 
-public sealed class QuoteReader(IAoudaClient aouda)
+public sealed class QuoteReader(AoudaClient aouda)
 {
     public async Task<object?> LastAsync(string ticker)
     {
-        var rows = await aouda.GetTable("quotes").Where("ticker", "eq", ticker).Limit(1).ToListAsync();
-        return rows.FirstOrDefault();
+        var page = await aouda.QueryAsync(Query.From("quotes").Where(Eq(Col("ticker"), Literal(ticker))).Limit(1).Build());
+        return page.ToRows().FirstOrDefault();
     }
 }
 ```
@@ -247,34 +250,160 @@ What it registers and what it refuses:
 
 ## 4) Queries
 
-`GetTable(name)` returns a `RemoteTableQuery`, a fluent builder; `ToListAsync()` runs it and returns
-`List<Dictionary<string, object?>>`.
+(**Query-3, next train**) A read is one request, a **query spec**: the source, the joins, the filter, the groups and aggregates, the outputs, the order and the page
+(see [the query reference](../reference/http-api.md#post-apidatabasesdbquery) for every member). `Aouda.Abstractions.Query` builds it in
+code, and **the same builder serves `Aouda.Client` and `Aouda.Embedded`**: `Query.From(…)` starts it, `Ex` writes the expressions, `Agg`
+the aggregates. The builder is immutable (every call returns a new one), refuses nothing the server would refuse, and `Build()` makes the
+spec. `client.QueryAsync(spec)` sends it.
 
 ```csharp
-var cheap = await client.GetTable("products")
-    .Where("price", "lt", 25)
-    .Select("id", "name", "price")
-    .OrderBy("price")
-    .Limit(50)
-    .ToListAsync();
+using Aouda.Client;
+using Aouda.Abstractions.Query;                 // Query, Source, Agg
+using static Aouda.Abstractions.Query.Ex;       // Col, Literal, Eq, Gte, And, …
 
-long open = await client.GetTable("orders").Where("status", "eq", "open").CountAsync();
+// golden: where-three-valued
+var spec = Query.From("customers")
+    .Where(Not(Eq(Col("tier"), Literal("gold"))))
+    .Select(Col("id"), Col("tier"))
+    .OrderBy(Col("id"))
+    .Build();                                   // no database: the client sends its own
+
+ClientColumnarResult result = await client.QueryAsync(spec);
+List<Dictionary<string, object?>> rows = result.ToRows();   // ids 3 and 5: "silver" — a null tier is unknown, so Bo (2) is not here
 ```
 
-`GetTable<T>()` (table name from the type, or `[AoudaTable("orders")]` from `Aouda.Abstractions.Attributes`) returns an
-`AoudaTable<T>`: the same filters, ordering and paging (`Where`, `Select`, `OrderBy`, `Skip`, `Limit`, `ToListAsync`,
-`CountAsync`) with typed results, but no aggregates. Aggregates (`GroupBy`, `GroupByBucket`, `Count`, `Sum`, `Min`, `Max`,
-`Avg`, `CountDistinct`, run by `AggregateAsync()`) are on the untyped builder that `GetTable(name)` returns
-(**ColumnarRead S16, 0.3.0**):
+`QueryAsync` returns one **page** (a `limit` of 1 000 when the spec names none; at most 10 000). `QueryAsync<T>(spec)` maps each row of
+the page to a `T` by output name (a property or a constructor parameter, matched without regard to case), and `QueryPagesAsync(spec)`
+reads every page, following each page's `NextCursor`. A spec with no `Database` is sent as the client's; a spec that names another
+database is refused locally (`DATABASE_NOT_FOUND`, `Path` `/database`), because one route reaches one database.
 
 ```csharp
-ClientColumnarResult perCustomer = await client.GetTable("orders")
-    .Where("status", "eq", "open")
-    .GroupBy("customer")
-    .Count()
-    .Sum("total")
-    .AggregateAsync();
-// Columns: customer, COUNT, SUM_total — one row per group (perCustomer.ToRows(), or GetColumn<T>(name))
+public sealed record RegionRow(long Id, string Name);
+
+IReadOnlyList<RegionRow> regions = await client.QueryAsync<RegionRow>(     // golden: from-default-projection
+    Query.From("regions").OrderBy(Col("id")).Build());                     // no select: every column, as stored
+```
+
+**A refusal is an `AoudaException`** with the server's `ErrorCode` and a `Path`, the JSON pointer of the member at fault
+(`/where/args/1`); when the server found several refusals, the exception carries the first (the wire's `errors` list is not on it). A comparison with a literal `null` is `QUERY_NULL_COMPARISON`: use `IsNull` /
+`IsNotNull`. A table that does not exist is `TABLE_NOT_FOUND` (`AoudaNotFoundException`) unless `TreatMissingAsEmpty` is set.
+
+### Filters, joins and aggregates
+
+A filter is an expression, and a comparison is a function: `Eq`, `Ne`, `Gt`, `Gte`, `Lt`, `Lte`, `And`, `Or`, `Not`, `IsNull`,
+`IsNotNull`, `In`, `NotIn`, `Like`. A second `Where` is ANDed with the first. `.IgnoringCase()` on an `Eq`, `Ne`, `In`, `NotIn` or `Like`
+makes the comparison ignore case. A value the query takes from the caller is a **parameter** (`Param("since")`, bound with `.Param(name, value)`),
+never text spliced into the spec.
+
+```csharp
+// golden: where-in-ignore-case
+var gold = Query.From("customers")
+    .Where(In(Col("tier"), Literal("GOLD")).IgnoringCase())
+    .Select(Col("id"))
+    .OrderBy(Col("id"))
+    .Build();                                   // ids 1 and 4
+```
+
+A **join** names the joined `Source`, with an alias, and the key pairs: `InnerJoin`, `LeftJoin`, `RightJoin`, `FullJoin`, `SemiJoin`,
+`AntiJoin` (each `(source, params JoinKeyPair[] on)`) and `CrossJoin(source)`; `On(left, right)` makes a pair. A column of a joined query
+is named by its alias (`Col("name", "r")`); with no `Select` the columns of a joined query are named `<alias>.<column>`.
+
+```csharp
+// golden: join-left
+var withRegion = Query.From("customers", "c")
+    .LeftJoin(Source.Table("regions", "r"), On(Col("regionId", "c"), Col("id", "r")))
+    .Select(Col("name", "c"), Col("name", "r").As("region"))
+    .OrderBy(Col("id", "c"))
+    .Build();                                   // Ada North, Bo South, Cy North, Di null, Ed East
+```
+
+**Counts and aggregates** are a `group`: `Aggregate(…)` with `Agg.Count()`, `Agg.Sum(e)`, `Agg.Avg`, `Agg.Min`, `Agg.Max`,
+`Agg.CountDistinct`, `Agg.First(e, order…)`, `Agg.Last`, `Agg.Median`, `Agg.Percentile(e, fraction)`, `Agg.PercentileDisc`,
+`Agg.Stddev` and `Agg.StddevPop`, each ended with `.As(name)`; `GroupBy(…)` names the keys (`expression.As(name)`), `Having(…)` filters the
+groups and `Pick(n, order…)` keeps the first `n` whole rows of each group. There is no separate count call: a count is the `count` aggregate.
+
+```csharp
+// golden: group-global-count
+var paid = await client.QueryAsync(Query.From("orders")
+    .Where(Eq(Col("status"), Literal("paid")))
+    .Aggregate(Agg.Count().As("count"))
+    .Build());                                  // one row: count = 5
+
+// golden: group-having
+var big = Query.From("orders")
+    .GroupBy(Col("customerId"))
+    .Aggregate(Agg.Count().As("orders"), Agg.Sum(Col("amount")).As("total"))
+    .Having(Gt(Col("total"), Literal(100)))
+    .OrderBy(Col("total").Desc())
+    .Build();                                   // customer 3 (2 orders, 233.25) and customer 1 (2 orders, 200.50)
+```
+
+A table handle's `CountAsync()` is the same `count` aggregate over the handle's rows (a typed `GetTable<T>()` handle's `Where` included); a handle with a `Skip` or a `Limit` counts the rows that page reads.
+
+A query over joined, grouped and computed values is still one spec. The volume-weighted average price of the market-data model:
+
+```csharp
+// golden: join-aggregate-vwap
+var vwap = Query.From("trades", "t")
+    .InnerJoin(Source.Table("instruments", "i"), On(Col("instrumentId", "t"), Col("id", "i")))
+    .Where(Gte(Col("ts", "t"), Param("since")))
+    .GroupBy(Col("sector", "i").As("sector"), DateTrunc("day", Col("ts", "t")).As("day"))
+    .Aggregate(Agg.Sum(Mul(Col("price"), Col("qty"))).As("notional"), Agg.Sum(Col("qty")).As("volume"))
+    .Select(Col("sector"), Col("day"), Div(Col("notional"), Col("volume")).As("vwap"))
+    .OrderBy(Col("day"), Col("sector"))
+    .Param("since", DateTime.Parse("2026-11-01T00:00:00Z"))
+    .Build();
+var answer = await client.QueryAsync(vwap);
+```
+
+Other expression functions are `Upper`, `Lower`, `Trim`, `Concat`, `Substring`, `Round`, `RoundTo`, `Cast`, `Least`, `Greatest`, `Abs`,
+`If`, `Coalesce`, `Conditional`, `DateTrunc`, `DateBin`, `DatePart`, `DateAdd`, `DateDiff` and `Now`; the arithmetic is `Add`, `Sub`, `Mul`
+and `Div`.
+
+### Paging
+
+A page that can be continued carries `NextCursor`, and the next request names it with `After(cursor)`. A spec **can page** when its
+`OrderBy` ends in keys that identify one row (the table's primary key, or an output the grouping makes unique); the page is cut at `Limit`
+and the next one starts after the last row. `Offset(n)` skips rows and needs an `OrderBy`; it cannot be combined with `After`.
+
+```csharp
+// golden: page-after-1, page-after-2
+var first = await client.QueryAsync(Query.From("regions")
+    .Select(Col("name")).OrderBy(Col("name")).Limit(2).Build());            // East, North — first.NextCursor is set
+var second = await client.QueryAsync(Query.From("regions")
+    .Select(Col("name")).OrderBy(Col("name")).Limit(2).After(first.NextCursor!).Build());   // South, West — no cursor: the last page
+
+await foreach (var page in client.QueryPagesAsync(Query.From("regions").Select(Col("name")).OrderBy(Col("name")).Limit(2).Build()))
+    Console.WriteLine(page.RowCount);           // every page, one request each
+```
+
+A page of a spec that cannot page, cut by its `Limit`, carries the warning `QUERY_PAGE_CUT` and no cursor. `Skip` without an `OrderBy`
+is refused (`QUERY_STAGE_INVALID`, `Path` `/offset`).
+
+### The table handle
+
+`GetTable(name)` returns a `RemoteTableQuery`, a handle for the rows of one table: `Select`, `OrderBy`, `ThenBy`, `Skip`, `Limit`,
+`ToListAsync()`, `FirstOrDefaultAsync()`, `CountAsync()`, the inserts of §5 and the writes of [Writes take an expression](#writes-take-an-expression). It has no filter: to read some of a table's rows, send a spec. A
+read **with a `Limit` is one page** of at most that many rows. A read **with no `Limit` returns every row**: the handle follows the cursor
+page by page, up to `AoudaClientOptions.MaxResultRows` (default 1 000 000, the server's own `Aouda:Query:MaxResultRows`, which the server does not
+publish: set it to match) and then fails with `RESULT_TOO_LARGE` rather than cut the answer. A page of such a read is `min(10 000, ceiling)` rows. A query with
+no unique order that does not fit one page cannot be continued, so it fails `RESULT_TOO_LARGE` too, naming the fix: an `OrderBy` on a unique
+key, or a `Limit`.
+
+```csharp
+var everyRegion = await client.GetTable("regions").OrderBy("id").ToListAsync();     // every row, a page at a time
+long open = (await client.QueryAsync(Query.From("orders").Where(Eq(Col("status"), Literal("open")))
+    .Aggregate(Agg.Count().As("n")).Build())).GetColumn<long>("n")[0];
+```
+
+`GetTable<T>()` (table name from the type, or `[AoudaTable("orders")]` from `Aouda.Abstractions.Attributes`) returns an `AoudaTable<T>`: the
+same `Select`, `OrderBy`, `Skip`, `Limit`, `ToListAsync`, `CountAsync` with typed results, and a typed `Where(expression)`:
+
+```csharp
+List<Order> bigOrders = await client.GetTable<Order>()
+    .Where(Gte(Col("Total"), Literal(100m)))
+    .Limit(50)
+    .ToListAsync();
 ```
 
 A row type may be a positional record or any type with a single public constructor and no parameterless one: each constructor
@@ -283,18 +412,128 @@ parameter is bound to the column of the same name (**BL-1390, 0.11.0**; see [Get
 Query results arrive as column-batch frames and are read into typed columns; the values are the ones the JSON answer would
 give.
 
-**Combinations the builder refuses before sending anything** (`InvalidOperationException`; each would otherwise have asked the server for something it cannot carry, and answered something else):
+### Values in an answer (**Query-3, next train; breaking**) {#values-in-an-answer}
 
-- `SelectExpr` with a join, in either order — a joined query computes no column. A join whose two key columns can never compare surfaces as an `AoudaException` with `ErrorCode` `JOIN_KEY_TYPE_MISMATCH` and `StatusCode` 400.
-- `DeleteAsync`, `UpdateAsync`, `SubscribeAsync` and `TruncateAsync` on a query narrowed by `LatestPerKey` / `FirstPerKey`, `Join` / `JoinWhere`, an aggregate, `GroupBy` or `Distinct`; a `Skip` on a delete or an update; a `Limit` on an update; and `TruncateAsync` with a `Where`, a `Limit` or a `Skip` — the wire carries only the `Where` conditions (and a delete's `OrderBy` / `Limit`), so these used to act on every row the filter matched. A `Limit` is a limit whatever its value: `Limit(1000)`, the read default's value, is sent on a delete (the server deletes at most 1,000 rows) and refused on an update and a truncate like any other; before, it was taken for no limit — a delete sent none and removed every matching row, an update and a truncate went through.
-- A collection passed to the single-row overload of `InsertAsync` (`InsertAsync(new[] { entity })`): pass the collection to the many-rows overload. Dictionary rows given to the single-entity overload are inserted as rows.
-- **The embedded package refuses the same combinations, with the same words** (`Aouda.Embedded`: `ITableOperations`, `EmbeddedTableHandle`, `EmbeddedTable<T>`). Before, an embedded `.Where(…).Limit(1).UpdateAsync(…)` updated every match, `.OrderBy("Id", true).Limit(1).DeleteAsync()` and `Limit(0)` deleted every match, and `.Where(…).TruncateAsync()` emptied the table. An embedded delete now carries `OrderBy` / `ThenBy` and `Limit` as the remote one does (`Limit(0)` deletes none) and reports `HasMore`; `EmbeddedTableHandle.DeleteAsync()` returns the engine's `EngineDeleteResult` (it returned an `int`). The refusals come before a missing table answers `0` under `TreatMissingAsEmpty`.
+`Aouda.Client` reads **every value at its SDK type, by the answer's `types`, on every transport**: a query page (JSON or frames), a named execute, a batch slot, a materialized-query read, a
+`returning` row and a [subscription's](#8a-subscriptions-which-listener-takes-which) snapshot and changes (WebSocket JSON, MessagePack and long-poll). The server's forms are in
+[HTTP API: Data Types](../reference/http-api.md#data-types).
 
-**`BatchAsync`** checks every operation before anything is sent or applied, on both surfaces: an update with a `Limit` or a non-empty `OrderBy` (they bound a delete; before, both clients dropped them and every match was updated), a delete with a `Set` or `SetExpr` (before, dropped), an update with no `Set` / `SetExpr`, a null operation or a null `Where` — each an `ArgumentException` naming the operation's index. An embedded batch reads each `Where` with the server's rules and texts (`ignoreCase`, a null entry, an empty group, the nesting depth, an unknown operator, a condition's `param`: `Operation[i] …`), and binds every operation's `Where` against the table before the first one runs, so a refusal leaves every operation unapplied. Each operation's `Set` (a column the table lacks, a value its column refuses, a `null` for a column that is not nullable) and a delete's `OrderBy` columns are checked against the table before the first one runs too, embedded and remote; they were refused while that operation ran, after the earlier ones were applied. A read refused `409 MQ_RESULT_REPLACED` (a materialized query's result replaced while the read was starting; nothing was read) is read again under the client's `RetryPolicy`.
+| Server type | C# value | Notes |
+|---|---|---|
+| `Int64`, `UInt64` | `long`, `ulong` | exact |
+| `Float32`, `Double` | `float`, `double` | the strings `"NaN"`, `"Infinity"` and `"-Infinity"` in a float column are `NaN`, `PositiveInfinity` and `NegativeInfinity` (and nowhere else); a `Float32` is read from the server's shortest text with **one** rounding |
+| `Decimal(p,s)` | `decimal` when `p ≤ 28`, **`Decimal128`** when `p ≥ 29` | read from the string the server writes (`"187.5000"`), never through a `double`: a 20-digit decimal is no longer rounded. A decimal `sum` or arithmetic result is `Decimal(38,s)`, so it is a `Decimal128` |
+| `Timestamp` | `DateTime`, kind `Utc` | read from the ISO 8601 text with up to seven places, exact to the 100-ns tick; **a tick number is refused** |
+| `Date` | `DateOnly` | read from `yyyy-MM-dd`; before, an untyped `Date` cell was a UTC-midnight `DateTime` (a typed `DateTime` or `DateTimeOffset` property still takes it) |
+| `Boolean`, `String`, `Guid` | `bool`, `string`, `Guid` | |
 
-**A condition's operand is read by its column's type, embedded as remote**. The embedded `Where(column, op, value)` and a batch's `Where` are translated by the server's own translator: an operand is read as its JSON form would be on the wire (a `DateTime` as its ISO text, a `Guid` as its text, a `decimal` or `float` as the number it prints), so `Where("Num", "gte", 1.4m)` is `1.4` on both surfaces. Before, the embedded surface rounded a `decimal` or `float` range operand to an integer (`gte 1.4m` read `gte 1`), threw on a `DateTime`, a `Guid` or a `JsonElement`, and accepted a fractional operand on an integer column that the server refuses. A refusal is an `ArgumentException` with the server's text; an unknown column stays a `KeyNotFoundException`. **A RETURNING list is resolved before the mutation runs** on both: `["*"]` is every column, an empty list or an unknown column is refused with nothing changed (embedded, `["*"]` answered one column named `*` of nulls after the mutation ran).
+A cell that is **not its type's form** (a tick number in a `Timestamp` column, a number in a `Decimal(p,s)` column) is an `InvalidDataException` that names the column.
 
-Predicates, operators and pagination: [Getting Started: Working with data](../getting-started/index.md#5-working-with-data)
+`Decimal128` (namespace `Aouda.Protocol`) is an exact decimal of up to 38 digits: `Unscaled` (an `Int128`) × 10^−`Scale`, with a scale of 0–18. It compares by value across scales (`1.0` equals
+`1.00`), and its `ToString()` writes exactly `Scale` places, which is also what it writes into JSON (`System.Text.Json` serializes it as that string). **Narrowing is exact or it throws**:
+`(decimal)value` and a `Decimal128` read into a `decimal` property by `QueryAsync<T>` or `ToObjects<T>` convert only when `System.Decimal` holds the value (at most 2^96 − 1 as an unscaled integer, trailing
+zero places dropped); otherwise an `OverflowException` (naming the column when a property read it). It never rounds. `TryToDecimal(out decimal)` is the version that does not throw. Map a wide column to a `Decimal128` property.
+
+```csharp
+public sealed record DayVwap(string Sector, DateTime Day, Decimal128 Vwap);   // golden: join-aggregate-vwap — a Decimal(38,6)
+
+IReadOnlyList<DayVwap> rows = await client.QueryAsync<DayVwap>(vwapSpec);   // vwapSpec: that golden's request
+// rows[1].Vwap.ToString() == "111.400000". Into a `decimal Vwap` property the same value is exact; a value of 38 digits
+// would throw an OverflowException that names the column.
+```
+
+### Materialized and named queries
+
+A materialized query is created from a spec: `client.MaterializedQueries.CreateAsync(name, spec, window, currency)`. The server derives the
+kind (a filter, an aggregate, the latest or first row per key, the top rows per group) from the spec and refuses a spec it cannot keep
+current, `QUERY_SHAPE_NOT_MAINTAINABLE` at `/spec/…`. `window` is a `MaterializedQueryWindow(keep, column)`; `currency` is `"current"`
+(the default) or `"rebuild"`. See [Materialized queries](../guides/materialized.md).
+
+```csharp
+// golden: mq-aggregate
+var daily = Query.From("orders")
+    .GroupBy(DateTrunc("day", Col("placedAt")).As("day"), Col("customerId"))
+    .Aggregate(Agg.Count().As("n"), Agg.Sum(Col("amount")).As("total"))
+    .Build();
+await client.MaterializedQueries.CreateAsync("aggregate", daily);
+var rowsOfIt = await client.QueryAsync(Query.From("aggregate").OrderBy(Col("day"), Col("customerId")).Build());   // a result reads as a table
+```
+
+A **named query** is declared in the schema (`namedQueries`), not created by a call; the client executes it by name. `ExecuteAsync(name, args, …,
+after: cursor)` reads one page and its `NextCursor` names the next; `BatchAsync` runs up to 32 reads in one request, each
+`NamedQueryBatchInput(name, args, orderByIndex, crossPartitionAccess, after)` answering a result (with its own `NextCursor`) or an error
+slot with `Code`, `Error` and `Path` (a pointer into the batch body). See [Named queries](../guides/named-queries.md).
+
+```csharp
+// golden: named-execute-page-1, named-execute-page-2 (pageSize is the declared limit parameter)
+var args = new Dictionary<string, object?> { ["cid"] = 1, ["pageSize"] = 1 };
+var page1 = await client.NamedQueries.ExecuteAsync("ordersByCustomer", args);                       // order 102; page1.NextCursor
+var page2 = await client.NamedQueries.ExecuteAsync("ordersByCustomer", args, after: page1.NextCursor);   // order 101; no cursor
+
+// golden: named-batch
+var slots = await client.NamedQueries.BatchAsync(new[]
+{
+    new NamedQueryBatchInput("ordersByCustomer", new Dictionary<string, object?> { ["cid"] = 3 }),
+    new NamedQueryBatchInput("ordersByCustomer", new Dictionary<string, object?> { ["cid"] = 3, ["status"] = "open" }),
+});
+```
+
+### Writes take an expression
+
+A write names its rows with an expression, **first**: `UpdateAsync(where, set…)` and `DeleteAsync(where, orderBy, limit)`. The expression
+is the one a read's `Where` takes (Bool), and a write refuses a comparison with a literal `null` as a read does. A delete's order is a
+list of `OrderItem`s (`Col("placedAt").Desc()`) and its limit a number: with them it deletes at most that many rows, in that order, and answers
+`HasMore` when rows remain.
+
+```csharp
+// golden: write-where
+await client.GetTable("orders").DeleteAsync(Eq(Col("status"), Literal("cancelled")));
+
+// golden: write-update-shape (its where)
+await client.GetTable("orders").UpdateAsync(Eq(Col("id"), Literal(101L)), new Dictionary<string, object?> { ["status"] = "shipped" });
+
+// a rolling delete: at most 1 000 rows, oldest first
+var done = await client.GetTable("orders").DeleteAsync(
+    Lt(Col("placedAt"), Literal("2026-11-01T00:00:00Z")), orderBy: [Col("placedAt").Asc()], limit: 1000);
+```
+
+On the typed table, `GetTable<T>().Where(expression).UpdateAsync(values)` and `.DeleteAsync()` act on the rows the accumulated filter selects, and are
+refused (`InvalidOperationException`) with no filter. An update or a delete on a handle narrowed by `Skip`, an update on one narrowed by
+`Limit`, a delete on a handle that carries an `OrderBy` or a `Limit` of its own, and a `TruncateAsync` on a narrowed handle are refused
+before anything is sent (`InvalidOperationException`): a delete's order and limit are its arguments, and a truncate carries nothing of the query.
+
+**`BatchAsync`** checks every operation before anything is sent or applied, on both surfaces: an update with a `Limit` or a non-empty `OrderBy`
+(they bound a delete), a delete with a `Set` or `SetExpr`, an update with no `Set` / `SetExpr`, a null operation or a null `Where` — each an
+`ArgumentException` naming the operation's index. An operation's `Where` is an expression and its `OrderBy` is a list of `OrderItem`s. Each
+operation's `Set` (a column the table lacks, a value its column refuses, a `null` for a column that is not nullable) and a delete's `OrderBy`
+columns are checked against the table before the first one runs too, embedded and remote. A read refused `409 MQ_RESULT_REPLACED` (a materialized
+query's result replaced while the read was starting; nothing was read) is read again under the client's `RetryPolicy`.
+
+### Embedded: the same builder
+
+`Aouda.Embedded` takes the same spec: `db.QueryAsync(spec)`, `QueryAsync<T>(spec)` and `QueryPagesAsync(spec)` are on `IAoudaContext`, so code
+written against it runs on either. The answer of the embedded one is the engine's `ColumnarResult` (`Columns`, `Types`, one array per column in
+`Data`, `RowCount`, `NextCursor`); `QueryAsync<T>` maps it to rows. A refusal is the same `AoudaException` with `ErrorCode` and `Path` — and the same type and status as the remote client's (`AoudaRequestException` for a 400 or 409, `AoudaNotFoundException` for a 404; **Query-3 S09h, next train**) — and a spec that names another
+database is `DATABASE_NOT_FOUND`. The table handle of the embedded database reads and writes as the remote one does (`Select`, `OrderBy`, `Skip`,
+`Limit`, `ToListAsync()` — every row up to the engine's `Aouda:Query:MaxResultRows`, then `RESULT_TOO_LARGE` — `UpdateAsync(where, …)`,
+`DeleteAsync(where, …)`), and the typed `Where(expression)` is the same expression. **The engine's own read builders are gone**: `engine.Table(…)`
+with `Where(column, op, value)`, `Count()`, `GroupBy(…)`, `Join(…)` and the aggregate terminals is not public (`TableQuery` is internal); an embedded read
+is a spec through `QueryAsync`. A literal takes the type of its context on both surfaces (`"2026-11-30T00:00:00Z"` against a `Timestamp` column is that instant, `"12.50"` against a `Decimal(18,2)` column is that decimal), and what the column cannot hold is refused with the server's text.
+
+```csharp
+public sealed record OrderRow(long Id, string Customer, decimal Total);
+
+await using IAoudaDatabase db = await AoudaEmbedded.OpenDatabaseAsync();
+var rows = await db.QueryAsync<OrderRow>(Query.From("orders").Where(Gte(Col("total"), Literal(100))).OrderBy(Col("id")).Limit(10).Build());
+```
+
+Over HTTP the same question is `POST /api/databases/{db}/query` with the spec as its body ([HTTP API](../reference/http-api.md#post-apidatabasesdbquery)).
+
+**What an old caller gets.** A client of an earlier protocol that sends the old body (`table`, a `where` with `and` / `or`, `aggregates`, `groupBy`) is answered `400 QUERY_FORM_RETIRED`
+naming the member and its replacement. The handle's string `Where(column, op, value)`, `WhereAnd` / `WhereOr` / `WhereGroup`, `SelectExpr`, `Distinct`,
+`GroupBy`, the aggregate terminals (`Count`, `Sum`, …, `AggregateAsync`), the joins and `LatestPerKey` / `FirstPerKey` are removed from the C# package: each is a part of the spec above.
+
+Operators, functions and pagination: [Getting Started: Working with data](../getting-started/index.md#5-working-with-data)
 and the [Query guide](../guides/query.md). Named queries: [Named queries](../guides/named-queries.md).
 
 ---
@@ -327,7 +566,9 @@ default, and an explicit `null` is stored as null.
 
 Rows go to the server as one binary column-batch frame once the server has advertised that it reads one, and as JSON column
 arrays before that (see [the insert endpoint](../reference/http-api.md#post-apidatabasesdbtablesnamerows)). Nothing about the call
-changes.
+changes. (**Query-3, next train**) A `decimal`, a `Decimal128` or a decimal's string is accepted for a decimal column and goes **exactly**: a frame's decimal column is kind 8
+(`ScaledDecimal`, a 64-bit integer at one scale) while every value fits, and kind 10 (`ScaledDecimal128`, 16 bytes a row, up to 38 digits, scale 0–18) past that. A value that no common scale holds
+within 38 digits is declined by the frame and its rows go as JSON, where the server binds it exactly: it is never rounded and never goes through a `double`.
 
 For rows that arrive one at a time, `orders.CreateBatchWriter()` buffers them and sends them as batched inserts (by default
 every 1,000 rows or 20 ms). Its `AddAsync` returns once the row is buffered; a failure surfaces on a later call, on
@@ -405,13 +646,16 @@ static factory on `ColumnBatchColumn`, then the batch with `ColumnBatch.Of(...)`
 | `FromTimestamps(name, DateTime[] values, nullBits, absentBits)` | instants. A `DateTimeKind.Local` value is converted to UTC; an `Unspecified` one is taken as UTC. | `Timestamp` |
 | `FromTimestampTicks(name, long[] unixTicks, nullBits, absentBits)` | instants as 100-nanosecond ticks since the Unix epoch, UTC (`ColumnBatchTime.ToUnixTicks` converts a `DateTime` or `DateTimeOffset`) | `Timestamp` |
 | `FromDecimals(name, decimal[] values, byte scale, nullBits, absentBits)` | decimals at one scale (0–18), each sent as its unscaled 64-bit integer (`123.45` at scale 2 is `12345`). A value with more decimal places than `scale`, or one whose unscaled value does not fit a `long`, throws `ArgumentException` naming the column and row; nothing is rounded. | `ScaledDecimal` |
-| `FromScaledDecimals(name, long[] unscaled, byte scale, nullBits, absentBits)` | unscaled values you already have (`12345` at scale 2 is `123.45`) | `ScaledDecimal` |
+| `FromScaledDecimals(name, long[] unscaled, byte scale, nullBits, absentBits)` | unscaled values you already have (`12345` at scale 2 is `123.45`) | `ScaledDecimal` (kind 8) |
+| `FromScaledDecimals128(name, Int128[] unscaled, byte scale, nullBits, absentBits)` (**Query-3, next train**) | unscaled 128-bit values (below 10^38 in magnitude), scale 0–18: each is `v / 10^scale`. For a `Decimal(p > 18, s)` column | `ScaledDecimal128` (kind 10: `scale:u8`, 16 bytes a row, little-endian two's complement) |
 | `FromStrings(name, string?[] values, byte[]? absentBits = null)` | strings, dictionary-encoded for you (each distinct value stored once); a `null` element is a null row | `String` |
 | `FromDictionary(name, string[] dictionary, int[] codes, nullBits, absentBits)` | a string column you already hold encoded (a Parquet or Arrow dictionary column): the distinct values and one index per row. A null or absent row's code is ignored, and the dictionary may hold values no row uses. | `String` |
 | `FromNulls(name, int rows, byte[]? absentBits = null)` | a column whose every row is null (or, with `absentBits`, absent) | `Null` |
 
-A `Decimal(p,s)` column stores a scaled 64-bit integer, so `FromDecimals` at the column's scale (or `FromScaledDecimals`) sends
-exactly what it stores. See [`Decimal(p,s)`](../guides/schema.md#decimalps-a-decimal-stored-as-a-scaled-integer-columnarcore-s13-020).
+A `Decimal(p ≤ 18, s)` column stores a scaled 64-bit integer, so `FromDecimals` at the column's scale (or `FromScaledDecimals`) sends
+exactly what it stores. (**Query-3, next train**) A `Decimal(p > 18, s)` column stores 128 bits: send it with `FromScaledDecimals128` (kind 10); a `decimal` whose unscaled value does not fit a `long` is
+refused by `FromDecimals` (it names the column and row), never rounded. A decimal cell of a frame that is stored into a `String` column is the value's **shortest text** (`1.50` stores `1.5`), unlike a JSON column array, which stores the
+number as written. See [`Decimal(p,s)`](../guides/schema.md#decimalps-a-decimal-stored-as-a-scaled-integer-columnarcore-s13-020).
 
 **Nullable overloads.** `FromInt64s`, `FromDoubles`, `FromBools`, `FromTimestamps` and `FromDecimals` also take a nullable array
 (`long?[]`, `double?[]`, `bool?[]`, `DateTime?[]`, `decimal?[]`, plus `scale` for decimals, then an optional `absentBits`). A
@@ -465,7 +709,8 @@ ColumnBatch batch = builder.Build();   // the builder is reset for the next batc
 ```
 
   The builder decides each column's kind from its values: an integer column that meets a fraction becomes a decimal at the
-  largest scale it meets. Values that disagree otherwise, and `SetObject`, make an object column, which no frame can carry: a
+  largest scale it meets. (**Query-3, next train**) `SetDecimal128(Decimal128)` and `SetExactDecimal(decimal)` mark the column as one of decimal values, which widens to kind 10 when a value is past 64 bits
+  at the common scale (every earlier row exactly, an integer set later included); a double's text keeps the JSON rule and is never widened. Values that disagree otherwise, and `SetObject`, make an object column, which no frame can carry: a
   batch with one is sent as JSON column arrays instead (§7).
 
 ### Checking a batch
@@ -547,7 +792,7 @@ await samples.InsertAsync(new Dictionary<string, object?>
     ["S"] = new[] { "a", "日本語" },
 });
 
-var rows = await samples.Where("Id", "eq", 300L).ToListAsync();
+var rows = (await client.QueryAsync(Query.From("Samples").Where(Eq(Col("Id"), Literal(300L))).Build())).ToRows();
 // rows[0]["D"] is a double[] { 1.5, -0.0, 5E-324 } — the bits of -0 are kept (8000000000000000);
 // rows[0]["F"] is a float[], ["L"] a long[], ["B"] a byte[], ["S"] a string[]
 ```
@@ -566,13 +811,14 @@ var rows = await samples.Where("Id", "eq", 300L).ToListAsync();
 - **A POCO with array properties writes and creates its columns** (**BL-1374, 0.9.1**). `double[]`, `float[]`, `int[]`, `long[]`,
   `byte[]` and `string[]` properties map to `Double[]`, `Float32[]`, `Int32[]`, `Int64[]`, `Byte[]` and `String[]` (nullable
   columns; a `byte[]` is the `Byte[]` column, a scalar `byte` stays `Byte`). `GetTable<T>().InsertAsync` / `InsertManyAsync` /
-  `BulkLoadAsync`, `GetTable(name).InsertAsync(entity)`, `UpdateAsync(new { … })` and `AutoCreateSchema` all take them (**BL-1179, next train**: a typed insert
+  `BulkLoadAsync`, `GetTable(name).InsertAsync(entity)`, `UpdateAsync(where, new { … })` and `AutoCreateSchema` all take them (**BL-1179, next train**: a typed insert
   adds **no** array column to a table that lacks it — a write adds scalar columns only, `400 INVALID_REQUEST`; add the column first with `POST …/columns` or schema apply). The match is on the exact CLR type: `uint[]`, `short[]`, `bool[]`, `decimal[]`, `int?[]`, jagged arrays and
   `List<T>` / `IReadOnlyList<T>` properties are refused (`NotSupportedException` naming the property) before anything is sent;
   mark them `[AoudaIgnore]`. In 0.9.0 every typed write of such a POCO threw `unsupported type 'Int32[]'`.
 - **Writes** take the same arrays: dictionary rows (as JSON; a row whose only array values are `byte[]` may go in a frame, as base64 text, with the same result), `UpdateAsync`, named-mutation arguments and
   `batchParam` rows. A NaN or infinity element is refused by the server (`AoudaRequestException`, status 400), and locally
-  (`ArgumentException`, before sending) in a `batchParam` row and on the write stream:
+  (`ArgumentException`, before sending) in a `batchParam` row and on the write stream (array elements stay finite; a **scalar** `Double` or `Float32` column does read `NaN` and `±Infinity`,
+  **Query-3, next train**):
 
   ```text
   AoudaRequestException: Column 'D': Element 0 of the Double[] value is NaN; array elements must be finite numbers (NaN and ±Infinity are refused).
@@ -737,7 +983,7 @@ await foreach (var handle in client.BulkLoadJobsAsync("trades", days, new BulkLo
 | `WaitForDeferredWork` | `false` | `true` waits for deferred work (CSC mirror, RaBitQ, PK reconcile) before returning; otherwise watch `handle.DeferredWorkCompletion`. |
 | `MqWait` | `null` (no wait) | How long `:commit` waits for the materialized queries the load reaches to be current; at most 10 minutes. The answer is `handle.MqStatus`. Keep `RequestTimeout` above it. |
 | `PostLoadMqBehavior` | `ClientPostLoadMqBehavior.Auto` | `Skip` leaves the load's materialized queries behind until you refresh them. |
-| `WriteConcern` / `WriteConcernTimeout` | `Acknowledged` / 5 minutes | Replica acknowledgement at commit. |
+| `WriteConcern` / `WriteConcernTimeout` | `Acknowledged` / 5 minutes | Replica acknowledgement at commit. **`WriteConcernTimeout` has no effect today** (BL-2096): the server never reads `:commit`'s `writeConcernTimeoutMs`, so a load waits the **table's or the database's** write-concern timeout (the database's default is 5 seconds) whatever you ask. Set the timeout on the table or the database. |
 | `IdentityInsert` | `false` | Store explicit `autoIncrement` values as they are; every row must give them. |
 | `Durability` | `null` (the database's level for a load) | (**Lead S26c, 0.6.0**) `BulkLoadDurability.Strict` or `Os`. `null` is `Os` in a database at `os` (`Strict` when every table of the job names `strict`), `Strict` everywhere else. A multi-table job, or one into an edge or vector table, needs `Strict` in an `os` database. `Os` skips the fsync before the commit: a power loss before the server has synced the job drops it whole, and its status reads `lost`. See [A load's durability](../guides/bulk-load.md#a-loads-durability-strict-or-os-lead-s26c-060). |
 | `ApplyTransforms` / `PreTransformed` | `false` / `false` | A table with derived columns, checks or transforms needs exactly one of them. |
@@ -813,14 +1059,36 @@ A `CreateBatchWriter` writer inherits the insert rule: a batch whose answer was 
 
 ## 8a) Subscriptions: which listener takes which
 
-`client.GetTable(name).SubscribeAsync()` sends a **table subscription**: a `target` table and an optional filter (`Where(...)`, including
-`In` / `Nin`; a server up to 0.8.0 refuses those two on a subscription with `INVALID_SUBSCRIPTION_FILTER`, **BL-1226, 0.9.0**). The server accepts it on the **admin listener** only. A client that builds the query on the caller's behalf is composing
+(**Query-3, next train; breaking**) A **table subscription is a query spec** (ADR 0076 `D-16`): `client.SubscribeAsync(spec)` takes the spec
+`Query.From(…)…Build()` writes and sends `{ type: "subscribe", id, spec }`. The rows it delivers are the rows the spec's `where` (and its source's `filter`) admit, shaped
+by its `select`; its `orderBy` and `limit` shape the **snapshot** only. The server holds the spec to its **`Live` restriction**: a join, a `group`, a `having`, a `distinct`, a
+non-zero `offset`, an `after` and `now()` are refused `QUERY_STAGE_NOT_SUBSCRIBABLE` with the `Path` of the stage (`/spec/group`), and a
+[materialized query](../guides/materialized.md) is the way to subscribe to an aggregate. A spec that names no database is sent as the client's; one naming another is refused
+(`DATABASE_NOT_FOUND`, `Path` `/database`). The server accepts a table subscription on the **admin listener** only. A client that builds the query on the caller's behalf is composing
 a query, and the **data-plane listener** (the one browsers reach) refuses that by design, whatever the credential: its callers send a
 named-query name and arguments, nothing else ([Direct client access](../guides/direct-client-access.md); ADR 0040 C-2).
 
+```csharp
+using Aouda.Abstractions.Query;
+using Aouda.Abstractions.Streaming;
+using static Aouda.Abstractions.Query.Ex;
+
+var spec = Query.From("orders")
+    .Where(Eq(Col("status"), Literal("open")))
+    .Build();
+await foreach (var evt in client.SubscribeAsync(spec, ct: ct))
+{
+    Console.WriteLine($"{evt.Type} v{evt.Version}");
+}
+```
+
+The table handles subscribe too: `client.GetTable("orders").SubscribeAsync()` is the whole table, and the typed handle's filter is the subscription's `where`:
+`client.GetTable<Order>().Where(Eq(Col("Status"), Literal("open"))).SubscribeAsync()` sends `{database, from: {table}, where}` (and the waiver in `from`, below). A handle's
+`Select`, `OrderBy` and `Limit` shape its reads, not its subscription: subscribe to a spec for a projection or a snapshot order.
+
 | You are | Subscribe with | Listener |
 |---|---|---|
-| A trusted backend: a principal with a key and `read` on the table | `client.GetTable(t).Where(...).SubscribeAsync()`, or a named query | **Admin**, or either with a named query |
+| A trusted backend: a principal with a key and `read` on the table | `client.SubscribeAsync(spec)`, `client.GetTable<T>().Where(…).SubscribeAsync()`, or a named query | **Admin**, or either with a named query |
 | An application end user (a session; a subscription needs a credential, so `anonymous` does not subscribe) | `client.NamedQueries.SubscribeAsync(name, args)`; the principal needs `execute` on the query | **Data-plane** |
 
 A table subscription sent to the data-plane listener fails with `NAMED_QUERY_SUBSCRIBE_REQUIRED`
@@ -833,41 +1101,81 @@ admit, as an HTTP query by the same credential does. `SubscribeAsync` is authori
 query `execute` on it), and the server re-reads the principal's statements on every subscribe. Every credential that works over HTTP on
 the database, a `_serverauth` principal's included, opens its socket too. Details: [Real-time Streaming](../guides/real-time.md#who-may-subscribe-and-what-a-subscription-sees).
 
-### Timestamp columns in a subscription
+### Values in a subscription (**Query-3, next train; breaking**) {#values-in-a-subscription}
 
-(**BL-1381, 0.11.0**) A `Timestamp` cell is a `DateTime` of kind `Utc` on every subscription surface (table, named query, typed),
-with the 100 ns tick kept, in the snapshot rows and in each change's `Row`, `PreviousRow` and `Key`. The server names a `Timestamp`
-column in each message that carries it — a snapshot page and a change alike — and the SDK reads each message by
-its own names: a change after a resume (no snapshot) is typed, and a column dropped and made again as a number is a number. (Up to 0.17.1
-the server named it in the snapshot only, and the SDK kept those names for the life of the subscription.) A null stays null; a value that is not a tick count ends
-the subscription with an `InvalidDataException` naming the column. No converter or option is needed. Wire detail:
-[Real-time Streaming](../guides/real-time.md) (Timestamp columns in a subscription).
+A subscription's rows have the SDK types of a query's ([Values in an answer](#values-in-an-answer)), on every subscription surface (table, named query, typed) and on every
+wire (JSON, MessagePack, long-poll), in the snapshot rows and in each change's `Row`, `PreviousRow` and `Key`:
+
+- a `Timestamp` is a `DateTime` of kind `Utc`, exact to the 100-ns tick, read from the ISO 8601 text the server writes;
+- a `Date` is a **`DateOnly`** (an untyped `Date` cell was a UTC-midnight `DateTime`; a typed `DateTime` or `DateTimeOffset` property still takes it, at UTC midnight);
+- a `Decimal(p,s)` is a `decimal` when `p ≤ 28` and a `Decimal128` past that, read from its string and never through a `double`;
+- `"NaN"`, `"Infinity"` and `"-Infinity"` in a `Double` or `Float32` column are those values: a non-finite change no longer ends a subscription.
+
+The server names a `Timestamp`, `Date`, `Decimal(p,s)` and array column in each message that carries it (and a 64-bit integer column when a value in it is past ±(2^53 − 1)), and the SDK reads
+each message by its own names: a change after a resume (no snapshot) is typed, and a column dropped and made again as a number is a number. A null stays null; **a cell that is not its type's
+form ends the subscription** with an `InvalidDataException` naming the column — a tick number in a `Timestamp` column, a day number in a `Date` column, a number in a decimal column are the
+shapes older servers sent. No converter or option is needed. Wire detail:
+[Real-time Streaming](../guides/real-time.md).
+
+### Notices: `truncated`, `loaded` and `Ended` (**Query-3, next train**) {#subscription-notices}
+
+Besides snapshot and changes, a subscription delivers **notices** that name no row (ADR 0020 `CS-1` to `CS-6`): `horizon` and `range_delete` (a table with retention or a delete before a
+time), and now `truncated` and `loaded`. A `SubscriptionEvent` has `IsHorizon`, `IsRangeDelete`, `IsTruncated` and `IsLoaded`, and on every notice `Ended`; a `truncated` and a `loaded` event
+carry `Table`, and a `loaded` one the bulk load's `Job` id. A notice is sequenced and tokened like a change and replayed by a resume.
+
+- **`truncated`**: a TRUNCATE committed. Every row you hold for the subscription is gone; the subscription goes on, and a later change applies as usual.
+- **`loaded`**: a bulk-load job committed rows into `Table` (one notice per table the job wrote). No change event is sent for the rows, and the notice carries no row count: the subscription **ends**
+  (`Ended` is always `true`), and the new snapshot holds the loaded rows.
+- **`Ended`**: the server could not leave the subscription open (`loaded` always; `horizon` and `range_delete` when the subscription's `select` does not carry the notice's column under its own name;
+  `truncated` is applied in place). It unregistered the subscription before it sent the notice. **The SDK subscribes again on its own, fresh** — no `resume_from`, no stream: an ended
+  notice's `Version` is not a point to resume from, and a reconnect before the new snapshot resumes from nothing. Your enumerator yields the notice first, and the next event is the new
+  `snapshot`: discard every row you hold when you see `Ended`. The shared subscriptions drop their snapshot (a joiner waits for the fresh one) and empty their held rows on a `truncated`.
+- **`evt.Removes(row)`** says whether a held row is gone: true for every row on a `truncated` notice and on any notice that `Ended` the subscription; for a `horizon` or `range_delete` that did not end
+  it, true for a row whose `Column` lies below `Horizon` (or is null there) or below `Before` (a null time was not deleted). A notice's time is the column's value form: a `Timestamp`
+  notice carries a UTC `DateTime`, a `Date` column's notice (`ColumnType` is `"date"`) the first day at or after the cutoff.
+
+```csharp
+var held = new List<IReadOnlyDictionary<string, object?>>();
+await foreach (var evt in client.SubscribeAsync(spec, ct: ct))
+{
+    if (evt.IsSnapshot) held = evt.Rows!.ToList();                    // replaces what you held, after an ended notice too
+    else if (evt.IsTruncated || evt.IsLoaded || evt.IsHorizon || evt.IsRangeDelete)
+        held.RemoveAll(row => evt.Removes(row));                      // a truncate or an ended notice removes every row
+    else ApplyChange(held, evt);                                      // insert, update, delete, upsert
+}
+```
 
 ### Subscribing across partitions
 
 On a partitioned table that requires a partition filter, a subscription that names no partition is refused with
-`PARTITION_FILTER_REQUIRED`. `RemoteTableQuery.WithCrossPartitionAccess()` reaches
-`SubscribeAsync` as well as the query methods (**BL-1227, 0.9.0**; until this train a subscription had no way to send it), and
-`SubscribeOptions.CrossPartitionAccess` asks for the same. Either asks; **neither cancels the other**. The client sends
-`cross_partition_access: true` on the `subscribe` message only when asked, and sends it again on every resubscribe after a reconnect.
+`PARTITION_FILTER_REQUIRED`. (**Query-3, next train; breaking**) The waiver is a member of the spec, **`from.crossPartitionAccess`**, the only way to ask on a table
+subscription: `Source.Table(t).WithCrossPartitionAccess()` in a spec, `RemoteTableQuery.WithCrossPartitionAccess()` on a table handle, or
+`SubscribeOptions.CrossPartitionAccess` on any of them (the client writes it into the spec's `from`). Any of them asks; **none cancels another**. The waiver travels with the spec on the `subscribe` message and
+again on every resubscribe after a reconnect (**BL-1227, 0.9.0**). A `cross_partition_access` member next to a `spec` is the retired shape and is refused
+`QUERY_FORM_RETIRED`; only a **named** subscription still sends `cross_partition_access`.
 
 ```csharp
+using Aouda.Abstractions.Query;
 using Aouda.Abstractions.Streaming;
 using Aouda.Client;
+using static Aouda.Abstractions.Query.Ex;
 
-// On the query builder
-await foreach (var evt in client.GetTable("orders")
-    .WithCrossPartitionAccess()
-    .SubscribeAsync(ct))
+// On the source of the spec
+var spec = Query.From(Source.Table("orders").WithCrossPartitionAccess())
+    .Where(Eq(Col("status"), Literal("open")))
+    .Build();
+await foreach (var evt in client.SubscribeAsync(spec, ct: ct))
 {
     Console.WriteLine($"{evt.Type} v{evt.Version}");
 }
 
-// Or in the options
+// On a table handle, or in the options
+await foreach (var evt in client.GetTable("orders").WithCrossPartitionAccess().SubscribeAsync(ct))
+{
+    Console.WriteLine($"{evt.Type} v{evt.Version}");
+}
 var options = new SubscribeOptions { CrossPartitionAccess = true };
-await foreach (var evt in client.GetTable("orders")
-    .Where("status", "eq", "open")
-    .SubscribeAsync(options, ct))
+await foreach (var evt in client.SubscribeAsync(spec, options, ct))
 {
     Console.WriteLine(evt.Type);
 }
@@ -875,8 +1183,8 @@ await foreach (var evt in client.GetTable("orders")
 
 **It is a cost waiver, not a grant.** It waives `PARTITION_FILTER_REQUIRED` and nothing else: the snapshot and every event are what the
 rows the caller's `read` statements admit (a statement with no `where` admits every partition, those created later too; one whose
-`where` names the partition column, only the partitions it admits). The data-plane listener ignores it. An older server ignores the field and
-answers `PARTITION_FILTER_REQUIRED` ([compatibility](compatibility.md)). The flag itself writes nothing to the audit log; an
+`where` names the partition column, only the partitions it admits). The data-plane listener ignores it. A server that has not taken Query-3 does not take
+the `spec` form of a subscription at all ([compatibility](compatibility.md)). The flag itself writes nothing to the audit log; an
 unconditional statement on a table other statements restrict is audited once per subscription
 ([Audit](../auth/authorization.md#audit)).
 
@@ -885,7 +1193,9 @@ unconditional statement on a table other statements restrict is audited once per
 A named query that binds no partition key on a partitioned table is refused the same way, and takes the flag **per call**
 (**BL-1227, 0.9.0**): `NamedQueriesApi.ExecuteAsync(…, crossPartitionAccess: true)`,
 `new NamedQueryBatchInput(…, crossPartitionAccess: true)` for one batch item, and `SubscribeOptions.CrossPartitionAccess` on
-`NamedQueriesApi.SubscribeAsync`. A definition cannot set it, and a batch has no batch-wide switch.
+`NamedQueriesApi.SubscribeAsync`. A batch has no batch-wide switch. (**Query-3, next train**) The definition's author may set it on a
+source of the definition, as a standing waiver (`from.crossPartitionAccess`): it counts on both listeners, where the call's flag counts on
+the admin one only.
 
 ```csharp
 var args = new Dictionary<string, object?> { ["status"] = "open" };
@@ -919,7 +1229,7 @@ needs no flag and works on the data-plane listener, where the flag is ignored
 
 Every `SubscribeAsync` on one `AoudaClient` shares by **(name, canonical arguments, options)**: the first opens the server subscription,
 the next ones read the same stream, and the last one disposed closes it (one `unsubscribe`). A table subscribe shares by its canonical
-filter (the same `Where` in another property order is the same filter). The options are part of the identity: `Conflate`,
+spec (the same filter written with its members in another order is the same spec; the waiver is part of the spec). The options are part of the identity: `Conflate`,
 `OrderByIndex`, `AtLeast` / `WaitMs` / `OnExceeded` and `CrossPartitionAccess`. There is **no opt-out**; for an independent stream, build
 another `AoudaClient`. A subscribe with an explicit `SubscribeOptions.ResumeFrom` never shares.
 
@@ -1011,6 +1321,11 @@ Console.WriteLine($"{client.ActiveConsumers} consumers on {client.ActiveServerSu
   subscribe refused `MQ_NOT_READY` (the query is still building) or `MQ_RESULT_REPLACED` (its result was replaced while the snapshot was
   starting; nothing was read) is sent again, fresh, after 250, 500, 1000, 2000 and 4000 ms — five times for each code between two
   snapshots that land —, then the `AoudaRequestException` with the code ends it. Before, the first refusal ended the subscription.
+- **A subscription that an `Ended` notice closed subscribes again** (**Query-3, next train**): the server unregisters the subscription before it sends the notice, so its place under
+  the per-connection and per-identity caps is free and the new subscribe cannot meet `SUBSCRIPTION_LIMIT_EXCEEDED` for its own sake. It is sent fresh (no `resume_from`), and
+  a consumer that joins the shared subscription meanwhile waits for the new snapshot. See [Notices](#subscription-notices).
+- **A stream's refusal carries the `Path`** of the spec member at fault, as an HTTP one does: an `AoudaRequestException` with the server's `ErrorCode` and `Path`
+  (`QUERY_STAGE_NOT_SUBSCRIBABLE` at `/spec/group`). A subscription's filter is checked by the spec's own rules, so a bad operand is the spec's code.
 - **A long-poll reconnect never stalls on its own resubscribe**: when the session the reconnect opened is gone
   again before a subscription is resubscribed (the server restarted, or released it), the transport reconnects once more and resubscribes it
   there. Before, that resubscribe waited for a reconnect only the waiting transport could make, and every subscription and write stream on
@@ -1141,7 +1456,7 @@ await pnl.InsertAsync(new List<Dictionary<string, object?>>
             ["formula"] = Formula.From(Round(Div(CellHere("value", ("Field", "Profit")), CellHere("value", ("Field", "Revenue"))), 2)) },
 });
 
-var rows = await pnl.Where("Period", "eq", 2026L).ToListAsync();   // Profit 400.00, Margin 0.40
+var rows = (await client.QueryAsync(Query.From("pnl").Where(Eq(Col("Period"), Literal(2026L))).Build())).ToRows();   // Profit 400.00, Margin 0.40
 var profit = Formula.FromValue(rows.Single(r => (string)r["Field"]! == "Profit")["formula"]);   // null for an input row
 ```
 
@@ -1165,9 +1480,11 @@ var profit = Formula.FromValue(rows.Single(r => (string)r["Field"]! == "Profit")
 - **Why a cell has the value it has:** `await pnl.ExplainAsync("value", ("Field", "Margin"), ("Period", 2026L))` (or with a key dictionary,
   on a typed table too) re-evaluates the cell and returns a `FormulaExplainResponse`: its `Kind`, `Formula`, each of its `References` with
   its resolved key and current value, the `Value` or the `Reason` it has none, the `StoredValue`, and the cells that read it (`ReadBy`) —
-  only what the caller may read.
+  only what the caller may read. (**Query-3, next train**) These values are handed on as the server sent them, and a decimal is its **string at the column's scale** (`"0.00"`, `"-830.00"`),
+  never a number; a read through `QueryAsync` gives a `Decimal(18,2)` value as a `decimal`, and a driven column typed wider than 28 digits as a `Decimal128` (see [Values in an answer](#values-in-an-answer)).
 - **Subscribing** is the ordinary `SubscribeAsync` on the table: after an input edit it yields the input's change and then each formula row
-  that changed, once. A subscription row's values are `JsonElement`s.
+  that changed, once. A subscription row's `Timestamp`, `Date` and decimal cells are typed as a query's are ([Values in a subscription](#values-in-a-subscription)); its other cells, a formula's JSON
+  object included, are `JsonElement`s.
 
 **Typed errors** (namespace `Aouda.Client`). Each derives from the exception its status already mapped to, so an existing handler keeps
 catching it:
@@ -1215,12 +1532,14 @@ var tax = both.Sets.Single(s => s.Name == "typed").Changed.Single();   // Tax: 8
   stored value was when the draft began: the answer then says `Stale` (`true` when the stored value is no longer `x`, `false` when it is);
   `.WithBasedOn(null)` says it was null; **not calling it says nothing** and `Stale` is `null`. An override is immutable: `WithBasedOn`
   returns a copy.
-- **Values.** Give the value as the column holds it: a `decimal` for a `Decimal` column, never a `string` (`a String is not a Decimal value`) and
-  never more decimals than the column's scale — nothing is rounded. A `double.NaN` is sent as the text `"NaN"` and judged by the server.
+- **Values.** Give the value as the column holds it: a `decimal` (or a `Decimal128` past its range) for a `Decimal` column — the answer's
+  `JsonElement` sent back as it is works too (**Query-3 S03o, next train**) — and never more decimals than the column's scale: nothing is rounded. A `double.NaN` is sent as the text `"NaN"` and judged by the server.
 - **The answer.** `FormulaEvaluateSetResponse` — `Name`, `Position` (a consistency token's text), `Changed` (`Table`, `Key`, `Column`, `Stored`,
   `Value`, `Reason`, `Withheld`, `Explain`) and `Overrides` (`Table`, `Key`, `Column`, `Value`, `Stored`, `Stale`, `FormulaCell`). The several-set
-  overload answers a `FormulaEvaluateResponse` with `Sets`, one per set, in order. `Stored`, `Value` and the key values are `JsonElement`s: a
-  `Decimal` is a number (`GetDecimal()`; a computed decimal past `System.Decimal`'s range arrives as its exact text), a `Date` ISO text. A
+  overload answers a `FormulaEvaluateResponse` with `Sets`, one per set, in order. `Stored`, `Value` and the key values are `JsonElement`s written by the
+  cell's type, as `explain` writes them (**Query-3 S03o, next train**): a `Decimal` is a **string at the column's scale** (`"400.00"`;
+  `Decimal128.Parse(element.GetString())` reads every digit of a `Decimal(38,4)`), a `Date` ISO text. `ScenarioOverrideSetAnswer` and
+  `ScenarioKeepAnswer` write theirs the same way. A
   `Value` is null when the cell would have none, with a `Reason` when something went wrong (`"division by zero."`).
 - **Always the primary.** The client's read preference does not apply: a replica refuses an evaluation, so the call goes to the primary. It
   presents the client's stored consistency token like a read, so it **waits for the formula maintainer** to have recomputed up to your last
@@ -1335,18 +1654,19 @@ await client.Schema.CreateTableAsync(new CreateTableRequest
 await client.Scenario("cases", "low").SetAsync([FormulaOverride.Of("pnl", "value", 900m, ("Field", "Revenue"), ("Period", 2026L))]);
 
 // the read carries the client's consistency token from the set, so it waits for the maintainer
-var rows = await client.GetTable<ScenarioValueRow>("casevalues").Where("scenario", "eq", "low").ToListAsync();
+var rows = await client.GetTable<ScenarioValueRow>("casevalues").Where(Ex.Eq(Ex.Col("scenario"), Ex.Literal("low"))).ToListAsync();
 foreach (var r in rows)   // only the cells that differ from the stored value
     Console.WriteLine($"{r.Table}.{r.Column} {r.Key} = {r.ParseValue()} {r.Reason}");
 
 // a grid subscribes the same way
-await foreach (var e in client.GetTable<ScenarioValueRow>("casevalues").Where("scenario", "eq", "low").SubscribeAsync(ct))
+await foreach (var e in client.GetTable<ScenarioValueRow>("casevalues").Where(Ex.Eq(Ex.Col("scenario"), Ex.Literal("low"))).SubscribeAsync(ct))
     Console.WriteLine($"{e.Type} {e.Row?.Column} {e.Row?.Value}");
 ```
 
 - **`ScenariosDeclaration.LiveInto("casevalues")`** is the `Scenarios` member of the request (`true` converts implicitly to a stored scenario table, as before); a table detail's `Scenarios` reads it back
   (`Live`, `Values`). **`ScenarioValueRow`** is the values table's row: `Scenario`, `Key` (the cell's key text, **opaque**), `Table`, `Column`, `Value` (the cell's value as canonical JSON text, `null`
-  when the value is null in the scenario) and `Reason`; `ParseValue()` gives the value as a `JsonElement` (a number keeps its digits: `GetDecimal()`) or `null`.
+  when the value is null in the scenario) and `Reason`; `ParseValue()` gives the value as a `JsonElement` (a number keeps its digits: `Decimal128.Parse(element.GetRawText())` reads a decimal of either
+  width exactly; `GetDecimal()` holds 28) or `null`.
 - **Only the maintainer writes the values table.** Any other write is `AoudaFormulaRefusedException` with `Kind` `ValueWriteRefused` (409), whatever type it is written through; the row class is a read shape.
 - **A live value is eventual**, as a formula's is: the maintainer computes it after the write. A read that carries the client's token waits (`409 TOKEN_UNSATISFIED` — `AoudaRequestException` with
   that `ErrorCode` — if the wait runs out: read again); a replica refuses the token (`AoudaFormulaTokenRequiresPrimaryException`); a read without one may be a step behind.
@@ -1464,6 +1784,8 @@ handles (namespace `Aouda.Client` unless noted):
 | `AoudaException` | Any other status — a `500`, a `413`, a `429` other than `SERVER_AT_CAPACITY`, a `507 DISK_FULL` (the write was not applied; the client does not re-send it) — with `StatusCode` set. |
 | `CircuitBreakerOpenException` | The circuit breaker is open; the call was not attempted. |
 | `ArgumentException` | A column batch failed `Validate()` (§6), or a factory refused its input (a decimal with too many places, a bitmap too short), or a row held a `byte[]` for a column that is neither `Byte[]` nor `String` (§6). Nothing was sent for that batch or row. |
+| `InvalidDataException` (`System.IO`) (**Query-3, next train**) | A cell is not its type's form, so the answer is not read: a tick number in a `Timestamp` column, a day number in a `Date` column, a number in a decimal column, a string in a float column other than `"NaN"`, `"Infinity"` or `"-Infinity"`. The message names the column. In a subscription it ends the stream ([Values in a subscription](#values-in-a-subscription)). |
+| `OverflowException` (**Query-3, next train**) | A `Decimal128` read into a `decimal` property holds more than `System.Decimal` can hold exactly; the message names the column. Nothing is rounded: map the column to `Decimal128` ([Values in an answer](#values-in-an-answer)). |
 
 Bulk load adds its own (namespace `Aouda.Client.Exceptions`):
 

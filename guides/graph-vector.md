@@ -332,7 +332,7 @@ Vector columns (`DataType.Vector` / `DataType.MdVector`) are **column types**, n
   failed replays the WAL for those rows — the open is slower, nothing is lost; before, the clean-shutdown marker was written before the
   last flush and a failed one lost the buffered edges or vectors. An edge or vector flush takes its segment ids from the catalog's allocator
   like every other producer, so a flush can no longer mint an id another segment holds.
-- **A table query does not return vectors.** A vector column is read by `NearestNeighborsAsync` (and the graph operators), not by `Where` / `Select` / `ToListAsync` / `ToColumnarAsync`, which read the table's own segments: there a vector column reads as **null in every row** (a projection, `ORDER BY`, `DISTINCT`, `COUNT(vec)` = 0, `WHERE vec IS NULL` matches every row). (**ColumnarRead, 0.3.0**) Before, a query that projected a vector column threw.
+- **A table query does not return vectors.** A vector column is read by `NearestNeighborsAsync` (and the graph operators), not by a query spec, which reads the table's own segments: there a vector column reads as **null in every row**. (**ColumnarRead, 0.3.0**) Before, a query that projected a vector column threw. (**Query-3, next train**) A spec refuses an `orderBy` key of a vector type (`QUERY_EXPR_TYPE`) and an aggregate over one; a vector is also no join key.
 
 **Key invariant:** Edge and vector storage reuse all existing engine primitives (column-per-file, HRA freeze-and-swap, WAL replay, hot/cold tiering, partition pruning, zone maps). They are not parallel subsystems.
 

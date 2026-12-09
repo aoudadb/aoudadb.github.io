@@ -77,6 +77,7 @@ steps below use `curl` and [`jq`](https://jqlang.org/). The C# steps use the `Ao
 
 ```csharp
 using Aouda.Abstractions;                  // AoudaRequestException
+using Aouda.Abstractions.Query;            // Query, Ex: a read is a query spec
 using Aouda.Client;
 using Aouda.Client.Auth;                   // AoudaCredential
 using Aouda.Client.Formulas;               // Formula
@@ -368,17 +369,25 @@ database never rounds for you. See [Types](formulas.md#types-the-driven-column-d
 moment later. Your write never waits for it. To read the values your write produced, read with the write's **consistency token**: a
 token read of a table with a formula column waits until the formulas have caught up with it.
 
+(**Query-3, next train**) A read is a [query spec](../reference/http-api.md#post-apidatabasesdbquery): a `from`, a `select` of `{expr}` items and a
+`where` that is one expression, `and` of two `eq` calls here. A decimal in an answer is a **string** at its column's scale (`"480.00"`),
+never a number.
+
 **HTTP** — the token from the last insert of step 3 in `at_least`, and how long to wait in `waitMs`:
 
 ```bash
 curl -s -X POST "$AOUDA/api/databases/finance/query?at_least=$TOKEN&waitMs=5000" "${A[@]}" -d '{
   "database": "finance",
-  "table": "pnl",
-  "select": ["line", "amount"],
-  "where": { "and": [ { "column": "dept", "op": "eq", "value": "Retail" },
-                      { "column": "year", "op": "eq", "value": 2026 } ] }
+  "from": { "table": "pnl" },
+  "select": [ { "expr": { "type": "colRef", "col": "line" } }, { "expr": { "type": "colRef", "col": "amount" } } ],
+  "where": { "type": "call", "fn": "and", "args": [
+      { "type": "call", "fn": "eq", "args": [ { "type": "colRef", "col": "dept" }, { "type": "literal", "value": "Retail" } ] },
+      { "type": "call", "fn": "eq", "args": [ { "type": "colRef", "col": "year" }, { "type": "literal", "value": 2026 } ] } ] }
 }'
+# {"columns":["line","amount"],"types":["String","Decimal(18,2)"],"data":[["GrossProfit", …],["480.00", …]],"rowCount":10,…}
 ```
+
+The six formula rows of the answer (the rows come in no fixed order), as `amount` reads them in `data`:
 
 | `line` | Retail 2026 | 2027 | 2028 | Online 2026 | 2027 | 2028 |
 |---|---|---|---|---|---|---|
@@ -391,7 +400,9 @@ curl -s -X POST "$AOUDA/api/databases/finance/query?at_least=$TOKEN&waitMs=5000"
 
 Without a token a read answers at once, and a value may still be the one from before your write (null, for a formula row written a moment
 ago). If the formulas are not caught up within `waitMs` the answer is `409 TOKEN_UNSATISFIED`, never an old value: read again. A JSON
-read carries each row's formula as an object (`"table": ""` where the formula left the table out) and `null` for an input.
+read with no `select` carries each row's formula as an object (`"table": ""` where the formula left the table out) and `null` for an input.
+A body in the retired shape (a top-level `table`, string `select` items, a `where` of `and` / `column` / `op`) is refused
+`400 QUERY_FORM_RETIRED`, naming the member and what replaces it.
 
 **C#** — the client sends its last write's token by itself, and the server waits its default 250 ms; past that it answers
 `409 TOKEN_UNSATISFIED`, which the client does not retry. Read again:
@@ -399,11 +410,15 @@ read carries each row's formula as an object (`"table": ""` where the formula le
 ```csharp
 static async Task<Dictionary<string, decimal?>> ReadAsync(AoudaClient client, string table, string dept, int year)
 {
+    var spec = Query.From(table)
+        .Where(Ex.Eq(Ex.Col("dept"), Ex.Literal(dept)))
+        .Where(Ex.Eq(Ex.Col("year"), Ex.Literal(year)))   // repeated Where calls are ANDed
+        .Build();
     for (var attempt = 0; ; attempt++)
     {
         try
         {
-            var rows = await client.GetTable(table).Where("dept", "eq", dept).Where("year", "eq", year).ToListAsync();
+            var rows = (await client.QueryAsync(spec)).ToRows();
             return rows.ToDictionary(r => (string)r["line"]!, r => r["amount"] is null ? (decimal?)null : Convert.ToDecimal(r["amount"]));
         }
         catch (AoudaRequestException e) when (e.ErrorCode == ErrorCodes.TokenUnsatisfied && attempt < 40)
@@ -422,7 +437,10 @@ var retail2026 = await ReadAsync(client, "pnl", "Retail", 2026);   // GrossProfi
 async function read(table: string, dept: string, year: number): Promise<Record<string, unknown>> {
   for (let attempt = 0; ; attempt++) {
     try {
-      const { rows } = await client.table(table).where("dept", "=", dept).where("year", "=", year).execute();
+      const { rows } = await client.query(table)
+        .where(fx.eq(fx.col("dept"), fx.lit(dept)))
+        .where(fx.eq(fx.col("year"), fx.lit(year)))   // repeated where calls are ANDed
+        .execute();
       return Object.fromEntries(rows.map((r) => [r.line as string, r.amount]));
     } catch (e) {
       if (!(e instanceof AoudaConflictError && e.code === "TOKEN_UNSATISFIED") || attempt >= 40) throw e;
@@ -431,11 +449,12 @@ async function read(table: string, dept: string, year: number): Promise<Record<s
   }
 }
 
-const retail2026 = await read("pnl", "Retail", 2026);   // { GrossProfit: 480, EBIT: 200, Margin: 16.67, … }
+const retail2026 = await read("pnl", "Retail", 2026);   // { GrossProfit: "480.00", EBIT: "200.00", Margin: "16.67", … }
 ```
 
 The SDK reads come back in column-batch frames: a C# row's `formula` is the formula's canonical text, a TypeScript row's a `Formula`
-(`null` for an input), and a TypeScript `Decimal` is a `number`. `Formula.FromValue` / `Formula.fromValue` read either form.
+(`null` for an input). `Formula.FromValue` / `Formula.fromValue` read either form. A decimal is a C# `decimal` and, in TypeScript, a
+**string** at its scale (`"480.00"`), never a `number`.
 
 ---
 
@@ -456,62 +475,83 @@ update MarginGap:      1.67 ->    5.00
 
 `Margin` is computed once even though `Revenue` reaches it two ways. A formula whose value did not change sends nothing.
 
-**HTTP** — the edit is an ordinary update; the subscription is the ordinary [WebSocket](../reference/http-api.md#websocket-streaming-protocol)
-`subscribe` on `ws://localhost:5433/api/databases/finance/ws`:
+**HTTP** (**Query-3, next train**) — the edit is an ordinary update, whose `where` is one expression; the subscription is the ordinary
+[WebSocket](../reference/http-api.md#websocket-streaming-protocol) `subscribe` on `ws://localhost:5433/api/databases/finance/ws`. It
+carries a query `spec`, the same form a read takes, held to its [`Live` restrictions](../reference/http-api.md#subscribe):
 
 ```json
 { "type": "auth", "token": "aouda_…", "database": "finance" }
 ```
 
+The server answers `{ "type": "auth_ok", … }` (`auth_error` otherwise); the `subscribe` that follows takes the form below.
+
+<!-- golden: subscribe-table (the form; the page's own table and filter) -->
 ```json
-{ "type": "subscribe", "id": "retail-2026", "target": "pnl",
-  "filter": { "and": [ { "column": "dept", "op": "eq", "value": "Retail" },
-                       { "column": "year", "op": "eq", "value": 2026 } ] } }
+{ "type": "subscribe", "id": "retail-2026",
+  "spec": { "database": "finance", "from": { "table": "pnl" },
+            "where": { "type": "call", "fn": "and", "args": [
+              { "type": "call", "fn": "eq", "args": [ { "type": "colRef", "col": "dept" }, { "type": "literal", "value": "Retail" } ] },
+              { "type": "call", "fn": "eq", "args": [ { "type": "colRef", "col": "year" }, { "type": "literal", "value": 2026 } ] } ] } } }
 ```
 
+<!-- golden: write-where (the form) -->
 ```bash
 curl -s -X PATCH "$AOUDA/api/databases/finance/tables/pnl/rows" "${A[@]}" -d '{
   "database": "finance",
-  "where": { "and": [ { "column": "dept", "op": "eq", "value": "Retail" },
-                      { "column": "line", "op": "eq", "value": "Revenue" },
-                      { "column": "year", "op": "eq", "value": 2026 } ] },
+  "where": { "type": "call", "fn": "and", "args": [
+    { "type": "call", "fn": "eq", "args": [ { "type": "colRef", "col": "dept" }, { "type": "literal", "value": "Retail" } ] },
+    { "type": "call", "fn": "eq", "args": [ { "type": "colRef", "col": "line" }, { "type": "literal", "value": "Revenue" } ] },
+    { "type": "call", "fn": "eq", "args": [ { "type": "colRef", "col": "year" }, { "type": "literal", "value": 2026 } ] } ] },
   "set": { "amount": 1250.00 }
 }'
 ```
 
-Each `change` message carries the row and, for an update, `prev`; its `formula` is the JSON object:
+The server sends a `snapshot` of the rows as they are (`columns` and `data`, one array per column) and a `snapshot_complete`, then a
+`change` for each row that settles. A `change` carries the row and, for an update, `prev`; its `formula` is the JSON object and a decimal is a
+string at its scale, as in a read. **`column_types` names the columns whose values do not say their type**: here `amount` as
+`Decimal(18,2)` (its values are strings) and `formula` as `Expression` (its values are objects). Members that do not apply are omitted:
 
 ```json
 { "type": "change", "id": "retail-2026", "op": "update",
-  "row":  { "dept": "Retail", "line": "Margin", "year": 2026, "amount": 20,    "formula": { "type": "call", "fn": "round", … } },
-  "prev": { "dept": "Retail", "line": "Margin", "year": 2026, "amount": 16.67, "formula": { "type": "call", "fn": "round", … } },
-  "version": 142, "token": "01…" }
+  "row":  { "dept": "Retail", "line": "Margin", "year": 2026, "amount": "20.00", "formula": { "type": "call", "fn": "round", … } },
+  "prev": { "dept": "Retail", "line": "Margin", "year": 2026, "amount": "16.67", "formula": { "type": "call", "fn": "round", … } },
+  "version": 142, "token": "01…",
+  "column_types": { "amount": "Decimal(18,2)", "formula": "Expression" } }
 ```
 
 **C#**
 
 ```csharp
-await foreach (var e in client.GetTable("pnl").Where("dept", "eq", "Retail").Where("year", "eq", 2026).SubscribeAsync(ct))
+var retail2026 = Query.From("pnl")
+    .Where(Ex.Eq(Ex.Col("dept"), Ex.Literal("Retail")))
+    .Where(Ex.Eq(Ex.Col("year"), Ex.Literal(2026)))
+    .Build();
+await foreach (var e in client.SubscribeAsync(retail2026, ct: ct))
 {
     if (e.IsSnapshot) continue;   // the first event: the rows as they are now
     Console.WriteLine($"{e.Type} {e.Row!["line"]}: {e.PreviousRow?["amount"]} -> {e.Row["amount"]}");
 }
 
-// elsewhere, after the snapshot has arrived:
-await client.GetTable("pnl").Where("dept", "eq", "Retail").Where("line", "eq", "Revenue").Where("year", "eq", 2026)
-    .UpdateAsync(new Dictionary<string, object?> { ["amount"] = 1250m });
+// elsewhere, after the snapshot has arrived: a write names its rows with an expression
+await client.GetTable("pnl").UpdateAsync(
+    Ex.And(Ex.Eq(Ex.Col("dept"), Ex.Literal("Retail")), Ex.Eq(Ex.Col("line"), Ex.Literal("Revenue")), Ex.Eq(Ex.Col("year"), Ex.Literal(2026))),
+    new Dictionary<string, object?> { ["amount"] = 1250m });
 ```
 
 **TypeScript**
 
 ```typescript
-const sub = client.table("pnl").where("dept", "=", "Retail").where("year", "=", 2026).subscribe({
-  onSnapshot: (rows) => render(rows),
-  onChange: (event) => console.log(`${event.op} ${event.row?.line}: ${event.prev?.amount} -> ${event.row?.amount}`),
-});
+const sub = client.query("pnl")
+  .where(fx.eq(fx.col("dept"), fx.lit("Retail")))
+  .where(fx.eq(fx.col("year"), fx.lit(2026)))
+  .subscribe({
+    onSnapshot: (rows) => render(rows),
+    onChange: (event) => console.log(`${event.op} ${event.row?.line}: ${event.prev?.amount} -> ${event.row?.amount}`),   // "16.67" -> "20.00"
+  });
 
-await client.table("pnl").where("dept", "=", "Retail").where("line", "=", "Revenue").where("year", "=", 2026)
-  .update({ amount: 1250 });
+// a write names its rows with an expression
+await client.table("pnl")
+  .update(fx.and(fx.eq(fx.col("dept"), fx.lit("Retail")), fx.eq(fx.col("line"), fx.lit("Revenue")), fx.eq(fx.col("year"), fx.lit(2026))), { amount: 1250 });
 ```
 
 A change event's `token` is a valid cover for a later token read; tokens are not ordered across events, so keep the highest you have
@@ -536,14 +576,15 @@ error column and no failed write; the other cells still settle:
 To learn why a cell is null, ask the database to **explain** it. `explain` evaluates the cell again now and answers its formula, every
 cell it reads with that cell's current value, the value or the reason it has none, and the formula cells that read it.
 
-**HTTP**
+**HTTP** (**Query-3, next train**) — the explain answer writes a decimal as its string at the column's scale, as a read does:
 
 ```bash
 curl -s -X PATCH "$AOUDA/api/databases/finance/tables/pnl/rows" "${A[@]}" -d '{
   "database": "finance",
-  "where": { "and": [ { "column": "dept", "op": "eq", "value": "Online" },
-                      { "column": "line", "op": "eq", "value": "Revenue" },
-                      { "column": "year", "op": "eq", "value": 2028 } ] },
+  "where": { "type": "call", "fn": "and", "args": [
+    { "type": "call", "fn": "eq", "args": [ { "type": "colRef", "col": "dept" }, { "type": "literal", "value": "Online" } ] },
+    { "type": "call", "fn": "eq", "args": [ { "type": "colRef", "col": "line" }, { "type": "literal", "value": "Revenue" } ] },
+    { "type": "call", "fn": "eq", "args": [ { "type": "colRef", "col": "year" }, { "type": "literal", "value": 2028 } ] } ] },
   "set": { "amount": 0 }
 }'
 curl -s -X POST "$AOUDA/api/databases/finance/tables/pnl/explain" "${A[@]}" -d '{
@@ -562,9 +603,9 @@ curl -s -X POST "$AOUDA/api/databases/finance/tables/pnl/explain" "${A[@]}" -d '
   "formula": { "type": "call", "fn": "round", "args": [ … ] },
   "references": [
     { "table": "pnl", "key": { "dept": "Online", "line": "Revenue", "year": 2028 }, "column": "amount",
-      "readable": true, "value": 0.00, "isFormulaCell": false, "error": null },
+      "readable": true, "value": "0.00", "isFormulaCell": false, "error": null },
     { "table": "pnl", "key": { "dept": "Online", "line": "EBIT", "year": 2028 }, "column": "amount",
-      "readable": true, "value": -830.00, "isFormulaCell": true, "error": null }
+      "readable": true, "value": "-830.00", "isFormulaCell": true, "error": null }
   ],
   "value": null,
   "reason": "division by zero.",
@@ -581,8 +622,9 @@ Note that each reference's `key` is the **resolved** key: the `dept` and `year` 
 **C#**
 
 ```csharp
-await client.GetTable("pnl").Where("dept", "eq", "Online").Where("line", "eq", "Revenue").Where("year", "eq", 2028)
-    .UpdateAsync(new Dictionary<string, object?> { ["amount"] = 0m });
+await client.GetTable("pnl").UpdateAsync(
+    Ex.And(Ex.Eq(Ex.Col("dept"), Ex.Literal("Online")), Ex.Eq(Ex.Col("line"), Ex.Literal("Revenue")), Ex.Eq(Ex.Col("year"), Ex.Literal(2028))),
+    new Dictionary<string, object?> { ["amount"] = 0m });
 
 var why = await pnl.ExplainAsync("amount", ("dept", "Online"), ("line", "Margin"), ("year", 2028));
 Console.WriteLine($"{why.Kind}: {why.Value ?? "null"} because {why.Reason}");   // formula: null because division by zero.
@@ -593,8 +635,8 @@ foreach (var r in why.References)
 **TypeScript**
 
 ```typescript
-await client.table("pnl").where("dept", "=", "Online").where("line", "=", "Revenue").where("year", "=", 2028)
-  .update({ amount: 0 });
+await client.table("pnl")
+  .update(fx.and(fx.eq(fx.col("dept"), fx.lit("Online")), fx.eq(fx.col("line"), fx.lit("Revenue")), fx.eq(fx.col("year"), fx.lit(2028))), { amount: 0 });
 
 const why = await client.table("pnl").explain({ dept: "Online", line: "Margin", year: 2028 }, "amount");
 console.log(`${why.kind}: ${why.value} because ${why.reason}`);   // formula: null because division by zero.
@@ -708,9 +750,10 @@ row and the rule:
 ```bash
 curl -s -X PATCH "$AOUDA/api/databases/finance/tables/pnl/rows" "${A[@]}" -d '{
   "database": "finance",
-  "where": { "and": [ { "column": "dept", "op": "eq", "value": "Retail" },
-                      { "column": "line", "op": "eq", "value": "Tax" },
-                      { "column": "year", "op": "eq", "value": 2026 } ] },
+  "where": { "type": "call", "fn": "and", "args": [
+    { "type": "call", "fn": "eq", "args": [ { "type": "colRef", "col": "dept" }, { "type": "literal", "value": "Retail" } ] },
+    { "type": "call", "fn": "eq", "args": [ { "type": "colRef", "col": "line" }, { "type": "literal", "value": "Tax" } ] },
+    { "type": "call", "fn": "eq", "args": [ { "type": "colRef", "col": "year" }, { "type": "literal", "value": 2026 } ] } ] },
   "set": { "amount": 0 }
 }'
 # 409 {"error":"pnl[Retail, Tax, 2026]: the row has a formula in 'formula', …","code":"FORMULA_VALUE_WRITE_REFUSED",…}
@@ -721,8 +764,9 @@ curl -s -X PATCH "$AOUDA/api/databases/finance/tables/pnl/rows" "${A[@]}" -d '{
 ```csharp
 try
 {
-    await client.GetTable("pnl").Where("dept", "eq", "Retail").Where("line", "eq", "Tax").Where("year", "eq", 2026)
-        .UpdateAsync(new Dictionary<string, object?> { ["amount"] = 0m });
+    await client.GetTable("pnl").UpdateAsync(
+        Ex.And(Ex.Eq(Ex.Col("dept"), Ex.Literal("Retail")), Ex.Eq(Ex.Col("line"), Ex.Literal("Tax")), Ex.Eq(Ex.Col("year"), Ex.Literal(2026))),
+        new Dictionary<string, object?> { ["amount"] = 0m });
 }
 catch (AoudaFormulaRefusedException e) when (e.Kind == FormulaErrorKind.ValueWriteRefused)
 {
@@ -734,8 +778,8 @@ catch (AoudaFormulaRefusedException e) when (e.Kind == FormulaErrorKind.ValueWri
 
 ```typescript
 try {
-  await client.table("pnl").where("dept", "=", "Retail").where("line", "=", "Tax").where("year", "=", 2026)
-    .update({ amount: 0 });
+  await client.table("pnl")
+    .update(fx.and(fx.eq(fx.col("dept"), fx.lit("Retail")), fx.eq(fx.col("line"), fx.lit("Tax")), fx.eq(fx.col("year"), fx.lit(2026))), { amount: 0 });
 } catch (e) {
   if (!(e instanceof FormulaConflictError && e.kind === "valueWriteRefused")) throw e;
   console.log(`${e.statusCode} ${e.code}: ${e.message}`);   // 409 FORMULA_VALUE_WRITE_REFUSED: …

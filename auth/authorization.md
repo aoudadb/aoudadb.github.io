@@ -51,7 +51,7 @@ Six actions. `*` means all six.
 | `manage` | Administer the resource: a database, a principal, a role, or `server`. |
 | `set-identity` | Supply the caller identity on a column the table stamps. Not implied by any other action. |
 
-`crossPartitionAccess` on a query waives the cost of reading across partitions. It does not show a row the caller's `read` statements do not admit.
+`crossPartitionAccess` on a query's source (`from.crossPartitionAccess`; **Query-3, next train**) waives the cost of reading across partitions. It does not show a row the caller's `read` statements do not admit, and the statement's own `where` is not a filter the query wrote: it never satisfies the partition guard ([the flag](../guides/partitioning.md#the-crosspartitionaccess-flag-a-cost-waiver-never-a-grant)).
 
 ## Resources
 
@@ -74,9 +74,9 @@ A statement on a resource the principal's auth database does not govern is refus
 
 ## Row conditions
 
-`where` is the row condition. The grammar the server accepts:
+`where` is the row condition. (**Query-3, next train**) A statement's `where` keeps its own grammar, below; a query's or a write's `where` is an expression (`{ "type": "call", "fn": "eq", … }`, [the query reference](../reference/http-api.md#where-clause)). The grammar the server accepts in a statement:
 
-- `{ "and": [ ... ] }`, `{ "or": [ ... ] }`, or `{ "groups": [ ... ] }` of nested ones: a query's own `where`. **One condition is an `and` of one**; a condition that is not in a list is refused (`AUTH_POLICY_INVALID`, `DECLARATION_SHAPE_INVALID` in a plan)
+- `{ "and": [ ... ] }`, `{ "or": [ ... ] }`, or `{ "groups": [ ... ] }` of nested ones. **One condition is an `and` of one**; a condition that is not in a list is refused (`AUTH_POLICY_INVALID`, `DECLARATION_SHAPE_INVALID` in a plan)
 - a comparison in a list: `{ "column", "op", "value" }` with `op` one of `eq`, `ne`, `lt`, `lte`, `gt`, `gte`, `in`, `nin`, `like`
 - a null test in a list: `{ "column", "op": "isNull" }` or `"op": "isNotNull"`, with no `value`, no `principal` and no `ignoreCase` (**BL-2061, next train**). `eq` and `ne` do not take JSON `null`; that spelling stays refused, and the message names `isNull` / `isNotNull`
 - a hole in a list: `{ "column", "op": "eq", "principal": "id" }` or `"principal": "name"`, or `{ "column", "op": "in", "principal": "attributes.<name>" }`

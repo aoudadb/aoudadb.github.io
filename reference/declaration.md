@@ -230,6 +230,178 @@ A statement of an application auth database names only what that auth database g
 
 ---
 
+## The queries a database declares: `namedQueries`, `namedMutations`, `materializedQueries` (**Query-3, next train**)
+
+`databases.<name>.schema` names the schema file (`aouda.schema.json`) that is applied at start and by `schema/apply`. Next to `tables` it holds three maps of the objects a database declares *to be queried or to write*: the entries below are the grammar of those maps, and the same objects are the `schema` member of the body of `POST /api/databases/{db}/schema/apply`. An entry the document no longer names is removed (`RemoveNamedQuery`, `RemoveNamedMutation`); for `materializedQueries` the map is **desired state**: a map that is present drops every live result it does not list, `{}` drops them all, and omitting the key leaves them unmanaged. How to write them, with worked examples: [Named queries and mutations](../guides/named-queries.md), [Materialized queries](../guides/materialized.md), [Schema management](../guides/schema-management.md).
+
+All three take **the query spec** that `POST /query` takes ([HTTP API](http-api.md)), in its *declared* form, `NamedSpec`: it names **no `database`** (the declaring database is meant), carries **no `params` values** (a named query's parameters are `param` nodes, bound from the caller's arguments) and **no `after`**. A spec is read and validated by the same reader, validator and binder as an ad-hoc query, so an entry is refused with the code and at the member the ad-hoc query would be: `COLUMN_NOT_FOUND`, `TABLE_NOT_FOUND`, `QUERY_COLUMN_AMBIGUOUS`, `QUERY_EXPR_TYPE`, `QUERY_FEATURE_RESERVED`, and the like. The refusal's `path` is a JSON pointer into the apply body, for example `/schema/namedQueries/watchlist/spec/limit`.
+
+### `namedQueries.<name>`
+
+The member name is the query's name: `^[A-Za-z][A-Za-z0-9_.]*$`, unique in the database.
+
+| Member | JSON type | Default | Meaning |
+|---|---|---|---|
+| `spec` | object | none, **required** | The query: a `NamedSpec` holding `from` (required), `joins`, `where`, `group`, `having`, `select`, `distinct`, `orderBy`, `offset`, `limit`, with `param` and `ifParam` nodes where the caller's arguments go. A definition without `spec` is `INVALID_REQUEST` at its `spec` member |
+| `params` | object | `{}` | The declared parameters by name, each `{ "required"?, "min"?, "max"?, "enum"?, "maxLength"?, "maxItems"? }` (below). A `param` node the spec names and `params` does not declare is typed by its context and required |
+| `count` | boolean | `false` | `true`: execute answers `totalMatches` too. Only with one source, no `group` and no `distinct`, and over a partitioned table only when the `where` fixes every partition key by a required `eq` / `in` (`NAMED_QUERY_COUNT_UNBOUNDED`) |
+| `orderByChoices` | array of `OrderItem[]` | none | At most 32 order lists, no two equal (`NAMED_QUERY_ORDER_BY_CHOICES_INVALID`). A call's `orderByIndex` picks one, and it **replaces** `spec.orderBy`; an index out of range is `NAMED_QUERY_ORDER_BY_INDEX` |
+| `freshness` | object | none | `{ readYourWrites?, maxLagBytes?, maxStalenessMs?, waitMs?, onExceeded? }`: [Freshness](../guides/freshness.md) |
+| `version` | string | none | A label the author keeps; not part of the identity |
+| `deprecatedAt`, `sunsetAt` | string, date-time | none | A deprecated name still executes and answers the `NAMED_QUERY_DEPRECATED` warning |
+
+What the `Named` surface additionally refuses in `spec` (each at its member, each at apply; generated from the code that enforces it):
+
+| Stage | Refused | Code |
+|---|---|---|
+| `joins` | at most 3 joins | `NAMED_QUERY_TOO_MANY_JOINS` |
+| `select` | required: a definition names its outputs (no default projection) | `NAMED_QUERY_PROJECTION_REQUIRED` |
+| `limit` | required: an integer in 1..10000, or a param whose declaration has a max in 1..10000 | `NAMED_QUERY_UNCAPPED_LIMIT` |
+| `offset` | a param offset's declaration has a max (the largest skip) | `NAMED_QUERY_UNCAPPED_LIMIT` |
+| `count` | only with one source, no group and no distinct (and, at apply, a covered partition key) | `NAMED_QUERY_COUNT_UNBOUNDED` |
+| `orderByChoices` | at most 32 lists, no two equal | `NAMED_QUERY_ORDER_BY_CHOICES_INVALID` |
+| `params` | no parameter named as an identity (userId, sub, …, or starting _aouda): a caller never chooses another principal | `NAMED_QUERY_IDENTITY_PARAM` |
+
+A parameter's members:
+
+| Member | JSON type | Default | Meaning |
+|---|---|---|---|
+| `required` | boolean | `true`, except a parameter an `ifParam` names and the parameter of `spec.limit` / `spec.offset`, which are optional | Whether the caller must send the argument (`NAMED_QUERY_PARAM_REQUIRED`). An `ifParam` over a parameter declared `"required": true` is `NAMED_QUERY_OPTIONAL_PREDICATE_INVALID` |
+| `min`, `max` | number | none | Bounds of a numeric argument. A `limit` parameter needs a `max` in `1..10000` and an `offset` parameter a `max`: an **unbound `limit` parameter is its `max`, an unbound `offset` parameter is `0`** |
+| `enum` | array | none | The allowed values |
+| `maxLength` | integer ≥ 0 | none | Longest string argument |
+| `maxItems` | integer ≥ 0 | none | Longest list argument (an `in` / `nin` list) |
+
+An argument outside its declaration is `NAMED_QUERY_BIND_FAILED` at `/args/<name>`; the key matches without regard to case. An argument is typed by where its parameter stands, as a literal is.
+
+- **`ifParam`** — `{ "type": "ifParam", "param": "<name>", "then": <predicate> }` is the predicate when the argument is given and TRUE when it is not (absent, or JSON `null`). It stands only as a **conjunct**: the whole `where`, `filter` or `having`, or a direct argument of an `and` that is itself a conjunct. Under `or`, `not`, a `conditional`, in a join's `on` or in a `select`, apply refuses it `NAMED_QUERY_OPTIONAL_PREDICATE_INVALID`. Outside a definition (an ad-hoc query, a subscription) it is refused the same way.
+- **An optional argument without an `ifParam`** that is a direct operand of `eq` / `ne` binds as `isNull` / `isNotNull`; anywhere else (a range, an `in` list, `like`) its absence is `NAMED_QUERY_PARAM_REQUIRED`.
+- **The server's clock** is `now()`, moved with `dateAdd`: `dateAdd(now(), -75, 'second')`. There is no `serverTime` parameter.
+
+<!-- golden: named-apply (the entry namedQueries.ordersByCustomer of a schema file, cut down to its spec members); see the guide for the whole definition -->
+```json
+"namedQueries": {
+  "ordersByCustomer": {
+    "spec": {
+      "from": { "table": "orders" },
+      "where": { "type": "call", "fn": "and", "args": [
+        { "type": "call", "fn": "eq", "args": [{ "type": "colRef", "col": "customerId" }, { "type": "param", "name": "cid" }] },
+        { "type": "ifParam", "param": "status",
+          "then": { "type": "call", "fn": "eq", "args": [{ "type": "colRef", "col": "status" }, { "type": "param", "name": "status" }] } }
+      ] },
+      "select": [
+        { "expr": { "type": "colRef", "col": "id" } },
+        { "expr": { "type": "colRef", "col": "amount" } },
+        { "expr": { "type": "colRef", "col": "placedAt" } }
+      ],
+      "orderBy": [{ "expr": { "type": "colRef", "col": "placedAt" }, "descending": true }],
+      "limit": { "type": "param", "name": "pageSize" }
+    },
+    "params": {
+      "cid":      { "required": true },
+      "status":   { "enum": ["paid", "open", "cancelled"] },
+      "pageSize": { "min": 1, "max": 2 }
+    },
+    "orderByChoices": [
+      [{ "expr": { "type": "colRef", "col": "placedAt" }, "descending": true }],
+      [{ "expr": { "type": "colRef", "col": "amount" }, "descending": true }]
+    ]
+  }
+}
+```
+
+### `namedMutations.<name>`
+
+| Member | JSON type | Default | Meaning |
+|---|---|---|---|
+| `op` | string | none, **required** | `"insert"`, `"upsert"`, `"update"` or `"delete"` |
+| `table` | string | none, **required** | The table written |
+| `where` | `Expr` | none | An expression of type `Bool` over the table, in the same `call` form as a query's: `{"type": "call", "fn": "eq", "args": [{"type": "colRef", "col": "id"}, {"type": "param", "name": "id"}]}`. **Required** for `update` and `delete`. An `ifParam` may stand as the whole `where` or as a direct argument of a top-level `and`, never in a `setExpr` or an `orderBy`; a `where` with no conjunct left once the unbound ones are dropped is refused at execute (`NAMED_MUTATION_BIND_FAILED`) |
+| `orderBy` | `OrderItem[]` | none | `[{ "expr": {"type": "colRef", "col": "<column>"}, "descending"? }]`: which rows a limited `delete` takes first. At least one item; an item's `expr` is a plain `colRef` (no parameter, no computed key) |
+| `limit` | integer | none | `1..10000`. **Required** for `delete` |
+| `limitParam` | string | none | The parameter that may choose a smaller limit |
+| `set`, `setExpr`, `values` | object | none | The columns written, as the guide describes ([Writing `values` and `set`](../guides/named-queries.md#writing-values-and-set)) |
+| `returning` | array of strings | none | Columns of the written rows to answer |
+| `batchParam` | string | none | `op: "insert"` or `"upsert"` only: the parameter carrying the rows; its `params` entry needs `maxItems` |
+| `params` | object | `{}` | As for a named query. A mutation's parameter is required when `required` is omitted: write `"required": false` on one an `ifParam` names |
+| `version`, `deprecatedAt`, `sunsetAt` | string | none | As for a named query |
+
+An absent optional parameter compared by `eq` / `ne` binds as `isNull` / `isNotNull`; as an item of an `in` list it is `NAMED_QUERY_PARAM_REQUIRED`. A `where` written in the earlier `WhereClause` form (`{"and": [{"column": …, "op": …}]}`), or an `orderBy` item with `column`, is refused `QUERY_FORM_RETIRED` at its member (for example `/schema/namedMutations/<name>/where`).
+
+<!-- the form of golden write-where (a Bool Expr) with an ifParam conjunct (golden named-apply's form) -->
+```json
+"namedMutations": {
+  "closeSmallPositions": {
+    "op": "delete",
+    "table": "positions",
+    "limit": 100,
+    "where": { "type": "call", "fn": "and", "args": [
+      { "type": "call", "fn": "eq", "args": [{ "type": "colRef", "col": "accountId" }, { "type": "param", "name": "accountId" }] },
+      { "type": "ifParam", "param": "maxQty",
+        "then": { "type": "call", "fn": "lte", "args": [{ "type": "colRef", "col": "qty" }, { "type": "param", "name": "maxQty" }] } }
+    ] },
+    "orderBy": [{ "expr": { "type": "colRef", "col": "qty" } }],
+    "params": { "accountId": { "required": true }, "maxQty": { "required": false, "min": 0 } }
+  }
+}
+```
+
+### `materializedQueries.<name>`
+
+| Member | JSON type | Default | Meaning |
+|---|---|---|---|
+| `spec` | object | none, **required** | The query: a `NamedSpec` under the `Maintainable` restriction (below). One source table, no join. The server **derives** the kind of result from its shape: a `where` and a `select` of columns is a filter; a `group` with `aggregates` an aggregate; a `group.pick` of one row per key ordered by one column a latest-per-key result (descending) or a first-per-key result (ascending); a `pick` of more rows, or with no `by`, a top-N |
+| `updateMode` | string | `"async"` | `"async"` or `"sync"` |
+| `storage` | object | none | `{ "storageTemperature": "Auto" \| "HotOnly" \| "ColdPreferred" }` for the result table |
+| `maxCoalesceMs` | integer | `0` | `0..60000`: how long an `async` result's batches coalesce before one apply. Ignored by a `"sync"` query; refused beside `"currency": "rebuild"` |
+| `window` | object | none | `{ "keep": "<n>m" \| "<n>h" \| "<n>d" \| "<n>w", "column"? }`: keep only recent rows by a time column; `n` is `1..100000` |
+| `currency` | string | `"current"` | `"current"` (maintained off the commit) or `"rebuild"` (never maintained incrementally; rebuilt once its sources are quiet, or on `:refresh`). Not with `updateMode: "sync"` or `maxCoalesceMs` |
+
+What `Maintainable` refuses in `spec` (code `QUERY_SHAPE_NOT_MAINTAINABLE`, at the member):
+
+| Stage | Refused |
+|---|---|
+| `joins` | no join in a maintained result yet (BL-010) |
+| `having` | a result maintains its groups, not a filter over them |
+| `distinct` | not a maintained shape |
+| `orderBy` | a result is read with its own order |
+| `offset`, `limit`, `after` | a result is the whole set; it is paged when read |
+| `params` | a result is maintained with no caller to bind a parameter |
+| `now()` | read once per query, so a maintained result cannot keep it current |
+| the spec as a whole | one of: filter (`where` + `select` of columns); aggregate (`group.by` of columns or `dateTrunc(minute \| hour \| day \| week \| month \| year, column)`, aggregates `count`, `sum`, `min`, `max`, `avg`, `first`, `last` over columns, `first` / `last` ordered by one column); latest- / first-per-key (`group.by` of columns, `pick` of one row ordered by one column); top-N (`pick` of more than one row, or no `group.by`, ordered by one column) |
+
+- **A result's column list is fixed when the query is created.** A spec with no `select` (a filter or a pick that carries every column) has its list filled in from the source's columns at create, and the stored spec shows it. A column added to the source later reaches no result. A declaration with no `select` matches that stored list: applying it again is no change, while a declaration that names a different list replaces the query.
+- A change to the query's definition (its `spec`, `window`, `currency` or `maxCoalesceMs`) replaces the query: it is rebuilt. A result is read by its name, with `POST …/materialized-queries/{name}/query` or through `POST /query` with `from.table` set to it.
+- The members of the earlier shape (`type`, `sourceTable`, `groupBy`, `orderBy`, `descending`, `select`, `aggregates`, `predicate`, `computed`, `n`) are refused `QUERY_FORM_RETIRED` at the member (for example `/schema/materializedQueries/<name>/type`); an aggregate's output is named by its `as`, and a computed output is a `select` expression.
+
+<!-- golden: mq-aggregate, as a declaration entry (the spec without its database) -->
+```json
+"materializedQueries": {
+  "ordersPerDay": {
+    "spec": {
+      "from": { "table": "orders" },
+      "group": {
+        "by": [
+          { "expr": { "type": "call", "fn": "dateTrunc", "args": [{ "type": "literal", "value": "day" }, { "type": "colRef", "col": "placedAt" }] }, "as": "day" },
+          { "expr": { "type": "colRef", "col": "customerId" } }
+        ],
+        "aggregates": [
+          { "fn": "count", "as": "n" },
+          { "fn": "sum", "arg": { "type": "colRef", "col": "amount" }, "as": "total" }
+        ]
+      }
+    },
+    "updateMode": "async"
+  }
+}
+```
+
+### What an old declaration gets
+
+(**Query-3, next train**) Every member of the earlier shapes is refused `400 QUERY_FORM_RETIRED` at `schema/apply` and at start, naming the member, its replacement and protocol 4, with a `path` into the apply body, and **nothing is stored**: a named query's `table`, `where`, `select`, `selectExpr`, `joins`, `orderBy`, `distinct`, `aggregates`, `groupBy`, `perKey`, `limit`, `offset`, `limitParam`, `offsetParam` and a parameter's `serverTime`; a named mutation's `WhereClause` `where` and `orderBy[].column`; a materialized query's `type`, `sourceTable`, `groupBy`, `orderBy`, `descending`, `select`, `aggregates`, `predicate`, `computed` and `n`. A stored named query written by an earlier build is refused when the server loads it (`FILE_FORMAT_REFUSED`, `kind=named-query`, naming the file), and a stored named mutation of the earlier shape is refused at load naming its file: define each again. There is no converter.
+
+---
+
 ## The overlay
 
 With the process setting `Aouda:Environment` set to `E`, the server also reads `aouda.E.json` **in the same directory** and merges it

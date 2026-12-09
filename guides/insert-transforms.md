@@ -51,7 +51,7 @@ The change stream describes **storage**, not the request. Materialized-query mai
 
 ## Derived columns
 
-`derived` is an expression evaluated at write time. The result is stored and queryable. Expressions reuse the bulk-mutation `SetExprNode` substrate (no second language). Because the value is a physical catalog column, it **is** a legal `orderBy` target — that is the sanctioned computed-sort path until expression `orderBy` exists. See [browser-tier read limits](browser-tier-read-limits.md#no-expression-orderby).
+`derived` is an expression evaluated at write time. The result is stored and queryable. Expressions reuse the bulk-mutation `SetExprNode` substrate (no second language). Because the value is a physical catalog column, it is a legal `orderBy` target; a query can also order by the expression itself (**Query-3, next train**; [ordering by an expression](browser-tier-read-limits.md#ordering-by-an-expression)).
 
 Expressions are `ScalarExprNode` (same substrate as bulk-mutation `setExpr`). The JSON type discriminator is `"type"`: `literal`, `colRef`, `arithmetic` (`+`, `-`, `*`, `/`), `coalesce`, `conditional`, `param`, and `call`.
 
@@ -93,6 +93,11 @@ Expressions are `ScalarExprNode` (same substrate as bulk-mutation `setExpr`). Th
 ```
 
 Apply rejects unknown ops and caller-supplied values for derived columns (`TRANSFORM_DERIVED_READONLY`). Derived columns re-evaluate on update/upsert of their inputs.
+
+A derived expression is typed and evaluated as a query's `select` of the same expression is:
+
+- **Its comparisons are typed as a query's** (**Query-3 S03m, next train**). A literal the column it is compared with cannot hold — a fraction beside an integer in `eq`, a number past the exact reader — is refused at schema apply, `400 QUERY_EXPR_TYPE` at `/tables/<t>/columns/<c>/derived/…`, not stored as a value that never matches.
+- **Its value is the value the query answers, stored into the column's type** (**Query-3 S03n, next train**). `i * 1.1` with `i = 3` is the `Double` `3.3000000000000003` and is stored so in a `Double` column (it stored `3.3`); `i / 2.0` truncates, as the integer division a query makes of it. A derived integer column over a floating expression refuses a row whose product is not whole, and is never rounded. The definition's text is unchanged; only the value written differs.
 
 ### Identity stamp (`{ "identity": "subject" }`)
 
@@ -200,17 +205,17 @@ The presence pattern in [Named queries](named-queries.md) uses a `write` stamp f
 Rules worth knowing before you design around it:
 
 - **Null propagates.** If *any* argument evaluates to null, the whole call returns null — it does not throw and does not substitute a default. Wrap in `coalesce` if you want one.
-- **Decimals are exact** (**LoadSpeed S13, 0.4.0**). Arithmetic over a `Decimal(p,s)` column or a fractional literal computes at a fixed scale (`+` / `-` the larger, `*` the sum, `/` at least 6 places), a literal keeps the scale it is written with (`0.05` is scale 2), and a result past 18 digits is an error, never a silent `Double`. The value is then rounded half away from zero to the derived column's scale. Full rules: [`Decimal(p,s)`](schema.md#decimalps-a-decimal-stored-as-a-scaled-integer-columnarcore-s13-020).
+- **Decimals are exact** (**LoadSpeed S13, 0.4.0**). Arithmetic over a `Decimal(p,s)` column or a fractional literal computes at a fixed scale (`+` / `-` the larger, `*` the sum, `/` at least 6 places), a literal keeps the scale it is written with (`0.05` is scale 2), and a result past the type's digits is an error, never a silent `Double`. (**Query-3, next train**) A computed decimal is `Decimal(38, s′)` whatever its operands' precisions, computed exactly and rounded once; a result of 38 digits or more is `400 EXPRESSION_OVERFLOW` (it was 18 digits). The value is then rounded half away from zero to the derived column's scale, and refused if it does not fit the column's precision (**1–38**). Full rules: [`Decimal(p,s)`](schema.md#decimalps-a-decimal-stored-as-a-scaled-integer-columnarcore-s13-020).
 - **Integer arithmetic does not wrap** (**BL-1481, 0.15.0**). `+`, `-` and `*` over integer columns compute in 64 bits; a result that
   does not fit is an error, never a wrapped number. An insert, upsert, update or bulk load whose derived column's expression overflows for
   a row is refused whole with `EXPRESSION_OVERFLOW` (400; `rowErrors[0].index` names the row; nothing is written), and so is an update whose
-  `setExpr` overflows for any matched row. A `selectExpr` cell or a formula cell that overflows is null. `UInt16`, `UInt32` and `UInt64`
+  `setExpr` overflows for any matched row. A computed `select` item of a query (**Query-3, next train**) or a formula cell that overflows is null. `UInt16`, `UInt32` and `UInt64`
   operands are numbers (**BL-1424, 0.15.0**): `u + 1` is an `Int64`; a `UInt64` above `Int64`'s maximum is an overflow beside integers
   or decimals and a `Double` beside a floating operand. A result the target column cannot hold (`u - 10` into a `UInt32`) is refused as
   `INVALID_REQUEST`.
-- `cast` accepts only `Int32`, `Int64`, `Int16`, `Byte`, `UInt16`, `UInt32`, `UInt64`, `Double`, `Float32`, `Decimal(p,s)` (e.g. `"Decimal(18,6)"`; **LoadSpeed S13, 0.4.0** — plain `"Decimal"` is refused), `String`. **`Timestamp`, `Date`, `Guid`, `Bool`, and vector types are not castable.** Float→integer casts truncate toward zero, and a finite value outside the target range is an error rather than a silent wrap.
-- There is **no timestamp truncation function**. Bucketing a timestamp to a day or an hour is a partition-key function (`TruncateToDay` and friends) or a materialized-query `groupBy` term, not a derived column.
-- Unknown `fn`, wrong arity, or a non-literal `cast` type fails **schema apply** with `SCHEMA_EXPR_UNKNOWN_FUNCTION` — not at insert time. The same validation runs on `namedQueries[].selectExpr` and `namedMutations[].setExpr`.
+- `cast` accepts only `Int32`, `Int64`, `Int16`, `Byte`, `UInt16`, `UInt32`, `UInt64`, `Double`, `Float32`, `Decimal(p,s)` (e.g. `"Decimal(18,6)"`, `p` up to 38 (**Query-3, next train**); **LoadSpeed S13, 0.4.0** — plain `"Decimal"` is refused), `String`. **`Timestamp`, `Date`, `Guid`, `Bool`, and vector types are not castable.** Float→integer casts truncate toward zero, and a finite value outside the target range is an error rather than a silent wrap.
+- Bucketing a timestamp is `dateTrunc` (`{"fn": "dateTrunc", "args": [{"type": "literal", "value": "day"}, <a Timestamp>]}`) or `dateBin`, in a derived column as in a query; `datePart`, `dateAdd` and `dateDiff` are there too (**Query-2**). A partition key's own bucketing is its partition-key function (`TruncateToDay` and friends).
+- Unknown `fn`, wrong arity, or a non-literal `cast` type fails **schema apply** with `SCHEMA_EXPR_UNKNOWN_FUNCTION` — not at insert time. The same validation runs on the expressions of `namedQueries[].spec` (**Query-3, next train**) and on `namedMutations[].setExpr`.
 
 This is deliberately not a general expression language. It covers normalization — the tidying an ingest hop does — so that hop can be deleted. It does not cover lookups, I/O, or cross-row state; those are still [a service's job](division-of-responsibility.md). (**ADR 0072, 0.14.0**) A [formula](formulas.md) — the value of an `Expression` column — is the one place an expression may read another row (`cellRef`, by full primary key); insert-time transforms stay row-local, and a formula is never written through a transform.
 
@@ -220,11 +225,13 @@ This is deliberately not a general expression language. It covers normalization 
 
 Named predicates. An empty `WhereClause` is rejected at apply. Failure → typed error; the row is not stored.
 
-Check `op` values are the **row-evaluator** set only: `eq`, `ne`, `gt`, `gte`, `lt`, `lte`. That is smaller than the wire set used by `POST /query` and named-query execute (`in`, `nin`, `like`). Apply refuses `in` / `nin` / `like` on a check (`not supported here`) — encode membership as `or` of `eq`. The operator is `ne`, not `neq`.
+Check `op` values are the **row-evaluator** set only: `eq`, `ne`, `gt`, `gte`, `lt`, `lte`. That is smaller than the `call` set of a query spec's expressions, which `POST /query` and named-query execute use (`in`, `nin`, `like`, …). Apply refuses `in` / `nin` / `like` on a check (`not supported here`) — encode membership as `or` of `eq`. The operator is `ne`, not `neq`.
 
 A null makes a comparison unknown, as in a query. A check rejects a row only when its predicate is false, so a null passes a
 check such as `amount gt 0`; declare the column `nullable: false` (or add `{ "column": "amount", "op": "ne", "value": null }`)
 to refuse nulls. `eq null` and `ne null` test IS NULL / IS NOT NULL. (**BL-1337, 0.15.0**)
+
+A condition's number is read exactly beside an integer or decimal column, and a condition a query would refuse is refused at schema apply (**Query-3 S03n, next train**): a number with an exponent past ±1000, or a fraction of more than 18 places beside a `Decimal(p,18)`, is `400 QUERY_EXPR_TYPE` at `/tables/<t>/checks/<c>/…`, where it was stored and compared inexactly. The same holds for a `route` or `tee` `when` ([below](#route-and-tee)).
 
 ```json
 {
@@ -290,6 +297,8 @@ An unmatched row is an **error**, not a fallback — it does not stay on the ing
 A `when` selects a row only when its predicate is true: a null compared is not selected, so a route with no other match refuses
 the row (`TRANSFORM_ROUTE_UNMATCHED`) and a tee does not copy it; a `case when` over a null takes its `else`.
 
+A `when`'s number is read exactly, and one a query would refuse is refused at schema apply, `400 QUERY_EXPR_TYPE` at `/tables/<t>/transforms/<i>/when/…` (**Query-3 S03n, next train**; the rules are those of [check constraints](#check-constraints)).
+
 ---
 
 ## Failure semantics: the batch fails, the row does not skip
@@ -305,7 +314,7 @@ This is the operational difference between a transform and the application code 
 | Error | Raised when | HTTP |
 |---|---|---|
 | `CONSTRAINT_CHECK_VIOLATION` | A check predicate is false for a row | 400 |
-| `EXPRESSION_OVERFLOW` | (**BL-1481, 0.15.0**) A `setExpr`, or a derived column's expression, overflowed 64-bit integer or 18-digit decimal arithmetic for a row; nothing written | 400 |
+| `EXPRESSION_OVERFLOW` | (**BL-1481, 0.15.0**) A `setExpr`, or a derived column's expression, overflowed 64-bit integer or 38-digit decimal arithmetic (18 digits before Query-3, next train) for a row; nothing written | 400 |
 | `TRANSFORM_DERIVED_READONLY` | Caller supplied a value for a derived column | 400 |
 | `TRANSFORM_ROUTE_UNMATCHED` | No `route` matched a row | 400 |
 | `TRANSFORM_ROUTE_AMBIGUOUS` | More than one `route` matched a row | 400 |
@@ -499,7 +508,6 @@ await client.table("VendorTick").insertMany([
 - Loops, branch trees, or calls out of process (embedded functions / Tier 3).
 - Transforms that fire on bulk load without an explicit intent flag (deliberately loud).
 - Mixing named mutations into a transform graph.
-- Timestamp truncation as a derived `call` — use a partition-key function or a materialized-query `groupBy` term.
 - `cast` to `Timestamp`, `Date`, `Guid`, `Bool`, or a vector type.
 - A built-in dead-letter queue. Quarantine is a table plus a catch-all `route`.
 

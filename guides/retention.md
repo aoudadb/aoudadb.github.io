@@ -216,15 +216,17 @@ The cost: more, smaller segments than the same table without retention (one per 
 A `DELETE` whose **whole** predicate is the table's first cluster column (a `Timestamp` or `Date`) below a time does not scan, log and
 mask row by row:
 
+<!-- golden: write-where (the `where` is an expression; `lt` in place of `eq`) -->
 ```json
 DELETE /api/databases/market/tables/trades/rows
 {
   "database": "market",
-  "where": { "and": [ { "column": "Ts", "op": "lt", "value": "2026-07-01T00:00:00Z" } ] }
+  "where": { "type": "call", "fn": "lt",
+             "args": [ { "type": "colRef", "col": "Ts" }, { "type": "literal", "value": "2026-07-01T00:00:00Z" } ] }
 }
 ```
 
-The shape is exactly one condition, `lt` or `lte`, on the first cluster column, with no `limit`, `orderBy` or `returning`, on a
+(**Query-3, next train**) A write's `where` is an expression, as a query's. The shape is exactly one comparison, `lt` or `lte` (either way round), of the first cluster column with a constant, with no `limit`, `orderBy` or `returning`, on a
 tabular table with no vector column that no foreign key references. Anything else — a second condition, a lower bound, a `limit`, an
 edge table — takes the ordinary row path, unchanged. For `lte` the cutoff is the successor of the value at the column's resolution
 (one tick for a `Timestamp`, one day for a `Date`), so "below the cutoff" is exactly the statement's rows. `rowsDeleted` is exact either way.

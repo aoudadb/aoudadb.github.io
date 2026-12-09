@@ -95,7 +95,7 @@ Filters sync bidirectionally between the visual builder and the query bar text r
 - Click column header to sort (ascending → descending → none). With a column projection, the header you click is the column that sorts; before, it sorted the column at that position in the table (**BL-1246, next train**)
 - `ORDER BY` in query bar
 - `LIMIT` / `OFFSET` with page navigation
-- Server-side count via `POST .../query/count` (safe for large tables)
+- Server-side count: a `count` aggregate on `POST .../query` (safe for large tables; the `.../query/count` route is retired, **Query-3, next train**)
 
 ### Bulk Mutation Panel
 
@@ -134,7 +134,7 @@ An **Import** button on the table toolbar (beside **Add row**), and **Bulk Load*
 | Check | **Check the whole file** reads all of it, lists up to 100 problems by row and column, and gives the exact counts. The load does not start while a problem is found unless **Skip rows that cannot be read** is ticked (those rows are left out, counted and listed). Changing the mapping or a setting drops the check |
 | Load | The file is read a second time and sent in batches; progress is the rows read and sent and the number of bodies the server acknowledged. The server's committed count is shown only when the load ends, with the job id; a difference from the rows sent is flagged. **Abort the load** aborts the job on the server |
 
-Limits and rules: CSV and JSONL are read as a stream with no size limit of Studio's own; a JSON array is read whole and may be at most 100 MiB. A timestamp without a zone is read as UTC; a decimal is never rounded and an `Int64` past 2^53 must be text in JSON. There is no resume and no upsert: bulk-load inserts, and a failed load is started again from the file (if an abort came during the commit, check the table's row count first). Row numbers count records in the file (a CSV header is row 1).
+Limits and rules: CSV and JSONL are read as a stream with no size limit of Studio's own; a JSON array is read whole and may be at most 100 MiB. A timestamp without a zone is read as UTC; a decimal is never rounded. (**Query-3, next train**) A number in a JSON or JSONL file is read as written: an `Int64` past 2^53 and a decimal with more digits than a double holds are loaded exactly, as numbers or as text. A number the column cannot hold is refused naming its digits (a long fraction into an `Int64`, a value past a `Decimal`'s precision or scale); into a `Double` it is the nearest double, and into a `String` column its digits as written. There is no resume and no upsert: bulk-load inserts, and a failed load is started again from the file (if an abort came during the commit, check the table's row count first). Row numbers count records in the file (a CSV header is row 1).
 
 ### Export All Rows
 
@@ -144,7 +144,7 @@ The table toolbar's **Export** menu has **Export all rows…** next to the CSV a
 - Where the browser can save a file as it is written (File System Access API), you choose the file first and rows are written as they arrive; otherwise they are held in memory (at most 256 MB, and the error says so) and downloaded at the end.
 - CSV writes null as an empty field and an empty string as `""`, with CRLF line ends and no BOM; arrays are JSON text. Vector columns are left out and named (use `aouda dump`). A value Studio cannot write exactly (a rounded `Int64`) stops the export instead of writing a wrong digit.
 - Progress shows rows and bytes against the count taken when the export started; **Cancel export** stops between pages and keeps no file.
-- A table read by offset (a string or composite key) can skip or repeat a row if it is written to during the export.
+- A table with a `Strict` key (of any shape, a string or composite key too) is read by the server's cursor, so a row written during the export cannot make it skip or repeat one (**Query-3 S21f, next train**). Only a table the server cannot page (a `BestEffort` or `Recent` key) is read by `offset` (bounded at the server's `MaxResultRows`, 1 000 000 by default; a larger one is `aouda dump`) or by `key > last`, and that read can skip or repeat a row written during the export.
 
 To copy whole databases rather than one table's rows, **ADMIN → Databases** carries a **Dump and load a database** panel with the `aouda dump` and `aouda load` commands. Studio runs neither: see [Dump and load](dump-load.md).
 

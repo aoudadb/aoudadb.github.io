@@ -116,7 +116,7 @@ its driven column keeps its last values, now as inputs.
 
 ## Writing a formula
 
-(**ADR 0072, 0.14.0**) A formula is written by an ordinary write — insert, upsert, update by `where` or by key, a named mutation, a
+(**ADR 0072, 0.14.0**) A formula is written by an ordinary write — insert, upsert, update by `where` (an expression, **Query-3, next train**) or by key, a named mutation, a
 WebSocket write stream, a bulk load, a schema seed — as the value of the Expression column. In a JSON body it is the expression's JSON
 **object**; a string holding that JSON is accepted too.
 
@@ -152,7 +152,7 @@ into a formula table (below).
 **A formula is a value, never a computation.** A `setExpr` that names an Expression column is `400 FORMULA_INVALID` (write the formula with
 `set`). A formula is never written through a [transform](insert-transforms.md) — a route or tee hop, a transform backfill, a bulk load's
 transform landing: refused. And a `cellRef` is valid only inside a formula: in a `setExpr`, a derived column, a named query or mutation, a
-`selectExpr` or a materialized query's output it is `400 EXPR_CELLREF_NOT_ALLOWED`, well-formed or not. Inside a formula a malformed one
+query's `select` item (**Query-3, next train**) or a materialized query's output it is `400 EXPR_CELLREF_NOT_ALLOWED`, well-formed or not, with `path` at the node (`/select/0/expr` for a `select` item; golden `refuse-cellref`). Inside a formula a malformed one
 (no column, a key part that is not a non-null literal, a key column named twice) is `400 FORMULA_REFERENCE_INVALID`.
 
 **Bulk load.** A bulk load into a formula table loads that table alone (a multi-table load that includes one is refused) and checks its
@@ -327,7 +327,7 @@ this one:
 ```bash
 curl -s -X POST "$AOUDA/api/databases/finance/tables/pnl/explain" -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
   -d '{ "key": { "dept": "Online", "line": "Margin", "year": 2028 }, "column": "amount" }'
-# {"kind":"formula","formula":{…},"references":[{…"value":0.00…},{…"value":-830.00…}],"value":null,"reason":"division by zero.",
+# {"kind":"formula","formula":{…},"references":[{…"value":"0.00"…},{…"value":"-830.00"…}],"value":null,"reason":"division by zero.",
 #  "storedValue":null,"readBy":[…]}
 ```
 
@@ -361,16 +361,20 @@ On the [model above](#the-model-on-one-screen):
 ```json
 { "sets": [ { "name": "growth", "position": "02eab762…8af9c15c29dbbca40eb",
   "changed": [
-    { "table": "pnl", "key": { "Field": "Profit", "Period": 2026 }, "column": "value", "stored": 400.00, "value": 900.00,
+    { "table": "pnl", "key": { "Field": "Profit", "Period": 2026 }, "column": "value", "stored": "400.00", "value": "900.00",
       "reason": null, "withheld": false, "explain": null },
-    { "table": "pnl", "key": { "Field": "Tax", "Period": 2026 }, "column": "value", "stored": 88.00, "value": 198.00,
+    { "table": "pnl", "key": { "Field": "Tax", "Period": 2026 }, "column": "value", "stored": "88.00", "value": "198.00",
       "reason": null, "withheld": false, "explain": null } ],
   "overrides": [
-    { "table": "pnl", "key": { "Field": "Revenue", "Period": 2026 }, "column": "value", "value": 1500.00, "stored": 1000.00,
+    { "table": "pnl", "key": { "Field": "Revenue", "Period": 2026 }, "column": "value", "value": "1500.00", "stored": "1000.00",
       "stale": false, "formulaCell": false } ] } ] }
 ```
 
-Profit and Tax would change; each says what it holds now (`stored`) and what it would hold (`value`). The override says what it replaces
+Profit and Tax would change; each says what it holds now (`stored`) and what it would hold (`value`). Every value is written by its cell's declared type,
+as [`explain`](#a-cell-that-cannot-be-computed-null-and-explain) writes it (**Query-3 S03o, next train**): a decimal is a **string at the
+column's scale** — `"900.00"`, and every digit of a `Decimal(38,4)` — a number a number, a timestamp its ISO text. An override, a
+`basedOn` or a key part you send may be a JSON number or that same string, so a value or a key read from an answer can be sent back as it is. The scenario answers below
+(set, evaluate, Keep) write their values the same way. The override says what it replaces
 (`stored`) and, because the call gave `basedOn`, whether that is still the value you started from (`stale`). The route and every field are in
 the [HTTP reference](../reference/http-api.md#evaluate-a-what-if-formula-cells); the SDKs' calls are below.
 
@@ -393,7 +397,7 @@ the [HTTP reference](../reference/http-api.md#evaluate-a-what-if-formula-cells);
 - **What may be overridden.** Any column a formula may read — an input, a formula row's driven column, any other column except an
   `Expression` column. A changed formula, a new row and a new column are **not** answered: a row that does not exist, an `Expression`
   column, a column or table that does not exist, a key that is not the full primary key, a value the column cannot hold **unchanged** (a
-  `Decimal` given as a JSON string, or with more decimals than the column's scale — it is never rounded; `null` for a column that is not
+  `Decimal` with more decimals than the column's scale — it is never rounded; `null` for a column that is not
   nullable, which a write refuses too), or the same cell twice in a set is `400 FORMULA_OVERRIDE_INVALID`, naming the override; nothing is
   evaluated.
 - **A check on a driven column** is judged on the computed value as a write would judge it. **Not predicted:** a unique key or a foreign key
@@ -436,7 +440,7 @@ A viewer who may read the Retail and Group rows of a table, not Online's, overri
   { "table": "fin", "key": { "dept": "Group", "line": "Total" }, "column": "amount",
     "stored": null, "value": null, "reason": null, "withheld": true, "explain": null },
   { "table": "fin", "key": { "dept": "Retail", "line": "Double" }, "column": "amount",
-    "stored": 2000.00, "value": 3000.00, "reason": null, "withheld": false, "explain": null } ]
+    "stored": "2000.00", "value": "3000.00", "reason": null, "withheld": false, "explain": null } ]
 ```
 
 `Total` reads Online's revenue, so it is withheld; `Online/Mirror` is on a row the viewer may not read, so it is not there; the administrator,
@@ -526,9 +530,9 @@ server reads each cell's stored value *as you* and records it, so the draft know
 
 ```json
 {"overrides":[
-  {"table":"pnl","key":{"Field":"Revenue","Period":2026},"column":"value","value":1500.00,"basedOn":1000.00,"formulaCell":false},
-  {"table":"pnl","key":{"Field":"Profit","Period":2026},"column":"value","value":700.00,"basedOn":400.00,"formulaCell":true},
-  {"table":"capex","key":{"Item":"Pump"},"column":"value","value":130000.00,"basedOn":120000.00,"formulaCell":false}],"token":"02eab762…435b"}
+  {"table":"pnl","key":{"Field":"Revenue","Period":2026},"column":"value","value":"1500.00","basedOn":"1000.00","formulaCell":false},
+  {"table":"pnl","key":{"Field":"Profit","Period":2026},"column":"value","value":"700.00","basedOn":"400.00","formulaCell":true},
+  {"table":"capex","key":{"Item":"Pump"},"column":"value","value":"130000.00","basedOn":"120000.00","formulaCell":false}],"token":"02eab762…435b"}
 ```
 
 `Profit` is a formula cell: typing over it is allowed here as in an evaluation (`formulaCell: true`). One call is **one write** — when any override
@@ -558,13 +562,13 @@ row of the `low` case (the crane) was deleted:
 
 ```json
 {"sets":[
-  {"name":"plan","position":"02eab762…","changed":[{"table":"pnl","key":{"Field":"Tax","Period":2026},"column":"value","stored":88.00,"value":154.00,"reason":null,"withheld":false,"explain":null}],
+  {"name":"plan","position":"02eab762…","changed":[{"table":"pnl","key":{"Field":"Tax","Period":2026},"column":"value","stored":"88.00","value":"154.00","reason":null,"withheld":false,"explain":null}],
    "overrides":[
-    {"table":"capex","key":{"Item":"Pump"},"column":"value","value":130000.00,"stored":125000.00,"stale":true,"formulaCell":false,"fromScenario":true},
-    {"table":"pnl","key":{"Field":"Profit","Period":2026},"column":"value","value":700.00,"stored":400.00,"stale":false,"formulaCell":true,"fromScenario":true},
-    {"table":"pnl","key":{"Field":"Revenue","Period":2026},"column":"value","value":1500.00,"stored":1000.00,"stale":false,"formulaCell":false,"fromScenario":true}]},
+    {"table":"capex","key":{"Item":"Pump"},"column":"value","value":"130000.00","stored":"125000.00","stale":true,"formulaCell":false,"fromScenario":true},
+    {"table":"pnl","key":{"Field":"Profit","Period":2026},"column":"value","value":"700.00","stored":"400.00","stale":false,"formulaCell":true,"fromScenario":true},
+    {"table":"pnl","key":{"Field":"Revenue","Period":2026},"column":"value","value":"1500.00","stored":"1000.00","stale":false,"formulaCell":false,"fromScenario":true}]},
   {"name":"low","position":"02eab762…","changed":[ … Profit 400 → 300, Tax 88 → 66 … ],
-   "overrides":[{"table":"pnl","key":{"Field":"Revenue","Period":2026},"column":"value","value":900.00,"stored":1000.00,"stale":false,"formulaCell":false,"fromScenario":true}],
+   "overrides":[{"table":"pnl","key":{"Field":"Revenue","Period":2026},"column":"value","value":"900.00","stored":"1000.00","stale":false,"formulaCell":false,"fromScenario":true}],
    "invalid":[{"table":"capex","key":"s:Crane","column":"value","reason":"no row of 'capex' has the key (Crane): an override names a cell that exists (a new row is a structural what-if)."}]}]}
 ```
 
@@ -591,10 +595,10 @@ The pump moved while the plan was a draft, so its override is stale. The answer,
 
 ```json
 {"overrides":[
-  {"table":"capex","key":{"Item":"Pump"},"column":"value","value":130000.00,"outcome":"stale","basedOn":120000.00,"stored":125000.00,"written":false,
+  {"table":"capex","key":{"Item":"Pump"},"column":"value","value":"130000.00","outcome":"stale","basedOn":"120000.00","stored":"125000.00","written":false,
    "reason":"the stored value of 'capex.value' moved since the override was set; nothing was written and the override stays in the scenario. Set it again to re-base it, or delete it."},
-  {"table":"pnl","key":{"Field":"Profit","Period":2026},"column":"value","value":700.00,"outcome":"kept","basedOn":400.00,"stored":400.00,"written":true,"formulaRemoved":true},
-  {"table":"pnl","key":{"Field":"Revenue","Period":2026},"column":"value","value":1500.00,"outcome":"kept","basedOn":1000.00,"stored":1000.00,"written":true}],
+  {"table":"pnl","key":{"Field":"Profit","Period":2026},"column":"value","value":"700.00","outcome":"kept","basedOn":"400.00","stored":"400.00","written":true,"formulaRemoved":true},
+  {"table":"pnl","key":{"Field":"Revenue","Period":2026},"column":"value","value":"1500.00","outcome":"kept","basedOn":"1000.00","stored":"1000.00","written":true}],
  "invalid":[],"token":"02eab762…435b"}
 ```
 
@@ -761,11 +765,12 @@ watches (a live scenario) never disagree. A caller with less access evaluates th
 ### Read it, subscribe to it, and what "eventually" means
 
 The values table is an **ordinary table**: query it, filter it, and subscribe to it like any table (a grid subscribes to `scenario = "low"` — the
-[same subscribe message](#live-subscriptions), with `"target": "casevalues"`). There is no other call.
+[same subscribe message](#live-subscriptions), its `spec` reading `casevalues`). There is no other call.
 
 ```json
-{ "type": "subscribe", "id": "low-case", "target": "casevalues",
-  "filter": { "and": [ { "column": "scenario", "op": "eq", "value": "low" } ] } }
+{ "type": "subscribe", "id": "low-case",
+  "spec": { "database": "finance", "from": { "table": "casevalues" },
+            "where": { "type": "call", "fn": "eq", "args": [ { "type": "colRef", "col": "scenario" }, { "type": "literal", "value": "low" } ] } } }
 ```
 
 *(a shape, not output: the subscribe message of the section below, aimed at the values table)*
@@ -848,12 +853,23 @@ many live scenarios is the case to size, not a handful of named cases (low, base
 
 ## Live subscriptions
 
-(**ADR 0072, 0.14.0**) A formula table is subscribed to like any table, by its own columns:
+(**ADR 0072, 0.14.0**) A formula table is subscribed to like any table, by its own columns. (**Query-3, next train**) The subscribe carries
+a query `spec` under the `Live` restriction, and the membership predicate is its `where`:
 
+<!-- the `subscribe-table` golden's shape, on this page's table -->
 ```json
-{ "type": "subscribe", "id": "retail-2026", "target": "pnl",
-  "filter": { "and": [ { "column": "dept", "op": "eq", "value": "Retail" },
-                       { "column": "year", "op": "eq", "value": 2026 } ] } }
+{ "type": "subscribe", "id": "retail-2026",
+  "spec": {
+    "database": "finance",
+    "from": { "table": "pnl" },
+    "where": {
+      "type": "call", "fn": "and",
+      "args": [
+        { "type": "call", "fn": "eq", "args": [ { "type": "colRef", "col": "dept" }, { "type": "literal", "value": "Retail" } ] },
+        { "type": "call", "fn": "eq", "args": [ { "type": "colRef", "col": "year" }, { "type": "literal", "value": 2026 } ] }
+      ]
+    }
+  } }
 ```
 
 - After an input edit the subscription receives the input's change, then **each formula row that changed, once**, at its final value. A

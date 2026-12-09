@@ -146,6 +146,7 @@ That’s it. Your schema is now in code, and you can run diff/apply in CI/CD. Se
 ## Materialized queries in the schema file
 
 Materialized queries are declared under a top-level `materializedQueries` map, keyed by name. The name **is** the identity, and it is also the result table you query.
+(**Query-3, next train**) An entry is a query **spec** plus its settings: the spec says what is kept, and the server derives the kind of result from the spec's shape.
 
 ```json
 {
@@ -154,52 +155,67 @@ Materialized queries are declared under a top-level `materializedQueries` map, k
   "tables": { },
   "materializedQueries": {
     "latest_quote": {
-      "type": "latestPerKey",
-      "sourceTable": "EquityQuote",
-      "groupBy": ["ticker"],
-      "orderBy": "ts",
-      "descending": true,
-      "select": ["ticker", "price", "ts"]
+      "spec": {
+        "from": { "table": "EquityQuote" },
+        "group": {
+          "by": [{ "expr": { "type": "colRef", "col": "ticker" } }],
+          "pick": { "orderBy": [{ "expr": { "type": "colRef", "col": "ts" }, "descending": true }], "n": 1 }
+        },
+        "select": [
+          { "expr": { "type": "colRef", "col": "ticker" } },
+          { "expr": { "type": "colRef", "col": "price" } },
+          { "expr": { "type": "colRef", "col": "ts" } }
+        ]
+      }
     },
     "ohlc_1m": {
-      "type": "aggregate",
-      "sourceTable": "EquityQuote",
-      "groupBy": [
-        "ticker",
-        { "column": "ts", "function": "TruncateToMinute", "outputName": "bucket" }
-      ],
-      "aggregates": [
-        { "function": "first", "sourceColumn": "price", "outputName": "open",  "orderByColumn": "ts" },
-        { "function": "max",   "sourceColumn": "price", "outputName": "high" },
-        { "function": "min",   "sourceColumn": "price", "outputName": "low" },
-        { "function": "last",  "sourceColumn": "price", "outputName": "close", "orderByColumn": "ts" },
-        { "function": "count",                          "outputName": "ticks" }
-      ],
+      "spec": {
+        "from": { "table": "EquityQuote" },
+        "group": {
+          "by": [
+            { "expr": { "type": "colRef", "col": "ticker" } },
+            { "expr": { "type": "call", "fn": "dateTrunc", "args": [{ "type": "literal", "value": "minute" }, { "type": "colRef", "col": "ts" }] }, "as": "bucket" }
+          ],
+          "aggregates": [
+            { "fn": "first", "arg": { "type": "colRef", "col": "price" }, "as": "open",  "orderBy": [{ "expr": { "type": "colRef", "col": "ts" } }] },
+            { "fn": "max",   "arg": { "type": "colRef", "col": "price" }, "as": "high" },
+            { "fn": "min",   "arg": { "type": "colRef", "col": "price" }, "as": "low" },
+            { "fn": "last",  "arg": { "type": "colRef", "col": "price" }, "as": "close", "orderBy": [{ "expr": { "type": "colRef", "col": "ts" } }] },
+            { "fn": "count", "as": "ticks" }
+          ]
+        }
+      },
       "updateMode": "async"
     }
   }
 }
 ```
 
-Five shapes, discriminated by `type`:
+A declared spec names no `database` (the declaring one) and carries no `params` or `after`. The entry's other members are `updateMode` (`async` | `sync`), `storage`, `maxCoalesceMs`, `window` and `currency`.
+The old members (`type`, `sourceTable`, `groupBy`, `orderBy`, `descending`, `select` as names, `aggregates`, `predicate`, `computed`, `n`) are refused `QUERY_FORM_RETIRED`, naming the member and its replacement;
+a spec the maintainer cannot keep is refused `QUERY_SHAPE_NOT_MAINTAINABLE` at its member under `/spec`.
 
-| `type` | Required | Use for |
+Five shapes of spec are kept; the server derives which from the spec:
+
+| The spec has | The result is | Use for |
 |---|---|---|
-| `latestPerKey` | `sourceTable`, `groupBy`, `orderBy` | Current-value tables — latest quote per ticker |
-| `firstPerKey` | `sourceTable`, `groupBy`, `orderBy` | One row per group: **MIN** of `orderBy`, not the first row that arrived. `descending: true` is rejected — use `latestPerKey` |
-| `aggregate` | `sourceTable`, `groupBy`, `aggregates` | Rollups — OHLC candles, per-tenant counts |
-| `filter` | `sourceTable`, `predicate` | A maintained subset of a table |
-| `topNPerGroup` | `sourceTable`, `orderBy`, `n` (`groupBy` optional) | At most **N rows per group** (or global top N when `groupBy` is omitted). Result PK is the source PK |
+| a `where` and a `select` of columns, no `group` | a filter | A maintained subset of a table |
+| `group.by` and `group.aggregates` (`count`, `sum`, `min`, `max`, `avg`, `first`, `last`) | an aggregate | Rollups — OHLC candles, per-tenant counts |
+| `group.by` and `pick` of one row, in **descending** order of one column | latest per key | Current-value tables — latest quote per ticker |
+| `group.by` and `pick` of one row, in **ascending** order of one column | first per key | One row per group: the **minimum** of the order column, not the first row that arrived |
+| `pick` of `n` > 1 rows (`group.by` optional) | top `n` per group | At most **N rows per group** (or the global top N when `group.by` is omitted). Result PK is the source PK |
 
-`aggregate` functions are `count`, `sum`, `min`, `max`, `average`, `first`, `last`; `first` / `last` take an `orderByColumn`. A `groupBy` term is a column name, or an object with a `function` for time bucketing (`TruncateToMinute` / `Hour` / `Day` / `Week` / `Month` / `Year`) plus an `outputName`. All five shapes accept `updateMode` (`async` | `sync`), **`maxCoalesceMs`** (the freshness knob, 0–60000 ms, default 0: how long an `async` query's batches may coalesce before one apply — **ColumnarMerge S10, 0.2.0**; changing it replaces the query) and `storage.storageTemperature`. A browser reads a result table through a named query it may `execute`; nothing is set on the MQ entry.
+A `group.by` term is a column, or `dateTrunc` of a column to `minute`, `hour`, `day`, `week`, `month` or `year` with an `as` name (the time bucketing); `first` / `last` take an `orderBy` of one column. A maintained
+spec has one source, no `having`, `distinct`, `orderBy`, `limit`, `offset`, `after` or `params`, and no `now()`; the generated list of what each kind accepts is in
+[the query reference](../reference/http-api.md#post-apidatabasesdbquery). All five accept `updateMode` (`async` | `sync`), **`maxCoalesceMs`** (the freshness knob, 0–60000 ms, default 0: how long an `async` query's batches may coalesce before one apply — **ColumnarMerge S10, 0.2.0**; changing it replaces the query) and `storage.storageTemperature`. A browser reads a result table through a named query it may `execute`; nothing is set on the MQ entry.
 
-**`window`** (**Horizon, 0.5.0**) — `"window": { "keep": "7d" }` (plus `"column"` where it must be named) on an `aggregate` with a `TruncateToMinute` / `Hour` / `Day` / `Week` bucket, or on a `topNPerGroup` grouped by a time column: the result keeps only its groups at or after the horizon (the server's clock minus `keep`), and a read of anything older is computed from the source, so the answer does not change. Every other declaration is refused at apply with its reason — the full list is in [Materialized queries — what is refused](materialized.md#window-refusals). `schema export` writes it, and changing it replaces the query.
+**`window`** (**Horizon, 0.5.0**) — `"window": { "keep": "7d" }` (plus `"column"` where it must be named) on an aggregate with a `dateTrunc` bucket of `minute`, `hour`, `day` or `week`, or on a top-`n` grouped by a time column (a windowed `pick` of one is a top-1 per group): the result keeps only its groups at or after the horizon (the server's clock minus `keep`), and a read of anything older is computed from the source, so the answer does not change. Every other declaration is refused at apply with its reason — the full list is in [Materialized queries — what is refused](materialized.md#window-refusals). `schema export` writes it, and changing it replaces the query.
 
 **`currency`** (**Lead S27b, 0.6.0**) — `"currency": "rebuild"` on any materialized query: never maintained incrementally; a change to its source leaves it behind (not routed to) until it is rebuilt, once the source is quiet, after a load, or on `:refresh`. Omitted is `"current"` (maintained off each commit). Not with `"updateMode": "sync"` or `maxCoalesceMs`. Part of the query's body, so changing it replaces the query. See [Materialized queries](materialized.md#27-core-concepts-and-mental-model).
 
-**Public aggregate columns are the declared `outputName`s** (plus group keys), on every read path — `engine.Table(mq)`, `POST /tables/{mq}/query`, named query, subscribe. Physical state columns (`_count`, `_max_bid`, `_first_open_val`, …) are not selectable. A named query over `ohlc_1m` selects `high` / `open`, not `_max_price`.
+**Public columns are the spec's output names** (the group keys, then each aggregate's `as`; a filter's `select`), on every read path — `POST /query` over the result table, `POST …/materialized-queries/{name}/query`, named query, subscribe. Physical state columns (`_count`, `_max_bid`, `_first_open_val`, …) are not selectable. A named query over `ohlc_1m` selects `high` / `open`, not `_max_price`.
 
-`firstPerKey` is MIN of the order column (the same maintainer as `latestPerKey` with `descending: false`). It is **not** chronological first-arrival. `topNPerGroup` keeps a working set of every observed source row in process memory so ranks can demote without a refresh; point it at a compact per-key table (`latestPerKey` or `aggregate` result), not a million-row fact table. Result-table commits on that source MQ feed the Top-N maintainer incrementally. Query / subscribe the result table by name — the planner does not auto-route Top-N. The source table must have a primary key. Changing `n` or `orderBy` is a Replace (drop+create).
+A first-per-key result is the minimum of its order column (the same maintainer as latest per key, ascending). It is **not** chronological first-arrival. A top-`n` result keeps a working set of every observed source row in process memory so ranks can demote without a refresh; point it at a compact per-key table (a latest-per-key or aggregate result), not a million-row fact table. Result-table commits on that source MQ feed the Top-N maintainer incrementally. Query / subscribe the result table by name — the planner does not auto-route Top-N. The source table must have a primary key. Changing `n` or the order is a Replace (drop+create).
 
 ### The map is desired state — and omitting it is not the same as emptying it
 
@@ -215,7 +231,7 @@ So the safe first step on an existing database is `schema export`, which now wri
 
 **Changing a definition is a replace, and a replace is drop + create.** It therefore requires `--allow-destructive`, and the result table is rebuilt from the source rather than migrated. Renaming an MQ is a drop and a create for the same reason — the name is the identity.
 
-The admin HTTP create endpoint still exists and still works; the schema file is now the recommended path because it puts MQ definitions under the same review, diff, and CI gate as everything else.
+The admin HTTP create endpoint still exists and takes the same spec (`POST …/materialized-queries` with `{name, spec, window?, currency?}`; `spec` carries a `database`); the schema file is now the recommended path because it puts MQ definitions under the same review, diff, and CI gate as everything else.
 
 ---
 
@@ -370,8 +386,7 @@ Invalid schema: unknown member 'nulable' at /tables/orders/columns/status; did y
 
 Every such member is listed, each with its JSON pointer and, when one is close, the member meant (`… did you mean 'nullable'? Member
 names are case-sensitive.` for a wrong case). Nothing is applied. Before, the server dropped the member: `"nulable": true` made a
-non-nullable column, `"partitionLevelSecurty": true` left partition-level security off, and a named query's `"where": {"adn": […]}`
-lost its filter and returned every row. A table's `description` was refused in 0.14.0 and is accepted from 0.15.0: documentation in the file only, not stored and not diffed; a column's `description` is stored and diffed. A table carries no security members, and neither does a materialized query: access is a principal's statements ([Access](../auth/index.md), **BL-1464, 0.16.0**). Run [`aouda plan`](plan.md) with each file declared (and its overlay, `--env`) to list unknown members.
+non-nullable column and `"partitionLevelSecurty": true` left partition-level security off. A table's `description` was refused in 0.14.0 and is accepted from 0.15.0: documentation in the file only, not stored and not diffed; a column's `description` is stored and diffed. A table carries no security members, and neither does a materialized query: access is a principal's statements ([Access](../auth/index.md), **BL-1464, 0.16.0**). Run [`aouda plan`](plan.md) with each file declared (and its overlay, `--env`) to list unknown members.
 
 ### Summary
 

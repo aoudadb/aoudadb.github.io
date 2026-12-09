@@ -8,13 +8,13 @@ parent: "Guides"
 
 Document status: Approved baseline  
 Primary owner: Aouda maintainers  
-Last updated: 2026-10-27
+Last updated: 2026-12-08
 
 This guide walks through a complete financial market-data workload on Aouda: quote ticks, OHLC candles, a paged screener, and real-time ranking — all from a **browser-tier caller** on the data-plane listener, holding no key. Every recipe in §§2–8 is executable against the published conformance fixture.
 
 **Related guides:**
 
-- [Named queries](named-queries.md) — `whenParamPresent`, `orderByChoices`, subscribe by name
+- [Named queries](named-queries.md) — `ifParam`, `orderByChoices`, subscribe by name
 - [Browser-tier read limits](browser-tier-read-limits.md) — partition-filter rule, what you can and cannot do
 - [Materialized Queries](materialized.md) — MQ lifecycle, `latestPerKey`, `aggregate`, computed outputs
 - [Partitioning and Multi-tenancy](partitioning.md) — partition filters, cross-partition opt-in
@@ -37,8 +37,8 @@ You cannot (data-plane restrictions):
 
 - Call `POST .../query` ad-hoc — 404 on the data-plane.
 - Create tables, MQs, or named queries via HTTP.
-- Use `crossPartitionAccess` — the data-plane listener ignores it, and a named-query definition cannot set it. A named-query call accepts it only on the admin listener. (**BL-1227, 0.9.0**)
-- Select internal MQ accumulator columns (`_max_bid`, `_first_open_val`, …) — `outputName` aliases are the public surface.
+- Use `crossPartitionAccess` — the data-plane listener ignores it from a caller. A named-query call accepts it only on the admin listener; a definition may carry `from.crossPartitionAccess: true` as its author's standing waiver, which is reviewed at apply. (**BL-1227, 0.9.0**; **Query-3, next train**)
+- Select internal MQ accumulator columns (`_max_bid`, `_first_open_val`, …) — the `as` names of a materialized query's `group` and `select` are the public surface.
 
 **Admin / operator** paths (ingest servers, Studio, workflow services) are covered in the [Admin appendix](#admin-appendix) at the end of this guide.
 
@@ -89,68 +89,82 @@ All tables, materialized queries, and named queries for the market-data fixture 
   },
   "materializedQueries": {
     "latest_quote": {
-      "type":        "latestPerKey",
-      "sourceTable": "quotes",
-      "groupBy":     ["ticker", "source"],
-      "orderBy":     "time",
-      "descending":  true,
-      "select":      ["ticker", "source", "bid", "ask", "time"],
-      "updateMode":  "sync",
-      "storage":     { "storageTemperature": "HotOnly" }
+      "spec": {
+        "from": { "table": "quotes" },
+        "group": {
+          "by": [ { "expr": { "type": "colRef", "col": "ticker" } }, { "expr": { "type": "colRef", "col": "source" } } ],
+          "pick": { "orderBy": [ { "expr": { "type": "colRef", "col": "time" }, "descending": true } ], "n": 1 }
+        },
+        "select": [
+          { "expr": { "type": "colRef", "col": "ticker" } }, { "expr": { "type": "colRef", "col": "source" } },
+          { "expr": { "type": "colRef", "col": "bid" } },    { "expr": { "type": "colRef", "col": "ask" } },
+          { "expr": { "type": "colRef", "col": "time" } }
+        ]
+      },
+      "updateMode": "sync",
+      "storage":    { "storageTemperature": "HotOnly" }
     },
     "candles_bid_1h": {
-      "type":        "aggregate",
-      "sourceTable": "quotes",
-      "groupBy": [
-        { "column": "ticker" },
-        { "column": "time", "function": "TruncateToHour", "outputName": "time" }
-      ],
-      "aggregates": [
-        { "function": "max",   "outputName": "high",  "sourceColumn": "bid" },
-        { "function": "min",   "outputName": "low",   "sourceColumn": "bid" },
-        { "function": "first", "outputName": "open",  "sourceColumn": "bid", "orderByColumn": "time" },
-        { "function": "last",  "outputName": "close", "sourceColumn": "bid", "orderByColumn": "time" }
-      ],
+      "spec": {
+        "from": { "table": "quotes" },
+        "group": {
+          "by": [
+            { "expr": { "type": "colRef", "col": "ticker" } },
+            { "expr": { "type": "call", "fn": "dateTrunc", "args": [ { "type": "literal", "value": "hour" }, { "type": "colRef", "col": "time" } ] }, "as": "time" }
+          ],
+          "aggregates": [
+            { "fn": "max",   "arg": { "type": "colRef", "col": "bid" }, "as": "high" },
+            { "fn": "min",   "arg": { "type": "colRef", "col": "bid" }, "as": "low" },
+            { "fn": "first", "arg": { "type": "colRef", "col": "bid" }, "as": "open",  "orderBy": [ { "expr": { "type": "colRef", "col": "time" } } ] },
+            { "fn": "last",  "arg": { "type": "colRef", "col": "bid" }, "as": "close", "orderBy": [ { "expr": { "type": "colRef", "col": "time" } } ] }
+          ]
+        }
+      },
       "updateMode": "sync",
       "storage":    { "storageTemperature": "ColdPreferred" }
     },
     "bars_with_change": {
-      "type":        "aggregate",
-      "sourceTable": "trades",
-      "groupBy":     [{ "column": "ticker" }],
-      "aggregates": [
-        { "function": "first", "outputName": "open",  "sourceColumn": "price", "orderByColumn": "time" },
-        { "function": "last",  "outputName": "close", "sourceColumn": "price", "orderByColumn": "time" }
-      ],
-      "computed": [
-        {
-          "outputName": "changePct",
-          "type": "Double",
-          "expr": {
-            "type": "arithmetic", "op": "/",
-            "left":  { "type": "arithmetic", "op": "-",
-                       "left":  { "type": "colRef", "col": "close" },
-                       "right": { "type": "colRef", "col": "open" } },
-            "right": { "type": "colRef", "col": "open" }
-          }
-        }
-      ],
+      "spec": {
+        "from": { "table": "trades" },
+        "group": {
+          "by": [ { "expr": { "type": "colRef", "col": "ticker" } } ],
+          "aggregates": [
+            { "fn": "first", "arg": { "type": "colRef", "col": "price" }, "as": "open",  "orderBy": [ { "expr": { "type": "colRef", "col": "time" } } ] },
+            { "fn": "last",  "arg": { "type": "colRef", "col": "price" }, "as": "close", "orderBy": [ { "expr": { "type": "colRef", "col": "time" } } ] }
+          ]
+        },
+        "select": [
+          { "expr": { "type": "colRef", "col": "ticker" } },
+          { "expr": { "type": "colRef", "col": "open" } },
+          { "expr": { "type": "colRef", "col": "close" } },
+          { "expr": { "type": "call", "fn": "cast", "args": [
+              { "type": "arithmetic", "op": "/",
+                "left":  { "type": "arithmetic", "op": "-", "left": { "type": "colRef", "col": "close" }, "right": { "type": "colRef", "col": "open" } },
+                "right": { "type": "colRef", "col": "open" } },
+              { "type": "literal", "value": "Double" } ] },
+            "as": "changePct" }
+        ]
+      },
       "updateMode": "sync",
       "storage":    { "storageTemperature": "HotOnly" }
     }
   },
   "namedQueries": {
     "quotes.watchlist": {
-      "table":  "quotes",
-      "select": ["ticker", "source", "time", "bid", "ask"],
-      "where": {
-        "and": [
-          { "column": "ticker", "op": "in",  "param": "tickers" },
-          { "column": "source", "op": "eq",  "param": "source"  }
-        ]
+      "spec": {
+        "from": { "table": "quotes" },
+        "where": { "type": "call", "fn": "and", "args": [
+          { "type": "call", "fn": "in", "args": [ { "type": "colRef", "col": "ticker" }, { "type": "param", "name": "tickers" } ] },
+          { "type": "call", "fn": "eq", "args": [ { "type": "colRef", "col": "source" }, { "type": "param", "name": "source" } ] }
+        ] },
+        "select": [
+          { "expr": { "type": "colRef", "col": "ticker" } }, { "expr": { "type": "colRef", "col": "source" } },
+          { "expr": { "type": "colRef", "col": "time" } },   { "expr": { "type": "colRef", "col": "bid" } },
+          { "expr": { "type": "colRef", "col": "ask" } }
+        ],
+        "orderBy": [ { "expr": { "type": "colRef", "col": "time" }, "descending": true } ],
+        "limit": 100
       },
-      "orderBy": [{ "column": "time", "descending": true }],
-      "limit": 100,
       "count": true,
       "params": {
         "tickers": { "required": true, "maxItems": 64 },
@@ -158,50 +172,58 @@ All tables, materialized queries, and named queries for the market-data fixture 
       }
     },
     "quotes.lastPrice": {
-      "table":  "latest_quote",
-      "select": ["ticker", "source", "bid", "ask", "time"],
-      "where": {
-        "and": [
-          { "column": "ticker", "op": "in", "param": "tickers" },
-          { "column": "source", "op": "eq", "param": "source"  }
-        ]
+      "spec": {
+        "from": { "table": "latest_quote" },
+        "where": { "type": "call", "fn": "and", "args": [
+          { "type": "call", "fn": "in", "args": [ { "type": "colRef", "col": "ticker" }, { "type": "param", "name": "tickers" } ] },
+          { "type": "call", "fn": "eq", "args": [ { "type": "colRef", "col": "source" }, { "type": "param", "name": "source" } ] }
+        ] },
+        "select": [
+          { "expr": { "type": "colRef", "col": "ticker" } }, { "expr": { "type": "colRef", "col": "source" } },
+          { "expr": { "type": "colRef", "col": "bid" } },    { "expr": { "type": "colRef", "col": "ask" } },
+          { "expr": { "type": "colRef", "col": "time" } }
+        ],
+        "limit": 32
       },
-      "limit": 32,
       "params": {
         "tickers": { "required": true, "maxItems": 64 },
         "source":  { "required": true, "maxLength": 32 }
       }
     },
     "candles.byTicker": {
-      "table":  "candles_bid_1h",
-      "select": ["ticker", "time", "open", "high", "low", "close"],
-      "where": {
-        "and": [
-          { "column": "ticker", "op": "eq", "param": "ticker" }
-        ]
+      "spec": {
+        "from": { "table": "candles_bid_1h" },
+        "where": { "type": "call", "fn": "eq", "args": [ { "type": "colRef", "col": "ticker" }, { "type": "param", "name": "ticker" } ] },
+        "select": [
+          { "expr": { "type": "colRef", "col": "ticker" } }, { "expr": { "type": "colRef", "col": "time" } },
+          { "expr": { "type": "colRef", "col": "open" } },   { "expr": { "type": "colRef", "col": "high" } },
+          { "expr": { "type": "colRef", "col": "low" } },    { "expr": { "type": "colRef", "col": "close" } }
+        ],
+        "orderBy": [ { "expr": { "type": "colRef", "col": "time" }, "descending": false } ],
+        "limit": 500
       },
-      "orderBy": [{ "column": "time", "descending": false }],
-      "limit": 500,
       "params": {
         "ticker": { "required": true, "maxLength": 16 }
       }
     },
     "listings.screener": {
-      "table":  "listings",
-      "select": ["ticker", "currency", "sector", "country", "mcap"],
-      "where": {
-        "and": [
-          { "column": "currency", "op": "in",  "param": "currency",  "whenParamPresent": true },
-          { "column": "sector",   "op": "eq",  "param": "sector",    "whenParamPresent": true },
-          { "column": "mcap",     "op": "gte", "param": "minMcap",   "whenParamPresent": true },
-          { "column": "country",  "op": "eq",  "param": "country",   "whenParamPresent": true }
-        ]
+      "spec": {
+        "from": { "table": "listings" },
+        "where": { "type": "call", "fn": "and", "args": [
+          { "type": "ifParam", "param": "currency", "then": { "type": "call", "fn": "in", "args": [ { "type": "colRef", "col": "currency" }, { "type": "param", "name": "currency" } ] } },
+          { "type": "ifParam", "param": "sector",   "then": { "type": "call", "fn": "eq", "args": [ { "type": "colRef", "col": "sector" },   { "type": "param", "name": "sector" } ] } },
+          { "type": "ifParam", "param": "minMcap",  "then": { "type": "call", "fn": "gte", "args": [ { "type": "colRef", "col": "mcap" },    { "type": "param", "name": "minMcap" } ] } },
+          { "type": "ifParam", "param": "country",  "then": { "type": "call", "fn": "eq", "args": [ { "type": "colRef", "col": "country" },  { "type": "param", "name": "country" } ] } }
+        ] },
+        "select": [
+          { "expr": { "type": "colRef", "col": "ticker" } },   { "expr": { "type": "colRef", "col": "currency" } },
+          { "expr": { "type": "colRef", "col": "sector" } },   { "expr": { "type": "colRef", "col": "country" } },
+          { "expr": { "type": "colRef", "col": "mcap" } }
+        ],
+        "orderBy": [ { "expr": { "type": "colRef", "col": "ticker" }, "descending": false } ],
+        "offset": { "type": "param", "name": "pageOffset" },
+        "limit":  { "type": "param", "name": "pageSize" }
       },
-      "orderBy": [{ "column": "ticker", "descending": false }],
-      "limit":       25,
-      "limitParam":  "pageSize",
-      "offset":      1000,
-      "offsetParam": "pageOffset",
       "count": true,
       "params": {
         "currency":   { "required": false },
@@ -213,25 +235,32 @@ All tables, materialized queries, and named queries for the market-data fixture 
       }
     },
     "gainers.top": {
-      "table":  "bars_with_change",
-      "select": ["ticker", "open", "close", "changePct"],
-      "orderBy": [{ "column": "changePct", "descending": true }],
+      "spec": {
+        "from": { "table": "bars_with_change" },
+        "select": [
+          { "expr": { "type": "colRef", "col": "ticker" } }, { "expr": { "type": "colRef", "col": "open" } },
+          { "expr": { "type": "colRef", "col": "close" } },  { "expr": { "type": "colRef", "col": "changePct" } }
+        ],
+        "orderBy": [ { "expr": { "type": "colRef", "col": "changePct" }, "descending": true } ],
+        "limit": 20
+      },
       "orderByChoices": [
-        [{ "column": "changePct", "descending": true  }],
-        [{ "column": "ticker",    "descending": false }]
+        [ { "expr": { "type": "colRef", "col": "changePct" }, "descending": true } ],
+        [ { "expr": { "type": "colRef", "col": "ticker" },    "descending": false } ]
       ],
-      "limit": 20,
       "params": {}
     }
   }
 }
 ```
 
+(**Query-3, next train**) A materialized query and a named query are each a `spec`: the same [query spec](../reference/http-api.md#post-apidatabasesdbquery) an ad-hoc read takes, with no `database` (the declaring database's). A materialized query's spec is held to its `Maintainable` shapes (here a pick of one per key, and two aggregates over a time bucket or a ticker), and the engine derives its type from the spec: `latest_quote` is a LatestPerKey, the other two are Aggregates. A named query's spec has holes: a `param` node stands for a value, `ifParam` makes a conjunct optional, and `limit` / `offset` are `{"type": "param"}` nodes whose declaration has a `max`. A body of the retired shape (a `type` / `sourceTable` / `groupBy` / `computed` MQ, a named query with a top-level `table` / `where`, `whenParamPresent`, `limitParam` / `offsetParam`) is refused `400 QUERY_FORM_RETIRED`, naming the member.
+
 Key design decisions:
 
 - **This schema is a tick tape, and that is the layout to copy only for a tick tape.** `quotes` and `trades` partition on `(ticker, source)` and cluster on `time`, because one ticker holds a great many ticks and every read names the ticker and the source. `partitionStorage` is left unset, so the table is `Auto`: a pair that reaches 10 million rows or 1 GB is promoted to its own directory, and a chart of that ticker reads that directory. A daily series (one row per security per day, plotted across years) partitions on the security, uses a shared bucket and clusters on the date. A shared bucket is written and merged in key order and then time order, so each security keeps one run (**BL-1180, 0.9.0**). Up to 0.7.1 the merge ordered by `clusterColumns` only, so on those versions such a series lists the security again as the first `clusterColumns` entry, before the date. A tick tape needs neither: a promoted ticker is its own directory, and clustering on `time` alone keeps that directory in time order. A sensor feed whose old rows are irrelevant is a third layout. All three are in [Should this table have a partition key?](partitioning.md#should-this-table-have-a-partition-key-p45). Copying the tick schema onto either of the others is the mistake that page is there to prevent.
 - **`bid`/`ask` as declared `Decimal(18,2)`** — not a `price_type` partition key. The partition key is the `(ticker, source)` pair, the same columns the candles group by. Wire form is `"type": "Decimal"` with sibling `"precision"` and `"scale"` — not a type string `"Decimal(18,2)"`. Both are required: an undeclared `"Decimal"` is refused (**LoadSpeed S13, 0.4.0**). See [schema](schema.md).
-- **`listings` is unpartitioned** — `count: true` + optional facets (`whenParamPresent`) is legal only on tables where every predicate covers the partition key or the table has no partition key. An unpartitioned reference table is the right shape for a screener.
+- **`listings` is unpartitioned** — `count: true` + optional facets (`ifParam`) is legal only on tables where every predicate covers the partition key or the table has no partition key. An unpartitioned reference table is the right shape for a screener.
 - **An `execute` statement for every named query** — a name the caller may not execute returns 404 from `POST .../named-queries/{name}/query` on the data-plane. The statements are in `aouda.json`; nothing is set on a table or an MQ.
 
 ---
@@ -301,7 +330,23 @@ Authorization: Bearer <session-token>
 { "args": { "tickers": ["AAPL", "MSFT"], "source": "nasdaq" } }
 ```
 
-Response includes `totalMatches` (from `count: true`), `columns`, `rowCount`, and columnar `data`.
+Response includes `totalMatches` (from `count: true`), `columns`, `types`, `rowCount`, and columnar `data`. (**Query-3, next train**) A decimal is a **string** at its column's scale, never a number: `bid` and `ask` are `Decimal(18,2)`, so `"153.00"`, and `time` is a `Timestamp`, ISO text in UTC (`"2023-11-15T10:00:00Z"`). Cut down, from the fixture's `expected.json`:
+
+```json
+{
+  "columns": ["ticker", "source", "time", "bid", "ask"],
+  "types":   ["String", "String", "Timestamp", "Decimal(18,2)", "Decimal(18,2)"],
+  "data": [
+    ["AAPL", "AAPL", "MSFT", "MSFT", "AAPL", "AAPL"],
+    ["nasdaq", "nasdaq", "nasdaq", "nasdaq", "nasdaq", "nasdaq"],
+    ["…"],
+    ["153.00", "152.00", "300.00", "299.00", "151.00", "150.00"],
+    ["…"]
+  ],
+  "rowCount": 6,
+  "totalMatches": 6
+}
+```
 
 **Subscribe (WebSocket):**
 
@@ -310,7 +355,22 @@ Response includes `totalMatches` (from `count: true`), `columns`, `rowCount`, an
   "args": { "tickers": ["AAPL", "MSFT"], "source": "nasdaq" } }
 ```
 
-The server sends snapshot rows then a `snapshot_complete` message, followed by incremental `change` events on tick inserts.
+(**Query-3, next train**) The server sends the snapshot, then `snapshot_complete`, then a `change` for each tick inserted into the watchlist's partitions. The snapshot has the columns of the definition's `select`, in the answer's value forms (a decimal a string at its scale, a `Timestamp` ISO text in UTC), and `snapshot_complete` carries `total_matches` because `quotes.watchlist` declares `count: true` (it counts every row the watchlist matches, not the page):
+
+```json
+{ "type": "snapshot", "id": "wl",
+  "columns": ["ticker", "source", "time", "bid", "ask"],
+  "data": [
+    ["AAPL", "AAPL", "MSFT", "MSFT", "AAPL", "AAPL"],
+    ["nasdaq", "nasdaq", "nasdaq", "nasdaq", "nasdaq", "nasdaq"],
+    ["…"],
+    ["153.00", "152.00", "300.00", "299.00", "151.00", "150.00"],
+    ["…"]
+  ] }
+{ "type": "snapshot_complete", "id": "wl", "row_count": 6, "total_matches": 6 }
+```
+
+A `change` carries `op` (`insert`, `update`, `delete`), a `row` (and, for an update, a `prev`) holding the same columns, and `column_types` where a column's values do not say their type (`bid` and `ask`, decimals, and the `Timestamp`). A `Timestamp` arrives as text in every case. `@aouda/client` keeps a `Timestamp` and a `Date` as text by default and takes a `dates` option (`'text'`, `'date'` or `'temporal'`) for reads, frames and streams alike (**Query-3, next train**).
 
 {: .note }
 A prefix of the composite partition key is not sufficient. `ticker in ["AAPL"]` alone — without `source eq "nasdaq"` — is refused on the data-plane with a partition-filter error. Both columns must be covered. See [browser-tier read limits — partition filter rule](browser-tier-read-limits.md#partition-filter-rule).
@@ -323,17 +383,26 @@ Default `conflate` does not throttle an insert-only tick table. When new ticks a
 
 ### Pattern A — `latestPerKey` MQ + named-query subscribe (recommended)
 
-Declare a `latestPerKey` MQ over `quotes`. The MQ maintains one row per `(ticker, source)` pair and emits `prev`/`next` on each upsert. Default `conflate` fires on the upsert event (not the raw tick), so the subscriber sees at most one update per new price, regardless of tick rate.
+Declare a latest-per-key MQ over `quotes` (a `pick` of one row per key; the engine derives the type `latestPerKey` from the spec). The MQ maintains one row per `(ticker, source)` pair, and a new tick for a pair **updates that row in place**: the subscriber's `change` is an `update` carrying `row` and `prev`. `conflate` holds a value `update` visible before and after, so the default `conflate` (key: the result's key `(ticker, source)`) holds each pair's updates for the interval and delivers the latest, whatever the tick rate; `values_skipped` counts the updates it held back.
 
+(**Query-3, next train**) The query is a `pick` of one row per `(ticker, source)`, the newest by `time`:
+
+<!-- golden: mq-latest-per-key (the form; this page's table and columns) -->
 ```json
 "latest_quote": {
-  "type":        "latestPerKey",
-  "sourceTable": "quotes",
-  "groupBy":     ["ticker", "source"],
-  "orderBy":     "time",
-  "descending":  true,
-  "select":      ["ticker", "source", "bid", "ask", "time"],
-  "updateMode":  "sync"
+  "spec": {
+    "from": { "table": "quotes" },
+    "group": {
+      "by": [ { "expr": { "type": "colRef", "col": "ticker" } }, { "expr": { "type": "colRef", "col": "source" } } ],
+      "pick": { "orderBy": [ { "expr": { "type": "colRef", "col": "time" }, "descending": true } ], "n": 1 }
+    },
+    "select": [
+      { "expr": { "type": "colRef", "col": "ticker" } }, { "expr": { "type": "colRef", "col": "source" } },
+      { "expr": { "type": "colRef", "col": "bid" } },    { "expr": { "type": "colRef", "col": "ask" } },
+      { "expr": { "type": "colRef", "col": "time" } }
+    ]
+  },
+  "updateMode": "sync"
 }
 ```
 
@@ -347,11 +416,11 @@ When you cannot change to an MQ (legacy schema, or you specifically want raw tic
 {
   "type": "subscribe", "id": "lp", "name": "quotes.lastPrice",
   "args": { "tickers": ["AAPL"], "source": "nasdaq" },
-  "conflate": { "collapse_inserts": true }
+  "conflate": { "interval_ms": 100, "collapse_inserts": true }
 }
 ```
 
-With `collapse_inserts: true`, the server collapses multiple in-flight tick inserts into a single notification. Without it, default `conflate` on an insert-only table is a no-op. See [browser-tier read limits — conflate is a no-op on insert-only streams](browser-tier-read-limits.md#conflate-is-a-no-op-on-insert-only-streams).
+With `collapse_inserts: true`, the server collapses multiple in-flight tick inserts into a single notification. `interval_ms` is required whenever `conflate` is sent (1 to 60 000; `CONFLATE_INVALID` otherwise), and `key` defaults to the table's primary key. Without `collapse_inserts`, default `conflate` on an insert-only table is a no-op. See [browser-tier read limits — conflate is a no-op on insert-only streams](browser-tier-read-limits.md#conflate-is-a-no-op-on-insert-only-streams).
 
 {: .warning }
 Do **not** rely on default `conflate` (no `collapse_inserts`) for last-price on an insert-only tick table. Each tick insert will deliver its own notification.
@@ -360,7 +429,7 @@ Do **not** rely on default `conflate` (no `collapse_inserts`) for last-price on 
 
 ## 6. Candle chart
 
-Query or subscribe to `candles.byTicker` — a named query over the `candles_bid_1h` MQ result table. Columns are the declared `outputName`s (`open`, `high`, `low`, `close`). Internal accumulator names (`_max_bid`, `_first_open_val`) are not selectable and not exposed on the data-plane.
+Query or subscribe to `candles.byTicker` — a named query over the `candles_bid_1h` MQ result table. Columns are the `as` names the MQ's `group` declares (`open`, `high`, `low`, `close`). Internal accumulator names (`_max_bid`, `_first_open_val`) are not selectable and not exposed on the data-plane.
 
 **Execute:**
 
@@ -372,7 +441,7 @@ Authorization: Bearer <session-token>
 { "args": { "ticker": "AAPL" } }
 ```
 
-Response columns: `["ticker", "time", "open", "high", "low", "close"]`. The `time` column contains the UTC **epoch-millisecond** start of each hour bucket — an Int64, not a formatted string. Candles are ordered ascending by time (as defined in the NQ).
+Response columns: `["ticker", "time", "open", "high", "low", "close"]`. (**Query-3, next train**) The `time` column is the start of each hour bucket, a `Timestamp`: ISO text in UTC (`"2023-11-15T10:00:00Z"`). `open`, `high`, `low` and `close` are `Decimal(18,2)` strings (`"150.00"`). Candles are ordered ascending by time (as defined in the NQ).
 
 {: .important }
 **Ad-hoc `POST .../query` is 404 on the data-plane.** All browser-tier access goes through named-query names. Both the MQ (`candles_bid_1h`) and the named query (`candles.byTicker`) must be declared in the schema file; the caller needs an `execute` statement on the named query.
@@ -381,20 +450,24 @@ Response columns: `["ticker", "time", "open", "high", "low", "close"]`. The `tim
 
 Add separate MQs:
 
+<!-- golden: mq-aggregate (the form; this page's table and columns) -->
 ```json
 "candles_bid_1d": {
-  "type": "aggregate",
-  "sourceTable": "quotes",
-  "groupBy": [
-    { "column": "ticker" },
-    { "column": "time", "function": "TruncateToDay", "outputName": "time" }
-  ],
-  "aggregates": [ ... ],
+  "spec": {
+    "from": { "table": "quotes" },
+    "group": {
+      "by": [
+        { "expr": { "type": "colRef", "col": "ticker" } },
+        { "expr": { "type": "call", "fn": "dateTrunc", "args": [ { "type": "literal", "value": "day" }, { "type": "colRef", "col": "time" } ] }, "as": "time" }
+      ],
+      "aggregates": [ … ]
+    }
+  },
   "storage": { "storageTemperature": "ColdPreferred" }
 }
 ```
 
-And separate named queries `candles.byTickerDay`, `candles.byTickerMinute`. Same select shape — only the MQ name and truncation function differ.
+And separate named queries `candles.byTickerDay`, `candles.byTickerMinute`. Same select shape — only the MQ name and the `dateTrunc` unit differ (`"minute"`, `"hour"`, `"day"`, `"week"`, `"month"` or `"year"` in a materialized query).
 
 {: .warning }
 **A minute-interval candle MQ is the one to think hardest about.** One row per `(ticker, minute)` is
@@ -507,20 +580,18 @@ and [Sizing](sizing.md#mq-result-residency).
 
 `listings.screener` demonstrates the full optional-predicate + pagination pattern. It sits on the unpartitioned `listings` table so `count: true` is legal without required partition predicates.
 
-**Four optional facets — one definition:**
+**Four optional facets — one definition:** (**Query-3, next train**)
 
 ```json
-"where": {
-  "and": [
-    { "column": "currency", "op": "in",  "param": "currency",  "whenParamPresent": true },
-    { "column": "sector",   "op": "eq",  "param": "sector",    "whenParamPresent": true },
-    { "column": "mcap",     "op": "gte", "param": "minMcap",   "whenParamPresent": true },
-    { "column": "country",  "op": "eq",  "param": "country",   "whenParamPresent": true }
-  ]
-}
+"where": { "type": "call", "fn": "and", "args": [
+  { "type": "ifParam", "param": "currency", "then": { "type": "call", "fn": "in",  "args": [ { "type": "colRef", "col": "currency" }, { "type": "param", "name": "currency" } ] } },
+  { "type": "ifParam", "param": "sector",   "then": { "type": "call", "fn": "eq",  "args": [ { "type": "colRef", "col": "sector" },   { "type": "param", "name": "sector" } ] } },
+  { "type": "ifParam", "param": "minMcap",  "then": { "type": "call", "fn": "gte", "args": [ { "type": "colRef", "col": "mcap" },     { "type": "param", "name": "minMcap" } ] } },
+  { "type": "ifParam", "param": "country",  "then": { "type": "call", "fn": "eq",  "args": [ { "type": "colRef", "col": "country" },  { "type": "param", "name": "country" } ] } }
+] }
 ```
 
-`whenParamPresent: true` means: if the caller omits this arg, skip the predicate entirely. If the arg is supplied, apply it. Those params must declare `"required": false` — omitting `required` defaults it to `true` and apply fails with `NAMED_QUERY_OPTIONAL_PREDICATE_INVALID`. An **unmarked** (`whenParamPresent` absent) required omission still throws `NAMED_QUERY_PARAM_REQUIRED`. A marked condition never counts as partition-key coverage for `count: true`.
+`ifParam` is TRUE when the caller leaves its param unbound, so the conjunct disappears; if the arg is supplied, its `then` applies. It stands only as a conjunct (a whole `where`, or an argument of `and`): under `or` or `not` it would widen or flip the predicate when unbound, and is refused `NAMED_QUERY_OPTIONAL_PREDICATE_INVALID`, as it is outside a named query's definition. Those params must not declare `"required": true` (one that does not declare it is optional): an `ifParam` over a required param is refused the same way. A required param with no `ifParam` still throws `NAMED_QUERY_PARAM_REQUIRED` when the caller omits it. A conjunct under `ifParam` never counts as partition-key coverage for `count: true`.
 
 **Execute with no filter (all listings, page 0):**
 
@@ -538,31 +609,24 @@ Response: `rowCount: 5`, `totalMatches: 5`.
 
 Response: `rowCount: 3`, `totalMatches: 3`.
 
-**Pagination:** `limitParam: "pageSize"` lets the caller override the limit (up to 25). `offsetParam: "pageOffset"` lets the caller skip rows (up to 1000). Omitting `pageOffset` (or sending null) binds skip **0** — first page. You do not have to send `0` to avoid an empty page; the cap is a maximum skip, not the default.
+**Pagination:** (**Query-3, next train**) the definition's `limit` is `{"type": "param", "name": "pageSize"}`, so the caller chooses the page size, and the param's declared `max` (25) is the cap; a caller who sends none gets that cap. Its `offset` is `{"type": "param", "name": "pageOffset"}`, so the caller skips rows, up to the declared `max` (1000). Omitting `pageOffset` (or sending null) binds skip **0** — first page. You do not have to send `0` to avoid an empty page; the cap is a maximum skip, not the default. A `limit` or `offset` param with no `max` is refused at apply (`NAMED_QUERY_UNCAPPED_LIMIT`).
 
 {: .note }
-`count: true` on a **partitioned** table requires required `eq`/`in` on every partition-key column. A `whenParamPresent` condition never satisfies that requirement. Use an unpartitioned reference table (like `listings`) for optional-facet screeners, or require the partition key in the NQ params.
+`count: true` on a **partitioned** table requires required `eq`/`in` on every partition-key column. A conjunct under `ifParam` never satisfies that requirement. Use an unpartitioned reference table (like `listings`) for optional-facet screeners, or require the partition key in the NQ params.
 
 ---
 
 ## 8. Top gainers
 
-`gainers.top` selects from `bars_with_change` — an aggregate MQ over `trades` with a `computed` column:
+`gainers.top` selects from `bars_with_change` — an aggregate MQ over `trades` whose `select` computes a column from the group's own outputs (**Query-3, next train**):
 
 ```json
-"computed": [
-  {
-    "outputName": "changePct",
-    "type": "Double",
-    "expr": {
-      "type": "arithmetic", "op": "/",
-      "left":  { "type": "arithmetic", "op": "-",
-                 "left":  { "type": "colRef", "col": "close" },
-                 "right": { "type": "colRef", "col": "open" } },
-      "right": { "type": "colRef", "col": "open" }
-    }
-  }
-]
+{ "expr": { "type": "call", "fn": "cast", "args": [
+    { "type": "arithmetic", "op": "/",
+      "left":  { "type": "arithmetic", "op": "-", "left": { "type": "colRef", "col": "close" }, "right": { "type": "colRef", "col": "open" } },
+      "right": { "type": "colRef", "col": "open" } },
+    { "type": "literal", "value": "Double" } ] },
+  "as": "changePct" }
 ```
 
 The default sort is `changePct` descending. A caller can pick an alternative sort using `orderByIndex`:
@@ -579,10 +643,10 @@ The default sort is `changePct` descending. A caller can pick an alternative sor
 { "args": {}, "orderByIndex": 1 }
 ```
 
-`orderByChoices` in the schema declares the allowed sort permutations (0-indexed). `orderByIndex` selects one. The engine rejects an index outside the declared list. Expression `orderBy` (arbitrary column not in `orderByChoices`) is not available on the data-plane (BL-183 — open backlog item).
+`orderByChoices` in the schema declares the allowed sort lists (0-indexed), each a list of `{"expr", "descending"?}` items. `orderByIndex` selects one, and it replaces the spec's own `orderBy`. The engine rejects an index outside the declared list: `400 NAMED_QUERY_ORDER_BY_INDEX`, at `/orderByIndex`. A caller never sends an `orderBy`: every order the data-plane can run is one the definition wrote, in its `orderBy` or in a choice. (**Query-3, next train**)
 
 {: .note }
-The `derived` expression (base-table computed column) is a fallback for ranking on raw tables. `bars_with_change.changePct` uses the physical `computed` path — it is orderable and selectable as a first-class column.
+`bars_with_change.changePct` is a column of the result table, computed by the materialized query's `select` as each group changes, so it is orderable and selectable as a first-class column. The `derived` expression (a base-table computed column) is the fallback for ranking on raw tables.
 
 ---
 
@@ -590,7 +654,7 @@ The `derived` expression (base-table computed column) is a fallback for ranking 
 
 ### Pattern 1 — one attribute value (single ticker per user)
 
-Each user's principal carries an attribute (for example `ticker: ["AAPL"]`), and the `execute` statement's `where` binds the partition key to it, with the condition `{ "column": "ticker", "op": "eq", "principal": "attributes.ticker" }`. The condition is added to the query, and it satisfies the partition filter. Ideal for apps where each end user watches one symbol.
+Each user's principal carries an attribute (for example `ticker: ["AAPL"]`), and the `execute` statement's `where` binds the partition key to it, with the condition `{ "column": "ticker", "op": "eq", "principal": "attributes.ticker" }`. The condition is added to the query and scopes its rows. (**Query-3, next train**) It does not satisfy the partition filter: the definition's own `where` binds the partition key to a parameter (`quotes.watchlist`'s `in`), and the statement pins that parameter's rows to the caller. Ideal for apps where each end user watches one symbol.
 
 See [Row conditions](../auth/authorization.md#row-conditions).
 
@@ -608,11 +672,11 @@ See [Attributes](../auth/principals.md#attributes), [Partitioning](partitioning.
 |------|--------|
 | Schema file includes MQs | `materializedQueries` section in `aouda.schema.json` |
 | `execute` statements for every named query the browser runs | In `aouda.json`, for `anonymous`, `signup` or a role; not on the table or MQ |
-| Named queries select `outputName` columns | `open`, `high`, `low`, `close` — not `_max_bid` / `_first_open_val` |
-| No `crossPartitionAccess` in NQ params | A definition cannot set it, and the data-plane listener ignores it; bind the partition keys in the where clause (**BL-1227, 0.9.0**) |
+| Named queries select the MQ's `as` columns | `open`, `high`, `low`, `close` — not `_max_bid` / `_first_open_val` |
+| No `crossPartitionAccess` in NQ params | A caller cannot set it on the data-plane listener, which ignores it; bind the partition keys in the where clause. A definition's own `from.crossPartitionAccess` is its author's standing waiver (**BL-1227, 0.9.0**; **Query-3, next train**) |
 | Watchlist: both partition keys required | `ticker in $tickers` + `source eq $source` (not just ticker) |
 | Last-price: use `latestPerKey` MQ or `collapse_inserts` | Default `conflate` is a no-op on insert-only streams |
-| Screener: `whenParamPresent` on optional facets | Unmarked optional omit throws `NAMED_QUERY_PARAM_REQUIRED` |
+| Screener: `ifParam` on optional facets | A required param with no `ifParam` throws `NAMED_QUERY_PARAM_REQUIRED` when omitted |
 | Apply is the only DDL step | No `POST /tables`, no `POST /materialized-queries`, no table-options PATCH |
 
 ---
@@ -623,26 +687,49 @@ The following patterns require **admin / service-key** access on the admin liste
 
 ### Imperative MQ creation (.NET)
 
+(**Query-3, next train**) A materialized query is created from a query spec: build it with the same builder a read uses, and hand it to `CreateAsync`. The engine derives the query's type (here an Aggregate) from the spec; there is no type, source or config to pass.
+
 ```csharp
-await engine.CreateAggregateQueryAsync(
-    name: "candles_bid_1h",
-    sourceTable: "quotes",
-    groupByColumns: new GroupByExpression[]
-    {
-        "ticker",
-        new GroupByExpression { Column = "time", Function = PartitionFunction.TruncateToHour }
-    },
-    aggregates: new[]
-    {
-        Aggregate.Max("bid", "high"),
-        Aggregate.Min("bid", "low"),
-        Aggregate.First("bid", "time", "open"),
-        Aggregate.Last("bid", "time", "close")
-    });
+using Aouda.Abstractions.Query;   // Query, Ex, Agg
+
+await client.MaterializedQueries.CreateAsync(
+    "candles_bid_1h",
+    Query.From("quotes")
+        .GroupBy(Ex.Col("ticker"), Ex.DateTrunc("hour", Ex.Col("time")).As("time"))
+        .Aggregate(
+            Agg.Max(Ex.Col("bid")).As("high"),
+            Agg.Min(Ex.Col("bid")).As("low"),
+            Agg.First(Ex.Col("bid"), Ex.Col("time")).As("open"),
+            Agg.Last(Ex.Col("bid"), Ex.Col("time")).As("close"))
+        .Build());
+```
+
+`CreateAsync` also takes `window` (keep only the groups of the last `"7d"`, say) and `currency`. The spec names this client's database, or none.
+
+### Imperative MQ creation (TypeScript)
+
+```typescript
+import { agg, fx } from "@aouda/client";
+
+await client.materializedQueries.create(
+  "candles_bid_1h",
+  client.query("quotes")
+    .groupBy(fx.col("ticker"), fx.dateTrunc("hour", fx.col("time")).as("time"))
+    .aggregate(
+      agg.max(fx.col("bid")).as("high"),
+      agg.min(fx.col("bid")).as("low"),
+      agg.first(fx.col("bid"), fx.col("time")).as("open"),
+      agg.last(fx.col("bid"), fx.col("time")).as("close"),
+    )
+    .build(),
+);
 ```
 
 ### Imperative MQ creation (HTTP)
 
+The body is `{name, spec, window?, currency?}`; the spec names the database. The answer is `204`.
+
+<!-- golden: mq-aggregate (the form; this page's table and columns) -->
 ```http
 POST /api/databases/finance/materialized-queries
 Content-Type: application/json
@@ -650,35 +737,32 @@ Authorization: Bearer <admin-token>
 
 {
   "name": "candles_bid_1h",
-  "sourceTable": "quotes",
-  "type": 3,
-  "configJson": "..."
+  "spec": {
+    "database": "finance",
+    "from": { "table": "quotes" },
+    "group": {
+      "by": [
+        { "expr": { "type": "colRef", "col": "ticker" } },
+        { "expr": { "type": "call", "fn": "dateTrunc", "args": [ { "type": "literal", "value": "hour" }, { "type": "colRef", "col": "time" } ] }, "as": "time" }
+      ],
+      "aggregates": [
+        { "fn": "max",   "arg": { "type": "colRef", "col": "bid" }, "as": "high" },
+        { "fn": "min",   "arg": { "type": "colRef", "col": "bid" }, "as": "low" },
+        { "fn": "first", "arg": { "type": "colRef", "col": "bid" }, "as": "open",  "orderBy": [ { "expr": { "type": "colRef", "col": "time" } } ] },
+        { "fn": "last",  "arg": { "type": "colRef", "col": "bid" }, "as": "close", "orderBy": [ { "expr": { "type": "colRef", "col": "time" } } ] }
+      ]
+    }
+  }
 }
 ```
 
-### Cross-partition analytics (.NET — admin)
+A body in the retired shape (`sourceTable`, `type`, `config`, `configJson`, `version`) is refused `400 QUERY_FORM_RETIRED`, naming the member.
 
-```csharp
-await client.GetTable("quotes")
-    .WithCrossPartitionAccess()
-    .Where("time", "gte", startOfDay)
-    .Aggregate("ticker", "count")
-    .ToListAsync();
-```
+### Cross-partition analytics (admin)
 
-### Cross-partition analytics (TypeScript — admin listener)
+(**Query-3, next train**) One hour-bar per ticker over every source, from the raw ticks. `from.crossPartitionAccess: true` waives the partition-filter guard for that source. `first` and `last` take the order they are first and last in.
 
-```typescript
-await client.table("quotes")
-  .withCrossPartitionAccess()
-  .where("time", ">=", startOfDay)
-  .execute();
-```
-
-`.Aggregate(...)` is an admin-listener API, and `crossPartitionAccess` is honoured on the admin listener only: the data-plane listener ignores it. The flag waives the partition-filter guard (a scan cost guard) and nothing else. It never widens what the caller sees, so the caller still needs its `read` statement. A named query accepts it per call on the admin listener (`crossPartitionAccess` in the execute body or a batch item); a definition cannot set it. (**BL-1227, 0.9.0**)
-
-### Ad-hoc query on a candle table (admin HTTP)
-
+<!-- golden: cross-partition-access, aggregates-every-function (first / last with orderBy) -->
 ```http
 POST /api/databases/finance/query
 Content-Type: application/json
@@ -686,15 +770,81 @@ Authorization: Bearer <admin-token>
 
 {
   "database": "finance",
-  "table": "candles_bid_1h",
-  "where": {
-    "and": [
-      { "column": "ticker", "op": "eq", "value": "AAPL" },
-      { "column": "time",   "op": "gte", "value": 1748959200000 }
+  "from": { "table": "quotes", "crossPartitionAccess": true },
+  "where": { "type": "call", "fn": "gte", "args": [ { "type": "colRef", "col": "time" }, { "type": "literal", "value": "2023-11-15T00:00:00Z" } ] },
+  "group": {
+    "by": [
+      { "expr": { "type": "colRef", "col": "ticker" } },
+      { "expr": { "type": "call", "fn": "dateTrunc", "args": [ { "type": "literal", "value": "hour" }, { "type": "colRef", "col": "time" } ] }, "as": "hour" }
+    ],
+    "aggregates": [
+      { "fn": "max",   "arg": { "type": "colRef", "col": "bid" }, "as": "high" },
+      { "fn": "min",   "arg": { "type": "colRef", "col": "bid" }, "as": "low" },
+      { "fn": "first", "arg": { "type": "colRef", "col": "bid" }, "as": "open",  "orderBy": [ { "expr": { "type": "colRef", "col": "time" } } ] },
+      { "fn": "last",  "arg": { "type": "colRef", "col": "bid" }, "as": "close", "orderBy": [ { "expr": { "type": "colRef", "col": "time" } } ] }
     ]
-  }
+  },
+  "orderBy": [ { "expr": { "type": "colRef", "col": "ticker" } }, { "expr": { "type": "colRef", "col": "hour" } } ]
 }
 ```
+
+The same in .NET:
+
+```csharp
+var startOfDay = new DateTime(2023, 11, 15, 0, 0, 0, DateTimeKind.Utc);
+var bars = await client.QueryAsync(
+    Query.From(Source.Table("quotes").WithCrossPartitionAccess())
+        .Where(Ex.Gte(Ex.Col("time"), Ex.Literal(startOfDay)))
+        .GroupBy(Ex.Col("ticker"), Ex.DateTrunc("hour", Ex.Col("time")).As("hour"))
+        .Aggregate(
+            Agg.Max(Ex.Col("bid")).As("high"),
+            Agg.Min(Ex.Col("bid")).As("low"),
+            Agg.First(Ex.Col("bid"), Ex.Col("time")).As("open"),
+            Agg.Last(Ex.Col("bid"), Ex.Col("time")).As("close"))
+        .OrderBy(Ex.Col("ticker"), Ex.Col("hour"))
+        .Build());
+```
+
+And in TypeScript, on the admin listener:
+
+```typescript
+import { agg, asc, fx, source } from "@aouda/client";
+
+const startOfDay = "2023-11-15T00:00:00Z";   // a Timestamp is its ISO text, in UTC
+const { rows } = await client.query(source("quotes").crossPartitionAccess())
+  .where(fx.gte(fx.col("time"), fx.lit(startOfDay)))
+  .groupBy(fx.col("ticker"), fx.dateTrunc("hour", fx.col("time")).as("hour"))
+  .aggregate(
+    agg.max(fx.col("bid")).as("high"),
+    agg.min(fx.col("bid")).as("low"),
+    agg.first(fx.col("bid"), fx.col("time")).as("open"),
+    agg.last(fx.col("bid"), fx.col("time")).as("close"),
+  )
+  .orderBy(asc(fx.col("ticker")), asc(fx.col("hour")))
+  .execute();
+```
+
+`crossPartitionAccess` is honoured on the admin listener only: the data-plane listener ignores it from a caller. The flag waives the partition-filter guard (a scan cost guard) and nothing else. It never widens what the caller sees, so the caller still needs its `read` statement. A named query accepts it per call on the admin listener (`crossPartitionAccess` in the execute body or a batch item), and waives the guard for every source of the definition; a definition may carry `from.crossPartitionAccess: true` itself as its author's standing waiver. (**BL-1227, 0.9.0**; **Query-3, next train**)
+
+### Ad-hoc query on a candle table (admin HTTP)
+
+<!-- the spec form of the goldens; no golden reads a materialized result, this page's table -->
+```http
+POST /api/databases/finance/query
+Content-Type: application/json
+Authorization: Bearer <admin-token>
+
+{
+  "database": "finance",
+  "from": { "table": "candles_bid_1h" },
+  "where": { "type": "call", "fn": "and", "args": [
+    { "type": "call", "fn": "eq",  "args": [ { "type": "colRef", "col": "ticker" }, { "type": "literal", "value": "AAPL" } ] },
+    { "type": "call", "fn": "gte", "args": [ { "type": "colRef", "col": "time" },   { "type": "literal", "value": "2025-06-03T14:00:00Z" } ] }
+  ] }
+}
+```
+
+A materialized query's result is read as a table: `from.table` is its name. With no `select` the answer carries every column of the result, under the default projection.
 
 ### Bulk-loading historical data {#bulk-loading-historical-data}
 

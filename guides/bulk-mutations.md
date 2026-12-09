@@ -55,11 +55,54 @@ is written — no expression AST is ever stored in WAL.
 
 ### WHERE is required by default
 
-`UPDATE` and `DELETE` require at least one WHERE predicate. A request with no WHERE clause
-returns `400 INVALID_REQUEST`. This guard is enforced at both the client and server.
+`UPDATE` and `DELETE` require a `where`. A request with none returns `400 INVALID_REQUEST` at `/where`. This guard is enforced
+at both the client and server. A `where` of the literal `true` is an explicit "every row" and is accepted; an `and` or `or` with no
+arguments is not a `where` (below).
 
 `TRUNCATE` is the intentional escape hatch for table-wide clears and has its own distinct
 authorization scope to prevent accidental use.
+
+### A write's `where` is a query expression
+
+(**Query-3, next train**) The `where` of `PATCH` and `DELETE …/tables/{name}/rows`, of each operation of
+`POST …/tables/{name}/rows/batch` and of a named mutation is an **expression of type `Bool`** over the table's columns: the node a
+query's `where` is (see [Query execution](query.md#filtering-with-where)). A delete's `orderBy` is a list of order items,
+`{expr, descending?}`.
+
+<!-- golden: write-where -->
+```json
+{
+  "database": "shop",
+  "where": {"type": "call", "fn": "eq", "args": [{"type": "colRef", "col": "status"}, {"type": "literal", "value": "cancelled"}]}
+}
+```
+
+That is the body of `DELETE /api/databases/shop/tables/orders/rows`: it deletes every order whose `status` is `cancelled`.
+
+- **The rows a write reaches are the rows a read of the same `where` returns**, in the same three-valued logic: a comparison
+  with a null operand is UNKNOWN and keeps no row, so `ne(status, 'paid')` does not reach a row whose `status` is null. Name
+  nulls with `isNull` / `isNotNull`; comparing with a `null` literal is `400 QUERY_NULL_COMPARISON`.
+- **A refusal is a read's refusal**, with its code and a `path` into the body (`/where/args/0/col`,
+  `/operations/2/where`): `COLUMN_NOT_FOUND`, `QUERY_EXPR_TYPE`, `SCHEMA_EXPR_UNKNOWN_FUNCTION`, and so on. It comes before any row
+  is touched. A batch is checked whole before its first operation runs.
+- **A write's `where` names its table's columns only.** A `source` on a `colRef` is `QUERY_SOURCE_NOT_IN_SCOPE`, a `param` is
+  `QUERY_PARAM_UNBOUND` and an `ifParam` is `NAMED_QUERY_OPTIONAL_PREDICATE_INVALID`, except in a named mutation (below).
+- **`and` and `or` take at least two arguments.** An `and` with none is refused like any call with the wrong arity:
+  `400 SCHEMA_EXPR_UNKNOWN_FUNCTION` at `/where/fn`. The old empty clause is not a way to say "every row"; `true` is.
+- **The old form is refused by name.** A `where` written as `{"and": [...]}`, `{"or": [...]}`, `{"groups": [...]}` or a single
+  `{"column", "op", "value"}`, and a delete's `orderBy` item written `{"column": ...}`, answer `400 QUERY_FORM_RETIRED` with the
+  `path` of the value (`/where`, `/operations/1/where`, `/orderBy/0/column`), naming the replacement and protocol 4. Nothing is
+  written. (A policy statement's `where` keeps the old form: this is the write request.)
+- **A delete's `orderBy` names columns.** Each item is `{"expr": {"type": "colRef", "col": "createdAt"}, "descending": false}` with
+  no `source`: any other expression is `400 QUERY_STAGE_INVALID` at `/orderBy/{i}/expr`, an unknown column `COLUMN_NOT_FOUND`, and
+  an empty `orderBy` list is refused.
+
+**Named mutations.** A declared mutation's `where` and `orderBy` take the same shapes ([Named queries](named-queries.md#named-mutations)).
+Its `where` may also hold `param` nodes, typed by the column they are compared with, and `ifParam` conjuncts: an
+`{"type": "ifParam", "param": "status", "then": …}` that is a top-level `and` argument applies when the caller gave the parameter
+and is dropped when the caller did not. A `where` left with no conjunct at all is refused (`NAMED_MUTATION_BIND_FAILED`): it would
+reach every row. An optional parameter the caller left out and that a comparison names binds as `isNull` (`eq`) or
+`isNotNull` (`ne`) of the column; one left out of an `in` list is `NAMED_QUERY_PARAM_REQUIRED`.
 
 ### Authorization
 
@@ -129,14 +172,14 @@ expression path.
 ### TypeScript client
 
 ```ts
-import { createAoudaClient } from '@aouda/client';
+import { createAoudaClient, fx } from '@aouda/client';
 
 const client = createAoudaClient({ serverUrl: 'http://localhost:5433', database: 'shop' });
 
-// Apply 10% discount to all active products
-await client.table('products')
-  .where('status', '=', 'active')
-  .update({
+// Apply 10% discount to all active products: the rows are an expression, the values follow
+await client.table('products').update(
+  fx.eq(fx.col('status'), fx.lit('active')),
+  {
     price:     { $mul: 0.9 },           // price * 0.9
     discount:  { $inc: 10 },            // discount + 10
     updatedAt: new Date(),              // literal — unchanged path
@@ -144,9 +187,9 @@ await client.table('products')
   });
 
 // Increment attempts counter and copy lastError from prevError
-await client.table('jobQueue')
-  .where('status', '=', 'retrying')
-  .update({
+await client.table('jobQueue').update(
+  fx.eq(fx.col('status'), fx.lit('retrying')),
+  {
     attempts: { $inc: 1 },
     lastError: { $col: 'prevError' },   // lastError = prevError
   });
@@ -155,29 +198,32 @@ await client.table('jobQueue')
 ### .NET client
 
 ```csharp
+using Aouda.Abstractions;
 using Aouda.Client;
+using static Aouda.Abstractions.Query.Ex;
 
 var client = new AoudaClient("http://localhost:5433", "shop");
 
-// Fluent expression builder — SetExprBuilder
-await client.Table("products")
-    .Where("status", "eq", "active")
-    .UpdateAsync(set => set
-        .Set("price",     s => s.Multiply(s.Col("price"), 0.9))
-        .Set("discount",  s => s.Add(s.Col("discount"), 10))
-        .Set("updatedAt", DateTime.UtcNow)            // literal is still fine
-        .Set("note",      s => s.Coalesce(s.Col("note"), "Price adjusted")));
+// The rows are an expression (Ex); the values come from a fluent SetExprBuilder
+await client.GetTable("products").UpdateAsync(
+    Eq(Col("status"), Literal("active")),
+    set => set
+        .Set("price",     s => s.Mul(0.9))                // price * 0.9
+        .Set("discount",  s => s.Inc(10))                 // discount + 10
+        .Set("updatedAt", DateTime.UtcNow)                // literal is still fine
+        .Set("note",      s => ExprBuilder.Coalesce(ExprBuilder.Col("note"), ExprBuilder.Literal("Price adjusted"))));
 
-// Or pass a dictionary for pure literal updates (unchanged API):
-await client.Table("orders")
-    .Where("id", "gt", 10)
-    .UpdateAsync(new Dictionary<string, object?> { ["status"] = "shipped" });
+// Or pass a dictionary for pure literal updates:
+await client.GetTable("orders").UpdateAsync(
+    Gt(Col("id"), Literal(10)),
+    new Dictionary<string, object?> { ["status"] = "shipped" });
 ```
 
 ### HTTP
 
 The `PATCH /api/databases/{db}/tables/{name}/rows` endpoint now accepts an optional `setExpr`
-field alongside the existing `set` field.
+field alongside the existing `set` field. Each `setExpr` value is a query-spec expression, the same nodes a `select` item or a
+`where` is made of (**Query-3, next train**).
 
 ```http
 PATCH /api/databases/shop/tables/products/rows HTTP/1.1
@@ -185,9 +231,7 @@ Content-Type: application/json
 
 {
   "database": "shop",
-  "where": {
-    "and": [{ "column": "status", "op": "eq", "value": "active" }]
-  },
+  "where": {"type": "call", "fn": "eq", "args": [{"type": "colRef", "col": "status"}, {"type": "literal", "value": "active"}]},
   "set": {
     "updatedAt": "2026-06-23T12:00:00Z"
   },
@@ -224,9 +268,13 @@ When both `set` and `setExpr` target the same column, the literal `set` value wi
 
 - Division by zero in an expression returns `null` for that row's column value (no exception).
 - `$col` can only reference columns in the same row — no subqueries or cross-table references.
+- **A write whose `where` is an equality on a `Timestamp` or `Date` key** (**Query-3, next train**) is a documented trade-off, not a
+  fault: it does not take the keyed-buffer delete or the partition pruning that an equality on another key type takes, and the scan
+  answers instead. The rows reached are the same; only the speed differs.
 - `LIMIT` on `UPDATE` is not supported (only `DELETE` supports `LIMIT` and `ORDER BY`). It is **refused**, not ignored: a .NET or
-  embedded `.Limit(n).UpdateAsync(…)` throws `InvalidOperationException`, and a batch update operation with `limit` or `orderBy` is
-  `400 INVALID_REQUEST` (before, an embedded update and a batch update with a limit updated every match).
+  embedded update on a table handle narrowed by `Limit` (or `Select`, `OrderBy`, `Skip`) throws `InvalidOperationException`, and a
+  batch update operation with `limit` or `orderBy` is `400 INVALID_REQUEST` (before, an embedded update and a batch update with a
+  limit updated every match).
 
 ---
 
@@ -235,7 +283,7 @@ When both `set` and `setExpr` target the same column, the literal `set` value wi
 ### What it does
 
 `TRUNCATE` clears all rows from a table in a single atomic operation, leaving the table schema
-intact. It is faster than `DELETE … WHERE 1=1` because it does not evaluate a predicate and
+intact. It is faster than a `DELETE` whose `where` is `true` because it does not evaluate a predicate and
 does not log individual row deletions.
 
 ```ts
@@ -243,12 +291,15 @@ does not log individual row deletions.
 await client.table('auditLog').truncate();
 ```
 
-`truncate()` is the whole table: on a query with a condition, a `limit` or any other narrowing the TypeScript client refuses it, sending nothing. The .NET client and the embedded package refuse it the same way (`InvalidOperationException`; embedded
-before, an embedded `.Where(…).TruncateAsync()` emptied the table). Use `delete()` for some of the rows.
+`truncate()` is the whole table: the TypeScript table handle has no condition to attach to it, and the .NET client and the embedded
+package refuse it on a handle narrowed by a condition, a `limit` or any other narrowing (`InvalidOperationException`; before, an
+embedded narrowed `TruncateAsync()` emptied the table). Use `delete()` with a `where` for some of the rows.
+
+(**Query-3, next train**) A committed `TRUNCATE` is one **`truncated`** notice in the table's change stream, between the changes around it: a subscriber's SDK drops every row it holds and goes on with the changes that follow. Before, a subscriber was told nothing and kept showing the rows that were gone. See [Real-time streaming](real-time.md).
 
 ```csharp
 // .NET
-await client.Table("auditLog").TruncateAsync();
+await client.GetTable("auditLog").TruncateAsync();
 ```
 
 ```http
@@ -329,8 +380,8 @@ the rows back into `main` — copy them back yourself if you need them there. A 
 
 ### What it does
 
-Adding `.limit(N)` to a `.delete()` call instructs the server to delete at most `N` rows. The
-`response.hasMore` field indicates whether additional matching rows remain.
+Giving a `delete` a `limit` of `N` instructs the server to delete at most `N` of the rows its `where` selects, in the
+`orderBy` order. The `response.hasMore` field indicates whether additional matching rows remain.
 
 This enables **safe rolling deletes** — a common pattern for archiving or purging large
 datasets without overwhelming the WAL or blocking other writes.
@@ -342,13 +393,14 @@ const cutoff = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000); // 30 days ago
 
 let hasMore = true;
 while (hasMore) {
-  const result = await client.table('auditLog')
-    .where('createdAt', '<', cutoff)
-    .orderBy('createdAt', 'asc')   // deterministic order
-    .limit(1000)
-    .delete();
+  const result = await client.table('auditLog').delete(
+    fx.lt(fx.col('createdAt'), fx.lit(cutoff)),
+    {
+      orderBy: [fx.col('createdAt')],   // deterministic order (an expression, or desc(...) for descending)
+      limit: 1000,
+    });
 
-  console.log(`Deleted ${result.rowsDeleted} rows`);
+  console.log(`Deleted ${result.rowsAffected} rows`);
   hasMore = result.hasMore;
 
   if (hasMore) {
@@ -365,11 +417,10 @@ bool hasMore = true;
 
 while (hasMore)
 {
-    var result = await client.Table("auditLog")
-        .Where("createdAt", "lt", cutoff)
-        .OrderBy("createdAt")
-        .Limit(1000)
-        .DeleteAsync();
+    var result = await client.GetTable("auditLog").DeleteAsync(
+        Lt(Col("createdAt"), Literal(cutoff)),
+        orderBy: new[] { Col("createdAt").Asc() },
+        limit: 1000);
 
     Console.WriteLine($"Deleted {result.RowsDeleted} rows");
     hasMore = result.HasMore;
@@ -387,10 +438,8 @@ Content-Type: application/json
 
 {
   "database": "appdb",
-  "where": {
-    "and": [{ "column": "createdAt", "op": "lt", "value": "2026-01-01T00:00:00Z" }]
-  },
-  "orderBy": [{ "column": "createdAt", "descending": false }],
+  "where": {"type": "call", "fn": "lt", "args": [{"type": "colRef", "col": "createdAt"}, {"type": "literal", "value": "2026-01-01T00:00:00Z"}]},
+  "orderBy": [{"expr": {"type": "colRef", "col": "createdAt"}, "descending": false}],
   "limit": 1000
 }
 ```
@@ -409,7 +458,8 @@ When `hasMore` is `false`, no more rows match the predicate.
 
 ### Ordering and determinism
 
-- When `orderBy` is provided, the engine identifies the lowest-N matching row IDs by ordered
+- `orderBy` is a list of order items whose expressions are columns of the table (see above for what else is refused). When it is
+  provided, the engine identifies the lowest-N matching row IDs by ordered
   scan, then deletes exactly those rows. The `limit` count guarantee is strict — never more
   than `limit` rows are deleted.
 - When `orderBy` is **omitted**, the engine deletes an arbitrary subset of matching rows. This
@@ -437,24 +487,23 @@ to know what changed.
 
 ```ts
 // Update sessions and get back which user IDs were affected
-const result = await client.table('sessions')
-  .where('expiresAt', '<', new Date())
-  .update(
-    { status: 'expired' },
-    { returning: ['id', 'userId', 'expiresAt'] }
-  );
+const result = await client.table('sessions').update(
+  fx.lt(fx.col('expiresAt'), fx.lit(new Date())),
+  { status: 'expired' },
+  { returning: ['id', 'userId', 'expiresAt'] }
+);
 
 for (const row of result.rows) {
   console.log(`Expired session ${row.id} for user ${row.userId}`);
 }
-console.log(`Total expired: ${result.rowsUpdated}`);
+console.log(`Total expired: ${result.rowsAffected}`);
 ```
 
 ```ts
 // Delete and capture what was removed
-const result = await client.table('sessions')
-  .where('expiresAt', '<', new Date())
-  .delete({ returning: ['id', 'userId'] });
+const result = await client.table('sessions').delete(
+  fx.lt(fx.col('expiresAt'), fx.lit(new Date())),
+  { returning: ['id', 'userId'] });
 
 for (const row of result.rows) {
   await auditLog.record('session_deleted', row);
@@ -465,19 +514,18 @@ for (const row of result.rows) {
 
 ```csharp
 // Update and capture affected rows
-var result = await client.Table("sessions")
-    .Where("expiresAt", "lt", DateTime.UtcNow)
-    .UpdateAsync(
-        new Dictionary<string, object?> { ["status"] = "expired" },
-        returning: ["id", "userId", "expiresAt"]);
+var result = await client.GetTable("sessions").UpdateAsync(
+    Lt(Col("expiresAt"), Literal(DateTime.UtcNow)),
+    new Dictionary<string, object?> { ["status"] = "expired" },
+    returning: ["id", "userId", "expiresAt"]);
 
 foreach (var row in result.Rows)
     Console.WriteLine($"Expired session {row["id"]} for user {row["userId"]}");
 
 // Delete with RETURNING
-var deleted = await client.Table("sessions")
-    .Where("expiresAt", "lt", DateTime.UtcNow)
-    .DeleteAsync(returning: ["id", "userId"]);
+var deleted = await client.GetTable("sessions").DeleteAsync(
+    Lt(Col("expiresAt"), Literal(DateTime.UtcNow)),
+    returning: ["id", "userId"]);
 ```
 
 ### HTTP
@@ -488,9 +536,7 @@ Content-Type: application/json
 
 {
   "database": "appdb",
-  "where": {
-    "and": [{ "column": "expiresAt", "op": "lt", "value": "2026-06-23T12:00:00Z" }]
-  },
+  "where": {"type": "call", "fn": "lt", "args": [{"type": "colRef", "col": "expiresAt"}, {"type": "literal", "value": "2026-06-23T12:00:00Z"}]},
   "set": { "status": "expired" },
   "returning": ["id", "userId", "expiresAt"]
 }
@@ -518,16 +564,38 @@ all columns:
 { "returning": ["*"] }
 ```
 
+**Values in `rows`** (**Query-3, next train**). A `returning` cell is written in the forms an answer of `POST …/query` uses, and `types` names each
+column as that answer does: a `Decimal(p,s)` column is `"Decimal(18,2)"` (never the bare `Decimal`) and its cells are **strings at the
+column's scale**, a `Timestamp` is ISO text in UTC with a `Z`, a `Date` is `yyyy-MM-dd`, and a `Float32` / `Double` that is not finite is
+`"NaN"`, `"Infinity"` or `"-Infinity"`. Before, a decimal was a JSON number and a `Timestamp` was a number of ticks, which a reader had to
+know how to turn back. For example, raising an order's amount:
+
+```json
+{
+  "rowsUpdated": 1,
+  "executionMs": 4,
+  "rows": {
+    "columns": ["id", "amount", "placedAt"],
+    "types":   ["Int64", "Decimal(18,2)", "Timestamp"],
+    "data":    [[7], ["1250.00"], ["2026-12-01T06:00:00Z"]],
+    "rowCount": 1
+  }
+}
+```
+
+The SDKs read these forms by `types`: the C# client gives a `decimal` (a `Decimal128` for a column of more than 28 digits) and a `DateTime`, and `@aouda/client` gives a decimal as a
+string, never a `number`. An **embedded** engine hands back its own values (a `decimal`, a `DateTime`) and names the same `Decimal(p,s)` in its types.
+
 ### When RETURNING returns 0 rows
 
-When the WHERE predicate matches no rows, `rowsUpdated` / `rowsDeleted` is `0` and `rows` is
+When the `where` matches no rows, `rowsUpdated` / `rowsDeleted` is `0` and `rows` is
 an empty columnar result (with the correct column schema but zero rows). This is not an error.
 
 ### Performance note
 
 RETURNING uses a secondary scan of the affected row IDs after the mutation. For result sets up
 to 10,000 rows, the overhead is typically less than 2× the base mutation time. For very large
-RETURNING sets, consider whether a follow-up `SELECT` with the same WHERE clause would be more
+RETURNING sets, consider whether a follow-up query with the same `where` would be more
 appropriate.
 
 ---
@@ -537,8 +605,8 @@ appropriate.
 ### What it does
 
 Batch mutation executes multiple update/delete operations against the same table in a single
-HTTP round-trip. All operations are applied sequentially in the order given. Each operation can have its own WHERE predicate
-and SET values.
+HTTP round-trip. All operations are applied sequentially in the order given. Each operation has its own `where` (an expression, as
+above) and SET values.
 
 ⚠️ **A batch is not one transaction** (**BL-843**): each operation commits on its own, so when one fails, the operations before it
 stay applied. Re-sending the whole batch applies them again — which matters for `$mul` / `$inc`-style expression SETs like the
@@ -552,15 +620,15 @@ This is useful when different subsets of rows need different transformations:
 await client.table('products')
   .batch([
     {
-      where: (q) => q.where('tier', '=', 'gold'),
+      where: fx.eq(fx.col('tier'), fx.lit('gold')),
       update: { price: { $mul: 0.8 } },       // 20% off for gold tier
     },
     {
-      where: (q) => q.where('tier', '=', 'silver'),
+      where: fx.eq(fx.col('tier'), fx.lit('silver')),
       update: { price: { $mul: 0.9 } },       // 10% off for silver tier
     },
     {
-      where: (q) => q.where('expiresAt', '<', new Date().toISOString()),
+      where: fx.lt(fx.col('expiresAt'), fx.lit(new Date())),
       delete: true,                            // purge expired products
     },
   ]);
@@ -568,18 +636,18 @@ await client.table('products')
 
 ### TypeScript client
 
-Each operation's `where` is a callback that adds conditions and nothing else; a delete's `limit` and `orderBy` are members of the operation, and
+Each operation's `where` is an expression; a delete's `limit` and `orderBy` are members of the operation, and
 anything `batch()` would not carry is refused before it is sent ([what each call carries](../clients/typescript.md#update)).
 
 ```ts
 const result = await client.table('orders')
   .batch([
     {
-      where: (q) => q.where('status', '=', 'pending'),
+      where: fx.eq(fx.col('status'), fx.lit('pending')),
       update: { status: 'processing', processedAt: new Date().toISOString() },
     },
     {
-      where: (q) => q.where('status', '=', 'processing'),
+      where: fx.eq(fx.col('status'), fx.lit('processing')),
       update: { attempts: { $inc: 1 } },
     },
   ]);
@@ -592,17 +660,23 @@ console.log(result.executionMs);
 ### .NET client
 
 ```csharp
-var result = await client.Table("orders").BatchAsync(new[]
+using Aouda.Abstractions;                          // BatchMutationOperationRequest
+using Aouda.Protocol;                              // ScalarExprNode
+using static Aouda.Abstractions.Query.Ex;
+
+var result = await client.GetTable("orders").BatchAsync(new[]
 {
-    new BatchOperation
+    new BatchMutationOperationRequest
     {
-        Where = w => w.Where("status", "eq", "pending"),
+        Kind = BatchMutationOperationKind.Update,
+        Where = Eq(Col("status"), Literal("pending")),
         Set = new Dictionary<string, object?> { ["status"] = "processing" }
     },
-    new BatchOperation
+    new BatchMutationOperationRequest
     {
-        Where = w => w.Where("status", "eq", "processing"),
-        SetExpr = set => set.Set("attempts", s => s.Add(s.Col("attempts"), 1))
+        Kind = BatchMutationOperationKind.Update,
+        Where = Eq(Col("status"), Literal("processing")),
+        SetExpr = new Dictionary<string, ScalarExprNode> { ["attempts"] = Add(Col("attempts"), Literal(1)) }
     }
 });
 
@@ -620,11 +694,11 @@ Content-Type: application/json
   "database": "appdb",
   "operations": [
     {
-      "where": { "and": [{ "column": "status", "op": "eq", "value": "pending" }] },
+      "where": {"type": "call", "fn": "eq", "args": [{"type": "colRef", "col": "status"}, {"type": "literal", "value": "pending"}]},
       "set":   { "status": "processing" }
     },
     {
-      "where": { "and": [{ "column": "status", "op": "eq", "value": "processing" }] },
+      "where": {"type": "call", "fn": "eq", "args": [{"type": "colRef", "col": "status"}, {"type": "literal", "value": "processing"}]},
       "setExpr": {
         "attempts": { "type": "arithmetic", "op": "+", "left": { "type": "colRef", "col": "attempts" }, "right": { "type": "literal", "value": 1 } }
       }
@@ -646,7 +720,8 @@ Content-Type: application/json
 ```
 
 **What an operation carries**. A delete operation takes `where`, `limit` and `orderBy`; an update
-operation takes `where`, `set` and `setExpr`. An update operation with `limit` or a non-empty `orderBy` is refused with
+operation takes `where`, `set` and `setExpr`. Every operation's `where` is checked, and refused with its code and a `path` under
+`/operations/{i}/where`, before the first operation runs. An update operation with `limit` or a non-empty `orderBy` is refused with
 `400 INVALID_REQUEST` — *Operation[i] update operation cannot include limit/orderBy: they bound a delete.* — before any operation runs;
 before, the server ignored both and updated every row the `where` matched. A delete operation with `set` / `setExpr` is refused too. Both
 SDKs refuse either before sending; the embedded package refuses them with the same words and binds every operation's `where` against the
@@ -668,176 +743,146 @@ operations before it unapplied on both surfaces.
 
 ### What it does
 
-`selectExpr` adds computed columns to a query result — columns that are calculated server-side
-from expressions over physical column values, without being stored. This avoids client-side
-post-processing for common projection math:
+(**Query-3, next train**) A query's `select` item is `{expr, as}`, and the expression may be arithmetic, `coalesce`, a `conditional`
+or a function call over the row's columns. The server computes it as the rows are read; nothing is stored. This avoids
+client-side post-processing for common projection math:
 
 ```ts
-// Without selectExpr: client computes discounted price
-const rows = await client.table('products').execute();
-const result = rows.map(r => ({ ...r, discountedPrice: r.price * 0.9 }));
+// Without a computed column: the client computes the net amount
+const { rows } = await client.query('orders').execute();
+const result = rows.map(r => ({ ...r, net: r.amount - (r.discount ?? 0) }));
 
-// With selectExpr: server computes it
-const result = await client.table('products')
-  .selectExpr({
-    discountedPrice: { $mul: { $col: 'price' }, 0.9 },
-  })
+// With one: the server computes it
+const result = await client.query('orders')
+  .select(
+    fx.col('id'),
+    fx.sub(fx.col('amount'), fx.coalesce(fx.col('discount'), fx.lit(0))).as('net'))
   .execute();
-// result.rows[0].discountedPrice is already computed
+// result.rows[0].net is already computed
 ```
 
-### Operator map
+`selectExpr` is retired. A query that still sends it is refused `400 QUERY_FORM_RETIRED` at `/selectExpr`, naming
+`select[i] = {expr, as}` as the replacement; so is a `select` item written as a bare string.
 
-| Operator | Meaning | Example |
+### Expressions
+
+The expression nodes are the query spec's ([Query execution](query.md#computed-columns)); there is no `$`-operator form of a
+projection. The ones a computed column uses most:
+
+| Node | Meaning | Example |
 |---|---|---|
-| `$mul` | Multiply | `{ $mul: [{ $col: "price" }, 0.9] }` |
-| `$add` | Add | `{ $add: [{ $col: "qty" }, 1] }` |
-| `$sub` | Subtract | `{ $sub: [{ $col: "total" }, { $col: "refund" }] }` |
-| `$div` | Divide | `{ $div: [{ $col: "revenue" }, { $col: "units" }] }` |
-| `$col` | Column reference | `{ $col: "colName" }` |
-| `$ifNull` | COALESCE: first non-null | `{ $ifNull: [{ $col: "note" }, "default"] }` |
-| Conditional | CASE WHEN | `{ $cond: { when: <predicate>, then: <expr>, else: <expr> } }` |
+| `arithmetic` | `+`, `-`, `*`, `/` | `{"type": "arithmetic", "op": "*", "left": {"type": "colRef", "col": "price"}, "right": {"type": "literal", "value": 0.9}}` |
+| `colRef` | A column | `{"type": "colRef", "col": "total"}` |
+| `coalesce` | The first non-null argument | `{"type": "coalesce", "args": [{"type": "colRef", "col": "note"}, {"type": "literal", "value": "default"}]}` |
+| `conditional` | CASE WHEN: `when` is a Bool expression, then `then`, else `else` | `{"type": "conditional", "when": <Bool expression>, "then": <expr>, "else": <expr>}` |
+| `call` | A function: `upper`, `lower`, `trim`, `concat`, `substring`, `round`, `roundTo`, `cast`, `abs`, the date functions, … | `{"type": "call", "fn": "round", "args": [<expr>, {"type": "literal", "value": 2}]}` |
 
 ### TypeScript client
 
 ```ts
-// Arithmetic: discounted price + tier label
-const result = await client.table('products')
-  .where('status', '=', 'active')
-  .select('id', 'name', 'price')        // physical columns
-  .selectExpr({
-    discountedPrice: {
-      type: 'arithmetic', op: '*',
-      left:  { type: 'colRef', col: 'price' },
-      right: { type: 'literal', value: 0.9 }
-    },
-    tier: {
-      type: 'conditional',
-      when: { column: 'price', op: 'gt', value: 100 },
-      then: { type: 'literal', value: 'premium' },
-      else: { type: 'literal', value: 'standard' }
-    }
-  })
+import { fx } from '@aouda/client';
+
+const result = await client.query('orders')
+  .where(fx.lte(fx.col('id'), fx.lit(103)))
+  .select(
+    fx.col('id'),                                                                          // a physical column
+    fx.sub(fx.col('amount'), fx.coalesce(fx.col('discount'), fx.lit(0))).as('net'),        // computed
+    fx.cond(fx.gt(fx.col('amount'), fx.lit(100)), fx.lit('big'), fx.lit('small')).as('size'))
+  .orderBy(fx.col('id'))
   .execute();
 
-// result.rows[0].id, .name, .price   — physical columns
-// result.rows[0].discountedPrice     — computed column
-// result.rows[0].tier                — computed column
-```
-
-```ts
-// COALESCE: safe display name
-const result = await client.table('users')
-  .selectExpr({
-    displayName: {
-      type: 'coalesce',
-      args: [
-        { type: 'colRef', col: 'displayName' },
-        { type: 'colRef', col: 'email' }
-      ]
-    }
-  })
-  .execute();
+// result.rows[0].id               — physical column
+// result.rows[0].net, .size       — computed columns
 ```
 
 ### .NET client
 
 ```csharp
-using Aouda.Protocol; // ScalarExprNode lives in Aouda.Protocol
+using Aouda.Abstractions.Query;
+using static Aouda.Abstractions.Query.Ex;
 
-var result = await client.Table("products")
-    .Where("status", "eq", "active")
-    .Select("id", "name", "price")
-    .SelectExpr(
-        ("discountedPrice", new ArithmeticScalarExpr(
-            "*",
-            new ColRefScalarExpr("price"),
-            new LiteralScalarExpr(0.9))),
-        ("tier", new ConditionalScalarExpr(
-            when:  new ColumnPredicate("price", "gt", 100),
-            then:  new LiteralScalarExpr("premium"),
-            @else: new LiteralScalarExpr("standard"))))
-    .ToListAsync();
-
-// Each row dictionary contains "id", "name", "price", "discountedPrice", "tier"
+var result = await client.QueryAsync(
+    Query.From("orders")
+        .Where(Lte(Col("id"), Literal(103)))
+        .Select(
+            Col("id"),
+            Sub(Col("amount"), Coalesce(Col("discount"), Literal(0))).As("net"),
+            Conditional(Gt(Col("amount"), Literal(100)), Literal("big"), Literal("small")).As("size"))
+        .OrderBy(Col("id").Asc())
+        .Build());
 ```
 
 ### HTTP
 
-Add `selectExpr` alongside (or instead of) the regular `select` field in the query body:
+Put the computed columns in `select`, beside the physical ones (`POST /api/databases/shop/query`):
 
-```http
-POST /api/databases/shop/query HTTP/1.1
-Content-Type: application/json
-
+<!-- golden: select-expressions-and-dates (cut down to the page's columns) -->
+```json
 {
   "database": "shop",
-  "table": "products",
-  "select": ["id", "name", "price"],
-  "selectExpr": [
+  "from": {"table": "orders"},
+  "where": {"type": "call", "fn": "lte", "args": [{"type": "colRef", "col": "id"}, {"type": "literal", "value": 103}]},
+  "select": [
+    {"expr": {"type": "colRef", "col": "id"}},
     {
-      "alias": "discountedPrice",
       "expr": {
         "type": "arithmetic",
-        "op": "*",
-        "left":  { "type": "colRef", "col": "price" },
-        "right": { "type": "literal", "value": 0.9 }
-      }
+        "op": "-",
+        "left": {"type": "colRef", "col": "amount"},
+        "right": {"type": "coalesce", "args": [{"type": "colRef", "col": "discount"}, {"type": "literal", "value": 0}]}
+      },
+      "as": "net"
     },
     {
-      "alias": "tier",
       "expr": {
         "type": "conditional",
-        "when": { "type": "call", "fn": "gt", "args": [{ "type": "colRef", "col": "price" }, { "type": "literal", "value": 100 }] },
-        "then": { "type": "literal", "value": "premium" },
-        "else": { "type": "literal", "value": "standard" }
-      }
+        "when": {"type": "call", "fn": "gt", "args": [{"type": "colRef", "col": "amount"}, {"type": "literal", "value": 100}]},
+        "then": {"type": "literal", "value": "big"},
+        "else": {"type": "literal", "value": "small"}
+      },
+      "as": "size"
     }
   ],
-  "limit": 100
+  "orderBy": [{"expr": {"type": "colRef", "col": "id"}}]
 }
 ```
 
 **Response** (columnar format):
 
+<!-- golden: select-expressions-and-dates (cut down to the page's columns) -->
 ```json
 {
-  "columns": ["id", "name", "price", "discountedPrice", "tier"],
-  "types":   ["Int64", "String", "Decimal", "Decimal", "Unknown"],
-  "data":    [[1, 2], ["Widget", "Gadget"], [99.00, 149.00], [89.100, 134.100], ["standard", "premium"]],
-  "rowCount": 2,
-  "stats": { "executionMs": 5 }
+  "columns": ["id", "net", "size"],
+  "types": ["Int64", "Decimal(38,2)", "String"],
+  "data": [[101, 102, 103], ["120.00", "75.50", "40.00"], ["big", "small", "small"]],
+  "rowCount": 3
 }
 ```
 
-With `price` a `Decimal(18,2)` column, `price * 0.9` is computed exactly at scale 3 — the sum of the two scales — and
-answered with three places (**LoadSpeed S13, 0.4.0**; see [`Decimal(p,s)`](schema.md#decimalps-a-decimal-stored-as-a-scaled-integer-columnarcore-s13-020)).
+`amount` is a `Decimal(18,2)` column and `discount` a nullable one: `amount - coalesce(discount, 0)` is a `Decimal(38,2)`, computed
+exactly and answered as a string with its two places. A decimal times a decimal has the sum of their scales
+([`Decimal(p,s)`](schema.md#decimalps-a-decimal-stored-as-a-scaled-integer-columnarcore-s13-020)).
 
 ### How Expression SELECT works
 
-1. The server validates all column references against the table schema — unknown column names
-   return `400 COLUMN_NOT_FOUND`.
-2. The engine executes the physical query normally (predicate filtering, physical column
-   projection, ordering).
-3. After the physical projection step, each `selectExpr` entry is evaluated per row using the
-   full row snapshot (even columns not in the physical `select` list are available for
-   expression evaluation).
-4. Computed column values are appended to the columnar output.
-5. Physical columns not in `select` are stripped from the final output after expression
-   evaluation.
+1. The server checks the whole spec before it reads a row: an unknown column is `400 COLUMN_NOT_FOUND`, an expression of the wrong
+   type `QUERY_EXPR_TYPE`, a missing or repeated output name `QUERY_OUTPUT_NAME_REQUIRED` / `QUERY_OUTPUT_NAME_DUPLICATE`, each with
+   a `path` to the item.
+2. Every output has a static type, known without running the query, so `types` in the answer is exact (a computed decimal is
+   `Decimal(38, s)`).
+3. The expression is evaluated in the scan, per row. It may read any column of the source, not only the ones the `select` lists.
+4. Computed values are written to the answer in the order of the `select` list.
 
-### Limitations
+### Rules
 
-| Limitation | Notes |
+| Rule | Notes |
 |---|---|
-| Uninferable result type is `"Unknown"` | Mixed `coalesce`, unbound `param`, or a missing `colRef`; otherwise the `types` array is concrete. Always nullable. |
-| Maximum 20 `selectExpr` entries per query | Guard against accidental abuse; returns 400 if exceeded |
-| Cannot `ORDER BY` a computed alias | e.g. `.orderBy('discountedPrice')` is not yet supported (deferred) |
-| Not supported in JOIN queries | Expression SELECT applies to single-table queries only (deferred for JOIN paths) |
-| Aggregation over computed columns not supported | e.g. `SUM(price * 0.9)` is deferred |
-| Division by zero returns `null` | No exception — the row's computed column value is `null` for that row |
-| Alias must not collide with a physical column name | Returns 400; computed column aliases must be distinct from all physical columns in `select` |
-| Duplicate aliases rejected | Two `selectExpr` entries with the same alias → 400 |
+| A bare column needs no `as`; any other expression needs one | `QUERY_OUTPUT_NAME_REQUIRED` otherwise |
+| Two outputs may not share a name, ignoring case | `QUERY_OUTPUT_NAME_DUPLICATE` |
+| A computed output may be named by `orderBy`, or an `orderBy` key may be an expression | The same grammar everywhere |
+| An expression is legal in a joined, grouped or `distinct` query | A join's `select` may hold expressions over every source that contributes columns, and an aggregate's `arg` may be an expression (`sum(price * 0.9)`) |
+| Division by zero is `null` | No exception: the row's computed value is `null` |
+| An overflow, a `cast` that does not fit and a date out of range are `null` | The same rule in every expression a query evaluates |
 
 ---
 
@@ -883,9 +928,9 @@ alongside physical column selection:
 
 ```ts
 // Increment view count for a page without read → compute → write
-await client.table('pageViews')
-  .where('pageId', '=', pageId)
-  .update({ viewCount: { $inc: 1 }, lastViewedAt: new Date().toISOString() });
+await client.table('pageViews').update(
+  fx.eq(fx.col('pageId'), fx.lit(pageId)),
+  { viewCount: { $inc: 1 }, lastViewedAt: new Date().toISOString() });
 ```
 
 No race condition: the increment is evaluated server-side as an atomic read-modify-write on
@@ -896,12 +941,11 @@ each matching row.
 ```ts
 // Mark expired sessions and capture which ones were affected
 const now = new Date();
-const result = await client.table('sessions')
-  .where('expiresAt', '<', now)
-  .update(
-    { status: 'expired', expiredAt: now.toISOString() },
-    { returning: ['id', 'userId', 'createdAt'] }
-  );
+const result = await client.table('sessions').update(
+  fx.lt(fx.col('expiresAt'), fx.lit(now)),
+  { status: 'expired', expiredAt: now.toISOString() },
+  { returning: ['id', 'userId', 'createdAt'] }
+);
 
 // Write audit records from the RETURNING rows
 for (const session of result.rows) {
@@ -916,15 +960,15 @@ for (const session of result.rows) {
 await client.table('prices')
   .batch([
     {
-      where: (q) => q.where('segment', '=', 'vip'),
+      where: fx.eq(fx.col('segment'), fx.lit('vip')),
       update: { price: { $mul: 0.70 }, updated: new Date().toISOString() },  // 30% off
     },
     {
-      where: (q) => q.where('segment', '=', 'loyal'),
+      where: fx.eq(fx.col('segment'), fx.lit('loyal')),
       update: { price: { $mul: 0.85 }, updated: new Date().toISOString() },  // 15% off
     },
     {
-      where: (q) => q.where('segment', '=', 'new'),
+      where: fx.eq(fx.col('segment'), fx.lit('new')),
       update: { price: { $mul: 0.95 }, updated: new Date().toISOString() },  // 5% off
     },
   ]);
@@ -938,13 +982,11 @@ let totalDeleted = 0;
 let hasMore = true;
 
 while (hasMore) {
-  const result = await client.table('auditLogs')
-    .where('createdAt', '<', retentionCutoff)
-    .orderBy('createdAt', 'asc')
-    .limit(5000)
-    .delete();
+  const result = await client.table('auditLogs').delete(
+    fx.lt(fx.col('createdAt'), fx.lit(retentionCutoff)),
+    { orderBy: [fx.col('createdAt')], limit: 5000 });
 
-  totalDeleted += result.rowsDeleted;
+  totalDeleted += result.rowsAffected;
   hasMore = result.hasMore;
 
   if (hasMore) {
@@ -959,25 +1001,12 @@ console.log(`Deleted ${totalDeleted} audit log entries older than 90 days`);
 
 ```ts
 // Add gross margin as a computed column without storing it
-const report = await client.table('sales')
-  .where('month', '=', '2026-06')
-  .select('product', 'revenue', 'cost')
-  .selectExpr({
-    margin: {
-      type: 'arithmetic', op: '-',
-      left:  { type: 'colRef', col: 'revenue' },
-      right: { type: 'colRef', col: 'cost' }
-    },
-    marginPct: {
-      type: 'arithmetic', op: '/',
-      left:  {
-        type: 'arithmetic', op: '-',
-        left:  { type: 'colRef', col: 'revenue' },
-        right: { type: 'colRef', col: 'cost' }
-      },
-      right: { type: 'colRef', col: 'revenue' }
-    }
-  })
+const report = await client.query('sales')
+  .where(fx.eq(fx.col('month'), fx.lit('2026-06')))
+  .select(
+    fx.col('product'), fx.col('revenue'), fx.col('cost'),
+    fx.sub(fx.col('revenue'), fx.col('cost')).as('margin'),
+    fx.div(fx.sub(fx.col('revenue'), fx.col('cost')), fx.col('revenue')).as('marginPct'))
   .execute();
 ```
 
@@ -1001,24 +1030,20 @@ await client.branches.delete(backup);
 
 | Capability | .NET API | TypeScript API | HTTP endpoint | Studio |
 |---|---|---|---|---|
-| Literal UPDATE (basic) | `.UpdateAsync(dict)` | `.update(values)` | `PATCH .../rows` (`set`) | Bulk Mutation → SET editor → Literal mode |
-| Expression SET | `.UpdateAsync(setBuilder)` | `.update({ col: { $inc: 1 } })` | `PATCH .../rows` (`setExpr`) | Bulk Mutation → SET editor → Expression mode |
+| Literal UPDATE (basic) | `.UpdateAsync(where, dict)` | `.update(where, values)` | `PATCH .../rows` (`where`, `set`) | Bulk Mutation → SET editor → Literal mode |
+| Expression SET | `.UpdateAsync(where, setBuilder)` | `.update(where, { col: { $inc: 1 } })` | `PATCH .../rows` (`where`, `setExpr`) | Bulk Mutation → SET editor → Expression mode |
 | TRUNCATE | `.TruncateAsync()` | `.truncate()` | `POST .../truncate` | Bulk Mutation → TRUNCATE operation |
-| DELETE with LIMIT | `.DeleteAsync()` + `.Limit()` + `.OrderBy()` | `.delete()` + `.limit()` + `.orderBy()` | `DELETE .../rows` (`limit`, `orderBy`) | Bulk Mutation → DELETE + LIMIT field |
-| RETURNING on UPDATE | `.UpdateAsync(..., returning: [...])` | `.update(values, { returning: [...] })` | `PATCH .../rows` (`returning`) | Bulk Mutation → RETURNING selector |
-| RETURNING on DELETE | `.DeleteAsync(returning: [...])` | `.delete({ returning: [...] })` | `DELETE .../rows` (`returning`) | Bulk Mutation → RETURNING selector |
+| DELETE with LIMIT | `.DeleteAsync(where, orderBy, limit)` | `.delete(where, { orderBy, limit })` | `DELETE .../rows` (`where`, `limit`, `orderBy`) | Bulk Mutation → DELETE + LIMIT field |
+| RETURNING on UPDATE | `.UpdateAsync(where, ..., returning: [...])` | `.update(where, values, { returning: [...] })` | `PATCH .../rows` (`returning`) | Bulk Mutation → RETURNING selector |
+| RETURNING on DELETE | `.DeleteAsync(where, returning: [...])` | `.delete(where, { returning: [...] })` | `DELETE .../rows` (`returning`) | Bulk Mutation → RETURNING selector |
 | Batch mutation | `.BatchAsync([...])` | `.batch([...])` | `POST .../rows/batch` | Not yet in Studio UI |
-| Expression SELECT (computed columns) | `.SelectExpr((alias, expr), ...)` | `.selectExpr({ alias: expr, ... })` | `POST .../query` (`selectExpr`) | Query Worksheet → + Computed column |
+| Expression SELECT (computed columns) | `Query.From(...).Select(expr.As("alias"))` | `client.query(...).select(expr.as('alias'))` | `POST .../query` (`select` items `{expr, as}`) | Query Worksheet → + Computed column |
 
 ### Missing API surface
 
 | Capability | Status | Notes |
 |---|---|---|
 | LIMIT on UPDATE | Not supported | Only DELETE supports LIMIT in v1 |
-| ORDER BY computed column alias | Deferred | `ORDER BY discountedPrice` is not yet wired |
-| Expression SELECT in JOIN queries | Deferred | Computed columns are single-table only |
-| Aggregation over computed columns | Deferred | `SUM(price * 0.9)` is not yet supported |
-| Type inference for computed columns | Implemented (P40 S08) | Concrete where the expression permits; `"Unknown"` otherwise |
 | Studio batch mutation UI | Deferred | Batch mutations are available over HTTP and SDK only |
 
 ---
@@ -1027,16 +1052,18 @@ await client.branches.delete(backup);
 
 | Symptom | Likely cause | Action |
 |---|---|---|
-| `400 INVALID_REQUEST` on UPDATE | Missing or empty `where` — safety guard enforced | Add at least one WHERE predicate; if intentional table-wide update, loop with batches |
+| `400 INVALID_REQUEST` on UPDATE or DELETE, `path` `/where` | No `where` — safety guard enforced | Add a `where` expression; `{"type": "literal", "value": true}` is the explicit "every row" |
+| `400 QUERY_FORM_RETIRED` on a write | The `where` is written `{"and": [...]}` / `{"or": ...}` / `{"column", "op", "value"}`, or a delete's `orderBy` item is `{"column": ...}` | Send an expression (`{"type": "call", "fn": "eq", "args": [...]}`) and `{"expr": {...}, "descending": false}` items (**Query-3, next train**) |
+| `400 SCHEMA_EXPR_UNKNOWN_FUNCTION` at `/where/fn` | An `and` or `or` with fewer than two arguments, or an unknown function | Give `and` / `or` two or more arguments, or drop the call |
 | `400 INVALID_REQUEST` on `set` / `setExpr` | `set` is empty, or `setExpr` references an unknown column | Check that SET contains at least one key; verify column names exist in table schema |
-| `400 COLUMN_NOT_FOUND` on expression | A `$col` / `colRef` name in `setExpr` or `selectExpr` does not exist in the schema | Correct the column name; use `GET /api/databases/{db}/tables/{name}` to inspect the schema |
-| `400 INVALID_REQUEST` on `selectExpr` | Alias collides with a physical column name, duplicate alias, empty alias, or more than 20 expressions | Rename the alias; remove duplicates; stay under the 20-expression limit |
+| `400 COLUMN_NOT_FOUND` on expression | A `$col` / `colRef` name in `setExpr`, a `where` or a `select` does not exist in the schema | Correct the column name; use `GET /api/databases/{db}/tables/{name}` to inspect the schema |
+| `400 QUERY_OUTPUT_NAME_REQUIRED` / `QUERY_OUTPUT_NAME_DUPLICATE` on a `select` | A computed item has no `as`, or two outputs share a name (ignoring case) | Give every computed item a distinct `as` |
+| `400 QUERY_FORM_RETIRED` on `selectExpr` | The retired member | Put the expression in `select` as `{expr, as}` |
 | `403 AUTH_POLICY_DENIED` on TRUNCATE | The caller's `delete` statement has a `where`, or there is none | Give the principal an unconditional `delete` statement on the table |
 | `403 AUTH_ROW_DENIED` on expression SET | The row the update would commit is outside the `where` of the caller's `write` statements | Read the `remedy`; write the statement the caller needs, or another value |
 | `hasMore: true` loop never terminates | ORDER BY column is not the same column as the WHERE filter | Ensure `orderBy` targets a column with monotonically increasing or decreasing values relative to the predicate; add a time-based cutoff |
 | RETURNING returns unexpected columns | `["*"]` was used and the schema has more columns than expected | Enumerate explicit column names instead of `"*"` |
-| Computed column value is `null` | Division by zero in the expression for that row | Guard with `$ifNull` or check denominator values before querying; this is intentional behavior |
-| Expression SELECT result type shows `"Unknown"` | Expression is uninferable (mixed coalesce, unbound param, missing col) | Expected for that expression; inferable expressions report a concrete type (P40 S08) |
+| Computed column value is `null` | Division by zero, an overflow or a `cast` that does not fit in the expression for that row | Guard with `$ifNull` / `coalesce` or check denominator values before querying; this is intentional behavior |
 | Batch operation fails partway through | One operation in the batch returned an error | A batch is not one transaction: the operations before the failing one were applied and stay applied, and the later ones did not run. Do not re-send the whole batch unless its operations are idempotent; see [HTTP API — `rows/batch`](../reference/http-api.md#post-apidatabasesdbtablesnamerowsbatch) for what each answer means (`503 BATCH_PARTIALLY_APPLIED` names how many were applied, and `403 BATCH_ROW_DENIED_PREFIX_APPLIED` does the same when a later operation's row condition refuses — do not re-send that batch as-is) (**BL-1303, 0.9.0**) |
 
 ---
@@ -1045,14 +1072,14 @@ await client.branches.delete(backup);
 
 | Session | Tasks | Delivered capability | Status |
 |---|---|---|---|
-| S1 | A.1–A.4 | Expression SET values — Protocol (`SetExprNode`), engine evaluator (`ExpressionSetEvaluator`), server validation, C# client `SetExprBuilder`, TS client `$`-operator map | Complete |
+| S1 | A.1–A.4 | Expression SET values — Protocol (`setExpr`), engine evaluator (`ExpressionSetEvaluator`), server validation, C# client `SetExprBuilder`, TS client `$`-operator map | Complete |
 | S2 | B.1–B.3 | TRUNCATE — `POST .../truncate`, `DatabaseOperation.Truncate` scope, C# `TruncateAsync()`, TS `.truncate()`; DELETE with LIMIT — `limit`/`orderBy` on `DeleteMessage`, `hasMore` response, C# `.Limit().DeleteAsync()`, TS `.limit().delete()` | Complete |
 | BL-106 | — | First-class TRUNCATE WAL frame (`WalTag.TruncateTable = 24`); crash recovery and replica replay; O(1) WAL records regardless of row count; no-PK table durability fix | Complete |
 | S3 | C.1–C.3 | RETURNING clause — `returning` field on `UpdateMessage`/`DeleteMessage`, secondary scan after mutation, post-update / pre-delete semantics, columnar response, C# `returning:` param, TS `{ returning: [...] }` option | Complete |
 | S4 | D.1 | Batch mutation — `POST .../rows/batch`, sequential execution (each operation commits on its own — not one transaction, BL-843), `operationResults` response, C# `.BatchAsync()`, TS `.batch()` | Complete |
 | S5 | E.1–E.3 | Studio bulk mutation panel — predicate builder, SET editor (literal + expression modes), preview count, confirm dialog, RETURNING selector, LIMIT field, result display | Complete |
 | S6 | F.1–F.2 | User documentation — this guide; cross-links in `query.md`, `getting-started/index.md`, `http-api.md`, `studio.md` | Complete |
-| S7 | BL-080 | Expression SELECT projections — `ComputedColumnDef`, `QueryMessage.selectExpr`, post-projection in `ToColumnarAsync`/`ToResultAsync`, server schema validation (unknown ColRef, alias collision, >20 limit), C# `ITableOperations.SelectExpr()`, TS `.selectExpr()` | Complete |
+| S7 | BL-080 | Expression SELECT projections — computed columns beside the physical ones, server schema validation (unknown column, alias collision); since the query spec (**Query-3, next train**) they are `select` items `{expr, as}` of the one query, and `selectExpr` is retired | Complete |
 
 ---
 
@@ -1068,9 +1095,8 @@ await client.branches.delete(backup);
 - `docs/tasks/BulkMutations-S5-Studio.md`
 - `docs/tasks/BulkMutations-S7-Expression-SELECT.md`
 - `docs/tasks/BL/BL-106-TruncateWalFrameAndReplay.md`
-- `src/Aouda.Protocol/Messages.cs` — `UpdateMessage`, `DeleteMessage`, `TruncateMessage`, `SetExprNode`, `ComputedColumnDef`, `QueryMessage`
-- `src/Aouda.Engine.Api/TableQuery.cs` — `SelectExpr()` and post-projection step
-- `src/Aouda.Engine.Api/Internal/ExpressionSetEvaluator.cs` — shared evaluator for SET and SELECT paths
-- `guides/query.md` — query execution guide (SELECT, WHERE, ORDER BY)
+- `src/Aouda.Protocol/Messages.cs` — `UpdateMessage`, `DeleteMessage`, `TruncateMessage`, `BatchMutationOperation`
+- `src/Aouda.Engine.Api/Internal/ExpressionSetEvaluator.cs` — the evaluator of `setExpr` values
+- `guides/query.md` — query execution guide (the query spec: `where`, `select`, `orderBy`, pages)
 - `guides/studio.md` — Studio management console guide
 - `reference/http-api.md` — complete HTTP endpoint reference

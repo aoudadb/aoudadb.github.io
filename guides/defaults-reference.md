@@ -214,6 +214,41 @@ See [Materialized queries — windows](materialized.md#windows) and [Retention](
 [Array columns](array-columns.md) have two limits, on every surface, with **no configuration key**: **65,536 elements** and
 **1,048,576 bytes (1 MiB) of elements** a value. See [the table of what that means per type](array-columns.md#limits).
 
+## Query limits (**Query-3, next train**) {#query-limits}
+
+(**Query-3, next train**) Four keys under `Aouda:Query:` bound a query on the [query spec](../reference/http-api.md#post-apidatabasesdbquery).
+The start checks the last three: a value it refuses stops the server and names the key.
+
+| Setting | Default | Config key | Valid | What it does |
+|---|---|---|---|---|
+| Result row ceiling | `1 000 000` | `Aouda:Query:MaxResultRows` | not checked | The most rows one read may reach: a spec's `offset + limit` may not pass it. A spec that does is refused `400 QUERY_LIMIT_OUT_OF_RANGE` at `/offset` (at `/limit` when there is no offset), before it runs, and the message tells the client to page with `after`. A whole-result read of a [materialized query](materialized.md) (`POST …/materialized-queries/{name}/query` with no page) that holds more rows is refused `400 RESULT_TOO_LARGE`, which is the only read that code answers now. `0` lifts the ceiling for that whole-result read, and a spec is then held to the default `1 000 000`. **A value below `1 000` refuses every `/query` that leaves out `limit`**: the default `limit` is `1000`, and `0 + 1000` passes the ceiling (`QUERY_LIMIT_OUT_OF_RANGE` at `/limit`). A frame export of a whole table, `POST …/tables/{name}/export`, is not held to it |
+| Batch byte bound | `4 MiB` (`4194304`) | `Aouda:Query:MaxBatchBytes` | at least `65536` (64 KiB) | The upper bound of the variable-width bytes (strings) one batch of a query's stage may hold. The plan lowers it, to 64 KiB and then the degree of parallelism, until a query's batches in flight are at most a quarter of what the request may hold; a row wider than the bound is a batch of one. A smaller value trades speed for a smaller footprint. See [Sizing — a query's memory](sizing.md#query-memory) |
+| Spill ceiling | `16 GiB` (`17179869184`) | `Aouda:Query:MaxSpillBytes` | `0` or more | The most **one query's joins** may write to their spill files. Past it the query is refused `400 QUERY_SPILL_LIMIT_EXCEEDED`, naming the join and this key; a retry meets it again. The bound is per query, so disk for concurrent spilling queries is the bound times their number. `0` allows no spill at all: a join whose build side does not fit its grant is refused |
+| Cursor lifetime | `24 hours` (`24:00:00`) | `Aouda:Query:CursorLifetime` | more than `0` | How long a page's `nextCursor` stays valid after the server issued it. An older cursor in `after` is refused `400 QUERY_CURSOR_INVALID` (at `/after`): start again from the first page. A cursor is also invalid after the server restarts without a `keyRoot`, from another server, or for another query, principal or database |
+
+All four are read at start; none changes at runtime. See [Query results — paging](../reference/http-api.md#post-apidatabasesdbquery) for `nextCursor` and `after`, and
+[Server configuration](server-configuration.md) for where a key is set.
+
+## Column types (**Query-3, next train**) {#column-types}
+
+(**Query-3, next train**) A column's type is spelled by its **name**, and the names are a fixed list, among them `Int16`, `Int32`, `Int64`,
+`UInt16`, `UInt32`, `UInt64`, `Byte`, `Bool`, `Float32`, `Double`, `Decimal`, `String`, `Guid`, `Timestamp`, `Date` and the six
+[array types](array-columns.md) (`Double[]`, `Float32[]`, `Int32[]`, `Int64[]`, `Byte[]`, `String[]`). The rules below hold on every
+path that declares a type (HTTP create and add-column, a schema document, the declaration file, the embedded engine, a materialized
+query's computed output, `cast`), except where a row names the path:
+
+| Rule | What the server does |
+|---|---|
+| `Decimal` is `Decimal(p,s)` | `precision` **1–38**, `scale` **0–min(p, 18)**. `"type": "Decimal"` with `precision` and `scale` beside it in a declaration, or `"Decimal(18,6)"` where the type is a name alone. `p` or `s` left out is an error: *A Decimal column declares its precision and scale (Decimal(p,s), 1 ≤ p ≤ 38, 0 ≤ s ≤ min(p, 18)); the undeclared Decimal is retired.* A precision above 38 is *Decimal precision above 38 is not supported (got 40).* |
+| A `Decimal(p,s)` with `p` above 18 is never a key | not a primary-key, unique, cluster or partition column: *Column 'x': a Decimal(p,s) column with p > 18 cannot be a primary-key, unique, cluster or partition column; use Decimal(18,s) or a String.* It cannot be an array element, nor the source or target of a type change (add a column and copy) |
+| A name is matched without case | `"int32"` is `Int32` on the HTTP create and add-column paths; an array type is spelled exactly (`Double[]`) |
+| A name only | a number (`"7"`) or a list (`"Int32, Double"`) is refused as an unknown type; it used to create a `Timestamp` or a `Byte` column |
+| `Json` is reserved | refused on every declaration path, in any case: *Type 'Json' is reserved and not yet built (ADR 0077 D-8): store JSON text in a String column; a list of numbers or strings is an array type — Double[], Float32[], Int32[], Int64[], Byte[] or String[].* Use a `String` column for JSON text, or an array type for a list |
+| `ZonedTimestamp` is reserved | refused the same way: *Type 'ZonedTimestamp' is reserved and not yet built (ADR 0077 D-9): store the instant in a Timestamp column and the IANA zone in a String column.* A `Timestamp` is an instant; keep the zone in a `String` column beside it |
+
+Where each value of these types goes in an answer is in [HTTP API — value types](../reference/http-api.md#data-types) and
+[Timestamp semantics](../reference/timestamp.md). What a wide decimal costs is in [Sizing](sizing.md#wide-decimals).
+
 ## Partitioning
 
 | Setting | Default | Config key | Notes |
