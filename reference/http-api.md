@@ -239,7 +239,7 @@ Asks `manage` on `<auth>/principal/*`, for `_serverauth` and an application auth
 }
 ```
 
-The order is the name compared without regard to case (the principal's name key), then the id. Each principal appears exactly once across a walk of `nextCursor`. `nextCursor` is `null` on the last page. `total` counts every principal the filters select, on every page, whatever the cursor. `anonymous` is listed (`source: builtin`). A summary carries no statement, attribute, credential or secret; `GET …/principals/{name}` has those.
+The order is the name compared without regard to case (the principal's name key), then the id. A walk of `nextCursor` over principals that do not change meanwhile visits each exactly once. The cursor is a position, so a principal created behind it during the walk is not seen, and one renamed across it is seen twice or not at all; `total` is counted afresh on each page. `nextCursor` is `null` on the last page. `total` counts every principal the filters select, on every page, whatever the cursor. `anonymous` is listed (`source: builtin`). A summary carries no statement, attribute, credential or secret; `GET …/principals/{name}` has those.
 
 Refusals, in this order: an unknown auth database `404 NOT_FOUND`; `403 AUTH_POLICY_DENIED` without `manage` on `<auth>/principal/*`, whatever the parameters; then `400 INVALID_REQUEST` for `limit` outside 1 to 1 000 or not a number, more than 100 `id` values, an `id` that is not a GUID, a `cursor` this route did not answer, `disabled` other than `true` / `false`, an unknown `source`, or any parameter other than `id` given twice. The message names the parameter and never repeats its value.
 
