@@ -894,8 +894,57 @@ Two things follow from access being decided by the row:
 
 ---
 
+## Step 10: what-if cases — scenarios, not a scenario column
+
+(**BL-2063, next train**) A planner wants a **low** and a **high** case next to the base, and to see `NetIncome` move in each without touching
+the model. The tempting shape is a `scenario` column in the key of `pnl` — `(scenario, dept, line, year)` — with every formula reading its own
+scenario's rows. **Do not build it:** every case then multiplies the model's formula cells (three cases is three times the cells against the cap,
+and every input is copied three times), the cases have to be cleaned up by hand, and an input changed in the base has to be changed in each copy.
+
+A case is a *difference* from the model, and the database stores differences. Create a **scenario table** once (`"scenarios": true`, the seven
+fixed columns — [the formulas guide](formulas.md#the-scenario-table) has the request), then a case is a handful of rows in it:
+
+```bash
+curl -s -X PUT "$AOUDA/api/databases/finance/scenarios/drafts/low/overrides" "${A[@]}" -d '{ "overrides": [
+  { "table": "pnl", "key": { "dept": "Retail", "line": "Revenue", "year": 2026 }, "column": "amount", "value": 1000.00 },
+  { "table": "pnl", "key": { "dept": "Retail", "line": "COGS",    "year": 2026 }, "column": "amount", "value": 760.00 } ] }'
+```
+
+Do the same for `high`. Then one call evaluates both beside each other **against the model as it is now** — `NetIncome`, `Tax` and every other
+formula cell that reads those inputs, computed by the same code the maintainer runs, **writing nothing**:
+
+```bash
+curl -s -X POST "$AOUDA/api/databases/finance/formulas/evaluate" "${A[@]}" -d '{ "sets": [
+  { "name": "low",  "scenarioTable": "drafts", "scenario": "low" },
+  { "name": "high", "scenarioTable": "drafts", "scenario": "high" } ] }'
+```
+
+The answer has one entry per case, each listing the formula cells that would change with their `stored` and `value` — for these inputs, the
+`GrossProfit`, `EBIT`, `Margin`, `Tax`, `NetIncome` and `MarginGap` rows of Retail 2026 — and each override with `stale`: a case set a month ago
+says that Retail's revenue has moved since. Because the cases are rows, **they survive a reload, can be shared** (a grant on `drafts`) and are
+**secured like any table**: a planner who may not read Online's rows gets `withheld` cells for what reads them, exactly as in [step 9](#step-9-who-may-see-and-write-what).
+When the planner decides, `POST …/scenarios/drafts/low/keep` applies the case to the model as their own writes, and answers per override —
+`kept`, `stale` (someone changed that input meanwhile: nothing written, the override stays), `refused` or `invalid`. **Keep is not atomic**: read the
+answer, and Keep again after fixing what it names. [The formulas guide](formulas.md#scenarios-a-draft-the-database-keeps) runs every one of these calls
+on a small model and shows their real answers; the SDKs wrap them as `client.Scenario("drafts", "low")` and `client.scenario("drafts", "low")`.
+
+(**BL-2063, next train**) A case everyone watches — a board's low and high figures on a screen — can be made **live**: declare the scenario table with its values table and the database keeps
+every dependent figure of each case computed in a table you subscribe to, with no call to evaluate. It costs the maintainer work on every commit that reaches the case, and a database keeps 16
+of them: [live scenarios](formulas.md#live-scenarios-the-values-table).
+
+(**BL-2063, next train**) **The same on a sheet's scale.** [`examples/scenarios-project-model/`](https://github.com/aoudadb/aoudadb.github.io/tree/main/examples/scenarios-project-model)
+is a 10-year project model — capex, opex and financing for 40 assets, **3 000 formula cells** — with a scripted session on it: 200 keystrokes of a
+growing draft, a low and a high case side by side, a stored draft, a Keep with one stale override and a live case followed by a subscriber, each step
+with the answer it must get. Aouda's acceptance tests drive that file against a real server (raw HTTP and the TypeScript SDK; the C# SDK test, the model it is written from). Two things carry over to a model
+of your own: write every running total in closed form (the cash balance as the opening cash plus the cash flows so far, not last year's balance plus
+this year's flow) — a formula chain is at most 16 cells, and a year-to-year carry under a P&L passes it — and expect a case to move much of the
+model: the example's low case (every year's price 8 % lower and a 25 % tax rate) changes 1 327 of the 3 000 cells.
+
+---
+
 ## Where to go next
 
+- [Formulas: scenarios](formulas.md#scenarios-a-draft-the-database-keeps) — keep a low and a high case, evaluate them side by side, apply one with Keep; [live scenarios](formulas.md#live-scenarios-the-values-table) — have the database keep a case's figures computed in a table you subscribe to.
 - [Formulas](formulas.md) — every rule this guide used, the functions, the limits and what is deliberately not there.
 - [Freshness](freshness.md) — tokens, and why a token read of a formula table on a replica is refused.
 - [Real-time streaming](real-time.md) — subscriptions, resuming, and the `change` message.

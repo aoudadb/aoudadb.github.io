@@ -67,3 +67,4 @@ exclude:
   - dev
   - examples/p40-browser-tier
   - examples/p43-write-side
+  - examples/scenarios-project-model
