@@ -373,6 +373,7 @@ await access.credentials.revoke(id);
 | `signup.get` / `set` | `/api/auth/{authDatabase}/signup` |
 | `credentials(name).list` / `mintKey` / `addOidcTrust` | `…/principals/{name}/credentials`, `/keys`, `/oidc` |
 | `credentials.delete(id)` / `revoke(id)` | `…/credentials/{id}`, `…/credentials/{id}/revoke` |
+| `principals.changeAttributeValues(name, attribute, { add?, remove? })` | `PATCH …/principals/{name}/attributes/{attribute}`: one attribute's values, applied to the stored value, so concurrent writers both land; answers `{ attributes }` ([Attribute values](../reference/http-api.md#attribute-values); **BL-2104, next train**). .NET: `client.Access.ChangeAttributeValuesAsync` |
 
 A write to an object the declaration file owns is refused `409 DECLARED_IN_CONFIGURATION`. In .NET the same calls are on `client.Access`.
 

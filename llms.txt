@@ -31,7 +31,7 @@
 (**BL-1464, 0.16.0**) Three concepts: a principal (who), a policy of statements (what), a credential (proof, which can only narrow).
 
 - [Access](https://aoudadb.github.io/auth/): the model on one screen, the 18 concepts, where to start
-- [Principals](https://aoudadb.github.io/auth/principals/): fields, auth databases, `anonymous`, `signup`, attributes, roles `admin` / `writer` / `reader`, setup mode
+- [Principals](https://aoudadb.github.io/auth/principals/): fields, auth databases, `anonymous`, `signup`, attributes (one attribute's values added and removed without a lost update: `PATCH /api/auth/{authDatabase}/principals/{name}/attributes/{attr}`, **BL-2104, next train**), roles `admin` / `writer` / `reader`, setup mode
 - [Policy](https://aoudadb.github.io/auth/authorization/): statements, six actions, resources, `where`, embargo, `execute`, public reach, grant only what you hold
 - [Credentials](https://aoudadb.github.io/auth/credentials/): `aouda_<id>_<secret>`, stored keys, derived keys, OIDC, limited keys, sessions, revocation
 - [whoami and remedy](https://aoudadb.github.io/auth/whoami/): `GET /api/auth/whoami` and every refusal code

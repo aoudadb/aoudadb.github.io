@@ -195,6 +195,7 @@ Prefix `/api/auth/{authDatabase}` on the admin listener. `{authDatabase}` is com
 | `POST` | `…/principals` | `manage` on `<auth>/principal/*` | `{ "name", "description"?, "roles"?, "statements"?, "attributes"?, "password"? }` | `201`. `password` only when `name` is an email. `description` is a string or null. `roles` is an array of names or null. |
 | `GET` | `…/principals/{name}` | `manage` on `<auth>/principal/<name>` | | The principal |
 | `PATCH` | `…/principals/{name}` | the same | The members it names, replaced | A rename keeps the id. A refused rename writes nothing. `anonymous` takes `statements` and `attributes` only. |
+| `PATCH` | `…/principals/{name}/attributes/{attr}` | the same, and coverage of everything the principal holds | `{ "add"?: [v…], "remove"?: [v…] }`, at least one | `{ "attributes": { … } }`: [attribute values](#attribute-values) (**BL-2104, next train**) |
 | `DELETE` | `…/principals/{name}` | the same | | `204` |
 | `GET` | `…/principals/{name}/credentials` | `manage` on the principal | | `{ id, type, name, source, createdAt, createdBy, expiresAt, parent, revoked, revokedAt }`. A password is `{ "type": "password", "set": true }`. No hash, no key, no root. |
 | `POST` | `…/principals/{name}/oidc` | `manage` on the principal; a `jwks.file` also needs `manage` on `server` | `{ "issuer", "audience", "subject", "claims"?, "jwks"? }` | `201`, or `409 AUTH_OIDC_TRUST_OVERLAP`, or `409 AUTH_OIDC_JWKS_CONFLICT` |
@@ -206,6 +207,22 @@ Prefix `/api/auth/{authDatabase}` on the admin listener. `{authDatabase}` is com
 | `DELETE` | `…/roles/{name}` | the same | | Built-ins are `409 AUTH_BUILTIN_READ_ONLY` |
 | `GET` | `…/signup` | `manage` on `<auth>` | | `{ "enabled": false, "roles": [], "statements": [], "oidc": [] }` is the default |
 | `PUT` | `…/signup` | the same | `{ "enabled", "roles"?, "statements"?, "oidc"? }` | The whole setting. `enabled` is required. `oidc`: [`signup.oidc` entries](../reference/declaration.md#signupoidc): `400 AUTH_SIGNUP_OIDC_UNPINNED`, `409 AUTH_OIDC_TRUST_OVERLAP`, `409 AUTH_OIDC_JWKS_CONFLICT`. |
+
+<a id="attribute-values"></a>
+
+**Attribute values** (**BL-2104, next train**). `PATCH /api/auth/{authDatabase}/principals/{name}/attributes/{attr}` adds and removes values of **one** attribute. The server applies the change to the value stored at the moment of the write, inside the principal store's write lock: two services adding values to one principal at once both land. `PATCH …/principals/{name}` with `attributes` replaces the whole object, so two writers using it lose one write; use this route when more than one writer changes a principal's attributes.
+
+- `{attr}` is the attribute's exact name, `^[a-z][a-z0-9_]{0,62}$`. It is never folded: `Region` is `400 INVALID_REQUEST`, as it is in a `PATCH`'s `attributes`. It is not echoed.
+- `add` and `remove` are arrays of strings and numbers. At least one is given. An empty array changes nothing.
+- The values are a set. Adding a present value or removing an absent one (or a value of an attribute the principal does not have) changes nothing. A string equals a string of the same text, with case (`"EU"` is not `"eu"`). A number equals a number of the same value (`1` is `1.0`). A string never equals a number (`"1"` is not `1`).
+- Kept values keep their order. Added values follow, in the order given. An attribute left with no value is removed; it is not stored as `[]`.
+- The caps are checked on the result: `400 AUTH_ATTRIBUTE_CAP`, and nothing is written.
+- The answer is `200 { "attributes": { … } }`: the principal's attributes after the change.
+- A change that changes nothing is still checked (`manage`, coverage) and writes nothing.
+
+Refusals, in this order: `404 NOT_FOUND` for an unknown auth database; `400 INVALID_REQUEST` for a `{name}` or `{attr}` that fails its grammar; `403 AUTH_POLICY_DENIED` without `manage` on `<auth>/principal/<name>`, the same answer whether or not the principal exists; `404 AUTH_PRINCIPAL_NOT_FOUND`; `409 DECLARED_IN_CONFIGURATION` for a declared principal (and a declared `anonymous`); `400 REQUEST_MEMBER_UNKNOWN` for a member other than `add` and `remove`; `400 INVALID_REQUEST` for a body with neither, a member that is not an array of strings and numbers, or a value in both lists; then the store's refusals below. `403 AUTH_POLICY_DENIED` with remedy `grant` when the writer does not cover everything the principal holds, as for every other write to a principal ([Grant only what you hold](../auth/authorization.md#grant-only-what-you-hold)). Changing an attribute needs, unconditionally, every statement of the principal whose `where` reads an attribute. `anonymous` takes this route.
+
+A principal whose attributes come from a `signup.oidc` entry's `attributesFromClaims` gets them rewritten at its next exchange; a value changed here does not survive it.
 
 Store refusals: `403 AUTH_POLICY_DENIED` when `manage` or coverage fails; `400 AUTH_PUBLIC_UNRESTRICTED` for public reach; `400 AUTH_POLICY_INVALID` for a strict-reader problem, the governance rule, or an unknown role; `400 AUTH_ATTRIBUTE_CAP` for an attribute cap; `409 AUTH_NAME_TAKEN` when the name is taken without regard to case; `404 AUTH_PRINCIPAL_NOT_FOUND`, `AUTH_ROLE_NOT_FOUND`, or `AUTH_CREDENTIAL_NOT_FOUND`. A path segment that fails its grammar is `400` and is not echoed. A `2xx` that wrote a statement naming a column its table lacks carries `warnings: [{ "code": "AUTH_STATEMENT_COLUMN_UNKNOWN" | "AUTH_STATEMENT_ARRAY_COLUMN", "pointer", "message" }]`.
 

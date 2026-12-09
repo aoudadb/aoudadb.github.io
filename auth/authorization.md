@@ -116,6 +116,22 @@ A `where` that reads `principal.id` or `principal.name` covers only its own hold
 
 Deleting a role, renaming it, or removing a statement from it changes every holder, so the writer must cover each holder's whole policy. A disabled principal holds nothing, whatever its policy says.
 
+**Administering a principal needs coverage of everything it holds.** Every write to a principal — its statements, roles, attributes or one attribute's values (**BL-2104, next train**), its name, `disabled`, a password, a key, a credential's deletion, the principal's deletion — needs `manage` on `<auth>/principal/<name>` **and** a policy that covers the principal's whole policy: its own statements, its roles' statements and its sign-up statements. `manage` alone is not enough. Changing a principal's attributes (any of them, one value or all) can open the rows of every statement of the principal whose `where` reads an attribute, so it needs each such statement without its `where`.
+
+A user-management role for an application therefore holds `manage` on the principals and, unconditionally, everything the managed users hold. For users whose roles name only named queries:
+
+```json
+{
+  "name": "user-admin",
+  "statements": [
+    { "actions": ["manage"], "resources": ["shop-auth/principal/*"] },
+    { "actions": ["execute"], "resources": ["shop/query/*"] }
+  ]
+}
+```
+
+`shop/query/*` must list every artifact the users' roles name (or a wildcard that covers them), with no `where`. A user who holds a table read restricted by `attributes.tenant` needs the administrator to hold that table read without the `where`. To check a write before you make it, run it: a refusal is `403 AUTH_POLICY_DENIED` with remedy `grant`, naming the first statement the writer does not hold.
+
 The remedy when this fails is `403 AUTH_POLICY_DENIED` with `grant`.
 
 ## Audit
