@@ -764,7 +764,7 @@ Docs for **server 0.4.0** (LoadSpeed, NativeClients, the 0.4.0 integration's sec
   An election heartbeat missing its profile, hints, hidden or per-database fields is not accepted. A catalog-DDL frame with an
   unknown opcode or payload version, or a DDL record that does not decode, is refused on a replica and aborts a point-in-time
   replay, instead of being skipped. A WAL holding a frame of the retired page-append family is refused at replay.
-  [Replication](guides/replication.md#available-now).
+  [Replication](guides/replication.md#one-build-on-every-member).
 - **A point-in-time restore needs the backup's WAL-root incarnation (BL-980, LoadSpeed K42; breaking).** A backup that records
   none — one of a database without a WAL, or one taken by an older build — is refused for a point-in-time restore instead of
   having its epoch inferred from the archive; an exact restore of it is unchanged. A WAL root whose `wal.manifest.json` has no

@@ -82,7 +82,7 @@ The same root derives `ops`'s key for its client: [Keys that survive a wipe](../
 `auth.serverKeySecret` is **gone**: the setting it passed, `AOUDA_AUTH__BOOTSTRAP__SERVERKEY`, is refused at start (`SETTING_REMOVED`,
 exit status `78`), so a values file that still sets it renders no key, and an `extraEnv` that sets the variable by hand refuses the
 pod. ⚠️ With `replicaCount` above 1 every replica gets the declaration and converges its own server auth database at its first start,
-before replication assigns it a role: that is aouda **BL-1396** (startup writes on a replicated node), not handled by this chart yet.
+before replication assigns it a role: that is aouda **BL-1396** (startup writes on a replicated node), not handled by this chart yet. (**Replication-Build-1, next train**) No longer: a member writes nothing before its role — the declared databases, schema and access are written by the elected primary (BL-1396).
 
 With no operator declared, a pod whose volume has never been set up is in setup mode: `/startup` is `200`, `/ready` is `503 setup_required`, and the pod stays NotReady.
 Create the first admin over a port-forward, which reaches the pod as loopback:
@@ -134,13 +134,18 @@ Chart reference only: a witness only matters with more than one replica, which i
 ```bash
 helm upgrade --install aouda ./charts/aouda-cluster \
   --namespace aouda --create-namespace \
+  --set replicaCount=2 \
   --set witness.enabled=true
 ```
 
-When enabled, the chart renders:
-- witness `Deployment`
-- witness `Service` (stable replication DNS)
-- witness entry in `AOUDA_REPLICASET__MEMBERS__*` for data nodes
+The witness is the set's arbiter: it votes, stores no data and never becomes primary. It breaks the tie of an **even** number of data pods
+(**Replication-Build-2, next train**): the chart refuses `witness.enabled` unless `replicaCount` is 2, 4, …, as every member refuses that
+shape at start. When enabled, the chart renders:
+- witness `StatefulSet` of one replica, with a small persistent volume for its election state (`witness.persistence.size`, default `1Gi`;
+  `witness.persistence.storageClass`) (**Replication-Build-2, next train**; before, a `Deployment` on an `emptyDir`). Never run it as a
+  `Deployment`: a rolling update would run two arbiters at once, and two arbiters answering as one member can grant two candidates the same term
+- witness `Service` (stable replication DNS; its member address)
+- witness entry in `AOUDA_REPLICASET__MEMBERS__*` and `AOUDA_REPLICASET__TIEBREAKER__ARBITER` for every data pod
 
 ### Enable Studio
 
@@ -226,7 +231,7 @@ Validate chart syntax and render output:
 ```bash
 helm lint charts/aouda-cluster
 helm template aouda charts/aouda-cluster
-helm template aouda charts/aouda-cluster --set witness.enabled=true --set studio.enabled=true
+helm template aouda charts/aouda-cluster --set replicaCount=2 --set witness.enabled=true --set studio.enabled=true
 ```
 
 ## Troubleshooting Studio Connectivity

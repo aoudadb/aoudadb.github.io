@@ -279,7 +279,7 @@ If you run server defaults and do not set per-database overrides:
     touches the target ([Backup](backup.md#10-errors)).
   - Rows a 0.2.x or older build left under a table's `data/_delta/` are not read by this build (above) — the export
     taken with the older build is what carries them over.
-  - A primary and its replicas must run the same build ([Replication](replication.md#27-core-concepts-and-mental-model)).
+  - A primary and its replicas must run the same build ([Replication](replication.md#one-build-on-every-member)).
   - (**Horizon, 0.5.0**) The catalog format became **10** (8: a windowed result's horizon; 9: a table's row-id floor, kept when
     whole segments are retired; 10: a table's retention), and a materialized-query definition file is version **2**. A directory
     written by 0.4.0 (catalog format 7), or by any other format, is refused at open naming the version found and the version

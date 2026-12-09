@@ -61,6 +61,7 @@ The `PRINCIPAL_*`, `KEY_ROOT_*`, `KEY_DECLARATION_INVALID`, `KEY_ID_DUPLICATE`, 
 | `DATABASE_LINK_TARGET_NOT_OPEN` | error | `databases` | state | 78 | Open the auth database (repair it, or remove it from Aouda:SkipDatabases or its operator quarantine), or remove the link. |
 | `DATABASE_LINK_TARGET_NOT_AUTH` | error | `databases` | state | 78 | Link to an application auth database. |
 | `DATABASE_LINK_CONFLICT` | error | `databases` | state | 78 | Make the declaration match the catalog's link, or unlink the database first. |
+| `REPLICA_SET_ROOT_BUDGET_EXCEEDED` | error | `databases` | state | 78 | Drop a replicated database you no longer need (a dropped one counts until every member holds it dropped and it is forgotten), or declare the new database with replicationMode DoNotReplicate: a member of a replica set holds at most the status route's rootBudget replicated databases (**Replication-Build-2, next train**). |
 | `PRINCIPAL_NAME_INVALID` | error | `principals` | offline | 78 | Name the principal by a slug (^[a-z][a-z0-9-]{0,62}$) or an email address (ADR 0071 D-2). |
 | `PRINCIPAL_NAME_DUPLICATE` | error | `principals` | offline | 78 | Declare the principal once: names are compared without regard to case. |
 | `PRINCIPAL_BUILTIN` | error | `principals` | offline | 78 | Declare only statements and attributes for anonymous, spelled 'anonymous': it is built in, has no credential and cannot be disabled. |

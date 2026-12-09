@@ -505,8 +505,8 @@ aouda.json: { "version": 1, "databases": { "analytics": { "kind": "data", "durab
 | `Aouda:MaxConcurrentRequests` | `int` | `50` | `AOUDA_MAXCONCURRENTREQUESTS` | Concurrency limiter; returns 503 at capacity |
 | `Aouda:RequestQueueLimit` | `int` | `100` | — | Queue depth before 503 |
 | `Aouda:RequestTimeoutMs` | `int` | `30000` | `AOUDA_REQUESTTIMEOUTMS` | Must be ≥ 100 ms; returns `504 REQUEST_TIMEOUT` on breach — inside a write too: it was a `500 INTERNAL_ERROR` there). A data write answered `504` applied nothing; one already applied when the timeout fired is `500 WRITE_APPLIED_RESPONSE_FAILED` |
-| `Aouda:Join` | `string` | `null` | `AOUDA_JOIN` / `--join` | Join-on-startup primary address (P16) |
-| `Aouda:Role` | `string` | `null` | `AOUDA_ROLE` / `--role` | Startup role hint, e.g., `witness` (P16) |
+| `Aouda:Join` | `string` | `null` | `AOUDA_JOIN` / `--join` | Join-on-startup primary address (P16). (**Replication-Build-2, next train**) Removed: refused at start, `SETTING_REMOVED` (membership is static) |
+| `Aouda:Role` | `string` | `null` | `AOUDA_ROLE` / `--role` | Startup role hint, e.g., `witness` (P16). (**Replication-Build-2, next train**) Removed: refused at start, `SETTING_REMOVED` (the set names its arbiter, `Aouda:ReplicaSet:TieBreaker:Arbiter`) |
 | `AOUDA_CORS_ORIGINS` / `Aouda:CorsOrigins` | `string[]` | Hub + localhost | env/config | Default CORS policy origins; comma-separated |
 
 ### Memory settings (`Aouda:Memory`)
@@ -598,7 +598,7 @@ Nested sections use `__` separator in env vars: `AOUDA_MEMORY__MAXTOTALRAMBYTES`
 | Graceful shutdown | — | `POST /api/server/shutdown` | ✅ | Loopback only; 403 for non-loopback |
 | First-run status | — | `GET /api/auth/setup/status` | ✅ | Loopback-exempt; returns setup state |
 | `aouda init` bootstrap | CLI `aouda init` | — | ✅ | Idempotent; no data creation |
-| Cluster lifecycle | — | `POST/DELETE/PATCH /admin/cluster/*` | ✅ (P16) | Server-auth scope required |
+| Cluster operations | — | `POST /admin/cluster/promote`, `POST /admin/cluster/failover`, `GET /admin/cluster/config` | ✅ (P16) | Server-auth scope required. (**Replication-Build-2, next train**) join, leave, drain and the config patch are removed (`404` / `405`): membership is static |
 | Backup/restore admin | — | `POST/GET /admin/backup/*` | ✅ (P16) | Server-auth scope required |
 | Runtime config | — | `GET/PATCH /admin/config[/schema]` | ✅ (P16) | Mutable fields only; `cluster-state.json` |
 | Capabilities discovery | — | `GET /admin/capabilities` | ✅ (P16) | Feature-flags payload |

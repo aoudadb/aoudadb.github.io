@@ -2047,41 +2047,55 @@ const topology = await client.admin.replication.topology();
 // Which secondary is behind, per database: ask the primary. The topology's members carry no lag.
 for (const member of status.members) {
   for (const [db, entry] of Object.entries(member.perDatabaseStatus)) {
-    console.log(member.address, db, entry.lagBytes ?? 'unknown');
+    console.log(member.address, member.nodeId ?? 'unknown', member.role, db, entry.lagBytes ?? 'unknown');
   }
 }
 ```
 
-`status().members` is the topology's member list with `perDatabaseStatus` and `subscriptions`; it needs `manage`
+`status().members` is the topology's member list with `nodeId`, `recovering` and `perDatabaseStatus`; it needs `manage`
 on the server. `lagBytes` is `null` when the server asked does not know the primary's position, and a member it has not heard from has an
-empty `perDatabaseStatus`: both are unknown, not "no lag". `topology().members` has neither field.
+empty `perDatabaseStatus`: both are unknown, not "no lag". `topology().members` has none of these fields.
+(**Replication-Build-2, next train**) A member is named by its `nodeId` (32 lowercase hex; `null` when unknown); on the primary each
+database's `acknowledgedPosition` is the end the member acknowledged on its stream. A member the server has heard nothing from since it
+started has `role: "Unknown"`, one silent past the election timeout `role: "Failed"`, and neither is a read candidate. The server's own
+`perDatabaseLag[db].primaryPosition` and `lagBytes`, and `status.lagBytes`, are `null` when it knows no position its term's primary named
+(they were `0`), and `perDatabaseLag[db].historyHead` is the database's last epoch, `{ term, start, writer }`.
 
 ### Cluster Management (P16)
 
+(**Replication-Build-2, next train**) Membership is static: a replica set is `Aouda:ReplicaSet`, identical on every member, so there is no
+join, leave, drain or config patch (the server's routes are gone, and so are `join`, `leave`, `drain` and `patchConfig` here). What is
+left is the operator's promote, the planned switchover and the configuration as the node runs it:
+
 ```typescript
-// Join cluster
-await client.admin.cluster.join({
-  replicaSetName: 'my-cluster',
-  primaryAddress: '192.168.1.10:5000',
-  thisNodeAddress: '192.168.1.11:5001',
-});
+import { AoudaClusterRefusedError } from '@aouda/client';
 
-// Leave cluster
-await client.admin.cluster.leave();
+// Promote this member: an ordinary election started on it. In a set of two data-bearing members with no tie-breaker, name the
+// other member, stopped or cut off from its clients, as `down` (the by-hand promote).
+const promoted = await client.admin.cluster.promote({ down: 'node2:5433' });
+console.log(promoted.term, promoted.databases);   // the term won, and each database's ends
 
-// Promote secondary
-await client.admin.cluster.promote();
+// The planned switchover, on the primary: its writes stop, it waits for a replica to hold its every end, then steps down.
+const handedOver = await client.admin.cluster.failover();
+console.log(handedOver.term);
 
-// Failover primary
-await client.admin.cluster.failover();
+// Both throw AoudaClusterRefusedError (409 PROMOTE_REFUSED / STEP_DOWN_REFUSED) when they did not do it; never retried.
+try {
+  await client.admin.cluster.failover();
+} catch (err) {
+  if (err instanceof AoudaClusterRefusedError) {
+    console.log(err.code, err.refusal.reason, err.refusal.databases);   // e.g. STEP_DOWN_REFUSED, "replica behind", ["orders"]
+    // A refused step-down: still the writer of its term (writable: true), or a replica and why (demotedBy: "higher term", ...).
+    console.log(err.refusal.writable, err.refusal.demotedBy);
+  } else throw err;
+}
 
-// Drain node
-await client.admin.cluster.drain('192.168.1.12:5002');
-
-// Get/patch cluster config
+// The configuration as the node runs it (read only).
 const config = await client.admin.cluster.getConfig();
-await client.admin.cluster.patchConfig({ heartbeatIntervalMs: 2000 });
 ```
+
+The reasons and what to do about each are in [the HTTP API reference](../reference/http-api.md) (`POST /admin/cluster/promote`,
+`POST /admin/cluster/failover`) and [Replication](../guides/replication.md).
 
 ### Backup Management (P16)
 

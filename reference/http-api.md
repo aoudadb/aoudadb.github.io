@@ -959,9 +959,11 @@ Auth errors use the shape of [the auth error envelope](#auth-error-envelope), wh
 | `MISDIRECTED_REQUEST` | 421 | Request sent to wrong server based on **role** (read preference). Distinct from `TOKEN_FETCH_PRIMARY`. |
 | `WRITE_NOT_ALLOWED` | 403 | Write operations not allowed on this server |
 | `NOT_PRIMARY` | 421 | Server is not the primary |
+| `PROMOTE_REFUSED` | 409 | An operator's promote changed nothing; `details.reason` says why (**Replication-Build-2, next train**; [promote](#post-adminclusterpromote)) |
+| `STEP_DOWN_REFUSED` | 409 | A switchover did not step down: `not primary`, `replica behind` with `details.databases`, or `check failed`; `details.writable` says whether the node is still the writer of its term, `details.demotedBy` why not (**Replication-Build-2, next train**) |
 | `REPLICA_APPLY_STOPPED` | 503 | (**BL-945, next train**) This node's copy of the database is a replica whose apply is stopped: a frame of its log could not be applied, or its stream failed its integrity check twice at one position. Every read of the database is refused here — no answer is served from a state the node knows is behind a frame it cannot apply. The message names the database, the position and the cause; no `Retry-After`, and the SDKs do not retry it: read from the primary or another member. An operator removes the cause and restarts the node (the apply retries from its replay position), or bootstraps the database again. [`GET /admin/replication/status`](#get-adminreplicationstatus) shows the stop, and `/health` reports the node unhealthy. |
-| `REPLICATION_POSITIONAL_DELETES_UNSUPPORTED` | 400 | (**Replication-Build-1, next train**) On a member of a replica set, a table of a replicated database whose deletes would name rows by their position in the node's segments — no primary key, a `Recent` or `BestEffort` key, or an edge table — created, or given such a key. The message names the database and the table. Nothing was changed. Give the table a primary key, or put it in a `DoNotReplicate` database. A node with a replicated database that holds such a table does not start as a member, and a restore into a member of a set that holds one is refused before anything changes (the same code names them). |
 | `REPLICATION_MODE_CHANGE_REFUSED` | 409 | (**Replication-Build-1, next train**) On a member of a replica set, a declaration would change an existing database's `replicationMode`. The message names the database and both modes. Drop it and create it again in the mode you want. |
+| `REPLICA_SET_ROOT_BUDGET_EXCEEDED` | 409 | (**Replication-Build-2, next train**) On a member of a replica set, a database create (`POST /api/databases`), a restore or a declaration reload would make a member hold more replicated databases — live ones, and dropped ones a member still keeps until every member holds the drop — than every election message can carry (the status route's `rootBudget`, 256). The message names the change and the counts (this node's, and the most another member reported). Nothing was changed. Drop a replicated database you no longer need, or create the new one node-local (`replicationMode: DoNotReplicate`); a declaration reload answers it as the finding of `422 RELOAD_REFUSED` ([plan codes](plan-codes.md)). |
 | `WRITE_CONCERN_TIMEOUT` | 504 | A write's concern was not achieved in its timeout. (**Replication-Build-1, next train**) Also a database's drop or create, or a restore, on a replica set's primary that a majority did not acknowledge in time: it is done on that member, and a failover before a majority holds it can undo it. Every data route waits for its concern — a row write, a named mutation, edges, vectors, a seed — and so does an operator's change to the access model, at its auth database's concern: a principal, role, OIDC trust, native client or signup setting written, a key or limited key minted, a credential revoked or deleted, an administrator ending a user's sessions or setting a user's password or MFA factor — and a holder's own revocation: a sign-out, one of the caller's sessions ended, the caller's own password changed (**Replication-Build-1, next train**); a sign-in flow's own records (a session begun or refreshed, the holder's own profile, an MFA step, a password-reset or invite token) are not waited for — and on the WebSocket write stream it is the `error` that ends the stream: the frame it names was written, and is not acknowledged. |
 | `WRITE_CONCERN_UNSUPPORTED_FOR_DURABILITY` | 400 | (**BL-1167, next train**) A write asked `writeConcern` `majority` or `all` on a database at durability `os` (or a table's or the database's default is so); nothing was written. A table created or altered with such a default in an `os` database is refused the same way, and a declared `os` database with one refuses the start. |
 | `TOKEN_MALFORMED` | 400 | Consistency token undecodable, empty, or wrong version (a 42-character version-1 token: `version 1 found, 2 expected`, **consistency token 2, next train**). Error body/header carry the node's observed token. Both SDKs forget the stored token (**consistency token 2, next train**). |
@@ -1296,6 +1298,8 @@ nothing is created or deleted.
 Poll `GET /api/databases/{name}` until `state=Active` before schema apply.
 
 (**Replication-Build-1, next train**) On the primary of a replica set, a replicated database's create answers `201` once a majority of the data-bearing members holds it; else `504 WRITE_CONCERN_TIMEOUT` — the database is created on that member, and a failover before a majority holds it can lose it. A standalone, a one-member set and a `DoNotReplicate` database answer at once.
+
+(**Replication-Build-2, next train**) **409 `REPLICA_SET_ROOT_BUDGET_EXCEEDED`:** on a member of a replica set, a replicated database's create that would make a member hold more replicated databases — live, and dropped ones still kept — than the set's root budget (the [status route](#get-adminreplicationstatus)'s `rootBudget`, 256: every election message carries each one). Nothing is created. Drop a replicated database you no longer need, or create this one with `replicationMode: DoNotReplicate`.
 
 ---
 
@@ -5739,6 +5743,7 @@ What a reader can rely on:
 | `aouda.replication.role_state` | gauge | `role` | `1` for this node's role, `0` for the others |
 | `aouda.replication.lag_bytes` | gauge | `database` | how far this node is behind the primary it hears; only on a node that is not `primary` or `standalone`; **no point when the primary's position is not known** (`S22`'s rule: unknown is not zero) |
 | `aouda.replication.connected_secondaries_count` | gauge | — | streams open; only on a primary |
+| `aouda.replication.election_handshakes_total` | counter | — | election-channel connections this node dialed since the start, its heartbeats' and its vote requests', each counted as its dial starts (a failed dial counts too); with one kept connection per peer it stays flat while the members stay up and hear each other, so its rate is the handshakes per second a restart costs; while a member is cut off, each peer dials it again once a heartbeat interval (each failed dial counts), and a kept connection that carried nothing for an election timeout is dialed again (`ELECTION_HEARTBEAT_REDIAL`), so a pause longer than an election timeout costs one dial on each side; `0` on a standalone (**Replication-Build-2, next train**) |
 | `aouda.scrubber.passes_total` | counter | `database` | passes completed since open |
 | `aouda.scrubber.checked_bytes_total` | counter | `database` | bytes whose checksum was checked, since open |
 | `aouda.scrubber.checked_frames_total` | counter | `database` | frames checked, since open |
@@ -5827,7 +5832,7 @@ Every error the backup controller raises is a JSON body with `error` (the messag
 | `BACKUP_TARGET_TIME_INVALID` | 400 | `targetTime` in the future, or at or before the set's cut; or the set is exact-restore-only (a member recorded no WAL root) |
 | `PITR_WINDOW_UNAVAILABLE` | 409 | the local WAL and the archive do not cover the window, or an archived segment of it is not the whole segment its manifest entry spans (cut short, damaged or longer; the message names its seq — **Durability-1, next train**); every member's window is checked before any engine stops, so nothing was changed — except for a segment that can only be read when it is staged: the member's files were restored by then, and the message ends `The database '<db>' refuses to open (RESTORE_INCOMPLETE) until a restore of it completes.` |
 | `PITR_BULK_LOAD_UNAVAILABLE` | 409 | a bulk load committed before the target has no files in the store or the archive |
-| `PITR_KEYLESS_DELETE_UNRESOLVED` | 409 | a delete of a keyless table's row that the restore cannot apply |
+| `PITR_KEYLESS_DELETE_UNRESOLVED` | 409 | (**Replication-Build-2, next train**: no longer sent — a table without a primary key restores exactly to any target) a delete of a keyless table's row that the restore cannot apply |
 | `PITR_FAILED` | 500 | staging or replay failed; the database is quarantined (`POST /api/databases/{db}/unquarantine` after the cause is fixed) |
 | `BACKUP_RESTORE_FAILED` | 500 | any other failure in a restore |
 | `BACKUP_BLOB_DAMAGED` | 409 | restore: a blob of the set or the WAL archive does not match its key (its SHA-256 or its length); the message names the file, the database and the set, and the members already restored. Nothing was written under that file's name; the database the restore stopped in, if the restore had started changing it, is quarantined with `RESTORE_INCOMPLETE` until a restore of it completes — the message says which |
@@ -5840,8 +5845,8 @@ Every error the backup controller raises is a JSON body with `error` (the messag
 | `BACKUP_BRANCH_UNAVAILABLE` | 409 | a branch could not be captured |
 | `BACKUP_DATABASE_NOT_OPEN` | 409 | backup: a registered database is not open — listed in `Aouda:SkipDatabases`, or quarantined; the message names it and why, and no set was taken (it was `400 BACKUP_DESTINATION_UNAVAILABLE`) |
 | `WRITE_CONCERN_TIMEOUT` | 504 | restore, on a replica set's primary (**Replication-Build-1, next train**): the restore replaced the set's replicated databases on this member and a majority did not acknowledge the roots the message names in time |
-| `REPLICATION_POSITIONAL_DELETES_UNSUPPORTED` | 400 | restore into a member of a replica set (**Replication-Build-1, next train**): a replicated database of the set holds a table whose deletes name rows by position (no primary key, a `Recent` or `BestEffort` key, an edge table); the message names the database and the table, and nothing was changed |
 | `BACKUP_JOB_NOT_FOUND` | 404 | `jobs/{id}`: the server process does not know the job — a process keeps its running job and its newest 20 finished ones in memory, and a restart forgets them; the run history (`GET /admin/backup/runs`) has every finished run by the same id (**StudioControl S05, next train**) |
+| `REPLICA_SET_ROOT_BUDGET_EXCEEDED` | 409 | restore, on a member of a replica set (**Replication-Build-2, next train**): restoring the set makes each of its databases a new replicated root (a replaced database's old one is kept dropped beside it), and that would make a member hold more than the set's root budget (the status route's `rootBudget`). Decided before anything is probed, staged, dropped or stopped: nothing was changed. Remedy: drop a replicated database you no longer need, then restore again; or restore offline (`aouda backup restore --to`) |
 
 #### `POST /admin/backup/trigger`
 
@@ -5999,7 +6004,7 @@ An optional JSON body may carry `targetTime` for point-in-time recovery (PITR). 
 |-------|------|---------|-------------|
 | `targetTime` | string? (ISO-8601) | null | Restore to the last transaction whose commit time is `<=` this instant. Null = exact restore. Compared in UTC. |
 
-(**Replication-Build-1, next train**) **In a replica set**, both restore routes run on the primary only: on another member they answer `503 READ_ONLY`. A set whose replicated databases hold a table whose deletes name rows by position is refused first, `400 REPLICATION_POSITIONAL_DELETES_UNSUPPORTED`, nothing changed. On the primary an exact restore **replaces** each replicated database of the set: the database's current log ends with a drop frame, the restored database is a new log, and the call answers once a majority of the data-bearing members holds both — else `504 WRITE_CONCERN_TIMEOUT`, naming them (the restore is done on that member; a failover before a majority holds it can undo it). A point-in-time recovery on the primary is a replacement too: each replicated database's log is replayed to the target beside it and the recovered database becomes a new log whose first frame opens it in the primary's term; the call answers at a majority as an exact restore does. A point-in-time recovery on any member of a replica set — a set with one data-bearing member included — makes **every** database it recovers a new log, a `DoNotReplicate` database too (only the replicated ones of a set with two or more data-bearing members are also ended with a drop frame), and it never moves the node's term: a consistency token of a write the recovery undid answers `TOKEN_EPOCH_SUPERSEDED`. On a standalone the recovered database keeps its log and the node takes a new term. Every replicated database of the set is restored beside itself before any log is ended with its drop frame: a restore that fails before that answers with nothing dropped or changed.
+(**Replication-Build-1, next train**) **In a replica set**, both restore routes run on the primary only: on another member they answer `503 READ_ONLY`. A set's replicated databases restore whatever keys their tables have — a keyless table among them (**Replication-Build-2, next train**: the refusal of such a set is gone). On the primary an exact restore **replaces** each replicated database of the set: the database's current log ends with a drop frame, the restored database is a new log, and the call answers once a majority of the data-bearing members holds both — else `504 WRITE_CONCERN_TIMEOUT`, naming them (the restore is done on that member; a failover before a majority holds it can undo it). A point-in-time recovery on the primary is a replacement too: each replicated database's log is replayed to the target beside it and the recovered database becomes a new log whose first frame opens it in the primary's term; the call answers at a majority as an exact restore does. A point-in-time recovery on any member of a replica set — a set with one data-bearing member included — makes **every** database it recovers a new log, a `DoNotReplicate` database too (only the replicated ones of a set with two or more data-bearing members are also ended with a drop frame), and it never moves the node's term: a consistency token of a write the recovery undid answers `TOKEN_EPOCH_SUPERSEDED`. On a standalone the recovered database keeps its log and the node takes a new term. Every replicated database of the set is restored beside itself before any log is ended with its drop frame: a restore that fails before that answers with nothing dropped or changed.
 
 #### `POST /admin/backup/restore`
 
@@ -6064,7 +6069,7 @@ PITR stops at the last transaction whose `TxCommit` is `<= targetTime` (ADR 0044
 |--------|------|
 | 400 Bad Request | `BACKUP_REQUEST_INVALID` (neither field); `BACKUP_TARGET_TIME_INVALID` (`targetTime` in the future, or at or before the set's cut — the message names both instants — or the set is exact-restore-only); `BACKUP_MANIFEST_REFUSED` or `BACKUP_SET_REFUSED` (another format); `BACKUP_DESTINATION_UNAVAILABLE` (a member's backup cannot be read) |
 | 404 Not Found | `BACKUP_NOT_FOUND`: the set does not exist at the destination, or no complete set lies at or before `targetTime` |
-| 409 Conflict | `BACKUP_IN_PROGRESS`; `BACKUP_SET_INCOMPLETE`; `PITR_WINDOW_UNAVAILABLE` (the WAL archive does not reach back to the set's replay position, or a PITR from a set that predates an exact restore has no archive, or an archived segment of the window is not whole — **Durability-1, next train**); `BACKUP_BLOB_DAMAGED`; `PITR_BULK_LOAD_UNAVAILABLE`; `PITR_KEYLESS_DELETE_UNRESOLVED`; `RESTORE_LEAVES_NO_OPERATOR` (the set would leave nobody able to sign in and operate the server; nothing was changed) |
+| 409 Conflict | `BACKUP_IN_PROGRESS`; `BACKUP_SET_INCOMPLETE`; `PITR_WINDOW_UNAVAILABLE` (the WAL archive does not reach back to the set's replay position, or a PITR from a set that predates an exact restore has no archive, or an archived segment of the window is not whole — **Durability-1, next train**); `BACKUP_BLOB_DAMAGED`; `PITR_BULK_LOAD_UNAVAILABLE`; `RESTORE_LEAVES_NO_OPERATOR` (the set would leave nobody able to sign in and operate the server; nothing was changed); `REPLICA_SET_ROOT_BUDGET_EXCEEDED` (on a replica set's member, the restore would pass the set's root budget; nothing was changed — **Replication-Build-2, next train**) |
 | 500 Internal Server Error | `PITR_FAILED`: staging or replay failed (**BL-980, 0.4.0**) — among them a replay that meets a WAL frame or catalog-DDL record this build does not read; the body names the database. A failed replay quarantines that database; retry via `POST /api/databases/{db}/unquarantine` (the open resumes the replay where it stopped, and the saved progress covers each schema change it had applied — **Durability-1, next train**; a keyless table's rows an interrupted open had flushed before their deletes were read cannot be resumed: *Run the restore again; it starts from the backup.*) — except an auth database's, which runs on its staged copy before the swap: a refusal there leaves the auth database in place, unquarantined. `BACKUP_RESTORE_FAILED` for any other failure, among them a member whose files were restored and that did not open — the message names it, its quarantine and its cause, and `Restored and open: <names>` (a point-in-time restore answers this as `PITR_FAILED`) — and a database outside the set that was open before the restore and did not reopen after it: `Not in the set, and did not reopen: '<db>': <state>: <cause>` (one that was not open before — quarantined, skipped — is not named) |
 | 503 Service Unavailable | `BACKUP_ENGINE_NOT_READY`; `BACKUP_DESTINATION_UNAVAILABLE` |
 | 507 Insufficient Storage | `DISK_FULL`: the data directory's volume cannot hold the restore — what it writes (every member's backed-up files, the copy each auth database is restored into, the WAL a point-in-time restore stages) and a margin of 16 MiB and 5 %. The message names the bytes needed and the bytes free; `Retry-After: 30`; the body has `error` and `code` (no `remedy`: the middleware answers it, as for every `507`). What an in-place restore deletes first is not credited |
@@ -6269,6 +6274,10 @@ Get replication status: this node's own, and the replica set's members as this n
   "writeMajorityHeard": ["node-a:5433", "node-b:5433", "node-c:5433"],
   "writeMajorityNeeded": 2,
   "canAcceptWrites": true,
+  "leaseGeneration": null,
+  "rootBudget": 256,
+  "rootsHeld": 4,
+  "rootsHeardLargest": 4,
   "perDatabaseLag": {
     "app": {
       "walPosition": 1000,
@@ -6277,51 +6286,64 @@ Get replication status: this node's own, and the replica set's members as this n
       "tokenCoveredPosition": 1000,
       "bulkLoadHold": null,
       "appliedPosition": null,
-      "applyStopped": null
+      "applyStopped": null,
+      "logIntakeStopped": null,
+      "historyHead": { "term": 3, "start": 4096, "writer": "6751c41254264939819d677a00990190" }
     }
   },
   "members": [
     {
       "address": "node-a:5433",
+      "nodeId": "6751c41254264939819d677a00990190",
       "role": "Primary",
       "isSelf": true,
-      "temperatureProfile": "Balanced",
       "isHidden": false,
       "isReadCandidate": true,
-      "perDatabaseStatus": { "app": { "walPosition": 1000, "lagBytes": 0 } }
+      "recovering": false,
+      "perDatabaseStatus": { "app": { "walPosition": 1000, "lagBytes": 0, "acknowledgedPosition": null } }
     },
     {
       "address": "node-b:5433",
+      "nodeId": "0b3f6c1e2d4a4f8e9a7c5d3b1e0f2a4c",
       "role": "Secondary",
       "isSelf": false,
-      "temperatureProfile": "Balanced",
       "isHidden": false,
       "isReadCandidate": true,
-      "perDatabaseStatus": { "app": { "walPosition": 700, "lagBytes": 300 } }
+      "recovering": false,
+      "perDatabaseStatus": { "app": { "walPosition": 700, "lagBytes": 300, "acknowledgedPosition": 640 } }
     },
     {
       "address": "node-c:5433",
-      "role": "Secondary",
+      "nodeId": null,
+      "role": "Unknown",
       "isSelf": false,
-      "temperatureProfile": "Balanced",
       "isHidden": false,
-      "isReadCandidate": true,
-      "perDatabaseStatus": {
-        "app": { "walPosition": 1000, "lagBytes": 0 },
-        "archive": { "walPosition": 10, "lagBytes": null }
-      }
+      "isReadCandidate": false,
+      "recovering": null,
+      "perDatabaseStatus": {}
     }
   ]
 }
 ```
 
-The top-level `lagBytes` is this node's, the largest of its databases; `0` on a primary and on a standalone server.
+The top-level `lagBytes` is this node's, the largest of its databases; `0` on a primary and on a standalone server. (**Replication-Build-2, next train**) It is `null` on any other node that knows no position its term's primary named (it was `0`).
 
 (**BL-1442, next train**) `term` is this node's durable election term, the one counter a replica set fences with; it replaces `fencingToken`, which carried the same number. (**w:majority by membership, next train**) `writeMajority` is `"available"` on the primary of a replica set while it hears, within `ElectionTimeoutMs`, enough data-bearing members to achieve a `w:majority` write (`writeMajorityHeard`, itself first, against `writeMajorityNeeded`, ⌊N/2⌋ + 1), and `"unavailable"` while it does not; the primary logs `WRITE_MAJORITY_UNAVAILABLE set=<name> heard=<k> needed=<m>` and `WRITE_MAJORITY_AVAILABLE …` once per change, and the gauge `aouda.replication.write_majority_available_state` follows it. All three are `null` on any other node.
 
+(**Replication-Build-2, next train**) `leaseGeneration` is the lease generation this node uses when its set's tie-breaker is a lease in an S3-compatible store ([form 3](../guides/replication.md#the-lease-in-an-s3-compatible-store-form-3)): the lease object is `<key>.g<leaseGeneration>`, and you may delete every `<key>.g<n>` below it (below the lower of the two data members' values, when they differ). It is `0` while the node knows no generation yet (a set's first start), and `null` on a node whose set has no lease and on a standalone server.
+
+(**Replication-Build-2, next train**) `rootBudget` is the most replicated databases a member of this replica set may hold — live ones, and dropped ones a member keeps until every member holds the drop and it is forgotten — because every election message carries each one; `rootsHeld` is how many this node holds, and `rootsHeardLargest` the most a member reported in its last heartbeat (`null` until one is heard). A database create, a restore or a declaration reload that would take a member past `rootBudget` is refused with `409 REPLICA_SET_ROOT_BUDGET_EXCEEDED`, nothing changed — counting what each member is bound to hold: this node's databases, plus the dropped ones a member reported that this node no longer keeps (it receives every one this node holds), and never less than the most a member reported; a node-local (`DoNotReplicate`) database does not count. All three are `null` on a standalone server and a one-member set.
+
 `perDatabaseLag` has one entry per database this node has a position for, and is this node's own view. `primaryPosition` is the
 primary's position as this node knows it — on a primary and on a standalone server its own (it was `0` there, or
-a dead predecessor's after a failover) — and `0` when it is not known, with a `lagBytes` of `0`. (**Lead S18a, 0.6.0**) `tokenCoveredPosition` is the position a consistency token for that database is covered at here: on a replica its applied
+a dead predecessor's after a failover). (**Replication-Build-2, next train**) The positions a node learns from a primary belong to that primary's
+term: a node keeps one record of the primary's node id, its term and its ends, every role change clears it, and a dropped database leaves it.
+`primaryPosition` and `lagBytes` are **`null` when this node does not know the position its term's primary named** — before it has heard a
+primary, and after its term moved past its primary's (it voted in a failover) until the new primary is heard. They were `0`, which read as
+"no lag", and a promoted node's lag was measured against its predecessor's last heartbeat. Every replicated database open on the node is
+listed (a database used to enter only at its first write or applied frame after a start), and `historyHead` is its log's last epoch —
+`{ "term", "start", "writer" }`, the writer's node id, as the history's entry and the `EPOCH_OPENED` log line name it — or `null` when the
+log has no history yet. A sampler that collects every member's heads sees two writers of one term without reading a volume. (**Lead S18a, 0.6.0**) `tokenCoveredPosition` is the position a consistency token for that database is covered at here: on a replica its applied
 position, and never past an accepted bulk load that is not visible here yet — `bulkLoadHold` names the earliest such load (`position`
 is the head it was accepted at, which tokens stop at; `loadsHeld` counts every such load), `null` when there is none. A replica holds an
 accepted load from the accept in its log until it has catalogued the load or seen it aborted; the former hold on a load's closing frame
@@ -6348,6 +6370,29 @@ stop is not a frame's (`stream-frame-corrupt`: the stream failed its integrity c
 log as well); `retainedWalBytes` is the log the database keeps from its replay position — where a restart of the node replays from — to its end. The replica keeps appending and acknowledging
 its log while its apply is stopped. The counter `aouda.replication.apply_stops_total` counts stops since the start.
 
+(**Replication-Build-2, next train**) `logIntakeStopped` is `null` unless the database's **log intake** is stopped on this replica: its
+stream received bytes of the database — frames for its log, a bulk load's store files or an image — that the node's disk could not take
+because it is full. Nothing past `position` (the end of the node's log of the database) is appended or acknowledged, so the replica falls
+behind and counts toward no `w:majority` write, and while its log is behind its peers' it cannot be elected (a vote it casts must be
+written to its own disk first, so a full disk can withhold its votes too). It is not a stopped apply (`applyStopped` stays `null`: the apply
+refused nothing) and needs no operator action beyond freeing space: the stream retries with a backoff (up to 30 s), and the field is `null`
+again once a write succeeds. A full disk can also **stop** the database's log (a failed sync, or a short write that could not be rolled
+back): such a log takes nothing until the database is reopened (a restart), so it is not shown here — `GET /health` names it
+(`failStoppedDatabases`), and the node logs `LOG_INTAKE_WITHDRAWN database=<db>` if a stop was shown before.
+
+```json
+"logIntakeStopped": {
+  "reason": "disk-full",
+  "position": 974,
+  "detail": "The disk holding the WAL is full: the request was not applied. Free space and retry.",
+  "sinceUtc": "2026-12-08T00:54:31.5120000Z"
+}
+```
+
+`reason` is `disk-full`; `sinceUtc` is the first failure of this stop. The node logs `LOG_INTAKE_STOPPED database=<db> reason=disk-full
+position=<p>` when the stop begins and `LOG_INTAKE_RESUMED database=<db>` when it ends. Only the member whose disk is full reports it — ask
+that member's status; the primary's `members` show it as a member whose `walPosition` does not move.
+
 (**Replication-Build-1, next train**) A member has no `subscriptions` any more: replication is chosen per database (its `replicationMode`), never per table or per replica, and `GET /admin/replication/coverage` is gone (`404`).
 
 (**BL-1466, 0.13.1**) `members` is the topology's member list with what the anonymous topology does not carry. **Which secondary is
@@ -6356,127 +6401,116 @@ holds the node itself.
 
 | Member field | Meaning |
 |---|---|
-| `address`, `role`, `isSelf`, `temperatureProfile`, `isHidden`, `isReadCandidate` | as in the [topology](#get-adminreplicationtopology) |
-| `perDatabaseStatus` | database name → `{ "walPosition", "lagBytes" }`. `walPosition` is where the member is in that database's log; `lagBytes` is how many WAL bytes that is behind the primary, `0` for the primary itself. `lagBytes` is **`null` when this node does not know the primary's position** for the database, and a member this node has not heard from has an **empty** `perDatabaseStatus`: both are *unknown*, not *no lag*. Until this release an unknown lag was `0`, and so was every secondary's when the primary was asked and the asked node's own |
+| `address`, `role`, `isSelf`, `isHidden`, `isReadCandidate` | as in the [topology](#get-adminreplicationtopology) |
+| `nodeId` | (**Replication-Build-2, next train**) The member's node id, 32 lowercase hex — the one its election messages, its stream and its epochs' writer carry, and `GET /admin/node` answers. This node's own for itself; a member's from its last heartbeat (on the primary, from its stream connection when no heartbeat was heard); `null` when unknown |
+| `recovering` | (**Replication-Build-2, next train**) The member says it is recovering: it votes and stands for election only once every replicated database it holds has caught up to the point the set had when it joined or restarted. This node's own for itself, a member's from its last heartbeat; `null` when never heard |
+| `perDatabaseStatus` | database name → `{ "walPosition", "lagBytes", "acknowledgedPosition" }`. `walPosition` is where the member is in that database's log; `lagBytes` is how many WAL bytes that is behind the primary, `0` for the primary itself. `lagBytes` is **`null` when this node does not know the primary's position** for the database, and a member this node has not heard from has an **empty** `perDatabaseStatus`: both are *unknown*, not *no lag*. Until this release an unknown lag was `0`, and so was every secondary's when the primary was asked and the asked node's own (**Replication-Build-2, next train**) `acknowledgedPosition` is, on the primary, the end of that database the member acknowledged on its stream connection — the connection its certificate names, joined to the member by node id, never by a network endpoint — and `null` on any other node or before its first acknowledgement |
 
 ---
 
-### Cluster Lifecycle Endpoints
+### Cluster Endpoints
 
 All endpoints are under `/admin/cluster/`.
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `POST` | `/admin/cluster/join` | Join a running cluster |
-| `DELETE` | `/admin/cluster/leave` | Leave the current cluster (revert to standalone) |
-| `POST` | `/admin/cluster/promote` | Promote this node to primary via election |
-| `POST` | `/admin/cluster/failover` | Step down this primary and trigger a new election |
-| `POST` | `/admin/cluster/drain/{nodeAddress}` | Mark a member as draining |
-| `GET` | `/admin/cluster/config` | Get current cluster configuration |
-| `PATCH` | `/admin/cluster/config` | Update mutable cluster configuration fields |
+| `POST` | `/admin/cluster/promote` | Make this node the primary: by hand (`down`) in a two-data-member set, else an election started here |
+| `POST` | `/admin/cluster/failover` | The planned switchover: this primary hands over to a replica that holds its every end |
+| `GET` | `/admin/cluster/config` | Get the cluster configuration this node runs with |
 
-#### `POST /admin/cluster/join`
+(**Replication-Build-2, next train**) **Membership is static.** A replica set is `Aouda:ReplicaSet` — its `Name`, its `Members` and the
+timings — configured identically on every member; a change of members, or of the heartbeat interval or election timeout, is a
+configuration change and a restart of every member. The routes that changed it at runtime are removed: `POST /admin/cluster/join`,
+`DELETE /admin/cluster/leave` and `POST /admin/cluster/drain/{nodeAddress}` answer `404`, and `PATCH /admin/cluster/config` answers `405`.
+A server started with `--join` or `--role` (`Aouda:Join`, `Aouda:Role`), or with `Aouda:ReplicaSet:ThisNode:TemperatureProfile` or
+`…:HotTableHints`, is refused at start with `SETTING_REMOVED`, naming the setting. A cluster record saved by an older build's join in the
+`_settings` database is not read (`CLUSTER_RECORD_IGNORED` is logged at start). To take a node out of a set, stop it, remove
+`Aouda:ReplicaSet` and run `aouda replication clear-member --data-dir <dir>` on its data directory.
 
-Join this node to a running replica set while the server is running.
-Idempotent: repeating the same call returns 200 without restarting replication.
+#### `POST /admin/cluster/promote`
 
-**Request body:**
+(**Replication-Build-2, next train**) Make this node the primary. Answered once the outcome is known — before, it answered `200` "Election
+started" before anything was known, and in a two-member set with the other member down nothing happened. CLI: `aouda cluster promote
+[--down <address>]`.
 
-```json
-{
-  "replicaSetName": "rs0",
-  "primaryAddress": "primary:5000",
-  "thisNodeAddress": "this:5001",
-  "role": "secondary"
-}
-```
+**Body** (optional): `{ "down": "<member address>" }` — the other member of a set of **two data-bearing members with no tie-breaker**, as
+`Aouda:ReplicaSet:Members` names it, **stopped or cut off from its clients**.
 
-`role` is optional: `"secondary"` (default) or `"witness"` (arbiter — votes but stores no data).
-
-**Responses:**
-
-| Status | Meaning |
-|--------|---------|
-| `200` | Joined successfully (or already a member of this cluster) |
-| `409` | Node is already a member of a different cluster — call `DELETE /admin/cluster/leave` first |
-
-**200 response:**
-
-```json
-{ "message": "Joined cluster successfully", "replicaSetName": "rs0" }
-```
-
-After a successful join, `cluster-state.json` is written to `{dataPath}/cluster-state.json`.
-On the next server restart the node reconnects automatically without the `--join` flag.
-
----
-
-#### `DELETE /admin/cluster/leave`
-
-Remove this node from its cluster and revert to standalone mode.
-Idempotent: safe to call when already standalone.
+- **Two data-bearing members, no tie-breaker.** The node probes the other member. If it answers, the promote is an ordinary election with
+  both votes (an answer wins over `down`: a member that answers is not down), or `primary alive` if the other member is the primary — step
+  it down first. If it does not answer and `down` names it, the node promotes itself **by hand** in the smallest term above every term it
+  knows whose parity is its position among the two members (lower-cased, sorted): the two members' by-hand terms never collide, so
+  promotes on both sides of a partition take two terms and, healed, converge on the higher. Every write acknowledged at `w:majority` (both
+  members) is on the promoted node. Writes the old primary acknowledged at `w:1` and the new one never received read `TOKEN_EPOCH_SUPERSEDED`
+  — and a wrong `down` (the other member was alive and serving its clients) loses every `w:1` write it takes until it hears the new term.
+  A node that was promoted by hand and **restarts while the other member is still down needs the promote again**: it cannot tell "the other
+  is down" from "the other was promoted while I was down".
+- **Any other set** (three or more data-bearing members, or a tie-breaker): the promote is an election started on this node — a pre-vote
+  first, so a healthy primary is never deposed by it. `down` is refused (`no by-hand in this shape`).
 
 **Response (200):**
 
 ```json
-{ "message": "Left cluster, now running as standalone" }
+{
+  "term": 7,
+  "databases": [
+    { "name": "orders", "end": 1203344, "primaryEndLastHeard": 1250210 },
+    { "name": "archive", "end": null, "primaryEndLastHeard": 88120 }
+  ],
+  "message": "This node is the primary of term 7. ..."
+}
 ```
 
----
+`end` is this node's durable end of the database's log when it was promoted; `primaryEndLastHeard` the old primary's end it last heard
+(`null` when none) — the difference is a lower bound of the replication lag the promote gave up. A database with `"end": null` is one this
+node does not hold: **the old primary drops it when it rejoins** — copy what you need from it before you start it again.
 
-#### `POST /admin/cluster/promote`
+**Refusals:** `409 PROMOTE_REFUSED`, nothing changed, with `details.reason`:
 
-Trigger an election to promote this node to primary.
-Only meaningful on a secondary node.
+| `details.reason` | Meaning |
+|---|---|
+| `already primary` | This node is the primary |
+| `not eligible` | An arbiter, a hidden, backup or priority-0 member, or no member of a set |
+| `not seeded` | The node has not learned the set's term since it lost its election state |
+| `not recovered` | The node lost data and has not caught up to what it may have acknowledged; `details.database` names the database |
+| `bootstrapping` | A replicated database has no complete copy yet (`details.database`) |
+| `apply stopped` | A replicated database's apply is stopped (`details.database`; `REPLICA_APPLY_STOPPED`) |
+| `name collision` | Two databases of one name on two roots (`details.database`) |
+| `no by-hand in this shape` | `down` given outside two data-bearing members with no tie-breaker |
+| `primary alive` | `details.member` answered that a primary is alive: step it down first (`aouda cluster step-down`) |
+| `election lost` | The election (its pre-vote or its vote) was lost; `details.voterReason` / `voterReasonText` is the voter's reason |
+| `member not named` | The other member (`details.member`) did not answer and `down` did not name it — make sure it is stopped, then repeat with `down` |
 
-**Responses:**
-
-| Status | Meaning |
-|--------|---------|
-| `200` | Election started |
-| `400` | Already primary, node is an arbiter, or node is not in a cluster |
+```json
+{ "error": "reason=member not named: 'db-b:5433' did not answer; ...", "code": "PROMOTE_REFUSED",
+  "details": { "reason": "member not named", "member": "db-b:5433", "term": 4 } }
+```
 
 ---
 
 #### `POST /admin/cluster/failover`
 
-Step down this primary and trigger a new election among remaining members.
-Only callable on the current primary.
+(**Replication-Build-2, next train**) The planned switchover, on the primary (CLI `aouda cluster step-down`): the primary stops taking writes
+(a write is refused `NOT_PRIMARY`), flags *stepping down* in its heartbeat and waits — at most `ElectionTimeoutMs` — until one replica has
+acknowledged the end of the log of every replicated database (the end is final once writes stop, so an `os` database's writes, acknowledged
+`w:1` before their sync, are covered too); then it steps down and the replica is elected in the next term. Nothing
+acknowledged is lost, `w:1` included. Before, it stepped down at once and started an election on itself.
 
-**Responses:**
+**Response (200):** `{ "term": 4, "message": "This node stepped down from term 4; ..." }`
 
-| Status | Meaning |
-|--------|---------|
-| `200` | Primary stepped down, election triggered |
-| `400` | Node is not the current primary or not in a cluster |
-
----
-
-#### `POST /admin/cluster/drain/{nodeAddress}`
-
-Mark a member node as draining. The drain state is visible in `GET /admin/cluster/config`
-and is reset on server restart (in-memory only — operational state, not persisted).
-
-**Path parameter:** `nodeAddress` — host:port of the member to drain.
-
-**Responses:**
-
-| Status | Meaning |
-|--------|---------|
-| `200` | Node marked as draining |
-| `404` | Unknown node address |
-
-**200 response:**
-
-```json
-{ "nodeAddress": "node1:5000", "isDraining": true }
-```
+**Refusals:** `409 STEP_DOWN_REFUSED` with `details.reason`: `not primary` (nothing was done); `replica behind` — no replica acknowledged
+this node's end on `details.databases` in time; `check failed` (**Replication-Build-2, next train**) — the switchover's fence, or the node's
+read of whether a replica holds its ends, failed (a local error; the server's log line `SWITCHOVER_CHECK_FAILED` names it, the answer does not). After `replica behind` or `check failed` the node is never
+left without a writer: `details.writable` says what it is now — `true`, the writer of its term again (it takes writes as before; retry once
+the replica has caught up or the error is fixed), or `false`, a replica, with `details.demotedBy` naming why: `higher term` (a candidacy or a
+later primary reached it meanwhile), `another demotion` (a demotion at its own term) or `reopen failed` (its logs could not be reopened for
+writes on this node). A node that is a replica takes no writes; the set elects a primary as it does after any step-down.
 
 ---
 
 #### `GET /admin/cluster/config`
 
-Get the current cluster configuration.
+Get the cluster configuration this node runs with.
 
 **Standalone response (200):**
 
@@ -6491,37 +6525,14 @@ Get the current cluster configuration.
   "mode": "cluster",
   "replicaSetName": "rs0",
   "members": [
-    { "address": "node1:5000", "isDraining": false },
-    { "address": "node2:5000", "isDraining": true }
+    { "address": "node1:5000" },
+    { "address": "node2:5000" }
   ],
   "thisNode": { "address": "node1:5000", "priority": 5, "arbiter": false },
   "heartbeatIntervalMs": 2000,
   "electionTimeoutMs": 10000
 }
 ```
-
----
-
-#### `PATCH /admin/cluster/config`
-
-Update mutable cluster configuration fields without a restart.
-
-**Mutable fields:** `heartbeatIntervalMs`, `electionTimeoutMs`
-
-**Immutable fields (rejected with 400):** `replicaSetName`, `members`, `thisNode`
-
-**Request body (all fields optional):**
-
-```json
-{ "heartbeatIntervalMs": 3000 }
-```
-
-**Responses:**
-
-| Status | Meaning |
-|--------|---------|
-| `200` | Updated; body is the new `ClusterConfigResponse` |
-| `400` | Immutable field supplied (body lists mutable fields) or node is standalone |
 
 ---
 
@@ -6724,7 +6735,7 @@ All endpoints are under `/admin/node`.
 
 ```json
 {
-  "nodeId": "MYMACHINE-12345",
+  "nodeId": "6751c41254264939819d677a00990190",
   "address": "localhost:5000",
   "role": "Standalone",
   "version": "0.1.0",
@@ -6748,6 +6759,10 @@ All endpoints are under `/admin/node`.
   }
 }
 ```
+
+(**Replication-Build-2, next train**) `nodeId` is the node id: 32 lowercase hex, kept in the data directory across restarts — the id a
+replica set's election and stream carry, every epoch's writer names and `GET /admin/replication/status` shows per member. It was
+`<machine>-<pid>`, new at every start.
 
 `disk` and `cpu` (**next train**). A figure the server cannot read is `null`, never `0`.
 
@@ -6826,10 +6841,11 @@ server. Replication itself stays documented as not supported until the replica-s
 
 #### `GET /admin/replication/topology`
 
-Get cluster topology: the replica set's name, its members (address, role, temperature profile, hidden, read candidate), the
-read candidates and the primary. No credential is needed — a node joining with `--join` reads it before it has one — so it names no
+Get cluster topology: the replica set's name, its members (address, role, hidden, read candidate), the
+read candidates and the primary. No credential is needed, so it names no
 database and carries no WAL position or table subscription (**BL-1466, 0.13.1**). A member has **exactly** the
-six fields below: `perDatabaseStatus` and `subscriptions`, sent as `{}` and `null` since 0.13.1, are removed. Per-database positions and
+five fields below: `perDatabaseStatus` and `subscriptions`, sent as `{}` and `null` since 0.13.1, are removed, and (**Replication-Build-2, next train**) so is
+`temperatureProfile` — temperature profiles were removed, nothing read them. Per-database positions and
 lag are on the admin-only [`GET /admin/replication/status`](#get-adminreplicationstatus) as `members`.
 
 **Response:**
@@ -6842,7 +6858,6 @@ lag are on the admin-only [`GET /admin/replication/status`](#get-adminreplicatio
       "address": "node1:5433",
       "role": "Primary",
       "isSelf": true,
-      "temperatureProfile": "Balanced",
       "isHidden": false,
       "isReadCandidate": true
     }
@@ -6851,6 +6866,14 @@ lag are on the admin-only [`GET /admin/replication/status`](#get-adminreplicatio
   "primary": "node1:5433"
 }
 ```
+
+(**Replication-Build-2, next train**) **A member this node cannot vouch for is not a read candidate.** A member this node has heard
+nothing from since it started is `role: "Unknown"`, and one silent past `ElectionTimeoutMs` (measured on this node's clock) is
+`role: "Failed"`; neither is in `readCandidates` and neither is `primary`. A member heard only as a deposed primary (a primary of a term
+older than this node's, which says it is alive and nothing of its role) is `"Unknown"` too. A member never heard from used to read
+`"Standalone"` and be a read candidate, and a member silent for an hour stayed one, so a client could route reads to a node nobody could
+reach. A hidden or backup member (its heartbeat's role) is never a read candidate. `primary` is the member heard as the primary of this
+node's term, never a deposed one, and `null` when this node knows no live primary of its term.
 
 ---
 
