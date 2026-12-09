@@ -1416,6 +1416,37 @@ the client's session like `AUTH_REFRESH_TOKEN_INVALID`: the SDK clears its token
 realtime transports stop reconnecting — sign in again for that database. See
 [Sessions](../reference/http-api.md#sessions).
 
+### MFA and password reset (**Hub-1, next train**)
+
+A password sign-in of an account that holds an active factor answers an `aal1` session with `MfaRequired = true` and `MfaFactors`
+(`MfaFactor(Id, Type, MaskedPhone, Status, CreatedAt)`). Step it up with a challenge and a code; `VerifyFactorAsync` adopts the new
+`aal2` session and raises `TokensChanged` with `SignedIn`, as `SignInAsync` does:
+
+```csharp
+var result = await client.Auth.SignInAsync("alice@example.com", password);
+if (result.MfaRequired)
+{
+    var challenge = await client.Auth.ChallengeFactorAsync(result.MfaFactors![0].Id);
+    await client.Auth.VerifyFactorAsync(challenge.ChallengeId, codeFromTheAuthenticatorApp, deviceInfo: "Alice's laptop");
+}
+
+// Enrol a TOTP factor (needs an aal2 session): show TotpUri as a QR code, and the recovery codes once
+var enrolment = await client.Auth.EnrollTotpFactorAsync();
+var first = await client.Auth.ChallengeFactorAsync(enrolment.FactorId);
+await client.Auth.VerifyFactorAsync(first.ChallengeId, firstCode); // activates the factor
+var factors = await client.Auth.ListFactorsAsync();
+await client.Auth.RemoveFactorAsync(enrolment.FactorId);          // needs an aal2 session too
+```
+
+An `aal1` session's `EnrollTotpFactorAsync` or `RemoveFactorAsync` throws `AoudaAuthenticationException` with `ErrorCode`
+`AUTH_MFA_STEP_UP_REQUIRED`. `RequestPasswordResetAsync(email)` asks for a code by e-mail and returns whether the address is known or
+not; `ResetPasswordAsync(email, code, newPassword)` sets the password, ends every session of the user and adopts the new one (an `aal1`
+session when the user holds an active factor: check `ListFactorsAsync()` and step up). A wrong or spent code throws with
+`AUTH_RESET_TOKEN_INVALID`, `AUTH_RESET_TOKEN_EXPIRED` or `AUTH_RESET_TOKEN_EXHAUSTED`. These seven calls are for an app's users: a
+client built with a key, and a client of the server's own auth, throw `InvalidOperationException` before any request. No exception they
+throw carries the code, the password or the session's token. `TotpEnrollment.ToString()` leaves out the URI, the secret and the
+recovery codes.
+
 ---
 
 ## 8c) Formula tables (**ADR 0072, 0.14.0**)
