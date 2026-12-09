@@ -1871,6 +1871,15 @@ A result's ordinary
 `MaxWalBytes`, so a result that is behind at a full WAL catches up by its apply, checkpoints, and releases the WAL it was pinning,
 without a rebuild; only a rebuild still waits.
 
+(**MqConverge, next train**) **An apply waits for a full log and for memory; it is not refused.** If the log is at `MaxWalBytes`
+when an apply is about to write, the apply waits, without holding its query's lock, until the log is back under `T26`, then
+applies; the query is not marked stale. An apply's memory is one grant that covers its batch and the result rows it reads back,
+asked before it takes the query's lock; it waits for that grant rather than being refused (see
+[Sizing](sizing.md)). So a failed apply's follow-up no longer requeues a rebuild "for capacity": an apply that still fails is marked
+stale and its query is rebuilt at once, as for any other failure. A `topNPerGroup` over another query's result loads that result once
+into memory; if that load is larger than any grant could hold, the query is rebuilt once and is maintained without the in-memory
+copy from then on (until the server restarts): correct, and slower.
+
 (**BL-785, 0.3.0**) The same holds when a [deferred pass](#deferred-loads) is refused memory part-way
 through writing a query. The query is deferred, not rebuilt in the same pass: it stays readable and stale, and later
 passes leave it alone until the retry rebuilds it. A refused rebuild no longer fails the pass for the
