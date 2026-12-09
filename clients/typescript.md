@@ -361,6 +361,11 @@ await access.roles.create({
 await access.principals.create({ name: 'ann@example.com', roles: ['member'], attributes: { rooms: ['room_42'] } });
 await access.principals.update('ann@example.com', { attributes: { rooms: ['room_42', 'room_43'] } });   // replaces the member
 
+// One page at a time (BL-2102, next train): at most `limit` (default 100), walked by `nextCursor`.
+const page = await access.principals.list({ q: 'ann', role: 'member', limit: 50 });
+const next = page.nextCursor ? await access.principals.list({ q: 'ann', role: 'member', limit: 50, cursor: page.nextCursor }) : null;
+const { principals: [byId] } = await access.principals.list({ ids: ['6f1c2b9e-4d1a-4c3e-9b7a-2f0e8d5c1a3b'] });
+
 await access.principals.create({ name: 'feeder', roles: ['writer'] });
 const { key, id } = await access.credentials('feeder').mintKey({ name: 'first' });   // `key` is in this answer once
 await access.credentials.revoke(id);
@@ -368,7 +373,7 @@ await access.credentials.revoke(id);
 
 | Call | Route |
 |---|---|
-| `principals.list` / `get` / `create` / `update` / `delete` | `/api/auth/{authDatabase}/principals[/{name}]` |
+| `principals.list(options?)` / `get` / `create` / `update` / `delete` | `/api/auth/{authDatabase}/principals[/{name}]`. `list` answers one page, `{ principals, total, nextCursor }`, and takes `q`, `ids`, `role`, `source`, `disabled`, `limit` and `cursor` ([Principal list](../reference/http-api.md#principal-list); **BL-2102, next train**) |
 | `roles.list` / `get` / `create` / `update` / `delete` | `/api/auth/{authDatabase}/roles[/{name}]` |
 | `signup.get` / `set` | `/api/auth/{authDatabase}/signup` |
 | `credentials(name).list` / `mintKey` / `addOidcTrust` | `…/principals/{name}/credentials`, `/keys`, `/oidc` |
