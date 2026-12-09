@@ -99,7 +99,9 @@ It works with `"enabled": false`: password self-signup and issuer sign-in are se
 
 ## Attributes
 
-An attribute is a named list of values on a principal. A statement's `where` reads it as `attributes.<name>`. Values are strings, numbers or booleans. Caps are enforced when the attribute is written (`400 AUTH_ATTRIBUTE_CAP`).
+An attribute is a named list of values on a principal. A statement's `where` reads it as `attributes.<name>`. A name matches `^[a-z][a-z0-9_]{0,62}$`. Values are strings and numbers; a boolean is refused. Caps are enforced when the attribute is written (`400 AUTH_ATTRIBUTE_CAP`): at most 1 000 values in one attribute and 5 000 across a principal.
+
+`PATCH …/principals/{name}` with `attributes` replaces them all. To add or remove values of one attribute without losing another writer's change, use `PATCH …/principals/{name}/attributes/{attr}` with `{ "add": [...], "remove": [...] }` ([Attribute values](../reference/http-api.md#attribute-values); **BL-2104, next train**). The server applies it to the stored value, as a set. Either route needs `manage` on the principal and coverage of everything the principal holds ([Grant only what you hold](authorization.md#grant-only-what-you-hold)).
 
 A missing attribute, a value that cannot be bound, or several values under a scalar operator match **no row**. They do not match every row.
 
