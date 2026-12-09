@@ -115,6 +115,8 @@ A role is a named bundle of statements in one auth database. Names are unique wi
 | `writer` | `read`, `write` and `delete` on `*/table/*`; `execute` on `*/query/*` and `*/mutation/*` |
 | `reader` | `read` on `*/table/*`; `execute` on `*/query/*` |
 
+None of the three reaches a table of an auth database: a wildcard (`*`, `*/table/*`) does not match one, only a statement that names the auth database does, and even then the data routes do not write it or read a table that holds a secret (**BL-2107, next train**; [Auth databases' tables](authorization.md#auth-databases-tables)). `admin` still manages principals, roles and keys through `/api/auth/{authDatabase}/…`.
+
 A role you declare is `source: declared` and is edited in `aouda.json`. A role created through the API is `source: runtime`. The built-in names cannot be declared again (`409 AUTH_BUILTIN_READ_ONLY` on a write).
 
 ## Declared and runtime
