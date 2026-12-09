@@ -453,6 +453,8 @@ Every code in this table uses one body. Null members are omitted. `suggestion`, 
 | 403 | `AUTH_POLICY_DENIED` | The statements allow it and the credential's limit does not. | `none`, `reason: credential-limit` |
 | 403 | `AUTH_ROW_DENIED` | A written row the `where` does not admit. | `grant` or `none` |
 | 403 | `AUTH_EMBARGO_UNSUPPORTED` | The surface cannot honour `embargoSeconds`. | `none` |
+| 403 | `AUTH_TABLE_READ_ONLY` | A data route asked to write a table of an auth database (or run a named mutation of one). Every caller (**BL-2107, next train**). See [Auth databases' tables](../auth/authorization.md#auth-databases-tables). | `none` |
+| 403 | `AUTH_TABLE_SECRET` | A data route asked to read an auth table that holds a secret column (or run a named query of an auth database). Every caller (**BL-2107, next train**). | `none` |
 | 400 | `AUTH_PUBLIC_UNRESTRICTED` | Public reach refused the policy write. | `add-where` or `none` |
 
 A `403` is logged once at Information with the code, the principal, the action, the resource and the remedy. Values in a `where` are not logged. A string shaped like a key is logged as `<redacted>`.
@@ -1226,7 +1228,7 @@ Lists databases visible to the caller.
 | Field | Type | Description |
 |-------|------|-------------|
 | `isInternal` | `boolean` | `true` for Aouda-owned infrastructure databases (`_serverauth`, `_settings`). These are hidden from the default list and must not be used as data-explorer targets. |
-| `isAuthDatabase` | `boolean` | `true` if this database contains auth system tables (`_users`, `_roles`, etc.). Application auth databases (`_auth`, `auth`, …) have `isInternal: false` and remain browsable in the data explorer. |
+| `isAuthDatabase` | `boolean` | `true` if this database holds an auth database's tables (`_principals`, `_roles`, …). Application auth databases (`_auth`, `auth`, …) have `isInternal: false`. **Their tables are not ordinary tables** (**BL-2107, next train**): no wildcard statement reaches them (only one that names the auth database, `auth/*` or `auth/table/…`), a table that holds a secret column is read by no data route (`403 AUTH_TABLE_SECRET`), no data route writes one (`403 AUTH_TABLE_READ_ONLY`), and their schema cannot be changed. Up to 0.18.0 they were browsable and writable like any table. See [Auth databases' tables](../auth/authorization.md#auth-databases-tables). |
 | `authDatabaseKind` | `"none"` \| `"server"` \| `"application"` | Identifies whether **this** database is an auth store. `"server"` is the server-level admin auth database (`/api/auth/admin/...`). `"application"` is an end-user auth database. `"none"` for regular data databases — this does **not** mean the data DB is unlinked. |
 | `auth.enabled` | `boolean` | `true` when this database is linked to an auth database. Always present on list/get/create. |
 | `auth.database` | `string` \| `null` | Linked auth database name, or `null` when unlinked. |
@@ -1243,7 +1245,7 @@ Aouda-owned infrastructure storage that is not an operator or application data t
 | `_serverauth` | `true` | `true` | `"server"` | `/api/auth/admin/...` |
 | `_settings` | `true` | `false` | `"none"` | `/admin/config`, `/admin/cluster`, `/admin/notifications` |
 | `myapp` (data) | `false` | `false` | `"none"` | Data explorer |
-| `auth` (app auth) | `false` | `true` | `"application"` | Data explorer (tables) |
+| `auth` (app auth) | `false` | `true` | `"application"` | `/api/auth/auth/...`; the tables without a secret column through a statement that names `auth` (**BL-2107, next train**) |
 
 **Filtering rule:**
 

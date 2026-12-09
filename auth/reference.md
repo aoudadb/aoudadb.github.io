@@ -41,6 +41,8 @@ One row per code of this model. The body is `{ "error", "message", "requestId", 
 | `AUTH_POLICY_DENIED` | 403 |
 | `AUTH_ROW_DENIED` | 403 |
 | `AUTH_EMBARGO_UNSUPPORTED` | 403 |
+| `AUTH_TABLE_READ_ONLY` | 403 |
+| `AUTH_TABLE_SECRET` | 403 |
 | `AUTH_PUBLIC_UNRESTRICTED` | 400 |
 | `AUTH_POLICY_INVALID` | 400 |
 | `AUTH_ATTRIBUTE_CAP` | 400 |
