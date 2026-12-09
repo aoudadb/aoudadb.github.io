@@ -1206,7 +1206,7 @@ query result is; it was `"rows": [{…}]`. A `change` still carries one row, as 
 {"type":"change","id":"s1","op":"insert","row":{"id":105,"amount":"75.50"},"prev":null,"key":null,"version":457,"column_types":{"amount":"Decimal(18,2)"}}
 ```
 
-`op` values: `"insert"`, `"update"`, `"delete"`. For `update`, `prev` carries the previous row state. For `delete`, `key` carries the primary-key payload and `row` is null.
+`op` values: `"insert"`, `"update"`, `"delete"`. For `update`, `prev` carries the previous row state — but only when the row was inside the subscription's rows (its filter and the reader's row policy) both before and after the write (**Query-3 XR1, next train**): an update that moves a row **into** them arrives as an `insert` of the new row, and one that moves it **out** as a `delete` keyed by the row, each only when the reader's rule admits the image it shows, so a reader never sees a row, a `prev` or a key its policy hides. For `delete`, `key` carries the primary-key payload and `row` is null.
 
 **A notice** names no row ([Notices](#notices-truncated-loaded-and-ended)):
 
