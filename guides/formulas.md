@@ -372,8 +372,8 @@ On the [model above](#the-model-on-one-screen):
 
 Profit and Tax would change; each says what it holds now (`stored`) and what it would hold (`value`). Every value is written by its cell's declared type,
 as [`explain`](#a-cell-that-cannot-be-computed-null-and-explain) writes it (**Query-3 S03o, next train**): a decimal is a **string at the
-column's scale** — `"900.00"`, and every digit of a `Decimal(38,4)` — a number a number, a timestamp its ISO text. An override or a
-`basedOn` you send may be a JSON number or that same string, so a value read from an answer can be sent back as it is. The scenario answers below
+column's scale** — `"900.00"`, and every digit of a `Decimal(38,4)` — a number a number, a timestamp its ISO text. An override, a
+`basedOn` or a key part you send may be a JSON number or that same string, so a value or a key read from an answer can be sent back as it is. The scenario answers below
 (set, evaluate, Keep) write their values the same way. The override says what it replaces
 (`stored`) and, because the call gave `basedOn`, whether that is still the value you started from (`stale`). The route and every field are in
 the [HTTP reference](../reference/http-api.md#evaluate-a-what-if-formula-cells); the SDKs' calls are below.

@@ -3376,7 +3376,7 @@ is not an `Expression` column. A call is refused whole, `400 FORMULA_OVERRIDE_IN
 no formula may read (an edge table, an engine-owned table, a materialized query's result over a formula table, a result's maintenance
 column); a row that does not exist (a new row is not answered either) **or that the caller may not read**; a key that is not the table's full primary key;
 a value the column cannot hold unchanged (too many decimals, out of range, a string with an unpaired surrogate) or `null` for a column that is not
-nullable (a write refuses it, so a set and a Keep would too); the same cell twice in one set. A `Decimal` override or `basedOn` is a JSON number, read from its text exactly at any width, or a string of the same grammar (`"1500.00"`), as an answer writes it — so a value read from an answer is sent back as it is (**Query-3 S03o, next train**; a JSON string was refused).
+nullable (a write refuses it, so a set and a Keep would too); the same cell twice in one set. A `Decimal` override, `basedOn` or key part is a JSON number, read from its text exactly at any width, or a string of the same grammar (`"1500.00"`), as an answer writes it — so a value or a key read from an answer is sent back as it is (**Query-3 S03o, next train**; a JSON string was refused).
 
 **Response:** `200`
 
