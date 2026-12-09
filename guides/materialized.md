@@ -91,7 +91,7 @@ What is different in Aouda vs many systems:
   insert's in-commit event before) is an `Int64`, as its insert event and every read already were
   (the JSON is the same, `12`), and a `sum` of a `Double` column is a `double` — `3` where it was `3.0`.
   (**Query-3, next train**) **A decimal `sum` is a string in a change, as in a read:** `"1250.00"`, with the result's `column_types` naming the column
-  `Decimal(38,2)`; a `Timestamp` key (a time bucket) is ISO text in UTC. A result subscription's messages are a table's.
+  `Decimal(38,2)`; a `Timestamp` key (a time bucket) is ISO text in UTC and a `Date` key `yyyy-MM-dd` (**Query-3 S09i, next train**). A result subscription's messages are a table's.
 
 - User problem solved:
   - Avoid re-running expensive query logic (for example aggregates, latest-per-key projections) on every read.
@@ -244,7 +244,7 @@ every row. `select` items are bare columns under their own names.
 **Aggregate.** `group.by` is required (a keyless aggregate is not maintainable) and its items are bare columns or
 `dateTrunc(unit, column)` with `unit` one of `minute`, `hour`, `day`, `week`, `month`, `year`. The aggregates are `count` (of rows, or of a
 column), `sum`, `min`, `max`, `avg`, `first` and `last` over bare columns, each with an `as`; `first` and `last` take an `orderBy` of one
-bare column (below, [2.7](#27-core-concepts-and-mental-model)). A time bucket's output is a `Timestamp` column of the result.
+bare column (below, [2.7](#27-core-concepts-and-mental-model)). A time bucket's output has its source column's type: a bucket of a `Timestamp` column is a `Timestamp`, of a `Date` column a `Date` (**Query-3 S09i, next train**).
 
 **Computed outputs.** A `select` item of an Aggregate that is neither a key nor an aggregate is a **computed output**: an expression over
 the group's outputs, with an `as`, kept in the result and maintained with it ([an example](#top-gainers-by-change-percent)). It is typed as the
@@ -562,7 +562,7 @@ the source answers it.
   - `Filter`, `Aggregate`, `LatestPerKey`, `FirstPerKey`, `TopNPerGroup`.
 - Aggregate MQ extensions (P28):
   - `first` / `last` aggregates with an `orderBy` of one column, enabling OHLC (Open/High/Low/Close) candle patterns ([2.7](#27-core-concepts-and-mental-model)).
-  - Time-bucket group-by items: `dateTrunc` of a column with the unit `minute`, `hour`, `day`, `week`, `month` or `year`, alongside plain column group-by. A bucket's output is a `Timestamp` column of the result.
+  - Time-bucket group-by items: `dateTrunc` of a column with the unit `minute`, `hour`, `day`, `week`, `month` or `year`, alongside plain column group-by. A bucket's output has its source column's type: a bucket of a `Timestamp` column is a `Timestamp`, of a `Date` column a `Date` (**Query-3 S09i, next train**).
   - (**Query-3, next train**) The stored definition holds the spec (format 4). A definition stored in the earlier form (a type and a config) is refused when it is read — `FILE_FORMAT_REFUSED: kind=mq-definition found=3 expected=4` — and there is no migration: drop and re-create the query from a spec.
 - Incremental maintenance:
   - Update routing via `MaterializedQuerySubscriptionManager` with `Async` and `Sync` modes.
@@ -741,7 +741,7 @@ Note: TypeScript and HTTP management surfaces for MQ lifecycle (create/drop/list
 - Routing decision:
   - Planner result that says "serve from MQ result table" or "scan base table."
 - Group keys (P28):
-  - A `group.by` item is a plain column, or a derived time-bucket expression: `dateTrunc(unit, column)` with `unit` one of `minute`, `hour`, `day`, `week`, `month`, `year`. A bucket's output is a `Timestamp` column of the result, so candle result tables remain first-class time-series tables (range-queryable, partitionable).
+  - A `group.by` item is a plain column, or a derived time-bucket expression: `dateTrunc(unit, column)` with `unit` one of `minute`, `hour`, `day`, `week`, `month`, `year`. A bucket's output has its source column's type (a `Timestamp` column's bucket is a `Timestamp`, a `Date` column's a `Date`; **Query-3 S09i, next train**), so candle result tables remain first-class time-series tables (range-queryable, partitionable).
   - **A null group is a group of its own (**BL-691, 0.2.0**).** Grouping by a nullable column gives the rows with a null value their own result row, whose key reads back as `null` — it no longer shares a row (or a key) with the rows whose value is `0` / the type's default. A result created before this release keeps a non-nullable key column; drop and re-create it to get the null group.
 - `first` / `last` aggregate (P28):
   - An aggregate with an `orderBy` of one column that returns the value of its `arg` at the row with the least (`first`) or the greatest (`last`) value of that column. The aggregate maintainer tracks the running extreme value of the order column alongside each group's aggregate state. This enables OHLC candle patterns: Open = `first(bid)` ordered by `time`, Close = `last(bid)` ordered by `time`.
@@ -1133,7 +1133,7 @@ await client.MaterializedQueries.CreateAsync(
         .Build());
 ```
 
-Expected result: each row in `candles_bid_1h` is keyed by `(symbol, time_bucket_hour)` and contains open/close/low/high for that hour. The `time_bucket_hour` group key is a `Timestamp` column of the result.
+Expected result: each row in `candles_bid_1h` is keyed by `(symbol, time_bucket_hour)` and contains open/close/low/high for that hour. The `time_bucket_hour` group key is a `Timestamp` column of the result (a bucket of a `Date` column would be a `Date`).
 
 ### Top gainers by change percent
 
@@ -2441,8 +2441,8 @@ Monitor first:
 - (**WorkloadCore S11, 0.3.0**) **Opening a database never rebuilds a query.** Before, the open rebuilt every query it
   could not restore, one after another, before the database came up — so a restart took as long as scanning every
   source once per query. Now the open restores what it can and returns; the others come back **behind and `Building`**
-  (`state: "Building"`, `current: false`, not routed; a read by name or a read with a consistency token answers
-  `MQ_NOT_READY`) and are rebuilt **after** the open, one source table at a time (one scan per source for all its
+  (`state: "Building"`, `current: false`, not routed; any read of it — by name, by `/query`, as a join's source, with a consistency
+  token or without — answers `MQ_NOT_READY` while it is `Building` or in `Error`, **Query-3 S09h, next train**) and are rebuilt **after** the open, one source table at a time (one scan per source for all its
   queries), each once memory for it is free. Watch `state` and `current` on the status endpoint; a client that needs the
   result waits for `current` (or passes a consistency token and retries `MQ_NOT_READY`).
 - (**WorkloadCore S11, 0.3.0**) **A query that owes a bulk load restores from its checkpoint** (the load's pending job
@@ -2451,7 +2451,8 @@ Monitor first:
   stopped.** It reads its source in chunks of about 2 million rows and records, after each, which source segments its
   partial state already holds. A rebuild interrupted by a crash, a shutdown or a memory refusal continues from its last
   chunk — provided none of those segments changed (a compaction that merged them, or a delete in them, starts it over). A
-  group that includes a filter or a top-N query rebuilds from the start, as before.
+  group that includes a top-N query, or a filter without a predicate, rebuilds from the start; a filter with a predicate rebuilds on a
+  scan of its own, from the start, and the rest of its group resumes (**Query-3 S10f, next train**).
 - (**BL-927, 0.3.0**) **A rebuild no longer loses source rows to a cold coalesce running under it.** A rebuild reads one
   pinned view of its source; segments a coalesce merges meanwhile keep their files until the rebuild's read ends. Before, when
   memory pressure had released the table's catalog shard and it was loaded again, those files could be deleted under the

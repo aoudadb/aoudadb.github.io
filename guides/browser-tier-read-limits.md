@@ -37,24 +37,10 @@ Hand-written rationale is in the sections after this block. Do not edit the tabl
 
 <!-- BEGIN GENERATED BROWSER-TIER-LIMITS -->
 
-### Filter operators (`WhereClause.op`)
+### `orderBy` key types
 
-| `op` |
+| Type |
 |------|
-| `eq` |
-| `ne` |
-| `gt` |
-| `gte` |
-| `lt` |
-| `lte` |
-| `in` |
-| `nin` |
-| `like` |
-
-### `orderBy` targets (sortable catalog column types)
-
-| `DataType` |
-|------------|
 | `Byte` |
 | `Int16` |
 | `Int32` |
@@ -65,7 +51,7 @@ Hand-written rationale is in the sections after this block. Do not edit the tabl
 | `Bool` |
 | `Float32` |
 | `Double` |
-| `Decimal` |
+| `Decimal(p,s)` |
 | `Timestamp` |
 | `Date` |
 | `String` |

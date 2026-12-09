@@ -144,7 +144,7 @@ The table toolbar's **Export** menu has **Export all rows…** next to the CSV a
 - Where the browser can save a file as it is written (File System Access API), you choose the file first and rows are written as they arrive; otherwise they are held in memory (at most 256 MB, and the error says so) and downloaded at the end.
 - CSV writes null as an empty field and an empty string as `""`, with CRLF line ends and no BOM; arrays are JSON text. Vector columns are left out and named (use `aouda dump`). A value Studio cannot write exactly (a rounded `Int64`) stops the export instead of writing a wrong digit.
 - Progress shows rows and bytes against the count taken when the export started; **Cancel export** stops between pages and keeps no file.
-- A table read by offset (a string or composite key) can skip or repeat a row if it is written to during the export.
+- A table with a `Strict` key (of any shape, a string or composite key too) is read by the server's cursor, so a row written during the export cannot make it skip or repeat one (**Query-3 S21f, next train**). Only a table the server cannot page (a `BestEffort` or `Recent` key) is read by `offset` (bounded at the server's `MaxResultRows`, 1 000 000 by default; a larger one is `aouda dump`) or by `key > last`, and that read can skip or repeat a row written during the export.
 
 To copy whole databases rather than one table's rows, **ADMIN → Databases** carries a **Dump and load a database** panel with the `aouda dump` and `aouda load` commands. Studio runs neither: see [Dump and load](dump-load.md).
 
