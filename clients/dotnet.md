@@ -1443,7 +1443,8 @@ An `aal1` session's `EnrollTotpFactorAsync` or `RemoveFactorAsync` throws `Aouda
 is known; `ResetPasswordAsync(email, code, newPassword)` sets the password, ends every session of the user and adopts the new one (an `aal1`
 session when the user holds an active factor: check `ListFactorsAsync()` and step up). A wrong or spent code throws with
 `AUTH_RESET_TOKEN_INVALID`, `AUTH_RESET_TOKEN_EXPIRED` or `AUTH_RESET_TOKEN_EXHAUSTED`. These seven calls are for an app's users: a
-client built with a key, and a client of the server's own auth, throw `InvalidOperationException` before any request. No exception they
+client built with a key and holding no session, and a client of the server's own auth, throw `InvalidOperationException` before any
+request. No exception they
 throw carries the code, the password or the session's token. `TotpEnrollment.ToString()` leaves out the URI, the secret and the
 recovery codes.
 
