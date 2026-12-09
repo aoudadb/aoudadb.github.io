@@ -3609,7 +3609,7 @@ const answer = await client.evaluate(
   [{ table: "pnl", key: { Field: "Revenue", Period: 2026 }, column: "value", value: 1500, basedOn: 1000 }],
 );
 for (const cell of answer.changed) {          // every formula cell whose value, or reason for none, would change
-  console.log(cell.table, cell.key, cell.stored, "->", cell.value, cell.reason);   // Profit 400 -> 900, Tax 88 -> 198
+  console.log(cell.table, cell.key, cell.stored, "->", cell.value, cell.reason);   // Profit "400.00" -> "900.00", Tax "88.00" -> "198.00"
 }
 for (const o of answer.overrides) {           // one per override, in order
   if (o.stale) console.log(`${o.column} moved under the draft: it was ${o.stored}`);
@@ -3623,7 +3623,7 @@ const both = await client.evaluate({
   ],
   explain: true,
 });
-const tax = both.sets[1].changed[0];          // Tax 88 -> 110, with tax.explain.references
+const tax = both.sets[1].changed[0];          // Tax "88.00" -> "110.00", with tax.explain.references
 ```
 
 - **One set or several.** `evaluate(overrides, { explain? })` is one draft and answers a `FormulaEvaluation`; `evaluate({ sets, explain? })` is
@@ -3632,10 +3632,12 @@ const tax = both.sets[1].changed[0];          // Tax 88 -> 110, with tax.explain
 - **`value` is required; `null` is a value.** `basedOn` says what the stored value was when the draft began: the answer's `stale` is `true` when the
   stored value is no longer that, `false` when it is, and **absent** when you gave none. `basedOn: null` says it was null; **`undefined` (or leaving
   it out) says nothing**. A set with no override, a table or column with no name and a missing `value` are refused before anything is sent.
-- **Values** go as the column holds them, never rounded: a `number` for a `Decimal` column (a `string` is refused, and so is a value with
-  more decimals than the column's scale — `0.1 + 0.2` has too many: `round` it), a `bigint` for an `Int64` past 2^53, a `Date` as its ISO text. **`NaN`
+- **Values** go as the column holds them, never rounded: a `number` or the decimal's text for a `Decimal` column (`"1500.00"`, as an answer writes
+  it — **Query-3 S03o, next train**; a value with more decimals than the column's scale is refused — `0.1 + 0.2` has too many: `round` it), a `bigint` for an `Int64` past 2^53, a `Date` as its ISO text. **`NaN`
   and `±Infinity` are refused with a `RangeError` before sending** — JSON has no form for them, and they would otherwise go as `null`. An answer's
-  `stored`, `value` and keys are plain JSON values; `reason` is `null` unless the cell would have no value because something went wrong
+  `stored`, `value` and keys are written by the cell's type, as `explain` writes them (**Query-3 S03o, next train**): a decimal is a **string at the
+  column's scale** (`"900.00"`, every digit of a `Decimal(38,4)`), so `basedOn: cell.stored` sends back exactly what you read; a scenario's `set`
+  and `keep` answers write theirs the same way; `reason` is `null` unless the cell would have no value because something went wrong
   (`"division by zero."`).
 - **Always the primary's call.** A replica refuses it (`FormulaNotMaintainedError`, 503, not retried). The client presents its stored
   consistency token like a read, so the call **waits for the formula maintainer** to catch up with your last write (the server's default wait;
@@ -3757,8 +3759,9 @@ for (const row of result.rows as unknown as ScenarioValueRow[]) // only the cell
 
 - **`scenarios`** is `ScenariosDeclaration` — `true` (a stored scenario table) or `{ live: true, values }` — on `createTable` and on a table's schema, which reads the object back. A malformed object
   (`live` not `true`, an empty or missing `values`, another member) is a `TypeError` before anything is sent. **`ScenarioValueRow`** is the values table's row: `scenario`, `key` (the cell's key text,
-  **opaque**), `table`, `column`, `value` (the cell's value as canonical JSON text, `null` when the value is null in the scenario) and `reason`; `scenarioValueOf(row)` parses `value` (a whole number past
-  2^53 is a `bigint`; read the text for a decimal's exact digits). Subscribe with the table's `subscribe` (a grid on `scenario = "low"`).
+  **opaque**), `table`, `column`, `value` (the cell's value as canonical JSON text, `null` when the value is null in the scenario) and `reason`; `scenarioValueOf(row)` parses `value` with no number changing value
+  (a whole number past 2^53 is a `bigint`, a decimal a double rounds — a `Decimal(38,4)` cell — an `ExactJsonNumber` whose `text` has every digit;
+  **Query-3 S03o, next train**). Subscribe with the table's `subscribe` (a grid on `scenario = "low"`).
 - **Only the maintainer writes the values table.** Any other write is `FormulaConflictError` with `kind` `"valueWriteRefused"` (409).
 - **A live value is eventual**, as a formula's is: the maintainer computes it after the write. A read that carries the client's token waits (`409 TOKEN_UNSATISFIED` if the wait runs out: read again);
   a replica refuses the token (`FormulaTokenRequiresPrimaryError`); a read without one may be a step behind.

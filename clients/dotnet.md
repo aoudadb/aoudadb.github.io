@@ -1532,12 +1532,14 @@ var tax = both.Sets.Single(s => s.Name == "typed").Changed.Single();   // Tax: 8
   stored value was when the draft began: the answer then says `Stale` (`true` when the stored value is no longer `x`, `false` when it is);
   `.WithBasedOn(null)` says it was null; **not calling it says nothing** and `Stale` is `null`. An override is immutable: `WithBasedOn`
   returns a copy.
-- **Values.** Give the value as the column holds it: a `decimal` for a `Decimal` column, never a `string` (`a String is not a Decimal value`) and
-  never more decimals than the column's scale — nothing is rounded. A `double.NaN` is sent as the text `"NaN"` and judged by the server.
+- **Values.** Give the value as the column holds it: a `decimal` (or a `Decimal128` past its range) for a `Decimal` column — the answer's
+  `JsonElement` sent back as it is works too (**Query-3 S03o, next train**) — and never more decimals than the column's scale: nothing is rounded. A `double.NaN` is sent as the text `"NaN"` and judged by the server.
 - **The answer.** `FormulaEvaluateSetResponse` — `Name`, `Position` (a consistency token's text), `Changed` (`Table`, `Key`, `Column`, `Stored`,
   `Value`, `Reason`, `Withheld`, `Explain`) and `Overrides` (`Table`, `Key`, `Column`, `Value`, `Stored`, `Stale`, `FormulaCell`). The several-set
-  overload answers a `FormulaEvaluateResponse` with `Sets`, one per set, in order. `Stored`, `Value` and the key values are `JsonElement`s: a
-  `Decimal` is a number (`GetDecimal()`; a computed decimal past `System.Decimal`'s range arrives as its exact text), a `Date` ISO text. A
+  overload answers a `FormulaEvaluateResponse` with `Sets`, one per set, in order. `Stored`, `Value` and the key values are `JsonElement`s written by the
+  cell's type, as `explain` writes them (**Query-3 S03o, next train**): a `Decimal` is a **string at the column's scale** (`"400.00"`;
+  `Decimal128.Parse(element.GetString())` reads every digit of a `Decimal(38,4)`), a `Date` ISO text. `ScenarioOverrideSetAnswer` and
+  `ScenarioKeepAnswer` write theirs the same way. A
   `Value` is null when the cell would have none, with a `Reason` when something went wrong (`"division by zero."`).
 - **Always the primary.** The client's read preference does not apply: a replica refuses an evaluation, so the call goes to the primary. It
   presents the client's stored consistency token like a read, so it **waits for the formula maintainer** to have recomputed up to your last
@@ -1663,7 +1665,8 @@ await foreach (var e in client.GetTable<ScenarioValueRow>("casevalues").Where(Ex
 
 - **`ScenariosDeclaration.LiveInto("casevalues")`** is the `Scenarios` member of the request (`true` converts implicitly to a stored scenario table, as before); a table detail's `Scenarios` reads it back
   (`Live`, `Values`). **`ScenarioValueRow`** is the values table's row: `Scenario`, `Key` (the cell's key text, **opaque**), `Table`, `Column`, `Value` (the cell's value as canonical JSON text, `null`
-  when the value is null in the scenario) and `Reason`; `ParseValue()` gives the value as a `JsonElement` (a number keeps its digits: `GetDecimal()`) or `null`.
+  when the value is null in the scenario) and `Reason`; `ParseValue()` gives the value as a `JsonElement` (a number keeps its digits: `Decimal128.Parse(element.GetRawText())` reads a decimal of either
+  width exactly; `GetDecimal()` holds 28) or `null`.
 - **Only the maintainer writes the values table.** Any other write is `AoudaFormulaRefusedException` with `Kind` `ValueWriteRefused` (409), whatever type it is written through; the row class is a read shape.
 - **A live value is eventual**, as a formula's is: the maintainer computes it after the write. A read that carries the client's token waits (`409 TOKEN_UNSATISFIED` — `AoudaRequestException` with
   that `ErrorCode` — if the wait runs out: read again); a replica refuses the token (`AoudaFormulaTokenRequiresPrimaryException`); a read without one may be a step behind.
