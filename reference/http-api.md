@@ -6315,6 +6315,27 @@ full queue, which nothing can release, refuses it. Ordinary work meets the ceili
 | `untrackedAtLastGen2Bytes` | top level | integer | `liveHeapAtLastGen2Bytes − ledgerAtLastGen2Bytes`, never negative: the live heap the ledger did not hold, both read at the same collection. |
 | `lastGen2Index` | top level | integer | The collection's index (`runtime.lastGen2.index`), so a reader can keep one row per collection. |
 
+#### The heap is the ceiling for maintenance (**MqConverge, next train**)
+
+Under a GC hard limit the governed budget (`governedBudgetBytes`) is at most the hard limit less the GC's measured overhead, never
+below half the configured budget (see [sizing](../guides/sizing.md)). That floor is the foreground's: a client's write, a read, an
+apply. **Background and maintenance work** — a materialized query's rebuild, compaction, a merge — is held to the measured line
+itself, and its room also deducts the live heap the ledger did not hold at the last gen-2 (`untrackedAtLastGen2Bytes`). Below that
+line such work **waits** in its queue and is served when a collection shows more room; a request that waited its whole timeout is
+refused as any queued request is (a rebuild is then requeued and asks again), but never as one that "can never fit": that bound stays
+the floored budget.
+
+| Field | Where | Type | Meaning |
+|---|---|---|---|
+| `heapFit.ceilingBytes` | top level | integer or `null` | The heap-fit ceiling: the line below, floored at `heapFit.floorBytes`. `null` until a hard limit is bound and a compacting collection has been seen. |
+| `heapFit.lineBytes` | top level | integer or `null` | The measured line: the GC hard limit less `heapFit.measuredGcOverheadBytes`, before the floor. `null` until measured. |
+| `heapFit.measuredGcOverheadBytes` | top level | integer | What the GC held committed above the live heap: the largest of the last 12 compacting full collections. |
+| `heapFit.floorBytes` | top level | integer | Half the configured governed budget: the floor the foreground's ceiling keeps. |
+| `heapFit.floorBindingSeconds` | top level | number | How long, in total since the server started, the floor has held the ceiling above the measured line. |
+| `heapFit.maintenanceUntrackedBytes` | top level | integer | What background and maintenance work's room deducts now: `untrackedAtLastGen2Bytes` while a hard limit is bound, else `0`. |
+| `heapFit.maintenanceRoomBytes` | top level | integer | The room a maintenance grant is tested against now, before what the ledger already holds: the smaller of the ceiling and the line, less the held reserve, the apply reserve and `heapFit.maintenanceUntrackedBytes`. |
+| `heapOutOfMemoryByComponent` | top level | object | Heap out-of-memory errors since the server started, each counted once, by the engine component that was allocating when it was thrown (not again where an `await` or a catch passed it on) (`other` past 64 names, `unattributed` with none). An out-of-memory error lands on whoever allocates next: this says where the heap ran out, not what filled it. |
+
 #### Grants, the queue and the held reserve (**WorkloadCore S06, 0.3.0**)
 
 Work asks for memory **before it starts**. A request that does not fit waits in its class's queue — first in, first out
