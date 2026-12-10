@@ -3408,7 +3408,7 @@ const answer = await client.materializedQueries.refresh('filter', { await: true 
 // (MqConverge, next train; breaking: refresh() resolved the bare string before).
 
 // Wait for the token, not for every query to read `current` in one poll (MqConverge, next train): covered for a token
-// stays true while no hole opens, however many writes arrive meanwhile.
+// stays true while no hole opens and no committed bulk load is on its way into the result, however many writes arrive meanwhile.
 await client.materializedQueries.waitUntilCovered(['filter'], answer.token!, { timeoutMs: 5 * 60_000 });
 const listed = await client.materializedQueries.list({ atLeast: answer.token });   // each status carries `covered`, and `coveredThrough`
 

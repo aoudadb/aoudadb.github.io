@@ -1519,6 +1519,8 @@ three times.
 **Both `:refresh` forms return a `token`** — the database's position when the server accepted the refresh — and a query is
 **covered** for it once its result holds every change up to that position (its status's `coveredThrough` is at or past it, it is
 `Ready` and has no hole). Covered **stays** covered while no hole opens: a commit that arrives after the refresh does not undo it.
+Two things make a query covered for **no** token until they settle, without lowering `coveredThrough`: a hole, and a bulk load into
+one of its sources (or into the source of a query it is built on) that has committed and whose rows are not yet in the result.
 So a client that refreshes while writers keep committing waits like this:
 
 ```http
