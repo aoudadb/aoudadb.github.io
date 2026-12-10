@@ -188,6 +188,8 @@ length and how many writes it refused) is one line in the server log, prefixed `
 | Result checkpoint | every 15 s, and at clean shutdown | — | What a restart restores a current result from (**ColumnarMerge S08, 0.2.0**). |
 | Rebuild grant | 1 MB to start, doubling to at most ¼ of the database's governed budget | `Aouda:MaterializedQueries:Rebuild:ReservationFloorBytes` (the start) | (**WorkloadCore S12, 0.3.0**) A rebuild's memory; past it the build splits into `Aouda:MaterializedQueries:Rebuild:MaxPartitions` (64) partitions and spills. `ReservationCeilingBytes`, `SpillEnabled` and `PartitioningEnabled` are removed. See [Materialized queries](materialized.md#211b-what-a-rebuild-costs-and-what-bounds-it). |
 | Rebuild spill ceiling | `-1` (derive: 10 % of the free space of the volume the database's directory is on, ≥ 1 GiB (on Linux it read `/`'s) | `Aouda:MaterializedQueries:Rebuild:MaxOutstandingSpillBytes` | (**BL-624, 0.1.38**; kept files counted **BL-624, 0.15.0**) The disk a rebuild's scratch may occupy before `mqSpillCeilingExceeded` turns true; `0` is unbounded. A report, never a limit. |
+| Rebuild loop (health) | 3 whole rebuilds of one query in 30 min | — (constants: `MqRebuildLoop.Threshold` / `Window`) | (**MqConverge, next train**) While a query has started this many whole rebuilds within the window — every cause, a `create` included — `GET /health/detailed`'s `materializedQueries` is `degraded`, naming it, and a `RebuildLoop` line is written at `Warning`. Not configurable. See [Materialized queries](materialized.md#rebuild-loop). |
+| Materialized-query event lines | at most one per query and kind every 10 s | — (constant: `MqEventLog.RateLimitInterval`) | (**MqConverge, next train**) The `Aouda.MaterializedQueries` lines (below, [Logging defaults](#logging-defaults)); a line after held-back ones says how many it held back. Not configurable. |
 | Deferred-pass quiet window | 2 s with no load in flight or committed; 60 s bound | — (constants: `DeferredPassCoordinator.QuietPeriod` / `MaxLag`, `src/Aouda.Engine.Api/Internal/DeferredPassCoordinator.cs`) | (**ColumnarMerge S01, 0.2.0** — a load still streaming no longer counts as quiet.) (**LoadSpeed M.3, 0.4.0**) Also when an `Auto` load into a busy table is caught up: a table is busy while a load is in flight on it, an earlier load's job on it is pending, or a load into it committed within the 2 s; its queries are caught up in one pass once it has been quiet for 2 s, or when the oldest waiting job has waited 60 s (logged as caught up at the bound). Not configurable. |
 | Deferred-pass workers | the CPU budget | `Aouda:Cpu:ConfiguredCores` (or the probed quota) | Read when the work starts (**ColumnarCore S15, 0.2.0**); was the machine's core count capped at 16 / 8. An insert no longer writes queries side by side: in-commit maintenance is deleted (**WorkloadCore S09, 0.3.0**). See [Sizing CPU](sizing.md#sizing-cpu). |
 
@@ -301,7 +303,8 @@ That is worth stating plainly, because **a line the documentation says exists an
 | Everything, unless listed below | `Warning` | A production server should be quiet. A chatty default costs disk and buries the lines that matter |
 | Startup narration (`Aouda.Server.Startup.*`) | `Information` | The memory and CPU budget derivations, the database inventory, and the readiness transition. You cannot diagnose a sizing problem from a log that does not say what was derived |
 | The bulk-load commit line | `Information` | `BulkLoad :commit completed …` is how a loader confirms a session landed, and it is documented as such in [Bulk Load](bulk-load.md) |
-| The engine's own lines (`Aouda.EngineTrace`) | `Warning` | The storage engine's warnings and errors — a materialized query's failed apply, a refused or abandoned rebuild, a compaction or checkpoint failure — each one line at its own level. (**MqConverge, next train**: before it, an engine warning or error that carried values was written at `Information`, as two lines, and the default filtered it out) |
+| The engine's own lines (`Aouda.EngineTrace`) | `Warning` | The storage engine's warnings and errors — a materialized query's failed apply, a compaction or checkpoint failure — each one line at its own level. (**MqConverge, next train**: before it, an engine warning or error that carried values was written at `Information`, as two lines, and the default filtered it out) |
+| Materialized-query events (`Aouda.MaterializedQueries`) | `Information` | (**MqConverge, next train**) One line per transition of a query: a hole recorded, a whole rebuild started (with its cause) and published, a rebuild read again from row 0, an apply that waited for memory, a requeued rebuild waiting — and at `Warning` a rebuild loop and a rebuild given up. Its volume follows holes and rebuilds, not requests, and each query and kind writes at most one line every 10 s. Before, they were `Aouda.EngineTrace` lines below its `Warning`: a query rebuilding in a loop said nothing. See [Materialized queries](materialized.md#213-operations-and-observability) |
 
 ### The log format
 
@@ -325,13 +328,14 @@ AOUDA__LOGGING__LOGLEVEL__DEFAULT=Information
 Logging__LogLevel__Default=Warning
 Logging__LogLevel__Aouda.Server.Startup=Information
 Logging__LogLevel__Aouda.Server.Observability.BulkLoadCommitLog=Information
+Logging__LogLevel__Aouda.MaterializedQueries=Information
 Logging__LogLevel__Aouda.Engine.Storage=Debug
 ```
 
 ⚠️ **Any `Logging:LogLevel` setting replaces the shipped levels as a whole**, not just its own category: the moment one key is
 set, from `appsettings.json`, an environment variable or the command line, the server applies none of the defaults in the table
 above, and every category you did not name falls to .NET's own default, `Information` — four ASP.NET lines for every request
-among them. Restate `Default` and the two `Information` categories beside the one you turn up, as above (the
+among them. Restate `Default` and the three `Information` categories beside the one you turn up, as above (the
 benchmarks were found running this way).
 
 ```json
