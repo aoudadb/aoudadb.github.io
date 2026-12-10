@@ -810,7 +810,8 @@ coarsens, it never forgets a hole. The ledger is held in memory on each node, so
 `latestPerKey` or `firstPerKey` query is a set of groups, the engine reads the source rows of just those groups — a plain group
 column by its value (a null one as `IS NULL`), a `truncateTo*` bucket as its time range, inside the query's window — and
 rewrites those groups, deleting any that no longer have a row. Commits to other groups keep being applied, and are readable,
-while it runs; a commit to a group under repair waits and is applied once, after it. The query stays stale (`isStale: true`,
+while it runs; a commit to a group under repair waits and is applied once, after it (as does every later commit, once one
+arrives whose groups cannot be worked out, or once the repair is holding more than 4,096 groups). The query stays stale (`isStale: true`,
 `current: false`, its frontier at the hole) until the repair and the commits it held have landed. A repair that cannot be
 done exactly — another query type, a partition or whole hole, a source with retention, a query a rebuild or a load already
 owns — is healed by a whole-query rebuild, as before; so is a repair that fails. The status's `repairs` counts them
