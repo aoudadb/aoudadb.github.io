@@ -1012,6 +1012,8 @@ What a declared principal that is not connected would be allowed is [`aouda poli
 
 > **Sessions and Audit log are the server auth database's** (`/api/auth/admin/…`; **BL-1986, next train**). An application auth database has neither route, so Studio offers the two tabs only for *Server*, and a `?tab=sessions` or `?tab=audit` address on an application auth database opens the first tab. Before this train the two tabs were offered there and answered `404`.
 
+> **The server routes move in the next train** (**BL-2103, next train**): `/api/auth/admin/sessions…` and `/api/auth/admin/audit-log` are gone (`404`), and every auth database — `_serverauth` and an application one — has [`…/principals/{name}/sessions`](../reference/http-api.md#principal-sessions) and [`…/audit-log`](../reference/http-api.md#audit-log) instead. A Studio that still calls the old routes shows the *Sessions* and *Audit log* tabs and the Connections sessions list refused against a server of that train, until it moves to the new routes.
+
 ### Declaration
 
 **Settings → Declaration** (`/settings/declaration`; **BL-1463, 0.16.0**) shows what the server runs on, lets an operator ask what a reload would do, and apply it. Its menu entry, like Access, shows for a credential that holds `manage` on `server`. Every call below asks `manage` on `server`, on the admin listener. See [Declare a server in one file](declaration.md).

@@ -197,6 +197,10 @@ Prefix `/api/auth/{authDatabase}` on the admin listener. `{authDatabase}` is com
 | `PATCH` | `…/principals/{name}` | the same | The members it names, replaced | A rename keeps the id. A refused rename writes nothing. `anonymous` takes `statements` and `attributes` only. |
 | `PATCH` | `…/principals/{name}/attributes/{attr}` | the same, and coverage of everything the principal holds | `{ "add"?: [v…], "remove"?: [v…] }`, at least one | `{ "attributes": { … } }`: [attribute values](#attribute-values) (**BL-2104, next train**) |
 | `DELETE` | `…/principals/{name}` | the same | | `204` |
+| `GET` | `…/principals/{name}/sessions` | `manage` on `<auth>/principal/<name>` | | A page of the principal's sessions: [Sessions of a principal](#principal-sessions) (**BL-2103, next train**) |
+| `DELETE` | `…/principals/{name}/sessions/{id}` | the same, and coverage of everything the principal holds | | `204`: the session ends (its refresh family and its live access tokens) |
+| `DELETE` | `…/principals/{name}/sessions` | the same | | `204`: every session of the principal ends |
+| `GET` | `…/audit-log` | `manage` on `<auth>/principal/*`; with `principal=<name>`, `manage` on that principal | | A page: [Audit log](#audit-log) (**BL-2103, next train**) |
 | `GET` | `…/principals/{name}/credentials` | `manage` on the principal | | `{ id, type, name, source, createdAt, createdBy, expiresAt, parent, revoked, revokedAt }`. A password is `{ "type": "password", "set": true }`. No hash, no key, no root. |
 | `POST` | `…/principals/{name}/oidc` | `manage` on the principal; a `jwks.file` also needs `manage` on `server` | `{ "issuer", "audience", "subject", "claims"?, "jwks"? }` | `201`, or `409 AUTH_OIDC_TRUST_OVERLAP`, or `409 AUTH_OIDC_JWKS_CONFLICT` |
 | `DELETE` | `…/credentials/{id}` | `manage` on the owner and coverage, or the caller's own credential | | `aouda_<id>` or `oidc_<guid>`. A declared credential or a derived key is `409`. |
@@ -262,6 +266,88 @@ Refusals, in this order: an unknown auth database `404 NOT_FOUND`; `403 AUTH_POL
 
 There is no unpaged form. Before **BL-2102** the route answered an array of every principal; that answer is gone, and a client that reads an array (`@aouda/client` 0.18 and earlier, Studio pinned to 0.16) breaks against a server with this change.
 
+<a id="principal-sessions"></a>
+
+#### Sessions of a principal
+
+(**BL-2103, next train**) An administrator lists a principal's sessions and ends one or all of them, for `_serverauth` and an application auth database alike. A session is one sign-in on one device ([Sessions are devices](#sessions-are-devices)).
+
+| Method | Path | Result |
+|---|---|---|
+| `GET` | `/api/auth/{authDatabase}/principals/{name}/sessions?limit=&cursor=` | `200` `{ "sessions": [ { "id", "deviceInfo", "ipAddress", "userAgent", "createdAt", "expiresAt", "lastSeenAt", "aal" } ], "nextCursor" }`, newest first (by `createdAt`, then `id`). `limit` 1 to 500, default 50. `id` is the session's `sid`. No token or hash. |
+| `DELETE` | `/api/auth/{authDatabase}/principals/{name}/sessions/{id}` | `204`. The session's refresh family is revoked and every access token it issued is refused on its next request (`401 AUTH_CREDENTIAL_REVOKED`). A session whose row was swept (an idle device) is found by its refresh family and ended too. An `id` that is no session **of this principal** is `404 AUTH_SESSION_NOT_FOUND`, and nothing ends. |
+| `DELETE` | `/api/auth/{authDatabase}/principals/{name}/sessions` | `204`. Every session of the principal ends. |
+
+Every route asks `manage` on `<auth>/principal/<name>` **before** it looks anything up, so a caller without it gets the same `403 AUTH_POLICY_DENIED` whether or not the principal exists. Ending a session also needs coverage of everything the principal holds, asked before the session is looked up ([Grant only what you hold](../auth/authorization.md#grant-only-what-you-hold)): a caller that may not change the principal's account learns nothing about its sessions. An end waits for the auth database's write concern and writes an audit row (`session_ended` or `sessions_ended`) naming the caller. Sessions are a person's own state: a declared principal's sessions are ended here like any other's.
+
+Refusals, in this order: `404 NOT_FOUND` for an unknown auth database; `400 INVALID_REQUEST` for a `{name}` that fails its grammar; `403 AUTH_POLICY_DENIED` without `manage`; `400 INVALID_REQUEST` for `limit` outside 1 to 500 or not a number, a `cursor` this route did not answer, a parameter given twice, or an `{id}` that is not a GUID (8-4-4-4-12); `404 AUTH_PRINCIPAL_NOT_FOUND`; `403 AUTH_POLICY_DENIED` without coverage; `404 AUTH_SESSION_NOT_FOUND`. A refused parameter is named and never echoed.
+
+These replace `GET /api/auth/admin/sessions`, `DELETE /api/auth/admin/sessions/{id}` and `DELETE /api/auth/admin/sessions/user/{userId}`, which served `_serverauth` only and are gone (`404`); there is no alias.
+
+<a id="audit-log"></a>
+
+#### Audit log
+
+(**BL-2103, next train**) `GET /api/auth/{authDatabase}/audit-log?principal=&actor=&action=&from=&to=&limit=&cursor=`
+
+Every auth database keeps an audit log for a year: sign-ins (and failed ones), refreshes, sign-outs, MFA and password resets, and — since **BL-2103** — every change to its access model, each with who made it. Asks `manage` on `<auth>/principal/*`; with `principal`, `manage` on that principal is enough (a user page's recent activity). Every parameter is optional; they are ANDed.
+
+| Parameter | Meaning |
+|---|---|
+| `principal` | A principal's name: the rows **about** it (its `userId`). Resolved after `manage` on it. An unknown name is `404 AUTH_PRINCIPAL_NOT_FOUND`; a deleted principal's rows are still listed without the filter, by their `userId`. |
+| `actor` | Who acted: `<authDatabase>/<name>` (needs `manage` on that principal, which is asked and never looked up) or `declaration`. Compared exactly. |
+| `action` | An action, exactly: `signin`, `principal_created`, `session_ended`, … |
+| `from`, `to` | ISO 8601 times, inclusive. A time with no offset is UTC. |
+| `limit` | 1 to 500. Default 50. |
+| `cursor` | The previous page's `nextCursor`. Opaque: a position (a row's time and id), not bound to the filters. |
+
+`200`:
+
+```json
+{
+  "entries": [
+    {
+      "id": "5c0c2a3e-8b1f-4f0e-9d7a-3b2c1d0e9f8a",
+      "timestamp": "2026-12-10T08:12:44.1234567Z",
+      "action": "attribute_values_changed",
+      "userId": "6f1c2b9e-4d1a-4c3e-9b7a-2f0e8d5c1a3b",
+      "resource": "ann@example.com",
+      "actor": "shop_auth/ops@example.com",
+      "detail": "{\"attribute\":\"region\",\"added\":1,\"removed\":0}",
+      "ipAddress": null
+    }
+  ],
+  "nextCursor": "MTo2Mzg2OTg4..."
+}
+```
+
+The order is newest first: the row's time, then its id. A walk of `nextCursor` visits each row exactly once, rows written in the same instant included. `nextCursor` is `null` on the last page. There is no `total`: a page reads at most `limit` rows and the rows that share its last time, never the whole log.
+
+- `userId` is the principal the event is about, or `null` (a role, the sign-up setting, a failed sign-in of an unknown email). `resource` is what it names, as text.
+- `actor` is who acted: `<authDatabase>/<name>` of the principal that made the change, as it was named then (a server operator acting on an application auth database is `_serverauth/<name>`); `declaration` when the declaration file's converge made it; `null` for the server itself and for a sign-in's own rows (the principal is `userId`). An actor the caller may not manage is answered as `hidden`.
+- `detail` is a small JSON object as text, or `null`: names, kinds and counts, **never** a statement, an attribute's value, a key, a hash, a token or a subject.
+
+The access-model actions, one row per change:
+
+| Action | `userId` | `detail` |
+|---|---|---|
+| `principal_created`, `principal_deleted` | the principal | `source` (created) |
+| `principal_changed` | the principal | `members`: the members the write set (`description`, `statements`, `roles`, `attributes`, `derivedKeyVersion`), never their values |
+| `principal_renamed` | the principal | `from`, `to` |
+| `principal_disabled`, `principal_enabled` | the principal | |
+| `attribute_values_changed` | the principal | `attribute`, and how many values were `added` and `removed` — not the values |
+| `role_created`, `role_changed`, `role_renamed`, `role_deleted` | `null` | `source`, `members`, or `from` / `to` |
+| `key_minted`, `key_revoked`, `credential_deleted` | the principal | the credential's `kind` and its public id (`aouda_<id>`) |
+| `oidc_trust_added` | the principal | its `issuer` (never the subject) |
+| `signup_changed` | `null` | `enabled` |
+| `session_ended`, `sessions_ended` | the principal | the session's id (`session_ended`) |
+
+A `PATCH` that renames a principal and changes its roles writes `principal_renamed` and `principal_changed`. A change that changes nothing (adding a value already there) writes nothing. The declaration's converge writes these rows with `actor: "declaration"`, beside its own `declared_access_changed` rows (whose `userId` is `null`; the reload's caller is in their `detail` as `caller`).
+
+Refusals, in this order: `404 NOT_FOUND` for an unknown auth database; `400 INVALID_REQUEST` for a `principal` given twice or that fails the name grammar; `403 AUTH_POLICY_DENIED` without `manage` (on the principal named, or on every principal), the same answer whether or not the principal exists; `400 INVALID_REQUEST` for an `actor` that is neither form, `403 AUTH_POLICY_DENIED` for an `actor` the caller may not manage; `400 INVALID_REQUEST` for an `action` that is empty or over 128 characters, a `from` / `to` that is not a time, `limit` outside 1 to 500, a `cursor` this route did not answer, or a parameter given twice; `404 AUTH_PRINCIPAL_NOT_FOUND`. A refused parameter is named and never echoed.
+
+This replaces `GET /api/auth/admin/audit-log`, which served `_serverauth` only, read the whole log for every page, and is gone (`404`). Its `userId`, `offset` and `total` and its entries' `userEmail` have no successor: page by `cursor`, and resolve ids with [the principal list](#principal-list)'s `id=`.
+
 <a id="stored-keys"></a>
 
 #### Stored keys
@@ -316,7 +402,7 @@ Open sockets end as [Revocation](../auth/credentials.md#revocation) describes: o
 
 A session token carries `iss`, `sub` (the principal id), `email`, `sid`, `aal`, `exp`, `iat`, `jti`, and `aud` from its limit. An omitted `databases` on sign-in (no limit) is `aud: ["*"]` — not the auth database name. The library may also write `nbf`. It does not carry a role list or a permission list.
 
-A password change (`PUT …/auth/password`) that answers `503` or `409` changed nothing: the old password still signs in. An administrator's `DELETE /api/auth/admin/sessions/{id}` ends a session by its id whether or not it still has a row (`204`); `404` only when neither a session row nor a refresh family has that id.
+A password change (`PUT …/auth/password`) that answers `503` or `409` changed nothing: the old password still signs in. An administrator's `DELETE /api/auth/{authDatabase}/principals/{name}/sessions/{id}` (**BL-2103, next train**) ends a session by its id whether or not it still has a row (`204`); `404` when neither a session row nor a refresh family has that id, or it is not that principal's.
 
 Password reset and MFA stay on the routes in [Setup and flows](../auth/setup.md). The admin path segment `users/{id}` takes the principal's id.
 
@@ -341,7 +427,7 @@ These routes act on the caller's own session: the bearer is the session's access
 **What ends a session.** Ending a session revokes its refresh family and refuses every access token it issued, on the next request: `401 AUTH_CREDENTIAL_REVOKED`, remedy `none`. Its refresh token is `401 AUTH_REFRESH_TOKEN_INVALID`. A session ends when:
 
 - it signs out, or the principal signs out of another device (`DELETE …/auth/sessions/{id}`) or with `others` or `global`;
-- an administrator ends it: `DELETE /api/auth/admin/sessions/{id}` (`204`; `404 AUTH_SESSION_NOT_FOUND` when neither a session row nor a refresh family has that id), or every session of one principal with `DELETE /api/auth/admin/sessions/user/{userId}` (`204`). `GET /api/auth/admin/sessions` lists them (`userId`, `limit`, `offset`; `{ "sessions": [ { "id", "userId", "userEmail", "deviceInfo", "ipAddress", "createdAt", "expiresAt", "userAgent", "lastSeenAt", "aal" } ], "total" }`). All three ask `manage` on `_serverauth/principal/*`, and ending another principal's session also needs coverage of that principal's whole policy. They are the routes of `_serverauth`: an application auth database has none, and its sessions end by the events below;
+- an administrator ends it, in any auth database (**BL-2103, next train**): `DELETE /api/auth/{authDatabase}/principals/{name}/sessions/{id}` (`204`; `404 AUTH_SESSION_NOT_FOUND` when neither a session row nor a refresh family has that id, or it is another principal's), or every session of the principal with `DELETE /api/auth/{authDatabase}/principals/{name}/sessions` (`204`). `GET …/principals/{name}/sessions` lists them. Each asks `manage` on `<auth>/principal/<name>`, and ending a session also needs coverage of that principal's whole policy: [Sessions of a principal](#principal-sessions). The old `_serverauth`-only `/api/auth/admin/sessions…` routes are gone;
 - a spent refresh token is presented again. It is read as stolen: the whole session ends, the access token it last issued included. A client keeps the refresh token each refresh returns, not the one it first stored;
 - the principal's password is changed (`PUT …/auth/password`), reset (`…/auth/reset-password`) or set by an operator (`PUT …/admin/users/{id}/password`): every session of the principal ends. A change that answers `503` or `409` changed nothing;
 - an operator removes one of the principal's MFA factors (`DELETE …/admin/users/{id}/mfa/factors/{factorId}`): every session ends, the stepped-up ones that factor made included;
@@ -1047,7 +1133,7 @@ Auth errors use the shape of [the auth error envelope](#auth-error-envelope), wh
 | `AUTH_ACCOUNT_LOCKED` | 423 | Account is temporarily locked due to too many failed attempts. `Retry-After` header is set. |
 | `AUTH_ACCOUNT_DISABLED` | 423 | A refresh presented with the newest, unexpired refresh token of a family of a principal an administrator disabled (a rotated or expired token is `401 AUTH_REFRESH_TOKEN_INVALID`). The body is the auth payload and includes `suggestion` (not the remedy envelope). That principal's access token is `401 AUTH_CREDENTIAL_REVOKED`. Disabling the principal ends its open sessions |
 | `AUTH_RATE_LIMITED` | 429 | Too many auth requests: the per-IP sign-up or sign-in limit, or the optional failed-sign-in ceiling. `Retry-After` header is set. See [Rate limits on the auth routes](#rate-limits). |
-| `AUTH_SESSION_NOT_FOUND` | 404 | `DELETE …/auth/sessions/{id}` or an administrator's `DELETE /api/auth/admin/sessions/{id}` named a session that is not the caller's, or none (**NativeClients, 0.4.0**). See [Sessions are devices](#sessions-are-devices) |
+| `AUTH_SESSION_NOT_FOUND` | 404 | `DELETE …/auth/sessions/{id}` named a session that is not the caller's, or none (**NativeClients, 0.4.0**); an administrator's `DELETE /api/auth/{authDatabase}/principals/{name}/sessions/{id}` named one that is not that principal's, or none (**BL-2103, next train**). See [Sessions are devices](#sessions-are-devices) |
 | `AUTH_PRINCIPAL_NOT_FOUND` | 404 | An application auth database's administration route (`…/auth/admin/users/{id}/invite`, `…/mfa/enroll`, `…/mfa/factors`, `DELETE …/mfa/factors/{factorId}`, and the other user routes) named a user that does not exist. It was `404 DATABASE_NOT_FOUND`, which said the database was missing |
 | `AUTH_DEVICE_INFO_TOO_LONG` | 400 | `deviceInfo` (sign-up, sign-in, MFA verify, native `token`) is over 512 UTF-8 bytes. Nothing was minted (**NativeClients, 0.4.0**) |
 | `AUTH_NATIVE_CLIENT_UNKNOWN` | 400 / 404 | Native sign-in: no registered client with that `clientId`; `404` on `DELETE …/native-clients/{id}` (**NativeClients, 0.4.0**). See [Native sign-in](#native-sign-in-through-the-browser) |
@@ -1283,7 +1369,7 @@ Lists databases visible to the caller.
 |-------|------|-------------|
 | `isInternal` | `boolean` | `true` for Aouda-owned infrastructure databases (`_serverauth`, `_settings`). These are hidden from the default list and must not be used as data-explorer targets. |
 | `isAuthDatabase` | `boolean` | `true` if this database holds an auth database's tables (`_principals`, `_roles`, …). Application auth databases (`_auth`, `auth`, …) have `isInternal: false`. **Their tables are not ordinary tables** (**BL-2107, next train**): no wildcard statement reaches them (only one that names the auth database, `auth/*` or `auth/table/…`), a table that holds a secret column is read by no data route (`403 AUTH_TABLE_SECRET`), no data route writes one (`403 AUTH_TABLE_READ_ONLY`), and their schema cannot be changed. Up to 0.18.0 they were browsable and writable like any table. See [Auth databases' tables](../auth/authorization.md#auth-databases-tables). |
-| `authDatabaseKind` | `"none"` \| `"server"` \| `"application"` | Identifies whether **this** database is an auth store. `"server"` is the server-level admin auth database (`/api/auth/admin/...`). `"application"` is an end-user auth database. `"none"` for regular data databases — this does **not** mean the data DB is unlinked. |
+| `authDatabaseKind` | `"none"` \| `"server"` \| `"application"` | Identifies whether **this** database is an auth store. `"server"` is the server-level admin auth database (`/api/auth/_serverauth/...`). `"application"` is an end-user auth database. `"none"` for regular data databases — this does **not** mean the data DB is unlinked. |
 | `auth.enabled` | `boolean` | `true` when this database is linked to an auth database. Always present on list/get/create. |
 | `auth.database` | `string` \| `null` | Linked auth database name, or `null` when unlinked. |
 | `auth.keys` | omitted | Create, get and list omit `keys`. Linking a database mints no key (**BL-1464, 0.16.0**). A key is minted on a principal. |
@@ -1292,11 +1378,11 @@ Lists databases visible to the caller.
 
 **Internal database definition:**
 
-Aouda-owned infrastructure storage that is not an operator or application data target. Managed via dedicated admin APIs (`/api/auth/admin/...`, `/admin/config`, `/admin/notifications`), not the data-explorer dropdown.
+Aouda-owned infrastructure storage that is not an operator or application data target. Managed via dedicated admin APIs (`/api/auth/_serverauth/...`, `/admin/config`, `/admin/notifications`), not the data-explorer dropdown.
 
 | Database name | `isInternal` | `isAuthDatabase` | `authDatabaseKind` | Admin surface |
 |---------------|:-----------:|:-----------------:|:-----------------:|---------------|
-| `_serverauth` | `true` | `true` | `"server"` | `/api/auth/admin/...` |
+| `_serverauth` | `true` | `true` | `"server"` | `/api/auth/_serverauth/...` ([Access routes](#access-routes)) |
 | `_settings` | `true` | `false` | `"none"` | `/admin/config`, `/admin/cluster`, `/admin/notifications` |
 | `myapp` (data) | `false` | `false` | `"none"` | Data explorer |
 | `auth` (app auth) | `false` | `true` | `"application"` | `/api/auth/auth/...`; the tables without a secret column through a statement that names `auth` (**BL-2107, next train**) |
