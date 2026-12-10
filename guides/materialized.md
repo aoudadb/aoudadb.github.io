@@ -1909,7 +1909,9 @@ heap** (the process ran out of memory while the budget had room) waits until the
 (80 % of the heap limit live, 90 % committed), checked every sampling tick, and asks for no grant; a refusal by the **log**
 waits for the log to fall back under `T26` and asks for no memory; a refusal by the **read path's ceiling** (`T15`, the
 transient budget) waits until reads hold less of that ceiling. A later refusal of the same query moves the wait to the newer
-resource. A rebuild that **can never fit** — its memory floor is larger than any grant the database's (or the server's) budget
+resource. Each time the same rebuild is refused again, what it waits for doubles — room under the heap's line, room under the
+read path's ceiling, or the grant — and once that is more than the resource could ever give (the largest grant, or the whole
+`T15`), the query is left stale and readable, counted as abandoned, until a `:refresh` or the next change rebuilds it. A rebuild that **can never fit** — its memory floor is larger than any grant the database's (or the server's) budget
 could hold, the `STATEMENT_TOO_LARGE` case — is no longer retried and then left stale: the query goes to **`Error`** with the
 reason, and a `:refresh` once the budget or the rebuild's settings change clears it. An apply that ran out of heap is likewise
 rebuilt only once the heap has recovered, not at once into the same heap.
