@@ -796,6 +796,17 @@ check, not an answer.
 A **stale** result (a `Skip` load, a dropped update) is readable by name and is **no longer routed to** until a
 refresh clears the mark (it was before: a stale result answered for its source without the rows it was missing).
 
+(**MqConverge, next train**) **Staleness is a ledger of holes.** A query's stale mark is a list of holes, each a WAL position
+and a scope: the groups a lost or failed update touched (a commit past the maintenance backlog's bound, an apply that failed
+part-way, a change it could not apply exactly, a commit no memory grant could hold), the source partition values those groups
+fall in, or the whole query (a `"skip"` load, a query it is built on that is behind, a `filter` query's hole). `isStale` is
+the ledger not being empty, the query's frontier stops at its first hole, and it is not `current` until the ledger is empty.
+The status's `repair` summarises it (`scope`, `holes`, `groupsUnderRepair` / `partitionsUnderRepair`;
+[Status response](../reference/http-api.md)). The ledger is bounded — past 4,096 groups they become their partition values or
+the whole query, past 256 partition values or 256 holes the whole query — and charged on the memory budget, never refused: it
+coarsens, it never forgets a hole. For now every hole is healed by a whole-query rebuild, as before; the scope says how much
+of the result is in doubt. The ledger is held in memory on each node, so a replica's is its own.
+
 **One rule, and the status says its answer** (**WorkloadCore, 0.3.0**). Routing, a consistency token on a read of the
 query (`at_least`), and the status's `current` field all ask the same question: is the result current for a reader at this
 position? It is when the result is `Ready` and not stale; nothing is queued or in flight for it or for a query it is built on
