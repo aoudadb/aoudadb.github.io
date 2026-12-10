@@ -324,7 +324,7 @@ Every auth database keeps an audit log for a year: sign-ins (and failed ones), r
 The order is newest first: the row's time, then its id. A walk of `nextCursor` visits each row exactly once, rows written in the same instant included. `nextCursor` is `null` on the last page. There is no `total`: a page reads at most `limit` rows and the rows that share its last time, never the whole log.
 
 - `userId` is the principal the event is about, or `null` (a role, the sign-up setting, a failed sign-in of an unknown email). `resource` is what it names, as text.
-- `actor` is who acted: `<authDatabase>/<name>` of the principal that made the change, as it was named then (a server operator acting on an application auth database is `_serverauth/<name>`); `declaration` when the declaration file's converge made it; `null` for the server itself and for a sign-in's own rows (the principal is `userId`). An actor the caller may not manage is answered as `hidden`.
+- `actor` is who acted: `<authDatabase>/<name>` of the principal that made the change, as it was named then (a server operator acting on an application auth database is `_serverauth/<name>`); `declaration` when the declaration file's converge made it; `null` for the server itself and for a sign-in's own rows (the principal is `userId`). An actor the caller may not manage is answered as `hidden`, and that row's `ipAddress` (the address the actor acted from) as `null`.
 - `detail` is a small JSON object as text, or `null`: names, kinds and counts, **never** a statement, an attribute's value, a key, a hash, a token or a subject.
 
 The access-model actions, one row per change:
