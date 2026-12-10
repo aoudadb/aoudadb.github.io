@@ -201,6 +201,11 @@ Prefix `/api/auth/{authDatabase}` on the admin listener. `{authDatabase}` is com
 | `DELETE` | `…/principals/{name}/sessions/{id}` | the same, and coverage of everything the principal holds | | `204`: the session ends (its refresh family and its live access tokens) |
 | `DELETE` | `…/principals/{name}/sessions` | the same | | `204`: every session of the principal ends |
 | `GET` | `…/audit-log` | `manage` on `<auth>/principal/*`; with `principal=<name>`, `manage` on that principal | | A page: [Audit log](#audit-log) (**BL-2103, next train**) |
+| `PUT` | `…/principals/{name}/password` | `manage` on `<auth>/principal/<name>`, and coverage of everything the principal holds | `{ "password", "forcePasswordChange"? }` | `204`: [Administering a principal's account](#principal-account) (**BL-2106, next train**) |
+| `POST` | `…/principals/{name}/invite` | the same | | `{ "ok": true }`: a reset code emailed to the principal |
+| `POST` | `…/principals/{name}/mfa/enroll` | the same | `{ "type": "phone", "phone" }` | `{ "factorId", "type" }`; application auth databases only |
+| `GET` | `…/principals/{name}/mfa/factors` | `manage` on `<auth>/principal/<name>` | | `{ "factors": [ … ] }`; application auth databases only |
+| `DELETE` | `…/principals/{name}/mfa/factors/{factorId}` | the same, and coverage of everything the principal holds | | `{ "ok": true }`; application auth databases only |
 | `GET` | `…/principals/{name}/credentials` | `manage` on the principal | | `{ id, type, name, source, createdAt, createdBy, expiresAt, parent, revoked, revokedAt }`. A password is `{ "type": "password", "set": true }`. No hash, no key, no root. |
 | `POST` | `…/principals/{name}/oidc` | `manage` on the principal; a `jwks.file` also needs `manage` on `server` | `{ "issuer", "audience", "subject", "claims"?, "jwks"? }` | `201`, or `409 AUTH_OIDC_TRUST_OVERLAP`, or `409 AUTH_OIDC_JWKS_CONFLICT` |
 | `DELETE` | `…/credentials/{id}` | `manage` on the owner and coverage, or the caller's own credential | | `aouda_<id>` or `oidc_<guid>`. A declared credential or a derived key is `409`. |
@@ -284,6 +289,30 @@ Refusals, in this order: `404 NOT_FOUND` for an unknown auth database; `400 INVA
 
 These replace `GET /api/auth/admin/sessions`, `DELETE /api/auth/admin/sessions/{id}` and `DELETE /api/auth/admin/sessions/user/{userId}`, which served `_serverauth` only and are gone (`404`); there is no alias.
 
+<a id="principal-account"></a>
+
+#### Administering a principal's account
+
+(**BL-2106, next train**) An administrator sets a principal's password, sends it an invite, and enrols, lists and removes its phone MFA factors, through one route set keyed by the principal's **name**, for `_serverauth` and an application auth database alike (MFA: application auth databases only).
+
+| Method | Path | Body | Result |
+|---|---|---|---|
+| `PUT` | `/api/auth/{authDatabase}/principals/{name}/password` | `{ "password", "forcePasswordChange"? }` | `204`. The password is set and every session of the principal ends (its refresh families and live access tokens). `forcePasswordChange: true` asks for a change at the next sign-in: an application auth database's sign-in answers `requiresPasswordChange: true`; a later set without it clears it. (`_serverauth`'s sign-in stores the flag but does not answer it yet.) |
+| `POST` | `/api/auth/{authDatabase}/principals/{name}/invite` | none | `200 { "ok": true }`. The principal's unused reset codes are deleted and a new six-digit code, valid for 15 minutes, is emailed to it with the invite text ([Notifications](../auth/notifications.md)). The code is never in an answer. The person redeems it at its auth database's [`reset-password`](#redeem-an-invite). |
+| `POST` | `/api/auth/{authDatabase}/principals/{name}/mfa/enroll` | `{ "type": "phone", "phone": "+4712345678" }` | `200 { "factorId", "type": "phone" }`. An administrator enrols phone factors only (a TOTP secret is the person's to receive). `409 AUTH_MFA_FACTOR_ALREADY_ENROLLED` when the principal has a phone factor: its id is in `detail`, and `suggestion` names the `DELETE` below. |
+| `GET` | `/api/auth/{authDatabase}/principals/{name}/mfa/factors` | none | `200 { "factors": [ { "id", "type", "maskedPhone", "status", "createdAt" } ] }`, pending factors included. A phone is masked (`+***-***-5678`); `maskedPhone` is `null` for TOTP. Never a number or a secret. |
+| `DELETE` | `/api/auth/{authDatabase}/principals/{name}/mfa/factors/{factorId}` | none | `200 { "ok": true }`. Every session of the principal ends first (the ones the factor stepped up included), then the factor goes. An id that is no factor **of this principal** is `404 AUTH_MFA_FACTOR_NOT_FOUND`. |
+
+Every route asks `manage` on `<auth>/principal/<name>` **before** it looks anything up, so a caller without it gets the same `403 AUTH_POLICY_DENIED` whether or not the principal exists. Every write (password, invite, enrol, remove) also needs coverage of everything the principal holds, asked after the lookup and before anything changes ([Grant only what you hold](../auth/authorization.md#grant-only-what-you-hold)); listing the factors does not. Only a principal named by an email address takes a password or an invite. MFA on `_serverauth` is `400 AUTH_MFA_UNSUPPORTED`: server sign-in never asks a second factor, so a factor would protect nothing. The password, enrol and remove wait for the auth database's write concern. Each write leaves one audit row naming the caller as `actor` (`admin_set_password`, `admin_send_invite`, `admin_mfa_enroll`, `mfa_factor_deleted`), never a password, a code or a number. A declared principal is administered here like any other (a declared password is a seed, never re-applied).
+
+Refusals, in this order: `404 NOT_FOUND` for an unknown auth database; `400 INVALID_REQUEST` for a `{name}` that fails its grammar; `401` / `403 AUTH_POLICY_DENIED` without `manage`; `400 AUTH_MFA_UNSUPPORTED` (MFA on `_serverauth`); `400 INVALID_REQUEST` for a `{name}` that is not an email address (password, invite), an MFA `type` other than `phone`, a phone that is not E.164, or a `{factorId}` that is not a GUID; `400 REQUEST_MEMBER_UNKNOWN` for a body member the route does not take; `400 AUTH_PASSWORD_TOO_WEAK` for a missing password; `404 AUTH_PRINCIPAL_NOT_FOUND`; `403 AUTH_POLICY_DENIED` without coverage; then `400 AUTH_PASSWORD_TOO_WEAK` (the policy) or `404 AUTH_MFA_FACTOR_NOT_FOUND`. A refused value is never echoed.
+
+These replace `PUT /api/databases/{db}/auth/admin/users/{id}/password`, `POST …/users/{id}/invite`, `POST …/users/{id}/mfa/enroll`, `GET …/users/{id}/mfa/factors` and `DELETE …/users/{id}/mfa/factors/{factorId}`, which served application auth databases only, by user id, and are gone (`404`); there is no alias. (`…/auth/admin/native-clients` stays.)
+
+<a id="redeem-an-invite"></a>
+
+**Redeem an invite.** An application auth database's person redeems the code at `POST /api/databases/{db}/auth/reset-password` ([Password reset](../auth/setup.md#password-reset)). A `_serverauth` operator redeems it at `POST /api/auth/reset-password` with `{ "email", "otp", "newPassword" }` (**BL-2106, next train**): public, limited as sign-in ([Rate limits](#rate-limits)); it sets the password, ends every session of the operator and answers `204` with **no token** — the operator then signs in at `POST /api/auth/signin`. The code keeps the application's rules: one use; 15 minutes (`400 AUTH_RESET_TOKEN_EXPIRED`); five wrong tries (`400 AUTH_RESET_TOKEN_EXHAUSTED`); a wrong code and an unknown email are the same `400 AUTH_RESET_TOKEN_INVALID`; a password the policy refuses is `400 AUTH_PASSWORD_TOO_WEAK` and the code stays usable. `databases` is not taken (`400 INVALID_REQUEST`). `_serverauth` has no `request-password-reset`: its codes come only from an administrator's invite.
+
 <a id="audit-log"></a>
 
 #### Audit log
@@ -341,8 +370,11 @@ The access-model actions, one row per change:
 | `oidc_trust_added` | the principal | its `issuer` (never the subject) |
 | `signup_changed` | `null` | `enabled` |
 | `session_ended`, `sessions_ended` | the principal | the session's id (`session_ended`) |
+| `admin_set_password` | the principal | `forcePasswordChange` when set (**BL-2106**) |
+| `admin_send_invite` | the principal | (**BL-2106**) |
+| `admin_mfa_enroll`, `mfa_factor_deleted` | the principal | the factor's id (`factor`), never the number (**BL-2106**) |
 
-A `PATCH` that renames a principal and changes its roles writes `principal_renamed` and `principal_changed`. A change that changes nothing (adding a value already there) writes nothing. The declaration's converge writes these rows with `actor: "declaration"`, beside its own `declared_access_changed` rows (whose `userId` is `null`; the reload's caller is in their `detail` as `caller`).
+A `PATCH` that renames a principal and changes its roles writes `principal_renamed` and `principal_changed`. A change that changes nothing (adding a value already there) writes nothing. The declaration's converge writes these rows with `actor: "declaration"`, beside its own `declared_access_changed` rows (whose `userId` is `null`). The reload's caller — a principal of the server auth database — is in the `detail` of `_serverauth`'s rows as `caller`, and on no application auth database's row (**BL-2106, next train**).
 
 Refusals, in this order: `404 NOT_FOUND` for an unknown auth database; `400 INVALID_REQUEST` for a `principal` given twice or that fails the name grammar; `403 AUTH_POLICY_DENIED` without `manage` (on the principal named, or on every principal), the same answer whether or not the principal exists; `400 INVALID_REQUEST` for an `actor` that is neither form, `403 AUTH_POLICY_DENIED` for an `actor` the caller may not manage; `400 INVALID_REQUEST` for an `action` that is empty or over 128 characters, a `from` / `to` that is not a time, `limit` outside 1 to 500, a `cursor` this route did not answer, or a parameter given twice; `404 AUTH_PRINCIPAL_NOT_FOUND`. A refused parameter is named and never echoed.
 
@@ -429,8 +461,8 @@ These routes act on the caller's own session: the bearer is the session's access
 - it signs out, or the principal signs out of another device (`DELETE …/auth/sessions/{id}`) or with `others` or `global`;
 - an administrator ends it, in any auth database (**BL-2103, next train**): `DELETE /api/auth/{authDatabase}/principals/{name}/sessions/{id}` (`204`; `404 AUTH_SESSION_NOT_FOUND` when neither a session row nor a refresh family has that id, or it is another principal's), or every session of the principal with `DELETE /api/auth/{authDatabase}/principals/{name}/sessions` (`204`). `GET …/principals/{name}/sessions` lists them. Each asks `manage` on `<auth>/principal/<name>`, and ending a session also needs coverage of that principal's whole policy: [Sessions of a principal](#principal-sessions). The old `_serverauth`-only `/api/auth/admin/sessions…` routes are gone;
 - a spent refresh token is presented again. It is read as stolen: the whole session ends, the access token it last issued included. A client keeps the refresh token each refresh returns, not the one it first stored;
-- the principal's password is changed (`PUT …/auth/password`), reset (`…/auth/reset-password`) or set by an operator (`PUT …/admin/users/{id}/password`): every session of the principal ends. A change that answers `503` or `409` changed nothing;
-- an operator removes one of the principal's MFA factors (`DELETE …/admin/users/{id}/mfa/factors/{factorId}`): every session ends, the stepped-up ones that factor made included;
+- the principal's password is changed (`PUT …/auth/password`), reset (`…/auth/reset-password`) or set by an administrator (`PUT /api/auth/{authDatabase}/principals/{name}/password`, **BL-2106, next train**): every session of the principal ends. A change that answers `503` or `409` changed nothing;
+- an administrator removes one of the principal's MFA factors (`DELETE /api/auth/{authDatabase}/principals/{name}/mfa/factors/{factorId}`, **BL-2106, next train**): every session ends, the stepped-up ones that factor made included;
 - the principal is disabled or deleted.
 
 An open WebSocket or long-poll session is held to the same rule: [Realtime: a revoked or expired credential](#realtime-revoked-credential).
@@ -464,7 +496,7 @@ Two limits per client IP address, each a sliding window of one minute in four se
 | Limit | Per IP and minute | Routes |
 |---|---|---|
 | Sign-up | 5 | `POST /api/databases/{db}/auth/signup` |
-| Sign-in | 20 | `POST /api/databases/{db}/auth/signin`, `POST /api/auth/signin`, and on `/api/databases/{db}/auth` only (`_serverauth` has none of these) `POST …/request-password-reset`, `POST …/reset-password`, `POST …/authorize`, `POST …/token`; `POST /api/auth/oidc/token` |
+| Sign-in | 20 | `POST /api/databases/{db}/auth/signin`, `POST /api/auth/signin`, `POST /api/auth/reset-password` (**BL-2106, next train**), and on `/api/databases/{db}/auth` only (`_serverauth` has none of these) `POST …/request-password-reset`, `POST …/reset-password`, `POST …/authorize`, `POST …/token`; `POST /api/auth/oidc/token` |
 
 Over the limit: `429 AUTH_RATE_LIMITED` with `Retry-After` in whole seconds (at least 1):
 
@@ -1134,7 +1166,8 @@ Auth errors use the shape of [the auth error envelope](#auth-error-envelope), wh
 | `AUTH_ACCOUNT_DISABLED` | 423 | A refresh presented with the newest, unexpired refresh token of a family of a principal an administrator disabled (a rotated or expired token is `401 AUTH_REFRESH_TOKEN_INVALID`). The body is the auth payload and includes `suggestion` (not the remedy envelope). That principal's access token is `401 AUTH_CREDENTIAL_REVOKED`. Disabling the principal ends its open sessions |
 | `AUTH_RATE_LIMITED` | 429 | Too many auth requests: the per-IP sign-up or sign-in limit, or the optional failed-sign-in ceiling. `Retry-After` header is set. See [Rate limits on the auth routes](#rate-limits). |
 | `AUTH_SESSION_NOT_FOUND` | 404 | `DELETE …/auth/sessions/{id}` named a session that is not the caller's, or none (**NativeClients, 0.4.0**); an administrator's `DELETE /api/auth/{authDatabase}/principals/{name}/sessions/{id}` named one that is not that principal's, or none (**BL-2103, next train**). See [Sessions are devices](#sessions-are-devices) |
-| `AUTH_PRINCIPAL_NOT_FOUND` | 404 | An application auth database's administration route (`…/auth/admin/users/{id}/invite`, `…/mfa/enroll`, `…/mfa/factors`, `DELETE …/mfa/factors/{factorId}`, and the other user routes) named a user that does not exist. It was `404 DATABASE_NOT_FOUND`, which said the database was missing |
+| `AUTH_PRINCIPAL_NOT_FOUND` | 404 | An administration route named a principal that does not exist: `/api/auth/{authDatabase}/principals/{name}/…` (the account, sessions and MFA routes, the audit log's `principal=`), asked only after `manage` on that name. Before **BL-2106** the application auth database's `…/auth/admin/users/{id}/…` routes answered it for an unknown user id (and, before Operability S15, `404 DATABASE_NOT_FOUND`) |
+| `AUTH_MFA_UNSUPPORTED` | 400 | An administrator's MFA route (`…/principals/{name}/mfa/…`) was asked of `_serverauth`, whose sign-in never asks a second factor; remedy `none`, asked after `manage` and before any lookup (**BL-2106, next train**). See [Administering a principal's account](#principal-account) |
 | `AUTH_DEVICE_INFO_TOO_LONG` | 400 | `deviceInfo` (sign-up, sign-in, MFA verify, native `token`) is over 512 UTF-8 bytes. Nothing was minted (**NativeClients, 0.4.0**) |
 | `AUTH_NATIVE_CLIENT_UNKNOWN` | 400 / 404 | Native sign-in: no registered client with that `clientId`; `404` on `DELETE …/native-clients/{id}` (**NativeClients, 0.4.0**). See [Native sign-in](#native-sign-in-through-the-browser) |
 | `AUTH_REDIRECT_URI_INVALID` | 400 | Registering a native client: a redirect URI that is not a loopback, reverse-DNS scheme or `https` URI, or none (**NativeClients, 0.4.0**) |

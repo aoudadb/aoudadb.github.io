@@ -33,15 +33,15 @@ The mechanics and the error codes are [Setup and flows](setup.md#password-reset)
 2. The person submits the OTP to `POST …/auth/reset-password`.
 3. Sessions minted before the reset no longer work.
 
-An operator who already holds `manage` on that principal can `PUT /api/databases/{db}/admin/users/{id}/password` instead. That is the route whose path says `users`.
+An administrator who holds `manage` on that principal (and covers everything it holds) can `PUT /api/auth/{authDatabase}/principals/{name}/password` instead, for an application auth database and `_serverauth` alike ([Administering a principal's account](../reference/http-api.md#principal-account), **BL-2106, next train**).
 
 ## Onboarding
 
 1. Declare the auth database, the link, `signup` and the roles in `aouda.json`. Leave `signup.enabled` false until the statements are the ones you mean.
 2. `aouda plan`, then start, or reload.
-3. For a person an operator creates: `POST …/principals` with the email and `sendInvite` is not a field on that body. Set a password or call `POST …/admin/users/{id}/invite` so the reset OTP goes out.
+3. For a person an operator creates: `POST …/principals` with the email and `sendInvite` is not a field on that body. Set a password or call `POST /api/auth/{authDatabase}/principals/{name}/invite` so the reset OTP goes out (**BL-2106, next train**); the person redeems it at `POST …/auth/reset-password` (a `_serverauth` operator at `POST /api/auth/reset-password`, then signs in).
 4. The person signs in. `whoami` shows `source: runtime` or `signup`, and the statements `signup` or the roles resolve to.
 
 ## MFA
 
-Enroll, challenge, verify, list, delete: [Setup and flows](setup.md#mfa). Enroll and delete need a session that is already `aal2` (`403 AUTH_MFA_STEP_UP_REQUIRED` otherwise). An operator turns MFA off for a principal by deleting the factor on `…/admin/users/{id}/mfa/factors/{factorId}`, which is how a test principal gets back to a password-only sign-in.
+Enroll, challenge, verify, list, delete: [Setup and flows](setup.md#mfa). Enroll and delete need a session that is already `aal2` (`403 AUTH_MFA_STEP_UP_REQUIRED` otherwise). An administrator turns MFA off for a principal by deleting the factor on `DELETE /api/auth/{authDatabase}/principals/{name}/mfa/factors/{factorId}` (**BL-2106, next train**), which is how a test principal gets back to a password-only sign-in.

@@ -21,11 +21,12 @@ Exact request and response JSON, status codes and defaults are in the [HTTP API]
 | A person's devices; end one | `GET …/auth/sessions`, `DELETE …/auth/sessions/{id}`, `POST …/auth/signout` | [Sessions are devices](../reference/http-api.md#sessions-are-devices) |
 | A principal's sessions, as an administrator; the audit log (**BL-2103, next train**) | `GET` / `DELETE /api/auth/{authDatabase}/principals/{name}/sessions[/{id}]`, `GET /api/auth/{authDatabase}/audit-log` | [Sessions of a principal](../reference/http-api.md#principal-sessions), [Audit log](../reference/http-api.md#audit-log) |
 | Sign a native app in through the browser | `…/auth/admin/native-clients`, `POST …/auth/authorize`, `POST …/auth/token` | [Native sign-in](../reference/http-api.md#native-sign-in-through-the-browser) |
-| Password and MFA | `…/auth/reset-password`, `…/auth/mfa/…`, `…/admin/users/{id}/…` | [Password and MFA](setup.md) |
+| Password and MFA | `…/auth/reset-password`, `…/auth/mfa/…` | [Password and MFA](setup.md) |
+| A principal's password, invite and MFA factors, as an administrator (**BL-2106, next train**) | `PUT …/principals/{name}/password`, `POST …/principals/{name}/invite`, `…/principals/{name}/mfa/…` under `/api/auth/{authDatabase}`; `POST /api/auth/reset-password` redeems a `_serverauth` invite | [Administering a principal's account](../reference/http-api.md#principal-account) |
 | Read the declaration | `GET /api/admin/declaration` and `…/export` | [Declaration view](../reference/http-api.md#get-apiadmindeclaration) |
 | Apply the declaration file to a running server | `POST /api/admin/reload`, `GET /api/admin/reload` | [Reload](../reference/http-api.md#post-apiadminreload) |
 
-The `{id}` on `…/admin/users/{id}` is the principal's id. The path segment is the route the server has.
+The administrator's routes name a principal by its name (an email address for a person), never by its id.
 
 ## Errors
 

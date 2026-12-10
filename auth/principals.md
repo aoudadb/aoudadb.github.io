@@ -138,4 +138,4 @@ Setup mode is how the first operator is created on a data directory that has nev
 
 ## Password
 
-Password, reset and MFA mechanics are in [Setup and flows](setup.md). The admin routes that still say `users/{id}` in the path take the principal's id. The actor is a principal.
+Password, reset and MFA mechanics are in [Setup and flows](setup.md). An administrator sets a principal's password, sends it an invite and administers its phone MFA factors under `/api/auth/{authDatabase}/principals/{name}/…`, by name, for an application auth database and `_serverauth` alike (MFA: application auth databases only): [Administering a principal's account](../reference/http-api.md#principal-account) (**BL-2106, next train**; the old `…/auth/admin/users/{id}/…` routes are gone). Only a principal named by an email takes a password. The actor is a principal, recorded in the audit log.

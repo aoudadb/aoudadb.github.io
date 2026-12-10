@@ -26,7 +26,7 @@ Application Auth uses server-level notification services:
 - OTPs are **never** stored in plain text on disk. With the default null provider, OTPs **do not** appear in server logs (only "email not sent" / "SMS not sent" warnings).
 - With the **`capture` provider** (Studio/API-settable, recommended for Windows Service / local Studio testing), OTPs are written to a bounded **in-memory outbox** and Warning logs — retrieve via Studio or `GET /admin/notifications/outbox`. See [§5](#5-capture-provider-local-outbox--studio).
 - With the **`console` provider** (env-only interim for CLI/CI/Event Viewer), OTPs and full message content are written to server stdout — see [§6](#6-console-provider-cli--event-viewer-interim).
-- Admin password override (`PUT .../admin/users/{id}/password`) remains available for bootstrap without OTP.
+- Admin password override (`PUT /api/auth/{authDatabase}/principals/{name}/password`, **BL-2106, next train**) remains available for bootstrap without OTP.
 
 **What needs which channel:**
 
@@ -173,7 +173,7 @@ Email content depends on whether `InviteUrl` / `PasswordResetUrl` are configured
 | Flow | Trigger | Subject | Body |
 |------|---------|---------|------|
 | Password reset | `POST .../auth/request-password-reset` | `Reset your {FromName} password` | Link to reset page + manual-entry code + 15-minute expiry note |
-| Invite | `POST .../admin/users` without `password` (auto), `sendInviteEmail: true`, or `POST .../admin/users/{id}/invite` | `You've been invited to {FromName}` | Link to set-password page + manual-entry code + 15-minute expiry note |
+| Invite | `POST /api/auth/{authDatabase}/principals/{name}/invite` (**BL-2106, next train**; `_serverauth` included) | `You've been invited to {FromName}` | Link to set-password page + manual-entry code + 15-minute expiry note |
 
 Example invite email body:
 
@@ -225,7 +225,7 @@ With no provider configured, `request-password-reset` still returns `200 { "ok":
 NullEmailService: password reset email not sent to 'user@example.com' (no email provider configured). Configure Aouda:Auth:Email:Provider=sendgrid for delivery, or Provider=console to log OTP locally (e.g. Event Viewer under Windows Service).
 ```
 
-You cannot complete the customer reset flow without SendGrid, `capture`, `console`, or an admin override (`PUT .../admin/users/{id}/password`). The null default is intentional (anti-enumeration and security).
+You cannot complete the customer reset flow without SendGrid, `capture`, `console`, or an admin override (`PUT /api/auth/{authDatabase}/principals/{name}/password`). The null default is intentional (anti-enumeration and security).
 
 ### 3.4 Set-password deep link (app URL configuration)
 
