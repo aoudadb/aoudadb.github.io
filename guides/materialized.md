@@ -814,7 +814,8 @@ longer has a row. Every type is repaired: an `aggregate`, `latestPerKey` or `fir
 query by its groups (re-ranked; a row that fell out of a group's top N is removed), a `filter` query by its source's primary key
 (a row that left the filter is removed), and a hole that coarsened to partition values by those partitions. The repairs of one
 source that are due together share **one** scan, each still writing only its own groups. A query built on a repaired result is
-brought current by the repair's changes, as by any write, not rebuilt. Commits to other groups keep being applied, and are readable,
+brought current by the repair's changes, as by any write, not rebuilt; a change it cannot apply exactly (a deleted maximum) is a
+hole of its own groups, repaired in turn once the result it reads is current. Commits to other groups keep being applied, and are readable,
 while it runs; a commit to a group under repair waits and is applied once, after it (as does every later commit, once one
 arrives whose groups cannot be worked out, or once the repair is holding more than 4,096 groups). The query stays stale (`isStale: true`,
 `current: false`, its frontier at the hole) until the repair and the commits it held have landed. A repair that cannot be
