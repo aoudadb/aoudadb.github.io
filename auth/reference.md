@@ -19,12 +19,14 @@ Exact request and response JSON, status codes and defaults are in the [HTTP API]
 | Exchange an OIDC token | `POST /api/auth/oidc/token` | [OIDC exchange](../reference/http-api.md#oidc-exchange) |
 | Sign in, refresh, sign out | `POST /api/databases/{db}/auth/signin` and the siblings | [Sessions](../reference/http-api.md#sessions) |
 | A person's devices; end one | `GET …/auth/sessions`, `DELETE …/auth/sessions/{id}`, `POST …/auth/signout` | [Sessions are devices](../reference/http-api.md#sessions-are-devices) |
+| A principal's sessions, as an administrator; the audit log (**BL-2103, next train**) | `GET` / `DELETE /api/auth/{authDatabase}/principals/{name}/sessions[/{id}]`, `GET /api/auth/{authDatabase}/audit-log` | [Sessions of a principal](../reference/http-api.md#principal-sessions), [Audit log](../reference/http-api.md#audit-log) |
 | Sign a native app in through the browser | `…/auth/admin/native-clients`, `POST …/auth/authorize`, `POST …/auth/token` | [Native sign-in](../reference/http-api.md#native-sign-in-through-the-browser) |
-| Password and MFA | `…/auth/reset-password`, `…/auth/mfa/…`, `…/admin/users/{id}/…` | [Password and MFA](setup.md) |
+| Password and MFA | `…/auth/reset-password`, `…/auth/mfa/…` | [Password and MFA](setup.md) |
+| A principal's password, invite and MFA factors, as an administrator (**BL-2106, next train**) | `PUT …/principals/{name}/password`, `POST …/principals/{name}/invite`, `…/principals/{name}/mfa/…` under `/api/auth/{authDatabase}`; `POST /api/auth/reset-password` redeems a `_serverauth` invite | [Administering a principal's account](../reference/http-api.md#principal-account) |
 | Read the declaration | `GET /api/admin/declaration` and `…/export` | [Declaration view](../reference/http-api.md#get-apiadmindeclaration) |
 | Apply the declaration file to a running server | `POST /api/admin/reload`, `GET /api/admin/reload` | [Reload](../reference/http-api.md#post-apiadminreload) |
 
-The `{id}` on `…/admin/users/{id}` is the principal's id. The path segment is the route the server has.
+The administrator's routes name a principal by its name (an email address for a person), never by its id.
 
 ## Errors
 
@@ -41,6 +43,8 @@ One row per code of this model. The body is `{ "error", "message", "requestId", 
 | `AUTH_POLICY_DENIED` | 403 |
 | `AUTH_ROW_DENIED` | 403 |
 | `AUTH_EMBARGO_UNSUPPORTED` | 403 |
+| `AUTH_TABLE_READ_ONLY` | 403 |
+| `AUTH_TABLE_SECRET` | 403 |
 | `AUTH_PUBLIC_UNRESTRICTED` | 400 |
 | `AUTH_POLICY_INVALID` | 400 |
 | `AUTH_ATTRIBUTE_CAP` | 400 |
@@ -55,7 +59,7 @@ One row per code of this model. The body is `{ "error", "message", "requestId", 
 | `AUTH_CREDENTIAL_NOT_FOUND` | 404 |
 | `DECLARED_IN_CONFIGURATION` | 409 |
 
-Password-reset and MFA codes (`AUTH_RESET_*`, `AUTH_MFA_*`) are [Setup and flows](setup.md).
+Password-reset and MFA codes (`AUTH_RESET_*`, `AUTH_MFA_*`) are [Setup and flows](setup.md). (**BL-2106, next train**) `AUTH_MFA_UNSUPPORTED` (`400`) is the administrator's MFA routes asked of `_serverauth`, and `AUTH_SELF_SERVICE_REQUIRED` (`400`) the administrator's password, invite, factor enrol or factor removal asked of the caller's own principal: [the HTTP reference](../reference/http-api.md#principal-account).
 
 The codes of sessions, native sign-in and the rate limits are older than this model and carry `{ "error", "message", "requestId" }` and sometimes a `suggestion`, no `remedy`. Each one's meaning is in the [HTTP API](../reference/http-api.md#authentication-errors-4xx).
 
@@ -108,7 +112,7 @@ The issuer of the **server** auth database's tokens (`/api/auth/signin`, setup) 
 
 (**NativeClients, 0.4.0**) A session is one sign-in on one device. Its refresh tokens are one family, and every access token it mints carries the family's id as `sid`. A refresh does not make a new session, so a principal with a laptop and a phone has two, and `GET …/auth/sessions` lists those two, with `deviceInfo` (what the client said, at most 512 UTF-8 bytes) and `userAgent` and `ipAddress` (what the server saw).
 
-**Ending a session** revokes its refresh tokens and refuses its access tokens on the next request. It ends when it signs out (`POST …/auth/signout` ends **this** session; `{ "scope": "others" }` every other one; `{ "scope": "global" }` all), when the principal ends it from another device, when an operator ends it (`_serverauth` only), when a spent refresh token is presented again (read as theft, so the whole session ends, the access token it last issued included: a client keeps the refresh token each refresh returns, not the one it first stored), when the password changes or is reset, when an operator removes one of the principal's MFA factors, and when the principal is disabled or deleted.
+**Ending a session** revokes its refresh tokens and refuses its access tokens on the next request. It ends when it signs out (`POST …/auth/signout` ends **this** session; `{ "scope": "others" }` every other one; `{ "scope": "global" }` all), when the principal ends it from another device, when an administrator ends it (any auth database: `DELETE /api/auth/{authDatabase}/principals/{name}/sessions/{id}` or `…/sessions`, **BL-2103, next train**), when a spent refresh token is presented again (read as theft, so the whole session ends, the access token it last issued included: a client keeps the refresh token each refresh returns, not the one it first stored), when the password changes or is reset, when an operator removes one of the principal's MFA factors, and when the principal is disabled or deleted.
 
 An open realtime connection is held to the same rule: a WebSocket is closed within one heartbeat (20 seconds by default), and a long-poll session answers its next request `401`. [Realtime: a revoked or expired credential](../reference/http-api.md#realtime-revoked-credential) has the codes, the timing and what a write in flight may have done.
 

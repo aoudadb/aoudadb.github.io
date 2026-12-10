@@ -375,6 +375,8 @@ await access.principals.update("alice@example.com", {
 
 Expected result: the principal's attribute is replaced; statements whose `where` reads `attributes.orgs` admit those rows from Alice's next request.
 
+When more than one service changes a principal's attributes, add or remove values instead of replacing the object, so neither loses the other's write: `await access.principals.changeAttributeValues("alice@example.com", "orgs", { add: ["org-b"] })` (`PATCH …/principals/{name}/attributes/{attr}`, [Attribute values](../reference/http-api.md#attribute-values); **BL-2104, next train**).
+
 Common mistake: providing both `apiKey` and `session.token` (a key and a signed-in session are two credentials; the constructor refuses). Browser login needs neither.
 
 ### HTTP/protocol examples
