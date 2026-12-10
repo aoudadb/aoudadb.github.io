@@ -1881,8 +1881,10 @@ Each query's status says what its whole rebuilds were for and where the one runn
   and `restartsFromRowZero` (a rebuild whose resume point a compaction invalidated, read again from the first row: one rebuild, not
   two). A rebuild that heals a hole is named for the hole, so a `:refresh` after a `"skip"` load counts `skipLoad`, not `refresh`.
 - **`lastRebuild`** — the last one's `cause`, `startedUtc` and `publishedUtc`.
-- **`rebuildProgress`** — the rows read over the rows the rebuild counted it would read, before it began (its window or filter
-  applied, so a windowed query's 100 % is its window, not the table). It never moves back. It was `0` from start to end before.
+- **`rebuildProgress`** — the rows read over the rows the rebuild estimated it would read, before it began, from the source's statistics
+  (its window or filter applied, so a windowed query's 100 % is its window, not the table; the estimate reads no row, so a row group the
+  statistics cannot decide counts whole, and a `filter` query's progress may end below 100 %). It never moves back. It was `0` from start
+  to end before.
 - **`amplification.rebuildSourceRowsInWindow`** beside `rebuildSourceRowsScanned` — what a windowed query kept of a scan it shared
   with an unwindowed one (see [2.11d](#amplification)). A windowed query rebuilt alone reads its window: a 35-day query over 120 days
   of source reads about 35 days of rows.
