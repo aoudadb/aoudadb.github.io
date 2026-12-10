@@ -361,6 +361,11 @@ await access.roles.create({
 await access.principals.create({ name: 'ann@example.com', roles: ['member'], attributes: { rooms: ['room_42'] } });
 await access.principals.update('ann@example.com', { attributes: { rooms: ['room_42', 'room_43'] } });   // replaces the member
 
+// One page at a time (BL-2102, next train): at most `limit` (default 100), walked by `nextCursor`.
+const page = await access.principals.list({ q: 'ann', role: 'member', limit: 50 });
+const next = page.nextCursor ? await access.principals.list({ q: 'ann', role: 'member', limit: 50, cursor: page.nextCursor }) : null;
+const { principals: [byId] } = await access.principals.list({ ids: ['6f1c2b9e-4d1a-4c3e-9b7a-2f0e8d5c1a3b'] });
+
 await access.principals.create({ name: 'feeder', roles: ['writer'] });
 const { key, id } = await access.credentials('feeder').mintKey({ name: 'first' });   // `key` is in this answer once
 await access.credentials.revoke(id);
@@ -368,13 +373,18 @@ await access.credentials.revoke(id);
 
 | Call | Route |
 |---|---|
-| `principals.list` / `get` / `create` / `update` / `delete` | `/api/auth/{authDatabase}/principals[/{name}]` |
+| `principals.list(options?)` / `get` / `create` / `update` / `delete` | `/api/auth/{authDatabase}/principals[/{name}]`. `list` answers one page, `{ principals, total, nextCursor }`, and takes `q`, `ids`, `role`, `source`, `disabled`, `limit` and `cursor` ([Principal list](../reference/http-api.md#principal-list); **BL-2102, next train**) |
 | `roles.list` / `get` / `create` / `update` / `delete` | `/api/auth/{authDatabase}/roles[/{name}]` |
 | `signup.get` / `set` | `/api/auth/{authDatabase}/signup` |
 | `credentials(name).list` / `mintKey` / `addOidcTrust` | `…/principals/{name}/credentials`, `/keys`, `/oidc` |
 | `credentials.delete(id)` / `revoke(id)` | `…/credentials/{id}`, `…/credentials/{id}/revoke` |
+| `principals.changeAttributeValues(name, attribute, { add?, remove? })` | `PATCH …/principals/{name}/attributes/{attribute}`: one attribute's values, applied to the stored value, so concurrent writers both land; answers `{ attributes }` ([Attribute values](../reference/http-api.md#attribute-values); **BL-2104, next train**). .NET: `client.Access.ChangeAttributeValuesAsync` |
+| `principals.sessions(name).list(options?)` / `end(id)` / `endAll()` | (**BL-2103, next train**) `GET` / `DELETE …/principals/{name}/sessions[/{id}]`, for `_serverauth` and an application auth database: one page of the principal's sessions (`{ sessions, nextCursor }`, `limit` and `cursor`), one session ended (its refresh family and its live access tokens) or all ([Sessions of a principal](../reference/http-api.md#principal-sessions)) |
+| `auditLog.list(options?)` | (**BL-2103, next train**) `GET …/audit-log`: one page, newest first, `{ entries, nextCursor }`, filtered by `principal`, `actor`, `action`, `from`, `to` ([Audit log](../reference/http-api.md#audit-log)) |
+| `principals.setPassword(name, { password, forcePasswordChange? })` / `invite(name)` | (**BL-2106, next train**) `PUT …/principals/{name}/password` (every session of the principal ends) and `POST …/principals/{name}/invite` (a reset code by email), for `_serverauth` and an application auth database; the caller's own principal is `400 AUTH_SELF_SERVICE_REQUIRED` ([Administering a principal's account](../reference/http-api.md#principal-account)) |
+| `principals.mfa(name).enrollPhone(phone)` / `list()` / `delete(factorId)` | (**BL-2106, next train**) `POST …/principals/{name}/mfa/enroll`, `GET` / `DELETE …/principals/{name}/mfa/factors[/{factorId}]`, on an application auth database (`_serverauth`: `400 AUTH_MFA_UNSUPPORTED`; `enrollPhone` and `delete` on the caller's own principal: `400 AUTH_SELF_SERVICE_REQUIRED`) |
 
-A write to an object the declaration file owns is refused `409 DECLARED_IN_CONFIGURATION`. In .NET the same calls are on `client.Access`.
+A write to an object the declaration file owns is refused `409 DECLARED_IN_CONFIGURATION`. In .NET the same calls are on `client.Access` (the sessions and the audit log: `ListSessionsAsync`, `EndSessionAsync`, `EndSessionsAsync`, `ListAuditLogAsync`; a principal's account: `SetPasswordAsync`, `InviteAsync`, `EnrollMfaPhoneAsync`, `ListMfaFactorsAsync`, `DeleteMfaFactorAsync`).
 
 ---
 
@@ -2317,7 +2327,7 @@ interface SchemaChange {
 }
 ```
 
-Known `type` values (`SchemaChangeType`): `CreateTable`, `DropTable`, `AddColumn`, `DropColumn`, `UpdatePolicy`, `UpdateDurability`, `UpdateTableCulture`, `UpdateSettings`, `UpdateColumnAutoIncrement`, `UpdateColumnType`, `UpdateColumnNullable`, `RenameColumn`, `ReorderColumns`, `UpdateColumnReferences`, `UpdateColumnDefault`, `UpdateColumnDescription`, `UpdateTablePrimaryKey`, `UpdateColumnDerived`, `UpdateColumnUnique`, `UpdateTableChecks`, `UpdateTableTransforms`, `UpdatePartitionPromotionThresholds`, `UpdatePkUniqueness`, the named-query, named-mutation and materialized-query changes (`CreateNamedQuery`, `UpdateNamedQuery`, `UpdateNamedQueryFreshness`, `DeprecateNamedQuery`, `RemoveNamedQuery`, the same four for a named mutation, `CreateMaterializedQuery`, `ReplaceMaterializedQuery`, `DropMaterializedQuery`). `UpdatePartitionLevelSecurity` and `UpdateAuthorizationOptions` are gone with the access model of 0.16.0. The field is typed `SchemaChangeType | (string & {})`: a newer server may name a change this list does not.
+Known `type` values (`SchemaChangeType`): `CreateTable`, `DropTable`, `AddColumn`, `DropColumn`, `UpdatePolicy`, `UpdateDurability`, `UpdateTableCulture`, `UpdateSettings`, `UpdateColumnAutoIncrement`, `UpdateColumnType`, `UpdateColumnNullable`, `RenameColumn`, `ReorderColumns`, `UpdateColumnReferences`, `UpdateColumnDefault`, `UpdateColumnDescription`, `UpdateColumnHolds` (**BL-2105, next train**), `UpdateTablePrimaryKey`, `UpdateColumnDerived`, `UpdateColumnUnique`, `UpdateTableChecks`, `UpdateTableTransforms`, `UpdatePartitionPromotionThresholds`, `UpdatePkUniqueness`, the named-query, named-mutation and materialized-query changes (`CreateNamedQuery`, `UpdateNamedQuery`, `UpdateNamedQueryFreshness`, `DeprecateNamedQuery`, `RemoveNamedQuery`, the same four for a named mutation, `CreateMaterializedQuery`, `ReplaceMaterializedQuery`, `DropMaterializedQuery`). `UpdatePartitionLevelSecurity` and `UpdateAuthorizationOptions` are gone with the access model of 0.16.0. The field is typed `SchemaChangeType | (string & {})`: a newer server may name a change this list does not.
 
 #### `SchemaChangeWarning` — unsupported modifications
 
