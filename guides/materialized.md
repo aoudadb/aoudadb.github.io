@@ -415,7 +415,11 @@ process-wide hot ceilings as any table you declared yourself.
 
 **A rebuild no longer holds its whole result in memory** (**WorkloadCore S14, 0.3.0**): the table a rebuild writes
 flushes into segments while it is written, for every query type (until 0.2.0 only a filter's did), so a large aggregate's
-rebuild fits a share far smaller than its result. **A maintained result's own write buffer flushes on the same triggers as
+rebuild fits a share far smaller than its result. **An `aggregate`, `latestPerKey`, `firstPerKey` or `filter` rebuild now
+writes its result straight into segments, as a bulk load does** (**MqConverge, next train**): its rows never pass through
+the table's write buffer or its key index, and nothing is spilled and merged for them; each segment is written with its key
+files before the new result is published, and the result's key map is loaded when a keyed write or read first needs it,
+as a bulk-loaded table's is. A `topNPerGroup` rebuild still writes through the buffer, flushing as above. **A maintained result's own write buffer flushes on the same triggers as
 any table's** (**WorkloadCore S17a, 0.3.0**): in 0.2.0 the maintenance pinned it in memory between checkpoints, whatever
 its `storageTemperature`, so a large result held its rows in the buffer until the next checkpoint.
 
