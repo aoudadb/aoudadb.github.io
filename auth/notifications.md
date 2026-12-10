@@ -27,6 +27,7 @@ Application Auth uses server-level notification services:
 - With the **`capture` provider** (Studio/API-settable, recommended for Windows Service / local Studio testing), OTPs are written to a bounded **in-memory outbox** and Warning logs — retrieve via Studio or `GET /admin/notifications/outbox`. See [§5](#5-capture-provider-local-outbox--studio).
 - With the **`console` provider** (env-only interim for CLI/CI/Event Viewer), OTPs and full message content are written to server stdout — see [§6](#6-console-provider-cli--event-viewer-interim).
 - Admin password override (`PUT /api/auth/{authDatabase}/principals/{name}/password`, **BL-2106, next train**) remains available for bootstrap without OTP.
+- (**BL-2106, next train**) A `_serverauth` invite (`POST /api/auth/_serverauth/principals/{name}/invite`) goes through the same email service, so with `capture` or `console` its code reaches the outbox or stdout too. That code sets a **server operator's** password at `POST /api/auth/reset-password` for 15 minutes, so anyone who can read the outbox (`manage` on `server`) or the server's stdout can take the invited account. Use these providers only where that is acceptable.
 
 **What needs which channel:**
 
