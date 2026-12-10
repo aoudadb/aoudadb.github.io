@@ -799,22 +799,30 @@ refresh clears the mark (it was before: a stale result answered for its source w
 (**MqConverge, next train**) **Staleness is a ledger of holes.** A query's stale mark is a list of holes, each a WAL position
 and a scope: the groups a lost or failed update touched (a commit past the maintenance backlog's bound, an apply that failed
 part-way, a change it could not apply exactly, a commit no memory grant could hold), the source partition values those groups
-fall in, or the whole query (a `"skip"` load, a query it is built on that is behind, a `filter` query's hole). `isStale` is
+fall in, or the whole query (a `"skip"` load, a query it is built on that is behind). A `filter` query's hole is the source
+rows' primary keys (**MqConverge, next train**; it was always the whole query), and whole over a source without one. `isStale` is
 the ledger not being empty, the query's frontier stops at its first hole, and it is not `current` until the ledger is empty.
 The status's `repair` summarises it (`scope`, `holes`, `groupsUnderRepair` / `partitionsUnderRepair`;
 [Status response](../reference/http-api.md)). The ledger is bounded — past 4,096 groups they become their partition values or
 the whole query, past 256 partition values or 256 holes the whole query — and charged on the memory budget, never refused: it
 coarsens, it never forgets a hole. The ledger is held in memory on each node, so a replica's is its own.
 
-(**MqConverge, next train**) **A hole of groups is repaired by reading those groups.** When every hole of an `aggregate`,
-`latestPerKey` or `firstPerKey` query is a set of groups, the engine reads the source rows of just those groups — a plain group
-column by its value (a null one as `IS NULL`), a `truncateTo*` bucket as its time range, inside the query's window — and
-rewrites those groups, deleting any that no longer have a row. Commits to other groups keep being applied, and are readable,
+(**MqConverge, next train**) **A hole of groups is repaired by reading those groups.** When every hole of a query is a set of
+groups or of partition values, the engine reads the source rows of just those — a plain group column by its value (a null one as
+`IS NULL`), a `truncateTo*` bucket as its time range, inside the query's window — and rewrites them, deleting any group that no
+longer has a row. Every type is repaired: an `aggregate`, `latestPerKey` or `firstPerKey` query by its groups, a `topNPerGroup`
+query by its groups (re-ranked; a row that fell out of a group's top N is removed), a `filter` query by its source's primary key
+(a row that left the filter is removed), and a hole that coarsened to partition values by those partitions. The repairs of one
+source that are due together share **one** scan, each still writing only its own groups. A query built on a repaired result is
+brought current by the repair's changes, as by any write, not rebuilt. Commits to other groups keep being applied, and are readable,
 while it runs; a commit to a group under repair waits and is applied once, after it (as does every later commit, once one
 arrives whose groups cannot be worked out, or once the repair is holding more than 4,096 groups). The query stays stale (`isStale: true`,
 `current: false`, its frontier at the hole) until the repair and the commits it held have landed. A repair that cannot be
-done exactly — another query type, a partition or whole hole, a source with retention, a query a rebuild or a load already
-owns — is healed by a whole-query rebuild, as before; so is a repair that fails. The status's `repairs` counts them
+done exactly — a whole hole, a `filter` query over a source without a primary key, a source with retention, a `topNPerGroup`
+query that keeps its groups resident — is healed by a whole-query rebuild; so is a repair that fails. A query whose rebuild is
+already running is left to that rebuild (if a hole lands after its snapshot, it finishes stale and the hole is healed after it), and a
+query a `skip` load left stale waits for your `:refresh` even when an apply to it fails: the refresh heals every hole at once. A repair
+that is waiting for memory waits (it is not turned into a whole rebuild). The status's `repairs` counts them
 (`started`, `groupsRepaired`, `rowsRead`; [Status response](../reference/http-api.md)) beside the whole rebuilds.
 
 **One rule, and the status says its answer** (**WorkloadCore, 0.3.0**). Routing, a consistency token on a read of the
