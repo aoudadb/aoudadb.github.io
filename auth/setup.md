@@ -112,7 +112,7 @@ An administrator sets a password with `PUT /api/auth/{authDatabase}/principals/{
 | Code | When |
 |---|---|
 | `AUTH_MFA_FACTOR_NOT_FOUND` | No such factor. |
-| `AUTH_MFA_STEP_UP_REQUIRED` | Enroll or delete without `aal2`. |
+| `AUTH_MFA_STEP_UP_REQUIRED` | Enroll or delete without `aal2`; (**AccessAdmin S05c, next train**) a key or an OIDC trust for one's own principal, which has an active factor, without `aal2`. |
 | `AUTH_MFA_FACTOR_ALREADY_ENROLLED` | A phone factor already exists. |
 | `AUTH_MFA_CHALLENGE_INVALID` | Wrong code. |
 | `AUTH_MFA_CHALLENGE_EXPIRED` | The challenge expired. |

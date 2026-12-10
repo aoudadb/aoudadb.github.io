@@ -46,6 +46,8 @@ The public id alone, which is what a declaration stores beside a hash: `aouda_ex
 
 Revoke with `POST /api/auth/{authDatabase}/credentials/{id}/revoke`, or delete with `DELETE /api/auth/{authDatabase}/credentials/{id}`. Rotation is mint a new key, then delete the old one. Nothing is minted implicitly, and there is no overlap window.
 
+(**AccessAdmin S05c, next train**) A key or an OIDC trust for your **own** principal, when it has an active MFA factor, needs a session that completed MFA (`aal2`). A key signs in without the second factor, so an `aal1` session (a password-only or OIDC sign-in, which is what a stolen password gives) is refused `403 AUTH_MFA_STEP_UP_REQUIRED` and nothing is added: verify an MFA challenge and retry with the `aal2` token. Without a factor, with a key, and for another principal nothing changes.
+
 Minting needs `manage` on the principal and coverage of its whole policy; revoking or deleting another principal's credential needs the same, and one's own needs neither. (**next train**) None of these answers tells a caller without `manage` anything about the principal: a mint is `403 AUTH_POLICY_DENIED` whether or not the principal exists, and a revoke or delete of a credential whose owner the caller may not manage is the `404` an unknown id gets.
 
 A declared stored key is `409 DECLARED_IN_CONFIGURATION` if the API tries to delete it; change the file and reload. Revoking it (so it stops authenticating) is allowed.
@@ -80,7 +82,7 @@ An OIDC trust says which issuer, audience and subject map to a principal:
 }
 ```
 
-`POST /api/auth/oidc/token` exchanges an identity token for a session. A duplicate or an overlap with any trust on the server is `409 AUTH_OIDC_TRUST_OVERLAP`. Two trusts of one issuer must use the same key source (`409 AUTH_OIDC_JWKS_CONFLICT`).
+`POST /api/auth/oidc/token` exchanges an identity token for a session. A duplicate or an overlap with any trust on the server is `409 AUTH_OIDC_TRUST_OVERLAP`. Two trusts of one issuer must use the same key source (`409 AUTH_OIDC_JWKS_CONFLICT`). A trust for your own principal needs an `aal2` session when you have an MFA factor, as a stored key does (**AccessAdmin S05c, next train**).
 
 Removing a trust ends the sessions exchanged through it at once, over HTTP as well as realtime: their next request is `401 AUTH_CREDENTIAL_REVOKED`. Disabling the principal ends them too.
 
