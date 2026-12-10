@@ -322,7 +322,7 @@ concluding nothing was written.
 | `replication adopt-term --data-dir <survivor> --from <dir or file>` | A tie-breaker lost for good (a set of two data members and an arbiter or a lease, the primary and the tie-breaker lost together): persist on the stopped survivor the last term the tie-breaker knew — `--from` is the arbiter's data directory, its `replication/election.state`, or the lease object of the set's highest generation (`<key>.g<n>`, downloaded from the store) — so every by-hand term it takes after you reconfigure it to the two-member shape is above every term the old pair could have used. Offline (it takes the data directory's lock); it never lowers a term and changes nothing else. A source this build does not read is refused by name (`FILE_FORMAT_REFUSED: kind=election-state …`, `TIEBREAKER_LEASE_REFUSED reason=…`), and so is a tie-breaker's state that was never seeded: then follow [the runbook](../guides/replication.md)'s re-root branch. Exit 0 (adopted, or nothing to adopt), 1, 64 (**Replication-Build-2, next train**). |
 | `table bulk-load` | Load one table from JSONL. |
 | `bulk-load` | Load several tables from JSONL, one commit. |
-| `mq refresh` | Refresh a materialized query. |
+| `mq refresh` | Refresh a materialized query; prints the refresh's `token` (in `--json` too) — wait for the queries to be covered for it ([Waiting for a refresh](../guides/materialized.md#waiting-for-a-refresh)) (**MqConverge, next train**). |
 | `budget get` / `set` | The process memory budget. |
 | `generate <language>` | Client bindings from a schema file, with pinned named-artifact hashes. |
 

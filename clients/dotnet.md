@@ -459,6 +459,18 @@ await client.MaterializedQueries.CreateAsync("aggregate", daily);
 var rowsOfIt = await client.QueryAsync(Query.From("aggregate").OrderBy(Col("day"), Col("customerId")).Build());   // a result reads as a table
 ```
 
+(**MqConverge, next train**) **A refresh returns a token; wait for it.** `RefreshAsync(name)` returns a `MaterializedQueryRefreshResult`
+(`Outcome`, `Token`; it returned the bare outcome before), and `RefreshTableAsync` / `RefreshManyAsync`'s result carries `Token` and each
+entry's `Covered`. `WaitUntilCoveredAsync(names, token)` waits until every named query is covered for the token — `Ready`, no hole, its
+`CoveredThrough` at or past it — which, once true, stays true while no hole opens and no committed bulk load into its sources is still
+on its way into the result. Under live writes wait for the token, not for every
+query to read `Current` at once. `ListAsync(atLeast: token)` gives each `MaterializedQueryInfo` its `Covered`.
+
+```csharp
+var refreshed = await client.MaterializedQueries.RefreshTableAsync("FraQuote", staleOnly: true);
+await client.MaterializedQueries.WaitUntilCoveredAsync(refreshed.Results.Select(r => r.Name).ToList(), refreshed.Token!);
+```
+
 A **named query** is declared in the schema (`namedQueries`), not created by a call; the client executes it by name. `ExecuteAsync(name, args, …,
 after: cursor)` reads one page and its `NextCursor` names the next; `BatchAsync` runs up to 32 reads in one request, each
 `NamedQueryBatchInput(name, args, orderByIndex, crossPartitionAccess, after)` answering a result (with its own `NextCursor`) or an error

@@ -3403,11 +3403,17 @@ await client.materializedQueries.drop('filter');
 // is never cancelled. A 202 with an empty body (an already-deployed server hitting the
 // ambient-timeout race this fix closes server-side) also resolves "scheduled" rather than
 // throwing; a 200 with an empty body still throws — that's a real protocol violation.
-const outcome = await client.materializedQueries.refresh('filter', { await: true });
-// outcome: "complete" | "scheduled"
+const answer = await client.materializedQueries.refresh('filter', { await: true });
+// answer.status: "complete" | "scheduled"; answer.token: the database's position when the refresh was accepted
+// (MqConverge, next train; breaking: refresh() resolved the bare string before).
+
+// Wait for the token, not for every query to read `current` in one poll (MqConverge, next train): covered for a token
+// stays true while no hole opens and no committed bulk load is on its way into the result, however many writes arrive meanwhile.
+await client.materializedQueries.waitUntilCovered(['filter'], answer.token!, { timeoutMs: 5 * 60_000 });
+const listed = await client.materializedQueries.list({ atLeast: answer.token });   // each status carries `covered`, and `coveredThrough`
 
 // refreshAndWait() (BL-419, 0.1.22) is the answer to "after a 202, how do I know it's done?"
-// — it issues the refresh and, on "scheduled", polls status() until the query leaves Rebuilding.
+// — it issues the refresh and, on "scheduled", waits until the query is covered for the refresh's token.
 const finished = await client.materializedQueries.refreshAndWait('filter', {
   timeoutMs: 5 * 60_000,   // optional caller deadline; default: none
   pollIntervalMs: 2000,    // optional; default 2000, floor 250
@@ -3454,6 +3460,7 @@ list of names; both, neither and `staleOnly` without `sourceTable` throw before 
 const done = await client.materializedQueries.refreshMany({ sourceTable: 'EquityTrade', staleOnly: true }, { await: true });
 done.status;         // 'complete' (200: the wait finished) | 'scheduled' (202: still running; a 202 never cancels the rebuild)
 done.sourceGroups;   // source tables traversed: results.length / sourceGroups is what the pooled call saved
+done.token;          // (MqConverge, next train) wait for it: waitUntilCovered(done.results.map((r) => r.name), done.token)
 for (const r of done.results) {
   // r.state is the raw MaterializedQueryState (0 Building, 1 Ready, 2 Rebuilding, 3 Error); r.error says why a query is not Ready
   if (r.error !== undefined) console.error(r.name, r.error);
