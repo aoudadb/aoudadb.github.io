@@ -961,7 +961,8 @@ therefore sit below the configured budget; the broker logs each change.
 client writes, reads and materialized-query applies. Background and maintenance work — rebuilds, compaction, merges — is admitted
 only below the measured line (the hard limit less the GC's overhead), less the live heap the ledger did not hold at the last
 full collection (`untrackedAtLastGen2Bytes`). At a governed 1 GiB the floor had held the budget above the line for minutes before
-each out-of-memory error while rebuilds kept being granted; such work now waits for room instead. `heapFit` on
+each out-of-memory error while rebuilds kept being granted; such work now waits for room instead (a rebuild whose wait times out is
+requeued and asks again). `heapFit` on
 `GET /api/server/memory` shows the line, the floor, how long the floor has bound and the room maintenance has now.
 
 ### The state between "within budget" and "terminate"
