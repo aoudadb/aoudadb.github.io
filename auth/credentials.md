@@ -102,6 +102,8 @@ A session's `whoami` credential is `type: session`, with `signedInWith` (`passwo
 
 (**BL-2103, next train**) An administrator of any auth database — `_serverauth` or an application one — lists a principal's sessions and ends one or all of them: `GET /api/auth/{authDatabase}/principals/{name}/sessions`, `DELETE …/sessions/{id}`, `DELETE …/sessions`. Ending a session revokes its refresh family and refuses its access tokens, not only its listing. It needs `manage` on the principal and coverage of everything the principal holds, like every change to another principal's account, and it is recorded in the auth database's audit log with who did it: [Sessions of a principal](../reference/http-api.md#principal-sessions), [Audit log](../reference/http-api.md#audit-log).
 
+(**BL-2106, next train**) The same administrator sets a principal's password (`PUT /api/auth/{authDatabase}/principals/{name}/password`: every session of the principal ends), sends it an invite (`POST …/invite`: a reset code by email) and, on an application auth database, enrols, lists and removes its phone MFA factors (`…/principals/{name}/mfa/…`; `_serverauth` answers `400 AUTH_MFA_UNSUPPORTED`). Each needs `manage` on the principal, and every write coverage of everything it holds. A `_serverauth` operator redeems an invite at `POST /api/auth/reset-password` and then signs in: [Administering a principal's account](../reference/http-api.md#principal-account).
+
 ## Revocation
 
 Revocation reaches open sockets. What ends a socket, and a write stream, within one heartbeat (default 20 seconds):
