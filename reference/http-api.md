@@ -1433,9 +1433,9 @@ Default list: include iff isInternal == false
 
 #### `GET /api/databases/{name}`
 
-Direct lookup of a specific database by name. Returns the database if it exists and is still serving, regardless of `isInternal`.
+Direct lookup of a specific database by name. Returns the database if it exists and is still serving, regardless of `isInternal`, except `_settings`, which no caller reads through a data route (`403 AUTH_TABLE_SECRET`, **BL-2119, next train**; it is listed by `?include=internal`).
 
-**Credentials:** `read` on every table of that database. Listing databases is a different ask (`manage` on `server`). No credential on the admin listener is `401 AUTH_CREDENTIAL_MISSING`.
+**Credentials:** `read` on every table of that database. A wildcard statement no longer gives it for an auth or internal database ([Auth databases' tables](../auth/authorization.md#auth-databases-tables), [Internal databases](../auth/authorization.md#internal-databases)). Listing databases is a different ask (`manage` on `server`). No credential on the admin listener is `401 AUTH_CREDENTIAL_MISSING`.
 
 **Metadata-only.** `auth` is always an object — `enabled` and `database`. `keys` is omitted. `auth.enabled: false` means unlinked; do not treat a missing or null `auth` as the signal (older servers omitted it).
 
