@@ -66,7 +66,7 @@ A resource is a path.
 | `<auth>/principal/<name>` | A principal |
 | `<auth>/role/<name>` | A role |
 | `server` | The server itself (`manage` here is an operator) |
-| `*` | Everything the principal's auth database may govern, except an auth database's tables (below) |
+| `*` | Everything the principal's auth database may govern, except an auth database's tables and an internal database's (below) |
 
 **Case.** Tables and named artifacts are compared ordinally: `DepositQuote` is not `depositquote`. Principals, roles and databases are compared without regard to case; the stored spelling is what answers.
 
@@ -84,6 +84,16 @@ A statement on a resource the principal's auth database does not govern is refus
 - **Granting follows reach.** A writer whose only reach is a wildcard cannot grant a statement that names an auth database's tables (`AUTH_POLICY_DENIED`, [Grant only what you hold](#grant-only-what-you-hold)); declare it, or grant it as a principal that holds such a statement.
 
 Up to 0.18.0 (since 0.16.0) these were ordinary tables: the built-in `reader` read the signing keys and the password hashes, and `writer` could give itself `admin` by writing `_principal_roles`. A principal that reads the audit log through a wildcard statement needs a statement that names the auth database.
+
+## Internal databases
+
+(**BL-2119, next train.**) The server keeps two databases of its own, `isInternal: true` in [`GET /api/databases?include=internal`](../reference/http-api.md#get-apidatabases): `_serverauth` (the server auth database) and `_settings` (the server's settings: the email and SMS providers, their API keys, the backup destination, the cluster record). No auth database is linked to `_settings`, so `_serverauth` governs it.
+
+- **No wildcard reaches an internal database's tables or named artifacts.** `*`, `*/*`, `*/table/*`, `*/query/*` and `*/mutation/*` match no table, named query or named mutation of `_serverauth` or `_settings`, nor `_settings` itself; only a resource that names the database does (`_settings/*`, `_settings/table/server_settings`). `*` still reaches `_serverauth` itself (its keys), its principals and roles, and the server. Granting follows reach, as for an auth database.
+- **No data route reads or writes `_settings`, whoever asks** — `admin` and a statement that names `_settings` included. A read (rows, a count, an export, a subscription, the database's page and table list) is `403 AUTH_TABLE_SECRET`; everything else (an insert, update or delete, the batch, the write stream, a bulk load, a named mutation, a table or schema change, a materialized query, a branch, dropping the database) is `403 AUTH_TABLE_READ_ONLY`; both have remedy `none`. The server's settings are read and changed through [`/admin/notifications`](notifications.md), `/admin/config`, `/admin/cluster` and the backup routes, which ask `manage` on `server`.
+- `_serverauth`'s own tables are not served by the data routes at all (`401`); [Auth databases' tables](#auth-databases-tables) holds for them too.
+
+Up to 0.18.0 (since 0.16.0) `_settings` was an ordinary database to the data routes: the built-in `reader` of `_serverauth` read the providers' API keys in plain text, and `writer` could change the server's settings (where invite and password-reset links point, the backup destination), which took effect at the next start.
 
 ## Row conditions
 
