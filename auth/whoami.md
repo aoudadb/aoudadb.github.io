@@ -83,6 +83,8 @@ Every refusal of this model has one body, whatever the status:
 | 403 | `AUTH_POLICY_DENIED` | The principal's policy allows it and the credential's limit does not. | `none` `{ reason: "credential-limit" }` |
 | 403 | `AUTH_ROW_DENIED` | A written row the `where` does not admit. | `grant` whose `where` is `eq` on each column the caller sent. Key-shaped values are `<redacted>`. `none` when nothing sent is left to name. |
 | 403 | `AUTH_EMBARGO_UNSUPPORTED` | A surface that cannot honour `embargoSeconds`. | `none` |
+| 403 | `AUTH_TABLE_READ_ONLY` | A data route asked to write a table of an auth database, or to run a named mutation of one. Every caller, `admin` included (**BL-2107, next train**). Also any write, named mutation or `manage` of `_settings` (**BL-2119, next train**). | `none` |
+| 403 | `AUTH_TABLE_SECRET` | A data route asked to read a table of an auth database that holds a secret column, or to run a named query of one. Every caller (**BL-2107, next train**). Also any read of `_settings` (**BL-2119, next train**). | `none` |
 | 400 | `AUTH_PUBLIC_UNRESTRICTED` | A policy write would let `anonymous` or `signup` read a restricted table with no `where`, or would make `manage` public. | `add-where` `{ statement, exposes }`. `none` when the action is `manage`. |
 
 Other auth errors (sign-in, signup, MFA, rate limits) keep their own bodies. Signup closed is `403 AUTH_SIGNUP_DISABLED`.

@@ -1710,14 +1710,17 @@ All server auth endpoints are under `/api/auth/...` and resolve to the internal 
 | `/api/auth/setup` | POST | No (setup mode only) | Bootstrap first admin |
 | `/api/auth/signin` | POST | No | Sign in, get JWT |
 | `/api/auth/refresh` | POST | No | Refresh access token |
+| `/api/auth/reset-password` | POST | No | Redeem an invite's code: `{ email, otp, newPassword }` → `204`, then sign in ([Redeem an invite](../reference/http-api.md#redeem-an-invite), **BL-2106, next train**) |
 | `/api/auth/signout` | POST | Yes | End this session (`scope`: `others`, `global` for more) |
 | `/api/auth/whoami` | GET | A credential, or `anonymous` on the data plane | Who this credential is and what it may do |
 | `/api/databases/{db}/auth/me` | PATCH | Yes | Update the signed-in profile. `GET …/auth/me` is not a route |
 | `/api/auth/password` | PUT | Yes | Change password |
-| `/api/auth/admin/sessions` | GET | `manage` on `_serverauth/principal/*` | List sessions |
-| `/api/auth/admin/sessions/{id}` | DELETE | `manage` on `_serverauth/principal/*` | End a session |
-| `/api/auth/admin/audit-log` | GET | `manage` on `_serverauth/principal/*` | Read the server auth database's audit rows |
-| `/api/auth/_serverauth/principals` | GET/POST | `manage` on `_serverauth/principal/*` | List/create principals |
+| `/api/auth/_serverauth/principals/{name}/sessions` | GET/DELETE | `manage` on the principal (to end: and coverage of all it holds) | List a page of its sessions / end every one ([Sessions of a principal](../reference/http-api.md#principal-sessions), **BL-2103, next train**) |
+| `/api/auth/_serverauth/principals/{name}/sessions/{id}` | DELETE | `manage` on the principal, and coverage of all it holds | End one session (**BL-2103, next train**) |
+| `/api/auth/_serverauth/principals/{name}/password` | PUT | `manage` on the principal, and coverage of all it holds | Set an operator's password; its sessions end ([Administering a principal's account](../reference/http-api.md#principal-account), **BL-2106, next train**) |
+| `/api/auth/_serverauth/principals/{name}/invite` | POST | `manage` on the principal, and coverage of all it holds | Email an operator a code to set its password (**BL-2106, next train**) |
+| `/api/auth/_serverauth/audit-log` | GET | `manage` on `_serverauth/principal/*` (with `principal=`: on that principal) | Read a page of the server auth database's audit rows ([Audit log](../reference/http-api.md#audit-log), **BL-2103, next train**) |
+| `/api/auth/_serverauth/principals` | GET/POST | `manage` on `_serverauth/principal/*` | List a page of principals ([filters and cursor](../reference/http-api.md#principal-list), **BL-2102, next train**) / create one |
 | `/api/auth/_serverauth/principals/{name}` | GET/PATCH/DELETE | `manage` on the principal | Get, update (roles, statements, `disabled`) or delete one |
 | `/api/auth/_serverauth/principals/{name}/keys` | POST | `manage` on the principal | Mint a key |
 | `/api/auth/_serverauth/credentials/{id}` | DELETE | `manage` on its owner | Delete a credential |
