@@ -585,7 +585,7 @@ the source answers it.
   - `BulkLoadJobHandle.MqRebuildStatus` enum (`Pending / InProgress / Completed / Skipped / Failed`) and `MqRebuildCompleted` Task for callers that need to await completion before querying.
   - Replica rebuild: `BulkLoadReplicaCoordinator.MqRebuildScheduler` delegate triggers rebuild after all bulk-load segments are fetched on the replica.
   - HTTP: `POST /api/databases/{db}/materialized-queries/{name}:refresh` with `?await=true/false`.
-  - C# client: `client.MaterializedQueries.RefreshAsync(name, awaitCompletion, ct)`.
+  - C# client: `client.MaterializedQueries.RefreshAsync(name, awaitCompletion, ct)` — (**MqConverge, next train**) it returns the outcome and the refresh's `Token`; wait for it with `WaitUntilCoveredAsync(names, token)`.
   - TypeScript client: `client.materializedQueries.refresh(name, { await: true })`.
   - CLI: `aouda mq refresh <name> [--await]`; `--skip-mq-refresh` flag on `aouda table bulk-load`.
   - **Pooled refresh (BL-474)**: several queries over one source table are rebuilt from a *single*
@@ -1512,6 +1512,32 @@ source table are built from a single traversal of it, so `EquityTradeOhlc1M`, `�
 three times.
 
 **This is the recommended shape whenever you refresh by hand.**
+
+### Waiting for a refresh: wait for its `token` (**MqConverge, next train**) {#waiting-for-a-refresh}
+
+**Both `:refresh` forms return a `token`** — the database's position when the server accepted the refresh — and a query is
+**covered** for it once its result holds every change up to that position (its status's `coveredThrough` is at or past it, it is
+`Ready` and has no hole). Covered **stays** covered while no hole opens: a commit that arrives after the refresh does not undo it.
+So a client that refreshes while writers keep committing waits like this:
+
+```http
+POST /api/databases/{db}/materialized-queries:refresh
+{ "sourceTable": "FraQuote", "staleOnly": true }
+
+→ 202 { "status": "scheduled", "token": "01a1…", "results": [ … ] }
+
+GET /api/databases/{db}/materialized-queries?atLeast=01a1…     (poll every second or two)
+→ [ { "name": "FraQuoteCandle1M", "covered": true, … }, { "name": "FraQuoteCandle1D", "covered": false, … }, … ]
+```
+
+until every query you refreshed says `covered: true`. With `"await": true` the server does that wait for you, up to its window
+(`200` when all are covered, `202` with the token otherwise). The C# client's `WaitUntilCoveredAsync(names, token)` and the
+TypeScript client's `waitUntilCovered(names, token)` are the same loop.
+
+⚠️ **Do not wait for every query to read `current: true` in the same poll.** `current` is "current for a reader starting *now*":
+under a live trickle a commit is in flight a share of the time, a poll that lands then sees that query not current, and with
+several queries the chance that all of them are current in one poll falls with every query and every writer. A client that gates
+on it can wait for ever while every query is in fact caught up to its refresh. The token is the condition that does not race.
 
 ### First: check whether you need to refresh at all
 

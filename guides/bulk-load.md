@@ -219,7 +219,7 @@ a warning for the first failed retry and every tenth after it, naming the job.
   - Replica coordinator: `MqRebuildScheduler` delegate triggers rebuild after all segments fetched.
   - Explicit on-demand refresh: `engine.RefreshMaterializedQueryAsync(name, ct)` and `POST .../materialized-queries/{name}:refresh`.
   - **After a `Skip` load, refresh once — pooled, not per query (BL-474).** Queries over one source table are rebuilt from a single traversal of it, so `POST .../materialized-queries:refresh` with `{ "sourceTable": "EquityTrade", "staleOnly": true }` decodes `EquityTrade` once for all of its rollups instead of once each. `staleOnly` selects exactly what the `Skip` load left behind. See [Materialized queries — pooled refresh](materialized.md#211a-refreshing-several-queries-at-once-pooled-refresh).
-  - C# client: `client.MaterializedQueries.RefreshAsync(name, awaitCompletion, ct)`.
+  - C# client: `client.MaterializedQueries.RefreshAsync(name, awaitCompletion, ct)` — (**MqConverge, next train**) it returns the outcome and the refresh's `Token`; wait for it with `WaitUntilCoveredAsync(names, token)`.
   - TypeScript client: `client.materializedQueries.refresh(name, { await: true })`.
   - CLI: `aouda mq refresh <name> [--await]` and `--skip-mq-refresh` on `aouda table bulk-load`.
   - `mqRebuildStatus` field in bulk-load job status response, and (**BL-419, 0.1.22**) in the `:commit` response too.
@@ -979,6 +979,11 @@ Until it has run, the queries are readable and **stale**, and a read of the tabl
 open the database to readers, and, if the server may restart in between, before the restart (a stale query is rebuilt at
 startup otherwise). For a table you keep loading into, stay on `auto`: it keeps the queries current as you go, and a refresh
 re-reads the whole table each time.
+
+(**MqConverge, next train**) **If writers keep committing while the refresh runs** (a live feed you do not stop for the migration), wait for the refresh's
+`token`, not for every query to be current at once: poll `GET …/materialized-queries?atLeast=<token>` until each query you refreshed
+says `covered: true` (or send `"await": true`). "Every query `current` in one poll" is a race a live writer can make you lose for
+ever; covered for the token, once true, stays true. See [waiting for a refresh](materialized.md#waiting-for-a-refresh).
 
 **2. Bulk load at 10 000 rows per job or more.** A job has a fixed cost — about 20–30 ms per `:begin` … `:commit` with no
 queries, about 90 ms with 13 — so tiny jobs are expensive. Measured on 2 M rows, one job per batch: at 100 rows per job a bulk load
