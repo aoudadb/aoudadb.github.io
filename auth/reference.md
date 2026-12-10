@@ -59,7 +59,7 @@ One row per code of this model. The body is `{ "error", "message", "requestId", 
 | `AUTH_CREDENTIAL_NOT_FOUND` | 404 |
 | `DECLARED_IN_CONFIGURATION` | 409 |
 
-Password-reset and MFA codes (`AUTH_RESET_*`, `AUTH_MFA_*`) are [Setup and flows](setup.md).
+Password-reset and MFA codes (`AUTH_RESET_*`, `AUTH_MFA_*`) are [Setup and flows](setup.md). (**BL-2106, next train**) `AUTH_MFA_UNSUPPORTED` (`400`) is the administrator's MFA routes asked of `_serverauth`: [the HTTP reference](../reference/http-api.md#principal-account).
 
 The codes of sessions, native sign-in and the rate limits are older than this model and carry `{ "error", "message", "requestId" }` and sometimes a `suggestion`, no `remedy`. Each one's meaning is in the [HTTP API](../reference/http-api.md#authentication-errors-4xx).
 

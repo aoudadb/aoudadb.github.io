@@ -673,19 +673,7 @@ for a cluster-wide loss of authentication, which is not a trade an operator is m
 they set it. There is no setting that turns the auth rule off. A per-table
 `hotOnlyBackstop: DemoteAnyway` still overrides the pin, because that names one table explicitly.
 
-⚠️ **Auth databases created before this change are not migrated.** The pins are applied when the
-database is created, so an older auth database keeps demotable credential tables. Check with
-`GET /api/databases/{db}/tables/{name}/policy`, and fix one in place with:
-
-```http
-PUT /api/databases/{db}/tables/_users/policy
-{ "storageTemperature": "HotOnly" }
-```
-
-The hot/cold maintenance worker promotes that table's already-cold segments back on its next sweep.
-⚠️ It **skips promotions while the server is under memory back-pressure**, which is usually the state
-a server in this condition is in — so expect the promotion to lag the policy change, and re-check
-rather than assuming the write took effect immediately.
+An auth database's tables take their pins when the database is created, and every one of them is `schemaEvolution: declarative`: its temperature and retention are not changed through `PUT /api/databases/{db}/tables/{name}/policy` (`409`; **BL-2107, next train**: neither are its schema and rows through the data routes, see [Auth databases' tables](../auth/authorization.md#auth-databases-tables)). Check a table's pin with `GET /api/databases/{db}/tables/{name}/policy`, with a statement that names the auth database. A data directory written before the pins existed is refused by the format check, not migrated ([Upgrading](upgrading.md)).
 
 ## Materialized query results live in this tier too {#mq-result-residency}
 

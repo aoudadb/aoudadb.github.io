@@ -1014,6 +1014,12 @@ What a declared principal that is not connected would be allowed is [`aouda poli
 
 > **The server routes move in the next train** (**BL-2103, next train**): `/api/auth/admin/sessions…` and `/api/auth/admin/audit-log` are gone (`404`), and every auth database — `_serverauth` and an application one — has [`…/principals/{name}/sessions`](../reference/http-api.md#principal-sessions) and [`…/audit-log`](../reference/http-api.md#audit-log) instead. A Studio that still calls the old routes shows the *Sessions* and *Audit log* tabs and the Connections sessions list refused against a server of that train, until it moves to the new routes.
 
+> **The principal list answers a page in the next train** (**BL-2102, next train**): `GET …/principals` answers `{ principals, total, nextCursor }`, at most 100 principals by default, not an array. A Studio built on `@aouda/client` 0.16.0 expects an array, so its *Principals* tab fails against a server of that train until it moves to a client that reads the page ([`…/principals`](../reference/http-api.md#principal-list)).
+
+> **A person's password, invite and MFA move in the next train** (**BL-2106, next train**): `/api/databases/{db}/auth/admin/users/{id}/…` (`password`, `invite`, `mfa/enroll`, `mfa/factors`) are gone (`404`); every auth database has [`…/principals/{name}/password`, `…/invite` and `…/mfa/…`](../reference/http-api.md#principal-account) instead, keyed by the principal's name. A Studio that still calls the old routes has those actions refused against a server of that train.
+
+> **An auth database's tables in the data explorer** (**BL-2107, next train**): `admin`'s `*` no longer reaches an auth database's tables, so the data explorer gets `403 AUTH_POLICY_DENIED` for an application auth database's page and table list; a statement that names the auth database reads its tables that hold no secret, and the others answer `403 AUTH_TABLE_SECRET` for everyone. See [Auth databases' tables](../auth/authorization.md#auth-databases-tables). The *Access* page is unaffected: it uses `/api/auth/…`.
+
 ### Declaration
 
 **Settings → Declaration** (`/settings/declaration`; **BL-1463, 0.16.0**) shows what the server runs on, lets an operator ask what a reload would do, and apply it. Its menu entry, like Access, shows for a credential that holds `manage` on `server`. Every call below asks `manage` on `server`, on the admin listener. See [Declare a server in one file](declaration.md).
