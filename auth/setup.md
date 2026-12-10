@@ -118,7 +118,7 @@ An administrator sets a password with `PUT /api/auth/{authDatabase}/principals/{
 | `AUTH_MFA_CHALLENGE_EXPIRED` | The challenge expired. |
 | `AUTH_MFA_CHALLENGE_EXHAUSTED` | Too many attempts, counted as for the reset token above. |
 
-An administrator enrols a phone factor with `POST /api/auth/{authDatabase}/principals/{name}/mfa/enroll`, lists the factors with `GET …/principals/{name}/mfa/factors` and removes one with `DELETE …/principals/{name}/mfa/factors/{factorId}` (application auth databases; `_serverauth` is `400 AUTH_MFA_UNSUPPORTED`) ([Administering a principal's account](../reference/http-api.md#principal-account), **BL-2106, next train**).
+An administrator enrols a phone factor with `POST /api/auth/{authDatabase}/principals/{name}/mfa/enroll`, lists the factors with `GET …/principals/{name}/mfa/factors` and removes one with `DELETE …/principals/{name}/mfa/factors/{factorId}` (application auth databases; `_serverauth` is `400 AUTH_MFA_UNSUPPORTED`; enrolling or removing one's own factor this way is `400 AUTH_SELF_SERVICE_REQUIRED`: the person uses `POST /api/databases/{db}/auth/mfa/enroll` or `DELETE /api/databases/{db}/auth/mfa/factors/{id}` with an `aal2` session) ([Administering a principal's account](../reference/http-api.md#principal-account), **BL-2106, next train**).
 
 Delivery of the OTP is [Notifications](notifications.md).
 
