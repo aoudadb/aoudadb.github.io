@@ -983,7 +983,9 @@ re-reads the whole table each time.
 (**MqConverge, next train**) **If writers keep committing while the refresh runs** (a live feed you do not stop for the migration), wait for the refresh's
 `token`, not for every query to be current at once: poll `GET …/materialized-queries?atLeast=<token>` until each query you refreshed
 says `covered: true` (or send `"await": true`). "Every query `current` in one poll" is a race a live writer can make you lose for
-ever; covered for the token, once true, stays true. See [waiting for a refresh](materialized.md#waiting-for-a-refresh).
+ever; covered for the token, once true, stays true under commits. A further bulk load into the same tables does make the queries
+covered for no token from its commit until its rows are in the results, so finish the loads before you wait. See
+[waiting for a refresh](materialized.md#waiting-for-a-refresh).
 
 **2. Bulk load at 10 000 rows per job or more.** A job has a fixed cost — about 20–30 ms per `:begin` … `:commit` with no
 queries, about 90 ms with 13 — so tiny jobs are expensive. Measured on 2 M rows, one job per batch: at 100 rows per job a bulk load
