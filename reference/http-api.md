@@ -434,7 +434,7 @@ Open sockets end as [Revocation](../auth/credentials.md#revocation) describes: o
 
 A session token carries `iss`, `sub` (the principal id), `email`, `sid`, `aal`, `exp`, `iat`, `jti`, and `aud` from its limit. An omitted `databases` on sign-in (no limit) is `aud: ["*"]` — not the auth database name. The library may also write `nbf`. It does not carry a role list or a permission list.
 
-A password change (`PUT …/auth/password`) that answers `503` or `409` changed nothing: the old password still signs in. An administrator's `DELETE /api/auth/{authDatabase}/principals/{name}/sessions/{id}` (**BL-2103, next train**) ends a session by its id whether or not it still has a row (`204`); `404` when neither a session row nor a refresh family has that id, or it is not that principal's.
+A password change (`PUT …/auth/password`) that answers `503` or `409` changed nothing: the old password still signs in. So does (**BL-2106, next train**) a redeem of a reset or invite code (`POST /api/databases/{db}/auth/reset-password`, `POST /api/auth/reset-password`) and an administrator's `PUT /api/auth/{authDatabase}/principals/{name}/password`: refused after it wrote the new password (its credential row, or ending the principal's sessions), it puts the previous one back, the code stays usable, and the retry sets the password and ends the sessions. An administrator's `DELETE /api/auth/{authDatabase}/principals/{name}/sessions/{id}` (**BL-2103, next train**) ends a session by its id whether or not it still has a row (`204`); `404` when neither a session row nor a refresh family has that id, or it is not that principal's.
 
 Password reset and MFA stay on the routes in [Setup and flows](../auth/setup.md). The admin path segment `users/{id}` takes the principal's id.
 

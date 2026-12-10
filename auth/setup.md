@@ -87,7 +87,7 @@ The code is single use, valid for 60 seconds, bound to the client and the redire
 
 ## Password reset
 
-`POST /api/databases/{db}/auth/request-password-reset` with `{ "email" }` always returns `{ "ok": true }`. `POST …/auth/reset-password` with `{ "email", "otp", "newPassword" }` sets the password, revokes sessions, and returns a token pair.
+`POST /api/databases/{db}/auth/request-password-reset` with `{ "email" }` always returns `{ "ok": true }`. `POST …/auth/reset-password` with `{ "email", "otp", "newPassword" }` sets the password, revokes sessions, and returns a token pair. A redeem answered `503` or `409` did not set the password: the old one (if any) still signs in, and the code stays usable for the retry, which sets the password and ends the sessions (**BL-2106, next train**).
 
 | Code | When |
 |---|---|
