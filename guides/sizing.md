@@ -232,6 +232,15 @@ segment's key columns and covers it before it writes — a one-off cost per segm
 The old limit that stopped a map growing once key maps and resident query state held 40 % of the database's budget is
 gone: what bounds the map is the memory budget itself.
 
+(**MqConverge, next train**) **A map's growth is paid for before it happens.** When loading a segment's keys makes the map's
+dictionaries grow, they hold their old arrays and their new ones at once until the next collection; the load now asks the governor
+for both before it allocates anything, grows each dictionary once to the size it needs, and gives the old arrays' share back when
+it is done. For that moment a load needs room for the dictionaries it grows at about **one and a half times their new size** (a
+dictionary doubles, so its old arrays are half the new ones), not only the size after it; refused, it adds nothing and the segment is checked by reading it, as before. A load made by background
+work — a materialized-query rebuild writing its result, a demotion, the background load after a restart or a keyed read — is
+admitted only below the heap's measured line, as other maintenance is ([below](#what-happens-when-the-gc-heap-gets-tight)); a client's
+own write keeps the floored room.
+
 ### Declared decimals are half the size (**ColumnarCore S13, 0.2.0**)
 
 A `Decimal(p,s)` column (`"precision"` / `"scale"`, p ≤ 18 — see the [schema guide](schema.md)) is a scaled 64-bit integer: 8 bytes
@@ -958,7 +967,8 @@ host without a heap limit is unaffected. `governedBudgetBytes` on `GET /api/serv
 therefore sit below the configured budget; the broker logs each change.
 
 (**MqConverge, next train**) **Maintenance is held to the line itself.** The floor of half the configured budget is kept for
-client writes, reads and materialized-query applies. Background and maintenance work — rebuilds, compaction, merges — is admitted
+client writes, reads and materialized-query applies. Background and maintenance work — rebuilds, compaction, merges, and a key map's
+load made by them — is admitted
 only below the measured line (the hard limit less the GC's overhead), less the live heap the ledger did not hold at the last
 full collection (`untrackedAtLastGen2Bytes`). At a governed 1 GiB the floor had held the budget above the line for minutes before
 each out-of-memory error while rebuilds kept being granted; such work now waits for room instead (a rebuild whose wait times out is
