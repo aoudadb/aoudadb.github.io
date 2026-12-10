@@ -819,8 +819,10 @@ while it runs; a commit to a group under repair waits and is applied once, after
 arrives whose groups cannot be worked out, or once the repair is holding more than 4,096 groups). The query stays stale (`isStale: true`,
 `current: false`, its frontier at the hole) until the repair and the commits it held have landed. A repair that cannot be
 done exactly — a whole hole, a `filter` query over a source without a primary key, a source with retention, a `topNPerGroup`
-query that keeps its groups resident, a query a rebuild or a load already owns — is healed by a whole-query rebuild; so is a
-repair that fails. A repair that is waiting for memory waits (it is not turned into a whole rebuild). The status's `repairs` counts them
+query that keeps its groups resident — is healed by a whole-query rebuild; so is a repair that fails. A query whose rebuild is
+already running is left to that rebuild (if a hole lands after its snapshot, it finishes stale and the hole is healed after it), and a
+query a `skip` load left stale waits for your `:refresh` even when an apply to it fails: the refresh heals every hole at once. A repair
+that is waiting for memory waits (it is not turned into a whole rebuild). The status's `repairs` counts them
 (`started`, `groupsRepaired`, `rowsRead`; [Status response](../reference/http-api.md)) beside the whole rebuilds.
 
 **One rule, and the status says its answer** (**WorkloadCore, 0.3.0**). Routing, a consistency token on a read of the
