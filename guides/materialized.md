@@ -804,8 +804,17 @@ the ledger not being empty, the query's frontier stops at its first hole, and it
 The status's `repair` summarises it (`scope`, `holes`, `groupsUnderRepair` / `partitionsUnderRepair`;
 [Status response](../reference/http-api.md)). The ledger is bounded — past 4,096 groups they become their partition values or
 the whole query, past 256 partition values or 256 holes the whole query — and charged on the memory budget, never refused: it
-coarsens, it never forgets a hole. For now every hole is healed by a whole-query rebuild, as before; the scope says how much
-of the result is in doubt. The ledger is held in memory on each node, so a replica's is its own.
+coarsens, it never forgets a hole. The ledger is held in memory on each node, so a replica's is its own.
+
+(**MqConverge, next train**) **A hole of groups is repaired by reading those groups.** When every hole of an `aggregate`,
+`latestPerKey` or `firstPerKey` query is a set of groups, the engine reads the source rows of just those groups — a plain group
+column by its value (a null one as `IS NULL`), a `truncateTo*` bucket as its time range, inside the query's window — and
+rewrites those groups, deleting any that no longer have a row. Commits to other groups keep being applied, and are readable,
+while it runs; a commit to a group under repair waits and is applied once, after it. The query stays stale (`isStale: true`,
+`current: false`, its frontier at the hole) until the repair and the commits it held have landed. A repair that cannot be
+done exactly — another query type, a partition or whole hole, a source with retention, a query a rebuild or a load already
+owns — is healed by a whole-query rebuild, as before; so is a repair that fails. The status's `repairs` counts them
+(`started`, `groupsRepaired`, `rowsRead`; [Status response](../reference/http-api.md)) beside the whole rebuilds.
 
 **One rule, and the status says its answer** (**WorkloadCore, 0.3.0**). Routing, a consistency token on a read of the
 query (`at_least`), and the status's `current` field all ask the same question: is the result current for a reader at this
