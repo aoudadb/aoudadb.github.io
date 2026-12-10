@@ -44,7 +44,9 @@ The public id alone, which is what a declaration stores beside a hash: `aouda_ex
 
 `aouda keys new` prints the same pair, and can write the key to a new file (mode `0600`, never overwritten) so it is not on a stream.
 
-Revoke with `DELETE /api/auth/{authDatabase}/principals/{name}/credentials/{id}`. Rotation is mint a new key, then delete the old one. Nothing is minted implicitly, and there is no overlap window.
+Revoke with `POST /api/auth/{authDatabase}/credentials/{id}/revoke`, or delete with `DELETE /api/auth/{authDatabase}/credentials/{id}`. Rotation is mint a new key, then delete the old one. Nothing is minted implicitly, and there is no overlap window.
+
+Minting needs `manage` on the principal and coverage of its whole policy; revoking or deleting another principal's credential needs the same, and one's own needs neither. (**next train**) None of these answers tells a caller without `manage` anything about the principal: a mint is `403 AUTH_POLICY_DENIED` whether or not the principal exists, and a revoke or delete of a credential whose owner the caller may not manage is the `404` an unknown id gets.
 
 A declared stored key is `409 DECLARED_IN_CONFIGURATION` if the API tries to delete it; change the file and reload. Revoking it (so it stops authenticating) is allowed.
 

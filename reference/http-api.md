@@ -208,7 +208,7 @@ Prefix `/api/auth/{authDatabase}` on the admin listener. `{authDatabase}` is com
 | `DELETE` | `…/principals/{name}/mfa/factors/{factorId}` | the same, and coverage of everything the principal holds | | `{ "ok": true }`; application auth databases only |
 | `GET` | `…/principals/{name}/credentials` | `manage` on the principal | | `{ id, type, name, source, createdAt, createdBy, expiresAt, parent, revoked, revokedAt }`. A password is `{ "type": "password", "set": true }`. No hash, no key, no root. |
 | `POST` | `…/principals/{name}/oidc` | `manage` on the principal; a `jwks.file` also needs `manage` on `server` | `{ "issuer", "audience", "subject", "claims"?, "jwks"? }` | `201`, or `409 AUTH_OIDC_TRUST_OVERLAP`, or `409 AUTH_OIDC_JWKS_CONFLICT` |
-| `DELETE` | `…/credentials/{id}` | `manage` on the owner and coverage, or the caller's own credential | | `aouda_<id>` or `oidc_<guid>`. A declared credential or a derived key is `409`. |
+| `DELETE` | `…/credentials/{id}` | `manage` on the owner and coverage, or the caller's own credential | | `aouda_<id>` or `oidc_<guid>`. A declared credential or a derived key is `409`. (**next train**) A caller without `manage` on the owner gets the unknown id's `404 AUTH_CREDENTIAL_NOT_FOUND`, never a refusal naming the owner. |
 | `GET` | `…/roles` | `manage` on `<auth>/role/*` | | Built-ins included, `source: builtin`, read-only |
 | `POST` | `…/roles` | the same | `{ "name", "description"?, "statements" }` | `201` |
 | `GET` | `…/roles/{name}` | `manage` on `<auth>/role/<name>` | | |
@@ -386,7 +386,7 @@ This replaces `GET /api/auth/admin/audit-log`, which served `_serverauth` only, 
 
 `POST /api/auth/{authDatabase}/principals/{name}/keys`
 
-Asks `manage` on the principal and coverage of its whole policy. Body `{ "name"?, "expiresAt"? }`. `201` `{ "key", "id", "principal", "name", "createdAt", "expiresAt" }`, `Cache-Control: no-store`. The key is in this response once. `anonymous` is `400`. A declared principal is `409`. A past `expiresAt` is `400`. Unknown principal is `404`.
+Asks `manage` on the principal and coverage of its whole policy. Body `{ "name"?, "expiresAt"? }`. `201` `{ "key", "id", "principal", "name", "createdAt", "expiresAt" }`, `Cache-Control: no-store`. The key is in this response once. `anonymous` is `400`. A declared principal is `409`. A past `expiresAt` is `400`. Unknown principal is `404`. (**next train**) `manage` on `<auth>/principal/<name>` is asked **before** the principal is looked up, as on every route above: a caller without it gets the same `403 AUTH_POLICY_DENIED` whether or not the principal exists, and only a caller with it sees the `404`.
 
 The declaration records `{ "id": "aouda_exampleexampleex", "sha256": "<64 hex>" }`, never the key.
 
@@ -410,7 +410,7 @@ Any authenticated principal, on itself. Body:
 
 `POST /api/auth/{authDatabase}/credentials/{id}/revoke`
 
-`manage` on the owner and coverage, or the caller's own credential. `200` `{ "id", "principal", "revokedAt", "warnings" }`. A derived key's warning names the next version to declare. An id that is not shaped like an id is `400` and is not echoed.
+`manage` on the owner and coverage, or the caller's own credential. `200` `{ "id", "principal", "revokedAt", "warnings" }`. A derived key's warning names the next version to declare. An id that is not shaped like an id is `400` and is not echoed. An id that no credential of the auth database has is `404 NOT_FOUND`. (**next train**) A caller without `manage` on the owner (and not revoking its own credential) gets that same `404`, not a `403`: the refusal would name the owner and tell that the id is live. A caller with `manage` that does not cover the owner's policy is `403 AUTH_POLICY_DENIED`.
 
 Open sockets end as [Revocation](../auth/credentials.md#revocation) describes: on this node, when the revoke answers; elsewhere, within one heartbeat (default 20 seconds).
 
