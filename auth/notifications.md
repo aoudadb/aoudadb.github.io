@@ -173,7 +173,7 @@ Email content depends on whether `InviteUrl` / `PasswordResetUrl` are configured
 | Flow | Trigger | Subject | Body |
 |------|---------|---------|------|
 | Password reset | `POST .../auth/request-password-reset` | `Reset your {FromName} password` | Link to reset page + manual-entry code + 15-minute expiry note |
-| Invite | `POST /api/auth/{authDatabase}/principals/{name}/invite` (**BL-2106, next train**; `_serverauth` included) | `You've been invited to {FromName}` | Link to set-password page + manual-entry code + 15-minute expiry note |
+| Invite | `POST /api/auth/{authDatabase}/principals/{name}/invite` on an application auth database (**BL-2106, next train**) | `You've been invited to {FromName}` | Link to set-password page + manual-entry code + 15-minute expiry note |
 
 Example invite email body:
 
@@ -197,6 +197,8 @@ This code expires in 15 minutes. If you did not expect this invitation, ignore t
 | Invite | `You've been invited — set your password` | `You've been invited. Use this code to set your password: {otp}` + expiry note |
 
 Both flows use the same 6-digit OTP and `POST .../auth/reset-password` to complete the password change.
+
+**An invite to `_serverauth`** (**BL-2106, next train**) never carries the link, configured or not: `InviteUrl` is an application's set-password page, which redeems at the application's `reset-password` and cannot redeem a server operator's code (and its URL would carry the code to that page). Its subject is `You've been invited — set your server password`; its body is the code, how to redeem it (`POST /api/auth/reset-password` with `{ "email", "otp", "newPassword" }`, then `POST /api/auth/signin`) and the 15-minute expiry note. See [Redeem an invite](../reference/http-api.md#redeem-an-invite).
 
 ### 3.2 SendGrid setup checklist
 
