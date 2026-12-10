@@ -834,6 +834,7 @@ The namespaces match exactly what the engine uses internally, so code written ag
 | `UpdateColumnReferences` | No | FK target (`table.column`) set/clear. |
 | `UpdateColumnDefault` | No | Configured default literal (metadata; does not rewrite existing pages). |
 | `UpdateColumnDescription` | No | Column description metadata. |
+| `UpdateColumnHolds` | No | A column's [`holds`](#a-column-that-holds-a-principal) marker added or dropped — metadata only, no row is read or written (**BL-2105, next train**). Counted in `DiffSummary.ColumnsAltered`. |
 | `UpdateTablePrimaryKey` | No | PK membership change; uniqueness scan + PK index rebuild. |
 | `UpdateTableCulture` | No | Table culture for locale-aware parsing. |
 | `DropColumn` | **Yes** | A column exists in actual but not in desired. Skipped unless `AllowDestructive = true`. |
@@ -972,12 +973,47 @@ describe the behaviour before that. A security member of the 0.14 access model i
 | ~~`encoder`~~ | — | — | — | Removed (**BL-768, 0.3.0**): it named an encoder preference that changed nothing once columns chose an encoding per vector. A schema file that still carries it applies; the key is ignored, as any unknown key is. |
 | `default` | `default` | `string` | None | Invariant string literal default for the column type. Does not rewrite already-written pages when changed. |
 | `description` | `description` | `string` | None | Human-readable column description (metadata only). |
+| `holds` | `holds` | `string` | None | (**BL-2105, next train**) `"principal"`: the column holds a principal id of the database's governing auth database. **Metadata only** — nothing is checked, refused or cascaded because of it. Only on a `Guid` column, never with `references`. See [A column that holds a principal](#a-column-that-holds-a-principal). |
 | `derived` | `derived` | object | None | Write-time compute: a `ScalarExprNode` **or** `{ "identity": "subject" }` (P43). An operand the written row omits reads as that column's configured default — the value the row is stored with (up to 0.17.1 it read null: `v + x` over an omitted `x DEFAULT 5` stored null, and a NOT NULL derived column refused the write). Identity columns may be PK / partition key / unique. They cannot be named-mutation `values` / `set` targets. User JWT omit stamps; user JWT supply → `TRANSFORM_DERIVED_READONLY`; service omit → `IDENTITY_STAMP_REQUIRED`. |
 | `precision` | `precision` | `int` | None | With `scale`, on `"type": "Decimal"` only: declares `Decimal(p,s)`: **1–38** digits, stored as a scaled 64-bit integer up to 18 and a 128-bit one above (**Query-3, next train**; it was 1–18). See below (**ColumnarCore S13, 0.2.0**). (**LoadSpeed S13, 0.4.0**) Required on every `Decimal` column. |
 | `scale` | `scale` | `int` | None | Digits after the decimal point of a `Decimal(p,s)` column: 0 to the smaller of `precision` and 18 (**Query-3, next train**). |
 | `drives` | `drives` | `string` | None | (**ADR 0072, 0.14.0**) On `"type": "Expression"` only: the column of the same table this formula column drives. See [Formulas](formulas.md#the-column). |
 
 Valid `type` values: `Int32`, `Int64`, `Int16`, `UInt16`, `UInt32`, `UInt64`, `Bool`, `Byte`, `Float32`, `Double`, `Decimal`, `String`, `Timestamp`, `Date`, `Guid`.
+
+#### A column that holds a principal
+
+(**BL-2105, next train**) A business column that holds an account's id — an order's `createdBy`, a user profile's `principalId` —
+can say so: `"holds": "principal"` on a `Guid` column means *this column holds a principal id of the database's governing auth
+database*. Clients read it from the table's column info (`GET …/tables/{name}`, `…/schema`: `"holds": "principal"`), so a tool can show
+an account where it would show a bare Guid.
+
+```json
+"orders": {
+  "columns": {
+    "id":        { "type": "Int64", "primaryKey": 1 },
+    "createdBy": { "type": "Guid", "holds": "principal" }
+  }
+}
+```
+
+It is **metadata only**, and that is the whole rule:
+
+- **No check on write.** An insert, update, upsert or bulk load stores any Guid in the column, including one that names no principal.
+- **Never blocks, never cascades.** Deleting a principal is never refused because rows name it, and no row changes when it goes: the rows
+  keep the id. This is the difference from [`references`](insert-transforms.md#unique-and-references), which enforces RESTRICT; the two
+  cannot be declared on one column.
+- **No target to name.** A database has exactly one governing auth database, so the marker names none.
+
+The rules: the value is `principal`, spelled exactly; the column is a `Guid`; it has no `references`. A document that breaks one is
+refused at plan and at apply with `400 SCHEMA_HOLDS_INVALID`, naming the column, and so is a `PATCH …/columns/{column}` that would change
+a marked column's type or give it a `references` — drop the marker first.
+
+A `derived: { "identity": "subject" }` column stamps the writer's principal id, so it holds one **without** the marker: its column info
+answers `"holds": "principal"` whether it is a `String` or a `Guid`. You may also declare the marker on it (a `Guid` one); `aouda schema
+export` writes the marker only where it was declared, so either way the export plans again with no change.
+
+Adding or dropping the marker is one `UpdateColumnHolds` change. It is stored in the catalog (data-directory format 28).
 
 (**Query-3, next train**) A type is spelled by its **name** and nothing else: `"Int32"`, and on `POST …/tables` and `POST …/columns`
 also `"int32"` (a name matches without regard to case; an array type is spelled exactly). A number (`"7"`) or a list

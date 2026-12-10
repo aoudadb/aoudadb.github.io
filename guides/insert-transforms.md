@@ -103,6 +103,8 @@ A derived expression is typed and evaluated as a query's `select` of the same ex
 
 `derived` is either a `ScalarExprNode` **or** `{ "identity": "subject" }` — a sibling, not `type: "identity"`. The engine stamps the validated principal (`ClaimTypes.NameIdentifier` / JWT `sub`) on insert/upsert/bulk-load `applyTransforms`.
 
+Such a column holds a principal id, so the table's column info answers `"holds": "principal"` for it without a marker (**BL-2105, next train**; see [A column that holds a principal](schema.md#a-column-that-holds-a-principal), which is how a column that is *not* stamped says the same).
+
 | Caller | Omits the column | Supplies the column |
 |---|---|---|
 | No `set-identity` on the table (an end user) | Stamped as that principal | `TRANSFORM_DERIVED_READONLY` (400) |

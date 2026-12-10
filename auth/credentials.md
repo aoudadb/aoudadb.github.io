@@ -44,7 +44,11 @@ The public id alone, which is what a declaration stores beside a hash: `aouda_ex
 
 `aouda keys new` prints the same pair, and can write the key to a new file (mode `0600`, never overwritten) so it is not on a stream.
 
-Revoke with `DELETE /api/auth/{authDatabase}/principals/{name}/credentials/{id}`. Rotation is mint a new key, then delete the old one. Nothing is minted implicitly, and there is no overlap window.
+Revoke with `POST /api/auth/{authDatabase}/credentials/{id}/revoke`, or delete with `DELETE /api/auth/{authDatabase}/credentials/{id}`. Rotation is mint a new key, then delete the old one. Nothing is minted implicitly, and there is no overlap window.
+
+(**AccessAdmin S05c, next train**) A key or an OIDC trust for your **own** principal, when it has an active MFA factor, needs a session that completed MFA (`aal2`). A key signs in without the second factor, so an `aal1` session (a password-only or OIDC sign-in, which is what a stolen password gives) is refused `403 AUTH_MFA_STEP_UP_REQUIRED` and nothing is added: verify an MFA challenge and retry with the `aal2` token. A limited key that session minted is refused the same way. Without a factor, with a stored key (or a limited key minted by one), and for another principal nothing changes.
+
+Minting needs `manage` on the principal and coverage of its whole policy; revoking or deleting another principal's credential needs the same, and one's own needs neither. (**next train**) None of these answers tells a caller without `manage` anything about the principal: a mint is `403 AUTH_POLICY_DENIED` whether or not the principal exists, and a revoke or delete of a credential whose owner the caller may not manage is the `404` an unknown id gets.
 
 A declared stored key is `409 DECLARED_IN_CONFIGURATION` if the API tries to delete it; change the file and reload. Revoking it (so it stops authenticating) is allowed.
 
@@ -78,7 +82,7 @@ An OIDC trust says which issuer, audience and subject map to a principal:
 }
 ```
 
-`POST /api/auth/oidc/token` exchanges an identity token for a session. A duplicate or an overlap with any trust on the server is `409 AUTH_OIDC_TRUST_OVERLAP`. Two trusts of one issuer must use the same key source (`409 AUTH_OIDC_JWKS_CONFLICT`).
+`POST /api/auth/oidc/token` exchanges an identity token for a session. A duplicate or an overlap with any trust on the server is `409 AUTH_OIDC_TRUST_OVERLAP`. Two trusts of one issuer must use the same key source (`409 AUTH_OIDC_JWKS_CONFLICT`). A trust for your own principal needs an `aal2` session when you have an MFA factor, as a stored key does (**AccessAdmin S05c, next train**).
 
 Removing a trust ends the sessions exchanged through it at once, over HTTP as well as realtime: their next request is `401 AUTH_CREDENTIAL_REVOKED`. Disabling the principal ends them too.
 
@@ -99,6 +103,10 @@ A limited key is how a backend acts for one call without holding the user's pass
 The sign-in body may include `databases`: the session is then limited to those databases, the same narrowing as a limited key. An omitted `databases` means **no limit**. It does not mean a default list derived from a role. No limit is written on the access token as `aud: ["*"]` (see [What a session token carries](reference.md#what-a-session-token-carries)).
 
 A session's `whoami` credential is `type: session`, with `signedInWith` (`password` or `oidc`), `aal`, and for OIDC the `issuer` and `subject`. A session that signed up through `signup.oidc` also has `signupEntries`, the names of the entries its token matched.
+
+(**BL-2103, next train**) An administrator of any auth database — `_serverauth` or an application one — lists a principal's sessions and ends one or all of them: `GET /api/auth/{authDatabase}/principals/{name}/sessions`, `DELETE …/sessions/{id}`, `DELETE …/sessions`. Ending a session revokes its refresh family and refuses its access tokens, not only its listing. It needs `manage` on the principal and coverage of everything the principal holds, like every change to another principal's account, and it is recorded in the auth database's audit log with who did it: [Sessions of a principal](../reference/http-api.md#principal-sessions), [Audit log](../reference/http-api.md#audit-log).
+
+(**BL-2106, next train**) The same administrator sets a principal's password (`PUT /api/auth/{authDatabase}/principals/{name}/password`: every session of the principal ends), sends it an invite (`POST …/invite`: a reset code by email) and, on an application auth database, enrols, lists and removes its phone MFA factors (`…/principals/{name}/mfa/…`; `_serverauth` answers `400 AUTH_MFA_UNSUPPORTED`). Each needs `manage` on the principal, and every write coverage of everything it holds. Password, invite, MFA enrol and factor removal refuse the caller's own principal (`400 AUTH_SELF_SERVICE_REQUIRED`): a principal changes its own password, or enrols or removes its own factor, through the self-service routes, which ask for the current password or an `aal2` session. A `_serverauth` operator redeems an invite at `POST /api/auth/reset-password` and then signs in: [Administering a principal's account](../reference/http-api.md#principal-account).
 
 ## Revocation
 
