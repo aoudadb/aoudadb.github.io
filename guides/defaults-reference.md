@@ -40,6 +40,7 @@ is now honoured.)
 | Page cache (`T12`) | `0.10 ×` each database's own share, floor 8 MB, and it follows the share when it is recomputed (**Lead S10, 0.6.0**). **On** (**ColumnarRead, 0.3.0** — it was off in `Constrained`, the resource mode a database started in; the modes are deleted, **WorkloadCore S17, 0.3.0**). A read whose pages are more than the cache holds admits at most half of it (**Lead S10, 0.6.0**) | `Aouda:Memory:MaxPageCacheBytes` (the server's total, scaled to each database's share — **Lead S10, 0.6.0**), or `memory.maxPageCacheBytes` in `PATCH /admin/config` at runtime; `Aouda:Memory:PageCacheEnabled = false` turns the cache off |
 | L2 hot-key cache ceiling (`T13`) | `0.05 × governed`, floor 4 MB, enforced as one **aggregate** across every keyed table in the database | derived — raise the database's share (above) or its `MemoryWeight` |
 | Transient pool (`T15`) | `clamp(0.04 × governed, 4 MB, T9)`, `T9` being 90 % of the governed budget. One formula on every host (**WorkloadCore S17, 0.3.0** — `Abundant` raised the fraction to 0.15) | derived |
+| Apply reserve (**MqConverge, next train**) | `min(max(8 MiB, 0.005 × ceiling), 64 MiB, ceiling / 16)` of each governor's ceiling, below the small-write reserve. `Background` and `Maintenance` grants and steps are tested without it; a queued apply's `Streaming` grant that finds no room is served its minimum from it. | derived |
 | Per-table flush trigger (`T16`) | `clamp(T11 / max(n, 4), min(1 MB, T11 / n), 64 MB)` — `T11` the write buffer's ceiling (15 % of governed, floor 16 MB), `n` the tables sharing it (**WorkloadCore S17, 0.3.0** — `Abundant` raised the ceiling to 1 GB) | derived |
 | Per-table hot budget (`T18`) | `clamp(T10 / max(n, 4), min(8 MB, T10 / n), 1 GB)` — `T10` the hot ceiling (45 % of governed, floor 32 MB) (**WorkloadCore S17, 0.3.0** — `Abundant` raised the ceiling to 16 GB) | `Aouda:Memory:MaxHotBytes` sets `T10`, or `memory.maxHotBytes` in `PATCH /admin/config` at runtime |
 | Bulk-load ingest buffer budget | `max(0.04 × yourDatabaseShare, 8 MB)`, growing with headroom in the server's shared memory governor instead of stopping at a fixed number (P45) | `Aouda:BulkLoad:IngestBufferBudgetFraction`, or `Aouda:BulkLoad:MaxIngestBufferBudgetBytes` to pin an explicit ceiling in bytes |
@@ -276,6 +277,8 @@ request blocked by its own database's cap holds back only that database (**BL-86
 the `Abundant` resource mode), borrowing of idle headroom between classes, and `Aouda:Memory:PerClassAdmissionEnabled` are
 removed; a class orders the queue and does not cap what it may hold. The resource modes those fractions differed by are
 deleted too (**WorkloadCore S17, 0.3.0**).
+
+(**MqConverge, next train**) **`Background` and `Maintenance` never take the apply reserve.** Their grants and steps are tested against the room less the apply reserve (the [table above](#memory-maxtotalrambytes-and-what-it-splits-into) gives its formula), so a queued apply in `Streaming` is served while rebuilds hold everything else. A materialized query's rebuild or pass that is refused waits on what refused it — the queue, the heap, the write-ahead log or the read path's ceiling — and one that can never fit is not retried (see [Materialized queries](materialized.md)).
 
 ## Background page scrubber
 

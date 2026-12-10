@@ -603,7 +603,8 @@ the source answers it.
     current over it.
   - **Memory budget**: a rebuild holds one grant. A build that outgrows it partitions and spills
     through its build table instead of being retired (**WorkloadCore S12, 0.3.0**); a rebuild
-    refused for capacity leaves the query readable, stale and requeued, never in `Error`. See
+    refused for capacity leaves the query readable, stale and requeued, never in `Error` — unless it can never fit, which
+    is `Error` with the reason (**MqConverge, next train**). See
     [§2.11b](#211b-what-a-rebuild-costs-and-what-bounds-it).
 
 ### Planned / proposed
@@ -1733,7 +1734,8 @@ siblings succeeded. Check the `results` list rather than relying on the status c
 release review, 0.3.0**). When the server refuses a rebuild for memory, WAL capacity or a
 full heap (`MEMORY_BUDGET_EXCEEDED` or `WAL_CAPACITY_EXCEEDED`), on this route and on
 `{name}:refresh`, the refused query is not in `Error`: it stays readable with the result it had,
-is reported stale, and its rebuild is requeued for when there is room. The `503` tells you the
+is reported stale, and its rebuild is requeued for when there is room (**MqConverge, next train**: a rebuild that can never fit
+is `400 STATEMENT_TOO_LARGE` and the query is in `Error` with the reason, not requeued). The `503` tells you the
 refresh you asked for did not happen; retry after the `Retry-After` interval. A refusal anywhere in
 the request answers the whole request with `503`, even if other queries in it were rebuilt, because
 refreshing is safe to repeat.
@@ -1925,6 +1927,26 @@ lowest work class (`Maintenance`) for a grant of the room its refusal lacked, an
 Refused again, it asks for twice as much; once the ask exceeds the governed budget it stops, and the query stays behind (stale,
 readable) for a `:refresh` or a larger budget, with the reason in the log. So it is retried only when the room exists, at most
 log₂(budget ÷ floor) times, never from row 0 on a schedule. A requeued rebuild that waits past a sampling tick logs why once a minute (no room, higher-priority work ahead, the WAL, or no rebuild slot).
+
+(**MqConverge, next train**) **A refused rebuild waits for what refused it.** The retry above waited for a grant of governed room
+whatever had refused the rebuild, so a rebuild refused by something a grant cannot fix was served at once and refused again. Now
+it waits on the resource that refused it: a refusal for **room** waits in the grant queue as above; a refusal by the **managed
+heap** (the process ran out of memory while the budget had room) waits until the heap is back under the memory broker's line
+(80 % of the heap limit live, 90 % committed), checked every sampling tick, and asks for no grant; a refusal by the **log**
+waits for the log to fall back under `T26` and asks for no memory; a refusal by the **read path's ceiling** (`T15`, the
+transient budget) waits until reads hold less of that ceiling. A later refusal of the same query moves the wait to the newer
+resource. Each time the same rebuild is refused again, what it waits for doubles — room under the heap's line, room under the
+read path's ceiling, or the grant — and once that is more than the resource could ever give (the largest grant, or the whole
+`T15`), the query is left stale and readable, counted as abandoned, until a `:refresh` or the next change rebuilds it. A rebuild that **can never fit** — its memory floor is larger than any grant the database's (or the server's) budget
+could hold, the `STATEMENT_TOO_LARGE` case — is no longer retried and then left stale: the query goes to **`Error`** with the
+reason, and a `:refresh` once the budget or the rebuild's settings change clears it. An apply that ran out of heap is likewise
+rebuilt only once the heap has recovered, not at once into the same heap.
+
+(**MqConverge, next train**) **Maintenance does not meet the read path's ceiling.** A deferred pass reads the rows it folds
+into inside its own memory grant, as an apply does, so its reads are charged to the grant and never refused part-way. A
+rebuild's writes into its new result are covered by the rebuild's grant and are not refused part-way through the build, and a
+rebuild's scan, when another query's apply is waiting for memory, lets it go first (it releases what its sinks do not need) and
+then carries on rather than failing and starting again from row 0.
 
 ### After a restart, a query is stale until it is rebuilt (**BL-786, 0.3.0**)
 
