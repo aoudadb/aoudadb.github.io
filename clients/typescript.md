@@ -379,8 +379,10 @@ await access.credentials.revoke(id);
 | `credentials(name).list` / `mintKey` / `addOidcTrust` | `…/principals/{name}/credentials`, `/keys`, `/oidc` |
 | `credentials.delete(id)` / `revoke(id)` | `…/credentials/{id}`, `…/credentials/{id}/revoke` |
 | `principals.changeAttributeValues(name, attribute, { add?, remove? })` | `PATCH …/principals/{name}/attributes/{attribute}`: one attribute's values, applied to the stored value, so concurrent writers both land; answers `{ attributes }` ([Attribute values](../reference/http-api.md#attribute-values); **BL-2104, next train**). .NET: `client.Access.ChangeAttributeValuesAsync` |
+| `principals.sessions(name).list(options?)` / `end(id)` / `endAll()` | (**BL-2103, next train**) `GET` / `DELETE …/principals/{name}/sessions[/{id}]`, for `_serverauth` and an application auth database: one page of the principal's sessions (`{ sessions, nextCursor }`, `limit` and `cursor`), one session ended (its refresh family and its live access tokens) or all ([Sessions of a principal](../reference/http-api.md#principal-sessions)) |
+| `auditLog.list(options?)` | (**BL-2103, next train**) `GET …/audit-log`: one page, newest first, `{ entries, nextCursor }`, filtered by `principal`, `actor`, `action`, `from`, `to` ([Audit log](../reference/http-api.md#audit-log)) |
 
-A write to an object the declaration file owns is refused `409 DECLARED_IN_CONFIGURATION`. In .NET the same calls are on `client.Access`.
+A write to an object the declaration file owns is refused `409 DECLARED_IN_CONFIGURATION`. In .NET the same calls are on `client.Access` (the sessions and the audit log: `ListSessionsAsync`, `EndSessionAsync`, `EndSessionsAsync`, `ListAuditLogAsync`).
 
 ---
 

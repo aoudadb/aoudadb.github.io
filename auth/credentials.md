@@ -100,6 +100,8 @@ The sign-in body may include `databases`: the session is then limited to those d
 
 A session's `whoami` credential is `type: session`, with `signedInWith` (`password` or `oidc`), `aal`, and for OIDC the `issuer` and `subject`. A session that signed up through `signup.oidc` also has `signupEntries`, the names of the entries its token matched.
 
+(**BL-2103, next train**) An administrator of any auth database — `_serverauth` or an application one — lists a principal's sessions and ends one or all of them: `GET /api/auth/{authDatabase}/principals/{name}/sessions`, `DELETE …/sessions/{id}`, `DELETE …/sessions`. Ending a session revokes its refresh family and refuses its access tokens, not only its listing. It needs `manage` on the principal and coverage of everything the principal holds, like every change to another principal's account, and it is recorded in the auth database's audit log with who did it: [Sessions of a principal](../reference/http-api.md#principal-sessions), [Audit log](../reference/http-api.md#audit-log).
+
 ## Revocation
 
 Revocation reaches open sockets. What ends a socket, and a write stream, within one heartbeat (default 20 seconds):
