@@ -1843,6 +1843,26 @@ database's pending bulk-load jobs: loads whose table's pass has not yet run.
 
 ---
 
+### Why it ran, how far it is, and whether it loops (**MqConverge, next train**) {#rebuild-loop}
+
+Each query's status says what its whole rebuilds were for and where the one running is:
+
+- **`rebuilds`** — every whole rebuild since the server started, by cause (`byCause`: `create`, `refresh`, `skipLoad`, `restart`,
+  `requeue`, `definition`, `lostResult`, … — the full list is in the [HTTP reference](../reference/http-api.md)), `inLast30Minutes`,
+  and `restartsFromRowZero` (a rebuild whose resume point a compaction invalidated, read again from the first row: one rebuild, not
+  two). A rebuild that heals a hole is named for the hole, so a `:refresh` after a `"skip"` load counts `skipLoad`, not `refresh`.
+- **`lastRebuild`** — the last one's `cause`, `startedUtc` and `publishedUtc`.
+- **`rebuildProgress`** — the rows read over the rows the rebuild counted it would read, before it began (its window or filter
+  applied, so a windowed query's 100 % is its window, not the table). It never moves back. It was `0` from start to end before.
+- **`amplification.rebuildSourceRowsInWindow`** beside `rebuildSourceRowsScanned` — what a windowed query kept of a scan it shared
+  with an unwindowed one (see [2.11d](#amplification)). A windowed query rebuilt alone reads its window: a 35-day query over 120 days
+  of source reads about 35 days of rows.
+
+**Three whole rebuilds of one query in thirty minutes is a loop.** It writes a `Warning` line (below, 2.13) and the
+`materializedQueries` component of `GET /health/detailed` reads `degraded`, naming the query, until the thirty minutes pass with
+fewer. A `create` counts. The numbers are fixed (no setting): a query rebuilt that often is reading its whole source again and
+again, and `rebuilds.byCause` says what keeps causing it.
+
 ## 2.11c When a query lands in `Error`
 
 `GET /api/databases/{db}/materialized-queries/{name}` returns the reason in `errorMessage`.
@@ -1985,6 +2005,7 @@ actually run in, and the shape the remaining cost is worst on.
 | `applies` | Calls into the result applier — the batch count, not the row count |
 | `resultRowsUpserted` / `resultRowsDeleted` | Result rows physically written or removed by maintenance |
 | `rebuildSourceRowsScanned` / `rebuildResultRowsWritten` | The same, for a **rebuild** rather than incremental maintenance |
+| `rebuildSourceRowsInWindow` | (**MqConverge, next train**) The source rows its rebuilds **kept**: those inside its window, every row without one. Queries rebuilt together share one scan, and each is credited the whole scan's rows in `rebuildSourceRowsScanned`; this is what the query needed of it |
 | `sourceColumnsDecoded` | Source column *values* materialised on this query's behalf — rows scanned × the width the scan actually decodes |
 | `sourceColumnsDeclared` | Column values the query's **declaration** says it needs, over the same rows |
 | `resultRowsWritten` | Every result row this query caused to be written, maintenance **and** rebuild |
@@ -2455,6 +2476,19 @@ Monitor first:
   on a read says what its part below the horizon read from the source. See [2.11e](#window-status).
 - Per-query cost — `amplification` on the status route, not a counter. `writeAmplification` and
   `readAmplification`, plus the totals behind them. See [2.11d](#amplification).
+- Why a query rebuilds, and whether it loops — `rebuilds`, `lastRebuild` and `rebuildProgress` on the status route; the
+  `materializedQueries` health component is `degraded` while a query has three whole rebuilds in thirty minutes (**MqConverge,
+  next train**). See [2.11b](#rebuild-loop).
+- What its applies' memory did — `applies` on the status route (waits for a memory grant, the overdraw past it), and the database's
+  maintenance counters in `/health/detailed`'s `materializedQueries` details, `maintenance` (**MqConverge, next train**).
+- **The log category `Aouda.MaterializedQueries`** (**MqConverge, next train**) — one line per transition of a query, held at
+  `Information` by the shipped defaults (beside startup and the `:commit` line; every other category is at `Warning`):
+  `HoleRecorded` (its cause and scope), `RebuildStarted` (its cause) and `RebuildPublished`, `RebuildRestartedFromRowZero`,
+  `ApplyWaited` (an apply's memory grant waited more than one sampling tick), `RequeueWaiting` (a rebuild refused memory, waiting on
+  its pool) — and at `Warning` `RebuildLoop` (three whole rebuilds in thirty minutes) and `GaveUp` (a rebuild refused for good, a
+  requeue abandoned). Each names the database, the query and its fields as a message template. At most one line per query and kind
+  every 10 seconds; the next says how many it held back. Before, these were trace lines under `Aouda.EngineTrace`, held at `Warning`
+  by the defaults: a query rebuilding in a loop wrote nothing. An embedded engine with no logger narrates them through `Trace`.
 - What the results are holding in RAM — `pinnedHotBytes` on `GET /api/server/memory` is the
   per-database total of declared residency pins, including any result table you declared `HotOnly`.
   See [2.3.1](#where-a-materialized-querys-result-lives).
