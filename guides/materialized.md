@@ -73,7 +73,7 @@ At a high level, Aouda does this:
 3. Aouda stores the result as a normal catalog table (same namespace as other tables).
 4. New writes to the source table emit change events.
 5. The materialized-query maintainer applies only incremental changes to the result table.
-6. Reads query the result table directly (`POST …/materialized-queries/{name}/query`, or `POST …/query` with `from.table` set to the query's name), or a read of the source is auto-routed there when a match exists. A result is read in its **public vocabulary** (**Query-3, next train**): for an **aggregate** MQ the columns are its group keys and the `as` names of its aggregates and computed outputs, never the maintenance state (`_count`, `_max_*`, `_first_*_val`) — a query that names one is refused as an unknown column.
+6. Reads query the result table directly (`POST …/query` with `from.table` set to the query's name; (**MemExact, next train**) the route `POST …/materialized-queries/{name}/query`, which answered it whole, is retired), or a read of the source is auto-routed there when a match exists. A result is read in its **public vocabulary** (**Query-3, next train**): for an **aggregate** MQ the columns are its group keys and the `as` names of its aggregates and computed outputs, never the maintenance state (`_count`, `_max_*`, `_first_*_val`) — a query that names one is refused as an unknown column.
 
 What is different in Aouda vs many systems:
 - The result is a regular table, not a special hidden object type.
@@ -287,8 +287,10 @@ and nothing is created.
 }
 ```
 
-**Reading the result.** `POST …/materialized-queries/{name}/query` (no body) answers the whole result, or `POST …/query` with `from.table`
-set to the query's name reads it as any table — with `where`, `orderBy`, `limit` and `after`. A **windowed** result read through `/query` is
+**Reading the result.** `POST …/query` with `from.table` set to the query's name reads it as any table — with `where`, `orderBy`, `limit`
+and `after`, a page at a time. (**MemExact, next train**) `POST …/materialized-queries/{name}/query`, which answered the whole result in one body with no
+`limit` and no cursor, is retired (`404`), and `@aouda/client`'s `materializedQueries.query` with it: a server and its clients hold a page of a
+result, not all of it. A **windowed** result read through `/query` is
 read whole too: its part below the horizon is computed from the source ([2.11e](#reads-below-the-horizon)).
 
 <!-- golden: refuse-result-schema-stale (request) -->
@@ -730,7 +732,7 @@ Note: TypeScript and HTTP management surfaces for MQ lifecycle (create/drop/list
   - A `:commit` that waits for its queries (`mqWaitMs`) does not wait for a `rebuild` query: its rebuild runs after the commit,
     when the source is quiet. A read that presents a token (`?at_least=`) to a `rebuild` query waits until the query is current,
     which takes the quiet period (2 s) plus the rebuild: with the default `waitMs` (250 ms) such a read right after a write answers
-    `409 TOKEN_UNSATISFIED`, so give it a `waitMs` above that. `POST …/materialized-queries/{name}/query` still answers from the
+    `409 TOKEN_UNSATISFIED`, so give it a `waitMs` above that. A read of the result with no token still answers from the
     result while it is behind, with the token of what the result holds — honest, and between a change and its rebuild that is the
     normal state. `updateMode: "sync"` and `maxCoalesceMs` are refused beside `rebuild` (there is no incremental
     batch to shape). Declared in `aouda.schema.json` (`"currency": "rebuild"`) or `currency` on `POST …/materialized-queries`;
@@ -886,7 +888,7 @@ fixed when the query is created ([2.1.3](#defining-a-materialized-query)), so th
 | A column the definition **names** is renamed | **Refused**: `409 COLUMN_RENAME_REFERENCED`, naming the query (below) |
 
 A type change and a carried-only drop leave the result **schema-stale** while it is rebuilt to the new columns: a read of
-it through `POST …/query` (at the pointer of its source, `/from/table` or `/joins/<i>/source/table`) or through `POST …/materialized-queries/{name}/query` — and a `subscribe` to it, as an `error` message at `/spec/from/table` — is
+it through `POST …/query` (at the pointer of its source, `/from/table` or `/joins/<i>/source/table`) — and a `subscribe` to it, as an `error` message at `/spec/from/table` — is
 `409 MATERIALIZED_QUERY_RESULT_SCHEMA_STALE` — *the materialized result 'name' is being rebuilt to a new schema; retry when it is current* — and
 reading again once the rebuild has published answers. If the process stops meanwhile, the result is rebuilt when the database next opens. Retry such a read. A result the change does not reach (it neither carries nor derives from the column) is not rebuilt.
 
@@ -925,7 +927,7 @@ High-level flow:
 4. Source-table commits emit row changes.
 5. Subscription manager routes changes to maintainers (`Sync` immediate or `Async` queue).
 6. Reads use either:
-   - a read of the result table by its name (`POST …/materialized-queries/{name}/query`, or a spec with `from.table` = the query's name), or
+   - a read of the result table by its name (a spec with `from.table` = the query's name), or
    - an auto-routed read of the source.
 
 Token-bearing HTTP reads of an MQ wait on the MQ **maintenance watermark**, not the node's WAL position. A fully caught-up replica can still be stale through an MQ that has not incorporated the write (ADR 0042 `D-9`). Status and query JSON `token` is that watermark. See [Freshness](freshness.md#mq-watermark).
@@ -1339,8 +1341,8 @@ console.log(status.state, status.rowCount);
 // List all materialized queries for the database
 const all = await client.materializedQueries.list();
 
-// Execute a query directly against the MQ result set
-const result = await client.materializedQueries.query("latest_per_key");
+// Read the MQ result set as a table, a page at a time (MemExact: materializedQueries.query is removed)
+const result = await client.query("latest_per_key").limit(1000).execute();
 console.log(result.rows);
 
 // Drop the MQ and its result table
@@ -1379,7 +1381,7 @@ const sub = client.query("latest_per_key").subscribe({
 
 Expected result: query and subscription both work through regular table APIs.
 
-Common mistake: the dedicated `client.materializedQueries.*` API is for lifecycle management (create/drop/list/status); reading result rows still uses the normal query or subscribe path, or `client.materializedQueries.query(name)` for a direct snapshot read.
+Common mistake: the dedicated `client.materializedQueries.*` API is for lifecycle management (create/drop/list/status); reading result rows uses the normal query or subscribe path (`client.query(name)`; (**MemExact, next train**) `client.materializedQueries.query(name)`, which read it whole, is removed).
 
 ### HTTP / protocol examples
 
@@ -1531,7 +1533,7 @@ The `mqRebuildStatus` field is returned in `GET /api/databases/appdb/bulk-load/{
 | Create a first-per-key or top-N MQ (ascending `pick` of one row; `pick` of `n`) | Same | Same | Same endpoint | Implemented | The kind is derived from the spec |
 | Declare MQs in schema file | `schema apply` of `materializedQueries` | `npx @aouda/client schema apply` (raw JSON) | `POST /schema/diff` and `/schema/apply` | Implemented (BL-174) | Name identity; omit map = unmanaged; `{}` drops all; replace is drop+create |
 | Generic create/drop/list/status | `CreateMaterializedQueryAsync(name, spec, …)`, `DropMaterializedQueryAsync`, `ListMaterializedQueriesAsync`, `GetMaterializedQueryStatusAsync` | `client.materializedQueries.create/drop/list/status` | `GET/POST/DELETE /api/databases/{db}/materialized-queries[/{name}]` | Implemented | Full TS + HTTP surface shipped in P16 |
-| Query MQ results | `QueryAsync(Query.From(queryName)…)` and `QueryMaterializedAsync(...)` | `client.query(queryName)…execute()` or `client.materializedQueries.query(name)` | `POST /api/databases/{db}/query` (`from.table` = the name) or `POST /api/databases/{db}/materialized-queries/{name}/query` | Implemented | Two paths: a spec read of the result as a table, or the dedicated MQ query endpoint. The MQ endpoint reads the whole result: it is refused `400 RESULT_TOO_LARGE` past `Aouda:Query:MaxResultRows` (and `503` when the read budget is short, **BL-776, 0.3.0**) — read large results through `/query` with `limit` and `after` |
+| Query MQ results | `QueryAsync(Query.From(queryName)…)` and `QueryMaterializedAsync(...)` | `client.query(queryName)…execute()` / `.pages()` | `POST /api/databases/{db}/query` (`from.table` = the name) | Implemented | A spec read of the result as a table, a page at a time ((**MemExact, next train**): the dedicated MQ query endpoint, which read the whole result, and `materializedQueries.query` are retired) |
 | Subscribe MQ results | `GetTable(queryName).SubscribeAsync()`, or `SubscribeAsync(spec)` | `client.query(queryName).subscribe(...)` | the table `subscribe` message with `spec` = `{database, from: {table: queryName}}` | Implemented | (**Query-3, next train**) No MQ-specific target type; the spec is held to the `Live` restriction ([above](#subscribing-to-a-result)) |
 | Auto-routing base query to MQ | `QueryAsync(spec)` routes; `ClientQueryStats.RoutedTo` | `result.stats.routedTo` reports a route | `POST …/query` routes automatically; `stats.routedTo` (**ColumnarRead S18, 0.3.0**) | Partial | (**Query-3, next train**) Routing logic is server-side engine behavior; no surface has a flag to bypass it, since routing never changes an answer. `…/query/count` is gone: a count is an aggregate of the spec |
 | Explain routing decision | `ExplainRoutingAsync(...)` | Missing | Missing | Partial | .NET diagnostic API only |
@@ -2251,7 +2253,7 @@ down to the minute.
 ### Every read is complete: the part below the horizon is computed {#reads-below-the-horizon}
 
 Every read of a windowed result — rows, `count`, aggregates, `group`, `distinct`, `orderBy` with `limit` / `offset`,
-a stream, `POST …/query` with `from.table` set to its name, `…/materialized-queries/{name}/query`, a named query — is answered in two parts, by one scan into
+a stream, `POST …/query` with `from.table` set to its name, a named query — is answered in two parts, by one scan into
 one result (**Query-3, next train**: a windowed result read through `/query` is read whole, with the read's own predicate pushed to the source):
 
 1. **At or after `H`, from the result table.** The read carries `window column ≥ H` (its snapshot's `H`), so a group still
@@ -2533,10 +2535,9 @@ is the shape of "the latest curve per curve id" (the `LatestCurve` entry has the
 - **A `filter` result over a table without a primary key cannot carry an array column**, because such a result identifies its
   rows by every column. Give the table a key, or leave the array out of `select`.
 - **The values survive** the build, incremental maintenance, a rebuild and a restart, bit for bit.
-- **Reading it.** `POST …/materialized-queries/{name}/query` answers the result with a **`columnTypes`** object naming the array
-  columns (`{"Tenors":"Int32[]","Rates":"Double[]"}`; absent when the result has none). (**BL-1402, 0.11.0**) It names `Timestamp`
-  and `Date` columns too (`"Timestamp"`, `"Date"`), so a `latestPerKey` result, which always carries its ordering Timestamp, has it
-  (**Query-3, next train**: and `Decimal(p,s)` columns, with their cells as strings; the cell's form is the one `/query` writes, above). A subscription to the result is an
+- **Reading it.** `POST …/query` with `from.table` set to the result reads it as a table, and its `types` name every column
+  (`Int32[]`, `Double[]`, `Timestamp`, `Decimal(p,s)` …), as for any table. (**MemExact, next train**) The result's own route, whose body named them
+  in a `columnTypes` object, is retired. A subscription to the result is an
   ordinary table subscription: its `snapshot` and `change` messages carry `column_types`, and a client treats a column not named
   there as a scalar. See [Array columns](array-columns.md#subscriptions-long-poll-and-materialized-queries).
 - **Latency of "the curve changed" to "the subscriber has it"** — *measured on `d03-aouda-kb`, 2026-10-29, by `Ar2CurveLatencyTests`:

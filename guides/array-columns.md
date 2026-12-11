@@ -355,8 +355,8 @@ and the values themselves are the [answer forms](../reference/http-api.md#data-t
 
 A column of any other type is not named, and `column_types` is left out of a message that holds none of these, so a table without arrays,
 timestamps, decimals or such values is unchanged. A client reads the value by its entry: a column named `Timestamp` holds text, one named
-with an array type holds an array, one not named holds a scalar. The materialized query endpoint (`POST …/materialized-queries/{name}/query`)
-answers `columnTypes` the same way. MessagePack keeps `-0`; long-poll carries the same fields. A `latestPerKey` subscription delivers array
+with an array type holds an array, one not named holds a scalar. A materialized query's result is read through `/query` like any table
+((**MemExact, next train**): its own endpoint, which answered `columnTypes` the same way, is retired). MessagePack keeps `-0`; long-poll carries the same fields. A `latestPerKey` subscription delivers array
 payload columns like any other.
 
 ### The data-plane listener
