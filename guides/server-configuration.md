@@ -123,7 +123,7 @@ These use the `AOUDA_` prefix but are **not** `AoudaServerOptions`:
 | --- | --- |
 | `AOUDA_SERVER`, `AOUDA_URL`, `AOUDA_DATABASE`, `AOUDA_ENVIRONMENT` | `aouda` CLI |
 | `AOUDA_DATA_PATH`, `AOUDA_DATABASE` | Embedded client (`AoudaEmbedded`) — `AOUDA_DATA_PATH` is also accepted by the server as an alias |
-| `AOUDA_HUB_*` | Aouda Hub |
+| `Hub__*` (the `Hub` section) | Aouda Hub's own configuration, not the server's ([Cloud and Hub §6.4](cloud-hub.md#64-hosting-hub)) |
 | `AOUDA_STUDIO_*` | Aouda Studio |
 | `AOUDA_TEST_*` | Integration tests only |
 

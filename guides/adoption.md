@@ -52,7 +52,7 @@ It is the **existing-application branch** of [How to build apps effortlessly wit
                   ┌────────────────────────────────────────────────┐
                   │            Aouda ADMIN :5433                    │
                   │  never published — schema apply, ad-hoc query,  │
-                  │  bulk load, admin/*, Studio, Hub                │
+                  │  bulk load, admin/*, Studio                     │
                   └────────────────────────────────────────────────┘
 ```
 
@@ -70,7 +70,7 @@ Four rules hold this together:
 | A key of a backend's principal | Your backend services, CI, migration jobs | Admin (and data-plane, but ad-hoc query is admin-only) | **Never** |
 | No credential (`anonymous`) | Your frontend, before sign-in | Data-plane only (`AUTH_CREDENTIAL_MISSING` on admin) | Nothing to ship |
 | End-user JWT | The signed-in browser | Data-plane | Held in memory, refreshed |
-| Operator JWT | Studio / Hub users | Admin | n/a |
+| Operator JWT | Studio users | Admin | n/a |
 
 ---
 
@@ -253,7 +253,7 @@ Hand this to whoever (or whatever) is writing the plan.
 | `IDENTITY_CONNECTION_LIMIT_EXCEEDED` (**BL-1383, 0.11.0**) | One identity holds 16 sockets (tabs, devices, a reconnect loop) | Close what is not needed; do not retry in a loop; raise `MaxConnectionsPerIdentity` only from measurement |
 | `SUBSCRIBE_RATE_EXCEEDED` (**BL-1383, 0.11.0**) | A resubscribe loop, or a mass reconnect replay | Wait `retry_after_ms` (frame) or `Retry-After` (long-poll `/send`); pace the replay |
 | `404 NAMED_QUERY_NOT_FOUND` on a query that exists | Browser-tier caller with no `execute` statement for it | Write the statement; `whoami?database=` shows what the caller holds |
-| Studio shows a connect error after adding the listener | Studio is pointed at the data-plane | Studio and Hub use the **admin** URL |
+| Studio shows a connect error after adding the listener | Studio is pointed at the data-plane | Studio uses the **admin** URL |
 | Ingest throughput fell after adding transforms | Write amplification on small batches | Batch size is the tuning parameter; avoid stacking `tee`s on a hot path |
 | Rows silently vanished after adding `route` | Events follow storage, not the request | Query the target table, or use `tee` if you meant to keep both |
 | The plan assumes an OAuth redirect to your IdP | A hosted authorization server is not shipped | Aouda email/password (+ MFA), or a backend holding a key |
