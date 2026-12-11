@@ -13,7 +13,7 @@ Aouda serves **two browser populations with different trust**. The distinction i
 
 | Population | Who | Listener | Surface |
 |---|---|---|---|
-| **Operators** | Studio, Hub, DBAs | **Admin** (default bind/port) | Everything, including ad-hoc query and `admin/*` |
+| **Operators** | Studio, DBAs | **Admin** (default bind/port) | Everything, including ad-hoc query and `admin/*` |
 | **Application end users** | Your product's browsers | **Data plane** (optional second bind) | Auth + named query + named mutation + subscribe. Everything else is **404**. |
 
 Wire-level matrix and routes: [HTTP API — Listeners](../reference/http-api.md#listeners). Named artifacts: [Named queries](named-queries.md).
@@ -28,7 +28,7 @@ Wire-level matrix and routes: [HTTP API — Listeners](../reference/http-api.md#
 | Turn on the data-plane listener | [Configure dual-listen](#configure-dual-listen) |
 | Let a browser read data | [A browser holds no key](#credentials-on-each-listener) |
 | Let a browser read a materialized-query result | [Opening an artifact to the browser](#opening-an-artifact-to-the-browser) |
-| Connect Studio or Hub | [Studio and Hub](#studio-and-hub) |
+| Connect Studio (and open servers through Hub) | [Studio and Hub](#studio-and-hub) |
 | Put TLS/WAF in front | [Topology](#topology-a-thin-edge) · [Behind a reverse proxy](../deployment/reverse-proxy.md) |
 | Sign users in from a browser | [Authentication that exists](#authentication-that-exists) |
 | See what a browser-tier read cannot do | [Browser-tier read limits](browser-tier-read-limits.md) |
@@ -158,7 +158,7 @@ Signup 5/min and signin 20/min per IP still apply. An optional failed-signin cei
 
 **Studio must use the admin listener URL.** Studio's connect probe hits `GET /api/databases`. On the data-plane that is 404 — Studio treats that as "this URL is a data-plane listener, use the admin URL", not as "auth is missing". `_studio/config` is admin-only.
 
-**Hub's `AOUDA_HUB_AOUDA_URL` must be the admin listener.** JWKS works on both listeners; Hub data/admin calls 404 on the data-plane. Hub never proxies customer data (ADR 0026). Named queries are per-database catalog objects — Hub does not distribute them.
+**Hub does not call your server.** A server a team registers in Hub is opened from the browser: the registration's `url` is the server's **admin** listener as the browser reaches it, and Studio exchanges Hub's identity token at `POST /api/auth/oidc/token`, which both listeners serve, so the server must allow Studio's origin ([Cloud and Hub §6.3](cloud-hub.md#63-letting-hubs-users-into-your-server)). Hub never proxies or sees customer data (ADR 0026). Named queries are per-database catalog objects — Hub does not distribute them.
 
 ---
 
@@ -175,7 +175,6 @@ Typical layout:
 ```
 Browser ──TLS──► CDN/WAF ──► Aouda data-plane :5434
 Studio  ──TLS──►              Aouda admin      :5433
-Hub     ──────────────────►  Aouda admin      :5433
 ```
 
 **Trusted proxies.** The edge is the TCP peer. Until you set `Aouda:ForwardedHeaders`, per-IP rate limits, lockout attribution, and `_audit_log` client IPs are the proxy's address — one global bucket. Configure the feature and name the proxies; see [Behind a reverse proxy](../deployment/reverse-proxy.md).

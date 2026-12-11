@@ -228,7 +228,7 @@ await client.namedMutations.execute("tasks.setDone", { id: 42, done: true });
                   ┌────────────────────────────────────────────────┐
                   │            Aouda ADMIN :5433                   │
                   │  never published — schema apply, ad-hoc query, │
-                  │  bulk load, admin/*, Studio, Hub               │
+                  │  bulk load, admin/*, Studio                    │
                   └────────────────────────────────────────────────┘
 ```
 
@@ -246,7 +246,7 @@ Four rules hold this together, and every one of them is enforced rather than doc
 | A key of a backend's principal | Your backend services, CI, migration jobs | Admin (and data-plane, but ad-hoc query is admin-only) | **Never** |
 | No credential (`anonymous`) | Your frontend, before sign-in | Data-plane only | Nothing to ship |
 | End-user JWT | The signed-in browser | Data-plane | Held in memory, refreshed automatically |
-| Operator JWT | Studio / Hub users | Admin | n/a |
+| Operator JWT | Studio users | Admin | n/a |
 
 Full treatment, including how to configure dual-listen and how to prove the isolation: [Direct client access](direct-client-access.md).
 
@@ -899,7 +899,7 @@ Before reporting the work complete:
 | A whole batch was rejected for one bad row | A failed `check` fails the batch, by design | Pre-validate, or route suspect rows to quarantine. The row index is not on the error today |
 | `conflate` changed nothing | Insert-only stream — it holds value updates only | A latest-per-key MQ, subscribed: one row per key, and its updates (with `prev`) conflate |
 | Aggregate MQ columns are `_max_bid`, not `high` | Reading internal state columns | Read by the aggregate's `as` name; re-apply if the result schema is stale |
-| Studio shows a connect error | Studio is pointed at the data-plane listener | Studio and Hub use the **admin** URL |
+| Studio shows a connect error | Studio is pointed at the data-plane listener | Studio uses the **admin** URL |
 | Ingest throughput fell after adding transforms | Write amplification on small batches | Batch size is the tuning parameter; avoid stacking tees on a hot path |
 | `MEMORY_BUDGET_EXCEEDED` / 503 with `Retry-After` | The RSS ceiling is doing its job | [Sizing memory and WAL](sizing.md); raise the budget deliberately or demote a table. If the message says **refused by the server-level budget** (**BL-737, 0.2.0**), the database's own budget had room — raising it will not help; the message lists what holds the server's budget by category. Honour `Retry-After` either way |
 | `SCHEMA_EVOLUTION_FORBIDDEN` (409; **BL-1179, next train**, it was `DECLARATIVE_SCHEMA_DDL_FORBIDDEN`, 400) | The table's `schemaEvolution` is `declarative` (the default of a table created without a setting, and of every table a schema file declares), and the call is HTTP DDL, or a write naming a column the table lacks — often a C# row type with a property the table does not have | Change the schema file and re-apply, or release the table: `PUT …/tables/{name}/options` with `{"schemaEvolution": "inferred"}` (`manage`). See [Schema evolution](schema.md#schema-evolution) |

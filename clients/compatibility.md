@@ -41,7 +41,7 @@ Version](../reference/http-api.md#protocol-version)).
 HTTP, `auth_error` of that code on the socket — and both SDKs end for good on it (`AoudaProtocolVersionException` in C#,
 `AoudaProtocolVersionError` in TypeScript): no retry, no reconnect, no fallback to long poll. An SDK also refuses a server whose
 `auth_ok` names another version, or none. **There is no window**: use the SDK release published with the server, and move the server,
-the SDKs and Studio's `@aouda/client` pin together. A request that names no version — `curl`, a probe, Hub — is served. The `aouda` CLI and the installer name `3`, so a
+the SDKs and Studio's `@aouda/client` pin together. A request that names no version — `curl`, a probe — is served. The `aouda` CLI and the installer name `3`, so a
 CLI talks to a server of its own release: against another, a command prints the server's refusal and exits `1`.
 
 | Release | Protocol version | What a client of another release gets |
@@ -61,7 +61,7 @@ CLI talks to a server of its own release: against another, a command prints the 
 - A server of this train sends the notices `truncated` and `loaded`, and `ended` on `horizon` and `range_delete` ([Real-time Streaming](../guides/real-time.md)). An SDK of an earlier train does not know them: it ignores the
   messages, so a subscriber keeps rows a TRUNCATE removed and never sees the rows a bulk load wrote, and after an `ended` notice the server has closed a subscription the SDK thinks is open. Both SDKs of this train handle
   them and subscribe again on `ended`.
-- A server of this train refuses the old query body of an older client, and of a request that names no version (`curl`, a probe, Hub), `400 QUERY_FORM_RETIRED`, with the `path` of the retired member, what replaces it and protocol 4. `POST …/query/count` answers `404 QUERY_FORM_RETIRED`. A client of protocol 3 never gets that far: its header is refused first.
+- A server of this train refuses the old query body of an older client, and of a request that names no version (`curl`, a probe), `400 QUERY_FORM_RETIRED`, with the `path` of the retired member, what replaces it and protocol 4. `POST …/query/count` answers `404 QUERY_FORM_RETIRED`. A client of protocol 3 never gets that far: its header is refused first.
 - The deleted codes and the retired members: [HTTP API](../reference/http-api.md#post-apidatabasesdbquery).
 
 The protocol version moves by one for every release whose wire contract changed since the last, additive or not; every change
