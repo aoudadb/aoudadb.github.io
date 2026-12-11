@@ -421,13 +421,13 @@ the table's write buffer or its key index, and nothing is spilled and merged for
 files before the new result is published, and the result's key map is loaded when a keyed write or read first needs it,
 as a bulk-loaded table's is. A `topNPerGroup` rebuild still writes through the buffer, flushing as above.
 
-**An `aggregate`, `latestPerKey`, `firstPerKey` or `filter` rebuild is a batch build** (**MqConverge, next train**; a `filter` too since **MqConverge B4c, next train**): a create, a
+**An `aggregate`, `latestPerKey`, `firstPerKey` or `filter` rebuild is a batch build** (**MqConverge, next train**): a create, a
 `:refresh`, a pooled refresh, a requeued or a restart's rebuild reads the source in its one scan, and a few workers fold it, each
 holding a fixed few MB whatever the result's size — no accumulator of every group and nothing written to `_build_runs/`; groups
 that do not fit a worker go to partition files under the database's `tmp/batchfold/`, removed when the build ends (and at the next
 open after a crash). A `filter` folds nothing: its workers hand the rows the scan selects (its predicate is the scan's) to its
 writer, projected to its `selectColumns` and the source's key, as its build always wrote them. The rows a worker has finished and
-not yet written are held inside its fixed share too (a quarter of it, whatever the result's size; **MqConverge B4c, next train**).
+not yet written are held inside its fixed share too (a quarter of it, whatever the result's size).
 The finished groups and rows are written into segments as above. A result without a window has **each segment in its key order**, whichever worker or partition finished them (**MqConverge, next train**; until then a build on more than one worker wrote its workers' groups mixed, and its segments carried no key order for a read to use); a windowed result, whose segments are cut by time, is still written a segment a time slice in no key order. Every query of the type over one source shares the scan.
 **A load into such a result that holds no row is a batch build too**: the table's pass hands the query to the rebuild rather than
 folding the load's every group itself; a load into a result that holds rows is folded by the pass, as before (a `filter`'s load is
