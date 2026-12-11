@@ -191,14 +191,24 @@ Prefix `/api/auth/{authDatabase}` on the admin listener. `{authDatabase}` is com
 
 | Method | Path | Asks | Body | Result |
 |---|---|---|---|---|
-| `GET` | `…/principals` | `manage` on `<auth>/principal/*` | | The list |
+| `GET` | `…/principals` | `manage` on `<auth>/principal/*` | | A page: [Principal list](#principal-list) (**BL-2102, next train**) |
 | `POST` | `…/principals` | `manage` on `<auth>/principal/*` | `{ "name", "description"?, "roles"?, "statements"?, "attributes"?, "password"? }` | `201`. `password` only when `name` is an email. `description` is a string or null. `roles` is an array of names or null. |
 | `GET` | `…/principals/{name}` | `manage` on `<auth>/principal/<name>` | | The principal |
 | `PATCH` | `…/principals/{name}` | the same | The members it names, replaced | A rename keeps the id. A refused rename writes nothing. `anonymous` takes `statements` and `attributes` only. |
+| `PATCH` | `…/principals/{name}/attributes/{attr}` | the same, and coverage of everything the principal holds | `{ "add"?: [v…], "remove"?: [v…] }`, at least one | `{ "attributes": { … } }`: [attribute values](#attribute-values) (**BL-2104, next train**) |
 | `DELETE` | `…/principals/{name}` | the same | | `204` |
+| `GET` | `…/principals/{name}/sessions` | `manage` on `<auth>/principal/<name>` | | A page of the principal's sessions: [Sessions of a principal](#principal-sessions) (**BL-2103, next train**) |
+| `DELETE` | `…/principals/{name}/sessions/{id}` | the same, and coverage of everything the principal holds | | `204`: the session ends (its refresh family and its live access tokens) |
+| `DELETE` | `…/principals/{name}/sessions` | the same | | `204`: every session of the principal ends |
+| `GET` | `…/audit-log` | `manage` on `<auth>/principal/*`; with `principal=<name>`, `manage` on that principal | | A page: [Audit log](#audit-log) (**BL-2103, next train**) |
+| `PUT` | `…/principals/{name}/password` | `manage` on `<auth>/principal/<name>`, and coverage of everything the principal holds | `{ "password", "forcePasswordChange"? }` | `204`: [Administering a principal's account](#principal-account) (**BL-2106, next train**) |
+| `POST` | `…/principals/{name}/invite` | the same | | `{ "ok": true }`: a reset code emailed to the principal |
+| `POST` | `…/principals/{name}/mfa/enroll` | the same | `{ "type": "phone", "phone" }` | `{ "factorId", "type" }`; application auth databases only |
+| `GET` | `…/principals/{name}/mfa/factors` | `manage` on `<auth>/principal/<name>` | | `{ "factors": [ … ] }`; application auth databases only |
+| `DELETE` | `…/principals/{name}/mfa/factors/{factorId}` | the same, and coverage of everything the principal holds | | `{ "ok": true }`; application auth databases only |
 | `GET` | `…/principals/{name}/credentials` | `manage` on the principal | | `{ id, type, name, source, createdAt, createdBy, expiresAt, parent, revoked, revokedAt }`. A password is `{ "type": "password", "set": true }`. No hash, no key, no root. |
-| `POST` | `…/principals/{name}/oidc` | `manage` on the principal; a `jwks.file` also needs `manage` on `server` | `{ "issuer", "audience", "subject", "claims"?, "jwks"? }` | `201`, or `409 AUTH_OIDC_TRUST_OVERLAP`, or `409 AUTH_OIDC_JWKS_CONFLICT` |
-| `DELETE` | `…/credentials/{id}` | `manage` on the owner and coverage, or the caller's own credential | | `aouda_<id>` or `oidc_<guid>`. A declared credential or a derived key is `409`. |
+| `POST` | `…/principals/{name}/oidc` | `manage` on the principal; a `jwks.file` also needs `manage` on `server` | `{ "issuer", "audience", "subject", "claims"?, "jwks"? }` | `201`, or `409 AUTH_OIDC_TRUST_OVERLAP`, or `409 AUTH_OIDC_JWKS_CONFLICT`; on the caller's own principal with an active MFA factor and an `aal1` session (or a limited key it minted), `403 AUTH_MFA_STEP_UP_REQUIRED` (**AccessAdmin S05c, next train**) |
+| `DELETE` | `…/credentials/{id}` | `manage` on the owner and coverage, or the caller's own credential | | `aouda_<id>` or `oidc_<guid>`. A declared credential or a derived key is `409`. (**next train**) A caller without `manage` on the owner gets the unknown id's `404 AUTH_CREDENTIAL_NOT_FOUND`, never a refusal naming the owner. |
 | `GET` | `…/roles` | `manage` on `<auth>/role/*` | | Built-ins included, `source: builtin`, read-only |
 | `POST` | `…/roles` | the same | `{ "name", "description"?, "statements" }` | `201` |
 | `GET` | `…/roles/{name}` | `manage` on `<auth>/role/<name>` | | |
@@ -207,7 +217,168 @@ Prefix `/api/auth/{authDatabase}` on the admin listener. `{authDatabase}` is com
 | `GET` | `…/signup` | `manage` on `<auth>` | | `{ "enabled": false, "roles": [], "statements": [], "oidc": [] }` is the default |
 | `PUT` | `…/signup` | the same | `{ "enabled", "roles"?, "statements"?, "oidc"? }` | The whole setting. `enabled` is required. `oidc`: [`signup.oidc` entries](../reference/declaration.md#signupoidc): `400 AUTH_SIGNUP_OIDC_UNPINNED`, `409 AUTH_OIDC_TRUST_OVERLAP`, `409 AUTH_OIDC_JWKS_CONFLICT`. |
 
+<a id="attribute-values"></a>
+
+**Attribute values** (**BL-2104, next train**). `PATCH /api/auth/{authDatabase}/principals/{name}/attributes/{attr}` adds and removes values of **one** attribute. The server applies the change to the value stored at the moment of the write, inside the principal store's write lock: two services adding values to one principal at once both land. `PATCH …/principals/{name}` with `attributes` replaces the whole object, so two writers using it lose one write; use this route when more than one writer changes a principal's attributes.
+
+- `{attr}` is the attribute's exact name, `^[a-z][a-z0-9_]{0,62}$`. It is never folded: `Region` is `400 INVALID_REQUEST`, as it is in a `PATCH`'s `attributes`. It is not echoed.
+- `add` and `remove` are arrays of strings and numbers, each at most 1 000 values (an attribute holds no more; a longer one is `400 AUTH_ATTRIBUTE_CAP`). At least one is given. An empty array changes nothing.
+- The values are a set. Adding a present value or removing an absent one (or a value of an attribute the principal does not have) changes nothing. A string equals a string of the same text, with case (`"EU"` is not `"eu"`). A number is compared **as written** when it is added and **by value** when it is removed: `add: [1]` beside a stored `1.0` adds `1` (a statement binds a number as written — against a `String` column `1.0` is `"1.0"` and `1` is `"1"` — so the two open different rows), and `remove: [1]` takes `1`, `1.0` and `1e0` alike, so no equal spelling is left behind. A string never equals a number (`"1"` is not `1`).
+- Kept values keep their order. Added values follow, in the order given. An attribute left with no value is removed; it is not stored as `[]`.
+- The caps are checked on the result: `400 AUTH_ATTRIBUTE_CAP`, and nothing is written.
+- The answer is `200 { "attributes": { … } }`: the principal's attributes after the change.
+- A change that changes nothing is still checked (`manage`, coverage) and writes nothing.
+
+Refusals, in this order: `404 NOT_FOUND` for an unknown auth database; `400 INVALID_REQUEST` for a `{name}` or `{attr}` that fails its grammar; `403 AUTH_POLICY_DENIED` without `manage` on `<auth>/principal/<name>`, the same answer whether or not the principal exists; `404 AUTH_PRINCIPAL_NOT_FOUND`; `409 DECLARED_IN_CONFIGURATION` for a declared principal (and a declared `anonymous`); `400 REQUEST_MEMBER_UNKNOWN` for a member other than `add` and `remove`; `400 INVALID_REQUEST` for a body with neither; `400 AUTH_ATTRIBUTE_CAP` for a list of more than 1 000 values; `400 INVALID_REQUEST` for a member that is not an array of strings and numbers, or a value in both lists; then the store's refusals below. `403 AUTH_POLICY_DENIED` with remedy `grant` when the writer does not cover everything the principal holds, as for every other write to a principal ([Grant only what you hold](../auth/authorization.md#grant-only-what-you-hold)). Changing an attribute needs, unconditionally, every statement of the principal whose `where` reads an attribute. `anonymous` takes this route.
+
+A principal whose attributes come from a `signup.oidc` entry's `attributesFromClaims` gets them rewritten at its next exchange; a value changed here does not survive it.
+
 Store refusals: `403 AUTH_POLICY_DENIED` when `manage` or coverage fails; `400 AUTH_PUBLIC_UNRESTRICTED` for public reach; `400 AUTH_POLICY_INVALID` for a strict-reader problem, the governance rule, or an unknown role; `400 AUTH_ATTRIBUTE_CAP` for an attribute cap; `409 AUTH_NAME_TAKEN` when the name is taken without regard to case; `404 AUTH_PRINCIPAL_NOT_FOUND`, `AUTH_ROLE_NOT_FOUND`, or `AUTH_CREDENTIAL_NOT_FOUND`. A path segment that fails its grammar is `400` and is not echoed. A `2xx` that wrote a statement naming a column its table lacks carries `warnings: [{ "code": "AUTH_STATEMENT_COLUMN_UNKNOWN" | "AUTH_STATEMENT_ARRAY_COLUMN", "pointer", "message" }]`.
+
+<a id="principal-list"></a>
+
+#### Principal list
+
+(**BL-2102, next train**) `GET /api/auth/{authDatabase}/principals?q=&id=&role=&source=&disabled=&limit=&cursor=`
+
+Asks `manage` on `<auth>/principal/*`, for `_serverauth` and an application auth database alike. Every parameter is optional; they are ANDed.
+
+| Parameter | Meaning |
+|---|---|
+| `q` | Matches the name or the description, without regard to case, as a substring. Empty is no filter. |
+| `id` | A principal id (a GUID). Repeatable, at most 100. How a client resolves an id without listing. An id no principal has is simply not in the page. |
+| `role` | The holders of this role. The name is compared without regard to case. An unknown role answers an empty page. |
+| `source` | `declared`, `runtime`, `signup` or `builtin`. |
+| `disabled` | `true` or `false`. |
+| `limit` | 1 to 1 000. Default 100. |
+| `cursor` | The previous page's `nextCursor`. Opaque. It is a position, not bound to the filters. |
+
+`200`:
+
+```json
+{
+  "principals": [
+    { "id": "6f1c2b9e-4d1a-4c3e-9b7a-2f0e8d5c1a3b", "name": "ann@example.com", "description": null, "source": "runtime", "disabled": false, "roles": ["viewer"] }
+  ],
+  "total": 1312,
+  "nextCursor": "MTo2ZjFjMmI5ZTRkMWE0YzNlOWI3YTJmMGU4ZDVjMWEzYjphbm5AZXhhbXBsZS5jb20"
+}
+```
+
+The order is the name compared without regard to case (the principal's name key), then the id. A walk of `nextCursor` over principals that do not change meanwhile visits each exactly once. The cursor is a position, so a principal created behind it during the walk is not seen, and one renamed across it is seen twice or not at all; `total` is counted afresh on each page. `nextCursor` is `null` on the last page. `total` counts every principal the filters select, on every page, whatever the cursor. `anonymous` is listed (`source: builtin`). A summary carries no statement, attribute, credential or secret; `GET …/principals/{name}` has those.
+
+Refusals, in this order: an unknown auth database `404 NOT_FOUND`; `403 AUTH_POLICY_DENIED` without `manage` on `<auth>/principal/*`, whatever the parameters; then `400 INVALID_REQUEST` for `limit` outside 1 to 1 000 or not a number, more than 100 `id` values, an `id` that is not a GUID, a `cursor` this route did not answer, `disabled` other than `true` / `false`, an unknown `source`, or any parameter other than `id` given twice. The message names the parameter and never repeats its value. (**BL-2124, next train**) A page, and the `total` counted with it, are read under the memory budget: with too little memory at that moment the answer is `503 MEMORY_BUDGET_EXCEEDED` with `Retry-After`, as for any capacity refusal ([Limits and memory](#limits-and-memory)); nothing changed, so ask again after `Retry-After`. (**BL-2124, next train**) A page with `role` is one query of the principals and the role's holders, held to `Aouda:Query:MaxResultRows` like any read: it reads `limit + 1` rows (the extra one says whether a next page exists), so where an operator set that ceiling under `limit + 1` the answer is `400 RESULT_TOO_LARGE` (no `Retry-After`; ask for a smaller `limit`). The default ceiling (1 000 000) is never reached.
+
+There is no unpaged form. Before **BL-2102** the route answered an array of every principal; that answer is gone, and a client that reads an array (`@aouda/client` 0.18 and earlier, Studio pinned to 0.16) breaks against a server with this change.
+
+<a id="principal-sessions"></a>
+
+#### Sessions of a principal
+
+(**BL-2103, next train**) An administrator lists a principal's sessions and ends one or all of them, for `_serverauth` and an application auth database alike. A session is one sign-in on one device ([Sessions are devices](#sessions-are-devices)).
+
+| Method | Path | Result |
+|---|---|---|
+| `GET` | `/api/auth/{authDatabase}/principals/{name}/sessions?limit=&cursor=` | `200` `{ "sessions": [ { "id", "deviceInfo", "ipAddress", "userAgent", "createdAt", "expiresAt", "lastSeenAt", "aal" } ], "nextCursor" }`, newest first (by `createdAt`, then `id`). `limit` 1 to 500, default 50. `id` is the session's `sid`. No token or hash. |
+| `DELETE` | `/api/auth/{authDatabase}/principals/{name}/sessions/{id}` | `204`. The session's refresh family is revoked and every access token it issued is refused on its next request (`401 AUTH_CREDENTIAL_REVOKED`). A session whose row was swept (an idle device) is found by its refresh family and ended too. An `id` that is no session **of this principal** is `404 AUTH_SESSION_NOT_FOUND`, and nothing ends. |
+| `DELETE` | `/api/auth/{authDatabase}/principals/{name}/sessions` | `204`. Every session of the principal ends. |
+
+Every route asks `manage` on `<auth>/principal/<name>` **before** it looks anything up, so a caller without it gets the same `403 AUTH_POLICY_DENIED` whether or not the principal exists. Ending a session also needs coverage of everything the principal holds, asked before the session is looked up ([Grant only what you hold](../auth/authorization.md#grant-only-what-you-hold)): a caller that may not change the principal's account learns nothing about its sessions. An end waits for the auth database's write concern and writes an audit row (`session_ended` or `sessions_ended`) naming the caller. Sessions are a person's own state: a declared principal's sessions are ended here like any other's.
+
+Refusals, in this order: `404 NOT_FOUND` for an unknown auth database; `400 INVALID_REQUEST` for a `{name}` that fails its grammar; `403 AUTH_POLICY_DENIED` without `manage`; `400 INVALID_REQUEST` for `limit` outside 1 to 500 or not a number, a `cursor` this route did not answer, a parameter given twice, or an `{id}` that is not a GUID (8-4-4-4-12); `404 AUTH_PRINCIPAL_NOT_FOUND`; `403 AUTH_POLICY_DENIED` without coverage; `404 AUTH_SESSION_NOT_FOUND`. A refused parameter is named and never echoed. The listing is read under the memory budget: with too little memory at that moment it answers `503 MEMORY_BUDGET_EXCEEDED` with `Retry-After` (nothing changed; ask again after it).
+
+These replace `GET /api/auth/admin/sessions`, `DELETE /api/auth/admin/sessions/{id}` and `DELETE /api/auth/admin/sessions/user/{userId}`, which served `_serverauth` only and are gone (`404`); there is no alias.
+
+<a id="principal-account"></a>
+
+#### Administering a principal's account
+
+(**BL-2106, next train**) An administrator sets a principal's password, sends it an invite, and enrols, lists and removes its phone MFA factors, through one route set keyed by the principal's **name**, for `_serverauth` and an application auth database alike (MFA: application auth databases only).
+
+| Method | Path | Body | Result |
+|---|---|---|---|
+| `PUT` | `/api/auth/{authDatabase}/principals/{name}/password` | `{ "password", "forcePasswordChange"? }` | `204`. The password is set and every session of the principal ends (its refresh families and live access tokens). `forcePasswordChange: true` asks for a change at the next sign-in: an application auth database's sign-in answers `requiresPasswordChange: true`; a later set without it clears it. (`_serverauth`'s sign-in stores the flag but does not answer it yet.) |
+| `POST` | `/api/auth/{authDatabase}/principals/{name}/invite` | none | `200 { "ok": true }`. The principal's unused reset codes are deleted and a new six-digit code, valid for 15 minutes, is emailed to it with the invite text ([Notifications](../auth/notifications.md)). The code is never in an answer. The person redeems it at its auth database's [`reset-password`](#redeem-an-invite). |
+| `POST` | `/api/auth/{authDatabase}/principals/{name}/mfa/enroll` | `{ "type": "phone", "phone": "+4712345678" }` | `200 { "factorId", "type": "phone" }`. An administrator enrols phone factors only (a TOTP secret is the person's to receive). `409 AUTH_MFA_FACTOR_ALREADY_ENROLLED` when the principal has a phone factor: its id is in `detail`, and `suggestion` names the `DELETE` below. |
+| `GET` | `/api/auth/{authDatabase}/principals/{name}/mfa/factors` | none | `200 { "factors": [ { "id", "type", "maskedPhone", "status", "createdAt" } ] }`, pending factors included. A phone is masked (`+***-***-5678`); `maskedPhone` is `null` for TOTP. Never a number or a secret. |
+| `DELETE` | `/api/auth/{authDatabase}/principals/{name}/mfa/factors/{factorId}` | none | `200 { "ok": true }`. Every session of the principal ends first (the ones the factor stepped up included), then the factor goes. An id that is no factor **of this principal** is `404 AUTH_MFA_FACTOR_NOT_FOUND`. |
+
+Every route asks `manage` on `<auth>/principal/<name>` **before** it looks anything up, so a caller without it gets the same `403 AUTH_POLICY_DENIED` whether or not the principal exists. Every write (password, invite, enrol, remove) also needs coverage of everything the principal holds, asked after the lookup and before anything changes ([Grant only what you hold](../auth/authorization.md#grant-only-what-you-hold)); listing the factors does not. Only a principal named by an email address (a person) takes a password, an invite or a phone factor. MFA on `_serverauth` is `400 AUTH_MFA_UNSUPPORTED`: server sign-in never asks a second factor, so a factor would protect nothing. The password, enrol and remove wait for the auth database's write concern. Each write leaves one audit row naming the caller as `actor` (`admin_set_password`, `admin_send_invite`, `admin_mfa_enroll`, `mfa_factor_deleted`), never a password, a code or a number. A declared principal is administered here like any other (a declared password is a seed, never re-applied). (**BL-2106, next train**) Password, invite, MFA enrol and factor removal **refuse the caller's own principal** (the same auth database, the name compared without case): `400 AUTH_SELF_SERVICE_REQUIRED`, whose `suggestion` names the self-service route. These routes ask neither the current password nor an `aal2` session, so a principal changes its own password at `PUT /api/auth/password` (`_serverauth`) or `PUT /api/databases/{db}/auth/password` (an application), with the current one, and enrols or removes its own factor at `POST /api/databases/{db}/auth/mfa/enroll` or `DELETE /api/databases/{db}/auth/mfa/factors/{id}`, with an `aal2` session (an administrator's enrol writes an active factor, so on oneself it would let a password-only session step itself up). Listing one's own factors is served.
+
+Refusals, in this order: `404 NOT_FOUND` for an unknown auth database; `400 INVALID_REQUEST` for a `{name}` that fails its grammar; `401` / `403 AUTH_POLICY_DENIED` without `manage`; `400 AUTH_MFA_UNSUPPORTED` (MFA on `_serverauth`); `400 AUTH_SELF_SERVICE_REQUIRED` for the caller's own principal (password, invite, enrol, remove); `400 INVALID_REQUEST` for a `{name}` that is not an email address (password, invite, enrol), an MFA `type` other than `phone`, a phone that is not E.164, or a `{factorId}` that is not a GUID; `400 REQUEST_MEMBER_UNKNOWN` for a body member the route does not take; `400 AUTH_PASSWORD_TOO_WEAK` for a missing password; `404 AUTH_PRINCIPAL_NOT_FOUND`; `403 AUTH_POLICY_DENIED` without coverage; then `400 AUTH_PASSWORD_TOO_WEAK` (the policy) or `404 AUTH_MFA_FACTOR_NOT_FOUND`. A refused value is never echoed.
+
+These replace `PUT /api/databases/{db}/auth/admin/users/{id}/password`, `POST …/users/{id}/invite`, `POST …/users/{id}/mfa/enroll`, `GET …/users/{id}/mfa/factors` and `DELETE …/users/{id}/mfa/factors/{factorId}`, which served application auth databases only, by user id, and are gone (`404`); there is no alias. (`…/auth/admin/native-clients` stays.)
+
+<a id="redeem-an-invite"></a>
+
+**Redeem an invite.** An application auth database's person redeems the code at `POST /api/databases/{db}/auth/reset-password` ([Password reset](../auth/setup.md#password-reset)). A `_serverauth` operator redeems it at `POST /api/auth/reset-password` with `{ "email", "otp", "newPassword" }` (**BL-2106, next train**): public, limited as sign-in ([Rate limits](#rate-limits)); it sets the password, ends every session of the operator and answers `204` with **no token** — the operator then signs in at `POST /api/auth/signin`. The code keeps the application's rules: one use; 15 minutes (`400 AUTH_RESET_TOKEN_EXPIRED`); five wrong tries (`400 AUTH_RESET_TOKEN_EXHAUSTED`); a wrong code and an unknown email are the same `400 AUTH_RESET_TOKEN_INVALID`; a password the policy refuses is `400 AUTH_PASSWORD_TOO_WEAK` and the code stays usable. `databases` is not taken (`400 INVALID_REQUEST`). `_serverauth` has no `request-password-reset`: its codes come only from an administrator's invite.
+
+<a id="audit-log"></a>
+
+#### Audit log
+
+(**BL-2103, next train**) `GET /api/auth/{authDatabase}/audit-log?principal=&actor=&action=&from=&to=&limit=&cursor=`
+
+Every auth database keeps an audit log for a year: sign-ins (and failed ones), refreshes, sign-outs, MFA and password resets, and — since **BL-2103** — every change to its access model, each with who made it. Asks `manage` on `<auth>/principal/*`; with `principal`, `manage` on that principal is enough (a user page's recent activity). Every parameter is optional; they are ANDed.
+
+| Parameter | Meaning |
+|---|---|
+| `principal` | A principal's name: the rows **about** it (its `userId`). Resolved after `manage` on it. An unknown name is `404 AUTH_PRINCIPAL_NOT_FOUND`; a deleted principal's rows are still listed without the filter, by their `userId`. |
+| `actor` | Who acted: `<authDatabase>/<name>` (needs `manage` on that principal, which is asked and never looked up) or `declaration`. Compared exactly. |
+| `action` | An action, exactly: `signin`, `principal_created`, `session_ended`, … |
+| `from`, `to` | ISO 8601 times, inclusive. A time with no offset is UTC. |
+| `limit` | 1 to 500. Default 50. |
+| `cursor` | The previous page's `nextCursor`. Opaque: a position (a row's time and id), not bound to the filters. |
+
+`200`:
+
+```json
+{
+  "entries": [
+    {
+      "id": "5c0c2a3e-8b1f-4f0e-9d7a-3b2c1d0e9f8a",
+      "timestamp": "2026-12-10T08:12:44.1234567Z",
+      "action": "attribute_values_changed",
+      "userId": "6f1c2b9e-4d1a-4c3e-9b7a-2f0e8d5c1a3b",
+      "resource": "ann@example.com",
+      "actor": "shop_auth/ops@example.com",
+      "detail": "{\"attribute\":\"region\",\"added\":1,\"removed\":0}",
+      "ipAddress": null
+    }
+  ],
+  "nextCursor": "MTo2Mzg2OTg4..."
+}
+```
+
+The order is newest first: the row's time, then its id. A walk of `nextCursor` visits each row exactly once, rows written in the same instant included. `nextCursor` is `null` on the last page. There is no `total`: a page reads at most `limit` rows and the rows that share its last time, never the whole log.
+
+- `userId` is the principal the event is about, or `null` (a role, the sign-up setting, a failed sign-in of an unknown email). `resource` is what it names, as text.
+- `actor` is who acted: `<authDatabase>/<name>` of the principal that made the change, as it was named then (a server operator acting on an application auth database is `_serverauth/<name>`); `declaration` when the declaration file's converge made it; `null` for the server itself and for a sign-in's own rows (the principal is `userId`). An actor the caller may not manage is answered as `hidden`, and that row's `ipAddress` (the address the actor acted from) as `null`.
+- `detail` is a small JSON object as text, or `null`: names, kinds and counts, **never** a statement, an attribute's value, a key, a hash, a token or a subject.
+
+The access-model actions, one row per change:
+
+| Action | `userId` | `detail` |
+|---|---|---|
+| `principal_created`, `principal_deleted` | the principal | `source` (created) |
+| `principal_changed` | the principal | `members`: the members the write set (`description`, `statements`, `roles`, `attributes`, `derivedKeyVersion`), never their values |
+| `principal_renamed` | the principal | `from`, `to` |
+| `principal_disabled`, `principal_enabled` | the principal | |
+| `attribute_values_changed` | the principal | `attribute`, and how many values were `added` and `removed` — not the values |
+| `role_created`, `role_changed`, `role_renamed`, `role_deleted` | `null` | `source`, `members`, or `from` / `to` |
+| `key_minted`, `key_revoked`, `credential_deleted` | the principal | the credential's `kind` and its public id (`aouda_<id>`) |
+| `oidc_trust_added` | the principal | its `issuer` (never the subject) |
+| `signup_changed` | `null` | `enabled` |
+| `session_ended`, `sessions_ended` | the principal | the session's id (`session_ended`) |
+| `admin_set_password` | the principal | `forcePasswordChange` when set (**BL-2106**) |
+| `admin_send_invite` | the principal | (**BL-2106**) |
+| `admin_mfa_enroll`, `mfa_factor_deleted` | the principal | the factor's id (`factor`), never the number (**BL-2106**) |
+
+A `PATCH` that renames a principal and changes its roles writes `principal_renamed` and `principal_changed`. A change that changes nothing (adding a value already there) writes nothing. The declaration's converge writes these rows with `actor: "declaration"`, beside its own `declared_access_changed` rows (whose `userId` is `null`). The reload's caller — a principal of the server auth database — is in the `detail` of `_serverauth`'s rows as `caller`, and on no application auth database's row (**BL-2106, next train**).
+
+Refusals, in this order: `404 NOT_FOUND` for an unknown auth database; `400 INVALID_REQUEST` for a `principal` given twice or that fails the name grammar; `403 AUTH_POLICY_DENIED` without `manage` (on the principal named, or on every principal), the same answer whether or not the principal exists; `400 INVALID_REQUEST` for an `actor` that is neither form, `403 AUTH_POLICY_DENIED` for an `actor` the caller may not manage; `400 INVALID_REQUEST` for an `action` that is empty or over 128 characters, a `from` / `to` that is not a time, `limit` outside 1 to 500, a `cursor` this route did not answer, or a parameter given twice; `404 AUTH_PRINCIPAL_NOT_FOUND`. A refused parameter is named and never echoed. A page is read under the memory budget: with too little memory at that moment the answer is `503 MEMORY_BUDGET_EXCEEDED` with `Retry-After` (nothing changed; ask again after it).
+
+This replaces `GET /api/auth/admin/audit-log`, which served `_serverauth` only, read the whole log for every page, and is gone (`404`). Its `userId`, `offset` and `total` and its entries' `userEmail` have no successor: page by `cursor`, and resolve ids with [the principal list](#principal-list)'s `id=`.
 
 <a id="stored-keys"></a>
 
@@ -215,7 +386,7 @@ Store refusals: `403 AUTH_POLICY_DENIED` when `manage` or coverage fails; `400 A
 
 `POST /api/auth/{authDatabase}/principals/{name}/keys`
 
-Asks `manage` on the principal and coverage of its whole policy. Body `{ "name"?, "expiresAt"? }`. `201` `{ "key", "id", "principal", "name", "createdAt", "expiresAt" }`, `Cache-Control: no-store`. The key is in this response once. `anonymous` is `400`. A declared principal is `409`. A past `expiresAt` is `400`. Unknown principal is `404`.
+Asks `manage` on the principal and coverage of its whole policy. Body `{ "name"?, "expiresAt"? }`. `201` `{ "key", "id", "principal", "name", "createdAt", "expiresAt" }`, `Cache-Control: no-store`. The key is in this response once. `anonymous` is `400`. A declared principal is `409`. A past `expiresAt` is `400`. Unknown principal is `404`. (**next train**) `manage` on `<auth>/principal/<name>` is asked **before** the principal is looked up, as on every route above: a caller without it gets the same `403 AUTH_POLICY_DENIED` whether or not the principal exists, and only a caller with it sees the `404`. (**AccessAdmin S05c, next train**) A key for the caller's **own** principal, when that principal has an active MFA factor, needs a session that completed MFA (`aal2`): an `aal1` session (a password-only or OIDC sign-in) is `403 AUTH_MFA_STEP_UP_REQUIRED`, and nothing is minted. Verify an MFA challenge (`POST /api/databases/{db}/auth/mfa/challenge`, then `…/mfa/verify`) and retry with the `aal2` token. A limited key that such a session minted (`POST /api/auth/keys`) carries no `aal` and is refused the same way. A principal with no factor, a stored key (or a limited key minted by one) minting for its own principal, and every caller acting on another principal are unchanged; `_serverauth` principals hold no factor. Released servers (0.16.0 –) minted the key.
 
 The declaration records `{ "id": "aouda_exampleexampleex", "sha256": "<64 hex>" }`, never the key.
 
@@ -239,7 +410,7 @@ Any authenticated principal, on itself. Body:
 
 `POST /api/auth/{authDatabase}/credentials/{id}/revoke`
 
-`manage` on the owner and coverage, or the caller's own credential. `200` `{ "id", "principal", "revokedAt", "warnings" }`. A derived key's warning names the next version to declare. An id that is not shaped like an id is `400` and is not echoed.
+`manage` on the owner and coverage, or the caller's own credential. `200` `{ "id", "principal", "revokedAt", "warnings" }`. A derived key's warning names the next version to declare. An id that is not shaped like an id is `400` and is not echoed. An id that no credential of the auth database has is `404 NOT_FOUND`. (**next train**) A caller without `manage` on the owner (and not revoking its own credential) gets that same `404`, not a `403`: the refusal would name the owner and tell that the id is live. A caller with `manage` that does not cover the owner's policy is `403 AUTH_POLICY_DENIED`.
 
 Open sockets end as [Revocation](../auth/credentials.md#revocation) describes: on this node, when the revoke answers; elsewhere, within one heartbeat (default 20 seconds).
 
@@ -263,7 +434,7 @@ Open sockets end as [Revocation](../auth/credentials.md#revocation) describes: o
 
 A session token carries `iss`, `sub` (the principal id), `email`, `sid`, `aal`, `exp`, `iat`, `jti`, and `aud` from its limit. An omitted `databases` on sign-in (no limit) is `aud: ["*"]` — not the auth database name. The library may also write `nbf`. It does not carry a role list or a permission list.
 
-A password change (`PUT …/auth/password`) that answers `503` or `409` changed nothing: the old password still signs in. An administrator's `DELETE /api/auth/admin/sessions/{id}` ends a session by its id whether or not it still has a row (`204`); `404` only when neither a session row nor a refresh family has that id.
+A password change (`PUT …/auth/password`) that answers `503` or `409` changed nothing: the old password still signs in. So does (**BL-2106, next train**) a redeem of a reset or invite code (`POST /api/databases/{db}/auth/reset-password`, `POST /api/auth/reset-password`) and an administrator's `PUT /api/auth/{authDatabase}/principals/{name}/password`: refused after it wrote the new password (its credential row, or ending the principal's sessions), it puts the previous one back, the code stays usable, and the retry sets the password and ends the sessions. An administrator's `DELETE /api/auth/{authDatabase}/principals/{name}/sessions/{id}` (**BL-2103, next train**) ends a session by its id whether or not it still has a row (`204`); `404` when neither a session row nor a refresh family has that id, or it is not that principal's.
 
 Password reset and MFA stay on the routes in [Setup and flows](../auth/setup.md). The admin path segment `users/{id}` takes the principal's id.
 
@@ -288,10 +459,10 @@ These routes act on the caller's own session: the bearer is the session's access
 **What ends a session.** Ending a session revokes its refresh family and refuses every access token it issued, on the next request: `401 AUTH_CREDENTIAL_REVOKED`, remedy `none`. Its refresh token is `401 AUTH_REFRESH_TOKEN_INVALID`. A session ends when:
 
 - it signs out, or the principal signs out of another device (`DELETE …/auth/sessions/{id}`) or with `others` or `global`;
-- an administrator ends it: `DELETE /api/auth/admin/sessions/{id}` (`204`; `404 AUTH_SESSION_NOT_FOUND` when neither a session row nor a refresh family has that id), or every session of one principal with `DELETE /api/auth/admin/sessions/user/{userId}` (`204`). `GET /api/auth/admin/sessions` lists them (`userId`, `limit`, `offset`; `{ "sessions": [ { "id", "userId", "userEmail", "deviceInfo", "ipAddress", "createdAt", "expiresAt", "userAgent", "lastSeenAt", "aal" } ], "total" }`). All three ask `manage` on `_serverauth/principal/*`, and ending another principal's session also needs coverage of that principal's whole policy. They are the routes of `_serverauth`: an application auth database has none, and its sessions end by the events below;
+- an administrator ends it, in any auth database (**BL-2103, next train**): `DELETE /api/auth/{authDatabase}/principals/{name}/sessions/{id}` (`204`; `404 AUTH_SESSION_NOT_FOUND` when neither a session row nor a refresh family has that id, or it is another principal's), or every session of the principal with `DELETE /api/auth/{authDatabase}/principals/{name}/sessions` (`204`). `GET …/principals/{name}/sessions` lists them. Each asks `manage` on `<auth>/principal/<name>`, and ending a session also needs coverage of that principal's whole policy: [Sessions of a principal](#principal-sessions). The old `_serverauth`-only `/api/auth/admin/sessions…` routes are gone;
 - a spent refresh token is presented again. It is read as stolen: the whole session ends, the access token it last issued included. A client keeps the refresh token each refresh returns, not the one it first stored;
-- the principal's password is changed (`PUT …/auth/password`), reset (`…/auth/reset-password`) or set by an operator (`PUT …/admin/users/{id}/password`): every session of the principal ends. A change that answers `503` or `409` changed nothing;
-- an operator removes one of the principal's MFA factors (`DELETE …/admin/users/{id}/mfa/factors/{factorId}`): every session ends, the stepped-up ones that factor made included;
+- the principal's password is changed (`PUT …/auth/password`), reset (`…/auth/reset-password`) or set by an administrator (`PUT /api/auth/{authDatabase}/principals/{name}/password`, **BL-2106, next train**): every session of the principal ends. A change that answers `503` or `409` changed nothing;
+- an administrator removes one of the principal's MFA factors (`DELETE /api/auth/{authDatabase}/principals/{name}/mfa/factors/{factorId}`, **BL-2106, next train**): every session ends, the stepped-up ones that factor made included;
 - the principal is disabled or deleted.
 
 An open WebSocket or long-poll session is held to the same rule: [Realtime: a revoked or expired credential](#realtime-revoked-credential).
@@ -325,7 +496,7 @@ Two limits per client IP address, each a sliding window of one minute in four se
 | Limit | Per IP and minute | Routes |
 |---|---|---|
 | Sign-up | 5 | `POST /api/databases/{db}/auth/signup` |
-| Sign-in | 20 | `POST /api/databases/{db}/auth/signin`, `POST /api/auth/signin`, and on `/api/databases/{db}/auth` only (`_serverauth` has none of these) `POST …/request-password-reset`, `POST …/reset-password`, `POST …/authorize`, `POST …/token`; `POST /api/auth/oidc/token` |
+| Sign-in | 20 | `POST /api/databases/{db}/auth/signin`, `POST /api/auth/signin`, `POST /api/auth/reset-password` (**BL-2106, next train**), and on `/api/databases/{db}/auth` only (`_serverauth` has none of these) `POST …/request-password-reset`, `POST …/reset-password`, `POST …/authorize`, `POST …/token`; `POST /api/auth/oidc/token` |
 
 Over the limit: `429 AUTH_RATE_LIMITED` with `Retry-After` in whole seconds (at least 1):
 
@@ -453,6 +624,8 @@ Every code in this table uses one body. Null members are omitted. `suggestion`, 
 | 403 | `AUTH_POLICY_DENIED` | The statements allow it and the credential's limit does not. | `none`, `reason: credential-limit` |
 | 403 | `AUTH_ROW_DENIED` | A written row the `where` does not admit. | `grant` or `none` |
 | 403 | `AUTH_EMBARGO_UNSUPPORTED` | The surface cannot honour `embargoSeconds`. | `none` |
+| 403 | `AUTH_TABLE_READ_ONLY` | A data route asked to write a table of an auth database (or run a named mutation of one). Every caller (**BL-2107, next train**). See [Auth databases' tables](../auth/authorization.md#auth-databases-tables). Also any write, named mutation or `manage` of `_settings` (**BL-2119, next train**; [Internal databases](../auth/authorization.md#internal-databases)). | `none` |
+| 403 | `AUTH_TABLE_SECRET` | A data route asked to read an auth table that holds a secret column (or run a named query of an auth database). Every caller (**BL-2107, next train**). Also any read of `_settings` (**BL-2119, next train**). | `none` |
 | 400 | `AUTH_PUBLIC_UNRESTRICTED` | Public reach refused the policy write. | `add-where` or `none` |
 
 A `403` is logged once at Information with the code, the principal, the action, the resource and the remedy. Values in a `where` are not logged. A string shaped like a key is logged as `<redacted>`.
@@ -862,7 +1035,7 @@ field of another version, a response's field echoed back — now gets `400 REQUE
 | `INVALID_COLUMN` | 400 | Invalid column name or reference |
 | `INVALID_VALUE` | 400 | Invalid value type or format |
 | `FRAME_VERSION_UNSUPPORTED` | 415 | (**Lead S09, 0.6.0**) A column-batch body of a version this server no longer reads: an `ACB1` frame, or the retired media type `application/vnd.aouda.column-batch`. The message names the version found and the one expected (`ACB2`, `application/vnd.aouda.column-batch-v2`). Upgrade the client; nothing of the request was applied |
-| `RESULT_TOO_LARGE` | 400 | (**release blockers, 0.3.0**) A result exceeds `Aouda:Query:MaxResultRows` (default 1 000 000). (**Query-3, next train**) Only the whole-result read `POST …/materialized-queries/{name}/query`, and a frame export that is held rather than streamed (below), can reach it now: a query spec answers a page, bounded by `limit` and by `offset + limit` (`QUERY_LIMIT_OUT_OF_RANGE`), and a whole table is read with [`POST …/tables/{name}/export`](#post-apidatabasesdbtablesnameexport). The message names the row count, the ceiling and its key. No `Retry-After`: the same read is refused the same way. Read the result through `POST …/query` with `limit` and `after`, or have the operator raise the setting. It was `503 MEMORY_BUDGET_EXCEEDED` with a `Retry-After` a retry could not honour |
+| `RESULT_TOO_LARGE` | 400 | (**release blockers, 0.3.0**) A result exceeds `Aouda:Query:MaxResultRows` (default 1 000 000). (**Query-3, next train**) Only the whole-result read `POST …/materialized-queries/{name}/query`, a frame export that is held rather than streamed (below), and (**BL-2124, next train**) a page of the [principal list](#principal-list) with `role` whose `limit + 1` passes the setting can reach it now: a query spec answers a page, bounded by `limit` and by `offset + limit` (`QUERY_LIMIT_OUT_OF_RANGE`), and a whole table is read with [`POST …/tables/{name}/export`](#post-apidatabasesdbtablesnameexport). The message names the row count, the ceiling and its key. No `Retry-After`: the same read is refused the same way. Read the result through `POST …/query` with `limit` and `after`, or have the operator raise the setting. It was `503 MEMORY_BUDGET_EXCEEDED` with a `Retry-After` a retry could not honour |
 | `STATEMENT_TOO_LARGE` | 400 | The statement **alone** needs more memory than the read path may ever hold on this database — its transient budget (`T15`, a fraction of the database's governed share), the ceiling a read has when no other work is running. A `DELETE` or `UPDATE` (on `…/rows`, in a `rows/batch` — as its first operation — or as a named mutation) whose matched rows, or a read (`/query`, a named query, a branch query, `POST …/materialized-queries/{name}/query`, a subscription's snapshot) whose held result, cannot fit it. **No `Retry-After`: the same statement is refused the same way on an idle server.** (**Query-3, next train**) On a query spec the refusal's `path` names the stage that was refused when it has a member of its own (`/group`, `/distinct`, `/orderBy`); a join's build, a page and the other stages carry none. Nothing was applied. The message names the bytes the statement needs and the ceiling; `details` says what to do: narrow the statement (a tighter `where`, a `limit`, a `DELETE` in pieces) or have the operator raise the database's share. On a WebSocket it is the `error` frame's `code`, its message ending with that remedy instead of "retry after N s"; in a column-batch frame response it is the error end frame's `code` with `status` 400; an auth endpoint (sign-in, sign-up, refresh, MFA) answers it `400` in the auth error payload, `error: STATEMENT_TOO_LARGE`. Before, it was `503 MEMORY_BUDGET_EXCEEDED` with a `Retry-After`, every time, and a client that honoured it (both SDKs do) retried to its own bound. A statement that fits alone and was refused because other work held the memory is still `MEMORY_BUDGET_EXCEEDED`. Also a **request** whose own estimated bytes exceed the most the server may give any one request — the memory room, the database's (or the server's, when smaller) memory budget less the reserve it holds for small writes and auth: an insert or upsert on any route (`…/rows`, a named mutation, a branch insert, `schema/seed`, `stream_rows`; a column body is estimated at 256 bytes a row), a request body's decode (below), a bulk load's `:append` frame or JSON body and its `:begin`, and a password hash on a server whose room is under 64 MiB. It is refused **at once**, no `Retry-After`; the message names the bytes the request needs and that room (*"Memory refused in database 'shop': this request needs an estimated 70,720,256 bytes and the most any one request may take is 70,464,308 (…), so retrying cannot succeed."*), and `details` is the remedy for a write: send fewer rows in one request (a bulk load's: smaller frames, or several JSON bodies), or have the operator raise the database's memory share or the server's memory budget. A read that meets the same bound is told to narrow its statement; a bulk load's `:begin` (its 8 MiB opening grant) and a `:refresh` (its rebuild's memory floor) are told the operator's settings, since the client cannot send them in pieces. Before, such a request waited 10 s and was refused `503 MEMORY_BUDGET_EXCEEDED` with a `Retry-After`, on an idle server, every time; a JSON `:append` body was `413 INVALID_REQUEST` |
 | `ARRAY_COLUMN_UNSUPPORTED` | 400 | (**BL-035, 0.9.0**) An [array column](../guides/array-columns.md) is used where it cannot be: in a primary key, `unique`, `references`, partition or cluster column, `autoIncrement`, a `default` given as text, `derived`, a check, a transform predicate, the permission column or a `memoryFilter`; in a query's `where` (a null test included), `orderBy`, `group.by`, an aggregate's argument (`count(col)` included), `distinct`, a `select` expression's input, a join key or a `pick` key; in a `setExpr`, a named mutation's `where` or `orderBy`, or a `min` / `max` / `maxLength` / `enum` constraint on a parameter it is written from; in an row conditions rule (on `/query` and a join side, a named query, `POST …/materialized-queries/{name}/query`, at subscribe, and on an update or delete: `PATCH` / `DELETE …/rows`, `POST …/rows/batch`, a named mutation's `update` or `delete` — an insert checked against such a rule is denied with `403`); in a `DELETE …/rows` or `rows/batch` delete's `orderBy`; in a subscription's `where` or `conflate.key` (an `error` message with this code); in a bulk-load route or tee under `applyTransforms` that copies it into a column of another type or a scalar into it; or as an edge table's source, destination or label column: an array **property**
 of an edge table is accepted at create and at `POST …/tables/{name}/columns` — it was refused, with the clause "a column of an edge
@@ -910,7 +1083,7 @@ table", since 0.9.0). The `error` names the column, its type and the clause: `AR
 | `PARTITION_FILTER_REQUIRED` | 400 | binding | the source | A partitioned source with no partition filter and no `crossPartitionAccess` |
 | `QUERY_AGGREGATE_OVERFLOW` | 400 | run | the aggregate | An exact `sum` outside its type |
 | `QUERY_SPILL_LIMIT_EXCEEDED` | 400 | run | the join | A query's spill files passed `Aouda:Query:MaxSpillBytes` |
-| `RESULT_TOO_LARGE` | 400 | run | — | Only the whole-result read of a materialized query, and a frame export that is held, can reach it now |
+| `RESULT_TOO_LARGE` | 400 | run | — | Only the whole-result read of a materialized query, a frame export that is held, and a principal-list page with `role` over the setting (**BL-2124, next train**) can reach it now |
 | `STATEMENT_TOO_LARGE` | 400 | run | `/group`, `/distinct` or `/orderBy`; none for another stage | A stage that alone exceeds what one request may hold. No `Retry-After` |
 | `MEMORY_BUDGET_EXCEEDED` | **503** + `Retry-After` | run | as `STATEMENT_TOO_LARGE` | Other work holds the memory; retry after `Retry-After` |
 | `MATERIALIZED_QUERY_RESULT_SCHEMA_STALE` | **409** | binding | the source's `table`; `—` on the result's own route | A materialized result is being **rebuilt** to a new schema — a carried column of its source was dropped or retyped (a column added never reaches it). **Retry** once the rebuild has published; there is nothing to drop or re-create, and a process that stops first rebuilds it at the next open. Not a `Retry-After` |
@@ -992,8 +1165,10 @@ Auth errors use the shape of [the auth error envelope](#auth-error-envelope), wh
 | `AUTH_ACCOUNT_LOCKED` | 423 | Account is temporarily locked due to too many failed attempts. `Retry-After` header is set. |
 | `AUTH_ACCOUNT_DISABLED` | 423 | A refresh presented with the newest, unexpired refresh token of a family of a principal an administrator disabled (a rotated or expired token is `401 AUTH_REFRESH_TOKEN_INVALID`). The body is the auth payload and includes `suggestion` (not the remedy envelope). That principal's access token is `401 AUTH_CREDENTIAL_REVOKED`. Disabling the principal ends its open sessions |
 | `AUTH_RATE_LIMITED` | 429 | Too many auth requests: the per-IP sign-up or sign-in limit, or the optional failed-sign-in ceiling. `Retry-After` header is set. See [Rate limits on the auth routes](#rate-limits). |
-| `AUTH_SESSION_NOT_FOUND` | 404 | `DELETE …/auth/sessions/{id}` or an administrator's `DELETE /api/auth/admin/sessions/{id}` named a session that is not the caller's, or none (**NativeClients, 0.4.0**). See [Sessions are devices](#sessions-are-devices) |
-| `AUTH_PRINCIPAL_NOT_FOUND` | 404 | An application auth database's administration route (`…/auth/admin/users/{id}/invite`, `…/mfa/enroll`, `…/mfa/factors`, `DELETE …/mfa/factors/{factorId}`, and the other user routes) named a user that does not exist. It was `404 DATABASE_NOT_FOUND`, which said the database was missing |
+| `AUTH_SESSION_NOT_FOUND` | 404 | `DELETE …/auth/sessions/{id}` named a session that is not the caller's, or none (**NativeClients, 0.4.0**); an administrator's `DELETE /api/auth/{authDatabase}/principals/{name}/sessions/{id}` named one that is not that principal's, or none (**BL-2103, next train**). See [Sessions are devices](#sessions-are-devices) |
+| `AUTH_PRINCIPAL_NOT_FOUND` | 404 | An administration route named a principal that does not exist: `/api/auth/{authDatabase}/principals/{name}/…` (the account, sessions and MFA routes, the audit log's `principal=`), asked only after `manage` on that name. Before **BL-2106** the application auth database's `…/auth/admin/users/{id}/…` routes answered it for an unknown user id (and, before Operability S15, `404 DATABASE_NOT_FOUND`) |
+| `AUTH_MFA_UNSUPPORTED` | 400 | An administrator's MFA route (`…/principals/{name}/mfa/…`) was asked of `_serverauth`, whose sign-in never asks a second factor; remedy `none`, asked after `manage` and before any lookup (**BL-2106, next train**). See [Administering a principal's account](#principal-account) |
+| `AUTH_SELF_SERVICE_REQUIRED` | 400 | An administrator's password, invite, MFA-enrol or MFA-removal route (`…/principals/{name}/password`, `…/invite`, `…/mfa/enroll`, `…/mfa/factors/{factorId}`) was asked of the caller's own principal; `suggestion` names the self-service route, which asks for the current password or an `aal2` session. Remedy `none`, asked after `manage` and before any lookup (**BL-2106, next train**). See [Administering a principal's account](#principal-account) |
 | `AUTH_DEVICE_INFO_TOO_LONG` | 400 | `deviceInfo` (sign-up, sign-in, MFA verify, native `token`) is over 512 UTF-8 bytes. Nothing was minted (**NativeClients, 0.4.0**) |
 | `AUTH_NATIVE_CLIENT_UNKNOWN` | 400 / 404 | Native sign-in: no registered client with that `clientId`; `404` on `DELETE …/native-clients/{id}` (**NativeClients, 0.4.0**). See [Native sign-in](#native-sign-in-through-the-browser) |
 | `AUTH_REDIRECT_URI_INVALID` | 400 | Registering a native client: a redirect URI that is not a loopback, reverse-DNS scheme or `https` URI, or none (**NativeClients, 0.4.0**) |
@@ -1079,6 +1254,7 @@ Auth errors use the shape of [the auth error envelope](#auth-error-envelope), wh
 | `FORMULA_LIMIT_EXCEEDED` | 400 | (**ADR 0072, 0.14.0**) The database would hold more than 100 000 formula cells. Remove formulas, or keep inputs as plain values. |
 | `FORMULA_OVERRIDE_INVALID` | 400 | (**BL-2063, next train**) A [what-if evaluation](#evaluate-a-what-if-formula-cells) cannot take one of its overrides: an `Expression` column; a table or column that does not exist or that no formula may read; a row that does not exist **or that the caller may not read** (answered alike); a key that is not the table's full primary key; a value the column cannot hold unchanged (a `Decimal` as a JSON string, too many decimals), or `null` for a column that is not nullable; the same cell twice in a set. The message names the set and the override. Nothing was evaluated: fix or drop the override and send the whole draft again. |
 | `SCENARIO_TABLE_INVALID` | 400 | (**BL-2063, next train**) A [scenario table](#the-scenario-table)'s declaration, or a change to one, breaks its fixed shape (a missing or mistyped fixed column, a primary key that is not `scenario, key, table, column`, an `Expression` column, a table that is not `Strict`, an edge or engine-owned table) or the attribute (it is fixed at create); or a scenario route names a table that is not a scenario table. The message names the rule. Nothing was changed. |
+| `SCHEMA_HOLDS_INVALID` | 400 | (**BL-2105, next train**) A column's [`holds`](../guides/schema.md#a-column-that-holds-a-principal) marker breaks one of its rules: its value is not `principal` (spelled exactly), its column is not a `Guid`, or the column also declares `references`. Refused at `schema/diff` (plan) and `schema/apply` alike, naming the column; and by `PATCH …/tables/{name}/columns/{column}` when a type change or a `references` would break the rule on a column that holds a principal. Nothing was changed. Fix: declare `holds` on a `Guid` column without `references`, or drop the marker first (a schema apply). |
 | `SCENARIO_LIVE_LIMIT` | 409 | (**BL-2063, next train**) A write would open a 17th **[live scenario](#live-scenario-tables)** in the database (16 at most, across all its live scenario tables; a name in two live tables counts twice). Nothing was written. Discard a live scenario you no longer need, or keep the draft in a scenario table that is not live. Not retried by the SDKs: waiting does not make room. |
 | `FORMULA_EVALUATE_TOO_LARGE` | 400 | (**BL-2063, next train**) A [what-if evaluation](#evaluate-a-what-if-formula-cells) past a bound: more than 16 sets in a call, more than 1 000 overrides in a set, more than 100 000 formula cells to evaluate in a call (each refused before anything is evaluated), or its 10 s deadline (the call is stopped and nothing of it is answered). The message names the bound. Send fewer sets or overrides, or evaluate a smaller part of the model. |
 | `FORMULA_REFERENCE_NOT_READABLE` | 403 | (**ADR 0072, 0.14.0**) A formula reads a row its writer may not read (no read access to the table, a row outside the writer's row or partition conditions, or a row that does not exist and cannot be judged on its key); also a server write that set a formula with no caller to check. The message names the formula row and the reference, never whether the row exists; nothing was written. (**BL-2063, next train**) Also a write of a row of a **[live scenario table](#live-scenario-tables)** by a caller who may not read a row the override's closure reads: the message names the override, never the hidden row. |
@@ -1225,9 +1401,9 @@ Lists databases visible to the caller.
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `isInternal` | `boolean` | `true` for Aouda-owned infrastructure databases (`_serverauth`, `_settings`). These are hidden from the default list and must not be used as data-explorer targets. |
-| `isAuthDatabase` | `boolean` | `true` if this database contains auth system tables (`_users`, `_roles`, etc.). Application auth databases (`_auth`, `auth`, …) have `isInternal: false` and remain browsable in the data explorer. |
-| `authDatabaseKind` | `"none"` \| `"server"` \| `"application"` | Identifies whether **this** database is an auth store. `"server"` is the server-level admin auth database (`/api/auth/admin/...`). `"application"` is an end-user auth database. `"none"` for regular data databases — this does **not** mean the data DB is unlinked. |
+| `isInternal` | `boolean` | `true` for Aouda-owned infrastructure databases (`_serverauth`, `_settings`). These are hidden from the default list and are not data-explorer targets: no wildcard statement (`*`, `*/*`, `*/table/*`, `*/query/*`, …) reaches their tables or named artifacts, and no data route reads or writes `_settings` for any caller, `admin` included (`403 AUTH_TABLE_SECRET` / `403 AUTH_TABLE_READ_ONLY`; **BL-2119, next train**). Up to 0.18.0 the built-in `reader` read `_settings` (the email and SMS providers' API keys) and `writer` wrote it. See [Internal databases](../auth/authorization.md#internal-databases). |
+| `isAuthDatabase` | `boolean` | `true` if this database holds an auth database's tables (`_principals`, `_roles`, …). Application auth databases (`_auth`, `auth`, …) have `isInternal: false`. **Their tables are not ordinary tables** (**BL-2107, next train**): no wildcard statement reaches them (only one that names the auth database, `auth/*` or `auth/table/…`), a table that holds a secret column is read by no data route (`403 AUTH_TABLE_SECRET`), no data route writes one (`403 AUTH_TABLE_READ_ONLY`), and their schema cannot be changed. Up to 0.18.0 they were browsable and writable like any table. See [Auth databases' tables](../auth/authorization.md#auth-databases-tables). |
+| `authDatabaseKind` | `"none"` \| `"server"` \| `"application"` | Identifies whether **this** database is an auth store. `"server"` is the server-level admin auth database (`/api/auth/_serverauth/...`). `"application"` is an end-user auth database. `"none"` for regular data databases — this does **not** mean the data DB is unlinked. |
 | `auth.enabled` | `boolean` | `true` when this database is linked to an auth database. Always present on list/get/create. |
 | `auth.database` | `string` \| `null` | Linked auth database name, or `null` when unlinked. |
 | `auth.keys` | omitted | Create, get and list omit `keys`. Linking a database mints no key (**BL-1464, 0.16.0**). A key is minted on a principal. |
@@ -1236,14 +1412,14 @@ Lists databases visible to the caller.
 
 **Internal database definition:**
 
-Aouda-owned infrastructure storage that is not an operator or application data target. Managed via dedicated admin APIs (`/api/auth/admin/...`, `/admin/config`, `/admin/notifications`), not the data-explorer dropdown.
+Aouda-owned infrastructure storage that is not an operator or application data target. Managed via dedicated admin APIs (`/api/auth/_serverauth/...`, `/admin/config`, `/admin/notifications`), not the data-explorer dropdown.
 
 | Database name | `isInternal` | `isAuthDatabase` | `authDatabaseKind` | Admin surface |
 |---------------|:-----------:|:-----------------:|:-----------------:|---------------|
-| `_serverauth` | `true` | `true` | `"server"` | `/api/auth/admin/...` |
-| `_settings` | `true` | `false` | `"none"` | `/admin/config`, `/admin/cluster`, `/admin/notifications` |
+| `_serverauth` | `true` | `true` | `"server"` | `/api/auth/_serverauth/...` ([Access routes](#access-routes)); its data routes answer `401` |
+| `_settings` | `true` | `false` | `"none"` | `/admin/config`, `/admin/cluster`, `/admin/notifications`, the backup routes. No data route reads or writes it, whoever asks (**BL-2119, next train**) |
 | `myapp` (data) | `false` | `false` | `"none"` | Data explorer |
-| `auth` (app auth) | `false` | `true` | `"application"` | Data explorer (tables) |
+| `auth` (app auth) | `false` | `true` | `"application"` | `/api/auth/auth/...`; the tables without a secret column through a statement that names `auth` (**BL-2107, next train**) |
 
 **Filtering rule:**
 
@@ -1258,9 +1434,9 @@ Default list: include iff isInternal == false
 
 #### `GET /api/databases/{name}`
 
-Direct lookup of a specific database by name. Returns the database if it exists and is still serving, regardless of `isInternal`.
+Direct lookup of a specific database by name. Returns the database if it exists and is still serving, regardless of `isInternal`, except `_settings`, which no caller reads through a data route (`403 AUTH_TABLE_SECRET`, **BL-2119, next train**; it is listed by `?include=internal`).
 
-**Credentials:** `read` on every table of that database. Listing databases is a different ask (`manage` on `server`). No credential on the admin listener is `401 AUTH_CREDENTIAL_MISSING`.
+**Credentials:** `read` on every table of that database. A wildcard statement no longer gives it for an auth or internal database ([Auth databases' tables](../auth/authorization.md#auth-databases-tables), [Internal databases](../auth/authorization.md#internal-databases)). Listing databases is a different ask (`manage` on `server`). No credential on the admin listener is `401 AUTH_CREDENTIAL_MISSING`.
 
 **Metadata-only.** `auth` is always an object — `enabled` and `database`. `keys` is omitted. `auth.enabled: false` means unlinked; do not treat a missing or null `auth` as the signal (older servers omitted it).
 
@@ -4328,6 +4504,7 @@ from a database since reopened at `memory` reads `unlogged`. `policy.residency.d
 | `partitionFunction` | string? | Function to derive partition key (TruncateToDay, TruncateToHour, etc.) |
 | `reference` | object? | Reference to another table's column (see below) |
 | `precision` / `scale` | number? | A `Decimal(p,s)` column's declaration; omitted for every other column (**ColumnarCore S13, 0.2.0**) |
+| `holds` | string? | `"principal"` when the column holds a principal id of the database's governing auth database: a column declared [`"holds": "principal"`](../guides/schema.md#a-column-that-holds-a-principal) in the schema file, or a `derived: { identity: "subject" }` column (which holds one without the marker, `String` or `Guid`). Metadata only — nothing is checked against it. Omitted otherwise (**BL-2105, next train**) |
 
 **Reference Info:**
 
@@ -4414,6 +4591,7 @@ This endpoint is optimized for schema exploration tools like Aouda Studio.
 | `partitionFunction` | string? | Partition function, when the column is part of a partition key |
 | `reference` | object? | Foreign-key target (`targetTable`, `targetColumn`, `source`) |
 | `precision` / `scale` | number? | A `Decimal(p,s)` column's declaration; omitted for every other column (**ColumnarCore S13, 0.2.0**) |
+| `holds` | string? | `"principal"` for a column that holds a principal id — declared with [`"holds": "principal"`](../guides/schema.md#a-column-that-holds-a-principal), or a `derived: { identity: "subject" }` column; omitted otherwise. Metadata only (**BL-2105, next train**) |
 
 **Why `id` matters.** Storage, the write-ahead log and engine diagnostics identify columns by id, not
 by name — an engine message can name `id=34` where the schema shows only names. A column that is
@@ -6333,7 +6511,7 @@ the floored budget.
 | `heapFit.floorBytes` | top level | integer | Half the configured governed budget: the floor the foreground's ceiling keeps. |
 | `heapFit.floorBindingSeconds` | top level | number | How long, in total since the server started, the floor has held the ceiling above the measured line. |
 | `heapFit.maintenanceUntrackedBytes` | top level | integer | What background and maintenance work's room deducts now: `untrackedAtLastGen2Bytes` while a hard limit is bound, else `0`. |
-| `heapFit.maintenanceRoomBytes` | top level | integer | The room a maintenance grant is tested against now, before what the ledger already holds: the smaller of the ceiling and the line, less the held reserve, the apply reserve and `heapFit.maintenanceUntrackedBytes`. |
+| `heapFit.maintenanceRoomBytes` | top level | integer | The room a maintenance grant is tested against now, before what the ledger already holds: the smaller of the ceiling and the line, less the held reserve, the apply reserve, the maintenance reserve (**MqConverge B2, next train**) and `heapFit.maintenanceUntrackedBytes`. |
 | `heapOutOfMemoryByComponent` | top level | object | Heap out-of-memory errors since the server started, each counted once, by the engine component that was allocating when it was thrown (not again where an `await` or a catch passed it on) (`other` past 64 names, `unattributed` with none). An out-of-memory error lands on whoever allocates next: this says where the heap ran out, not what filled it. |
 
 #### Grants, the queue and the held reserve (**WorkloadCore S06, 0.3.0**)
