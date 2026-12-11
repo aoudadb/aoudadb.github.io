@@ -419,7 +419,23 @@ rebuild fits a share far smaller than its result. **An `aggregate`, `latestPerKe
 writes its result straight into segments, as a bulk load does** (**MqConverge, next train**): its rows never pass through
 the table's write buffer or its key index, and nothing is spilled and merged for them; each segment is written with its key
 files before the new result is published, and the result's key map is loaded when a keyed write or read first needs it,
-as a bulk-loaded table's is. A `topNPerGroup` rebuild still writes through the buffer, flushing as above. **A maintained result's own write buffer flushes on the same triggers as
+as a bulk-loaded table's is. A `topNPerGroup` rebuild still writes through the buffer, flushing as above.
+
+**An `aggregate`, `latestPerKey` or `firstPerKey` rebuild is a batch build** (**MqConverge, next train**): a create, a
+`:refresh`, a pooled refresh, a requeued or a restart's rebuild reads the source in its one scan, and a few workers fold it, each
+holding a fixed few MB whatever the result's size — no accumulator of every group and nothing written to `_build_runs/`; groups
+that do not fit a worker go to partition files under the database's `tmp/batchfold/`, removed when the build ends (and at the next
+open after a crash). The finished groups are written into segments as above. Every query of the type over one source shares the scan.
+**A load into such a result that holds no row is a batch build too**: the table's pass hands the query to the rebuild rather than
+folding the load's every group itself; a load into a result that holds rows is folded by the pass, as before. Not yet a batch build:
+a `filter`, a `topNPerGroup`, a query over another query's windowed result, and a grouping or a `min` / `max` / order the fold
+does not type yet (a group-by over a `Double`; a `min`, `max` or order over a string or a bool; an unsigned, `Date`, `Guid` or
+`Decimal128` column; more than four group-by parts). Those keep the build that partitions and spills
+([§2.11b](#211b-what-a-rebuild-costs-and-what-bounds-it)), and a source with both kinds is still read once: the
+queries that share its scan all build the older way. Ties on the order column (`first`, `last`, latest- and first-per-key) are
+broken by the source's primary key, as on every other path.
+
+**A maintained result's own write buffer flushes on the same triggers as
 any table's** (**WorkloadCore S17a, 0.3.0**): in 0.2.0 the maintenance pinned it in memory between checkpoints, whatever
 its `storageTemperature`, so a large result held its rows in the buffer until the next checkpoint.
 
@@ -585,7 +601,7 @@ the source answers it.
   - No protocol-level MQ target-kind required.
 - MQ rebuild (P31 / ADR 0036, ingest-fed path P46):
   - `engine.RefreshMaterializedQueryAsync(name, ct)`: explicit on-demand full rebuild using a shadow-build pattern (still a scan of the source). The result table remains readable throughout (with stale data). State transitions `Rebuilding` → `Ready`; errors transition to `Error` (never left in `Rebuilding`).
-  - Auto after `BulkLoadAsync`: (**WorkloadCore S10, 0.3.0**) when `PostLoadMqBehavior.Auto` (the default), the load records a pending job and the table's [deferred pass](#deferred-loads) starts at its commit and brings affected materialized queries of **all four types** (`Aggregate`, `Filter`, `LatestPerKey`/`FirstPerKey`, `TopNPerGroup`) current: a fold of the load's segments for every query the fold can plan, the load's rows applied as inserts for any other query directly over the table, a rebuild for the rest (**WorkloadCore S17, 0.3.0**: a background rebuild job, started after the pass, not inside it). Multi-table and transform loads take the same path. The load does no materialized-query work while its rows stream and is not paced to a drain. Before S10 the queries accumulated during the load's own pass over rows and were published by shadow-swap at commit (the ingest-fed path, P46), with the exception that follows. (**BatchFirst S12, 0.1.40**) When every query over the table is an `Aggregate` or `LatestPerKey`/`FirstPerKey` the engine can fold, the load was folded after its commit by the table's [deferred pass](#deferred-loads) instead, started at once — from the fold the load made while its segments were written (gone in **WorkloadCore S10**: the pass reads the load's segments), or, for a load whose fold the memory governor refused, that spilled, or whose table's queries changed during it, from its segments. (**WorkloadCore S09, 0.3.0**) Every `Auto` load's maintenance runs after the commit point, in the background, and `mqRebuildStatus` at commit is `Pending` or `InProgress`; `:commit` waits for the queries up to `mqWaitMs` and reports `mqStatus`. In 0.2.0 (**ColumnarCore S12**) such a load wrote its queries before it returned, with `mqRebuildStatus` `completed`. `MqRebuildCompleted` waits for it and for the queries built on the results, and each query is visibly behind (`isStale`, `currentLagMs`, `pendingDeferredJobs`, `current: false`) until it is done. The work under `MqRebuildStatus.InProgress` reads only the load's segments, not a second full scan of the table; a query the pass can neither fold nor apply is rebuilt, by a background rebuild job after the pass (**WorkloadCore S17, 0.3.0**), and `MqRebuildCompleted` waits for that rebuild too. Source tables at durability `memory` (`MemoryOnly` before **Lead S26, 0.6.0**) are a no-op — a bulk load into one is refused. **Do not** also call `:refresh` for those tables — wait on `MqRebuildCompleted` / `mqRebuildStatus` instead ([Bulk load — do not hand-refresh](bulk-load.md)).
+  - Auto after `BulkLoadAsync`: (**WorkloadCore S10, 0.3.0**) when `PostLoadMqBehavior.Auto` (the default), the load records a pending job and the table's [deferred pass](#deferred-loads) starts at its commit and brings affected materialized queries of **all four types** (`Aggregate`, `Filter`, `LatestPerKey`/`FirstPerKey`, `TopNPerGroup`) current: a fold of the load's segments for every query the fold can plan, the load's rows applied as inserts for any other query directly over the table, a rebuild for the rest (**WorkloadCore S17, 0.3.0**: a background rebuild job, started after the pass, not inside it). (**MqConverge, next train**) An `Aggregate`, `LatestPerKey` or `FirstPerKey` query whose result holds no row when the pass runs — the first load after its create over an empty table — is not folded: a load into an empty result is a whole build, and the pass hands it to that rebuild job, which builds it by the [batch build](#where-a-materialized-querys-result-lives). Multi-table and transform loads take the same path. The load does no materialized-query work while its rows stream and is not paced to a drain. Before S10 the queries accumulated during the load's own pass over rows and were published by shadow-swap at commit (the ingest-fed path, P46), with the exception that follows. (**BatchFirst S12, 0.1.40**) When every query over the table is an `Aggregate` or `LatestPerKey`/`FirstPerKey` the engine can fold, the load was folded after its commit by the table's [deferred pass](#deferred-loads) instead, started at once — from the fold the load made while its segments were written (gone in **WorkloadCore S10**: the pass reads the load's segments), or, for a load whose fold the memory governor refused, that spilled, or whose table's queries changed during it, from its segments. (**WorkloadCore S09, 0.3.0**) Every `Auto` load's maintenance runs after the commit point, in the background, and `mqRebuildStatus` at commit is `Pending` or `InProgress`; `:commit` waits for the queries up to `mqWaitMs` and reports `mqStatus`. In 0.2.0 (**ColumnarCore S12**) such a load wrote its queries before it returned, with `mqRebuildStatus` `completed`. `MqRebuildCompleted` waits for it and for the queries built on the results, and each query is visibly behind (`isStale`, `currentLagMs`, `pendingDeferredJobs`, `current: false`) until it is done. The work under `MqRebuildStatus.InProgress` reads only the load's segments, not a second full scan of the table; a query the pass can neither fold nor apply is rebuilt, by a background rebuild job after the pass (**WorkloadCore S17, 0.3.0**), and `MqRebuildCompleted` waits for that rebuild too. Source tables at durability `memory` (`MemoryOnly` before **Lead S26, 0.6.0**) are a no-op — a bulk load into one is refused. **Do not** also call `:refresh` for those tables — wait on `MqRebuildCompleted` / `mqRebuildStatus` instead ([Bulk load — do not hand-refresh](bulk-load.md)).
   - `BulkLoadJobHandle.MqRebuildStatus` enum (`Pending / InProgress / Completed / Skipped / Failed`) and `MqRebuildCompleted` Task for callers that need to await completion before querying.
   - Replica rebuild: `BulkLoadReplicaCoordinator.MqRebuildScheduler` delegate triggers rebuild after all bulk-load segments are fetched on the replica.
   - HTTP: `POST /api/databases/{db}/materialized-queries/{name}:refresh` with `?await=true/false`.
@@ -1809,6 +1825,13 @@ group** while it does.
 group per minute per symbol, and that set is what has to fit in memory. An hourly or daily rollup
 over the same data is 60× or 1440× smaller.
 
+(**MqConverge, next train**) **Not for a batch build.** An `aggregate`, `latestPerKey` or `firstPerKey` rebuild the batch fold
+takes ([§2.3.1](#where-a-materialized-querys-result-lives)) still reads the whole source in one scan, but holds no entry per group: each of its workers
+holds a fixed share (4 MB at most, less under a small budget), and its memory does not grow with the result. The first one or
+two may be drawn from the maintenance reserve, which holds two workers from a 128 MB share and one from 64 MB; with no room for
+the first, the rebuild is refused before it starts and requeued, as any rebuild is, and without room for a second it runs on one. The grant, the partitions and the spill below are the build of the queries it does not take yet (a `filter`,
+a `topNPerGroup`, and the others listed above).
+
 ### Its memory: a grant, and what happens past it (**WorkloadCore S12, 0.3.0**)
 
 A rebuild asks for a **grant** of memory before it prepares anything — 1 MB to start — and holds it until it has published
@@ -1859,8 +1882,10 @@ Four things are worth knowing about it, because it is disk you did not ask for:
   materialized queries left about **152 000 files** behind, at a median of 9.4 KB each.
 - **Only a rebuild spills** (**WorkloadCore S10, 0.3.0**). A bulk load does no materialized-query work while it streams; its rows
   are brought in by the table's pass, and a build that outgrows its memory grant (at most a quarter of the governed budget while
-  the budget is enforced; uncapped under `Advisory`) partitions and writes runs to `_build_runs/` until it publishes. A chunked
-  rebuild that is refused memory keeps its run file for its cursor (**BL-624, 0.15.0**).
+  the budget is enforced; uncapped under `Advisory`) partitions and writes runs to `_build_runs/` until it publishes. A batch build
+  (**MqConverge, next train**) writes nothing there. (**MqConverge, next train**) No file outlives its build: the chunked rebuild
+  that kept its run file for a cursor when it was refused memory (**BL-624, 0.15.0**) is gone, with its cursor files, and a rebuild
+  refused memory reads its source again from the first row when its requeue runs.
 - **The volume is what the build's groups exceed its grant by** (**WorkloadCore S12, 0.3.0**: no longer an accumulator
   ceiling). It reads all of it back at publish.
 
@@ -1891,8 +1916,8 @@ running now or already dead.
 `mqSpillCeilingBytes` and `mqPublishBacklog` on `GET /api/server/metrics`, gone; **BL-624, 0.1.38**). The ceiling is
 `Aouda:MaterializedQueries:Rebuild:MaxOutstandingSpillBytes` (`-1`, the default, derives 10 % of the free space of the volume the database's directory is on — a mount below `/` included — with a
 1 GiB floor; `0` is unbounded). Crossing it is logged once and counted; it is a report, not a limit — no rebuild is refused and
-none in flight is interrupted. `mqSpillOutstandingBytes` includes the run file a refused or closed chunked rebuild keeps for its
-cursor, and a file left by a restart until its rebuild resumes or discards it (**BL-624, 0.15.0**). `mqPublishBacklog` counts the
+none in flight is interrupted. `mqSpillOutstandingBytes` is the run files of the builds in flight (**MqConverge, next train**: no
+longer a refused or closed chunked rebuild's kept file, or a file a restart left — BL-624, 0.15.0 — since none is kept). `mqPublishBacklog` counts the
 database's pending bulk-load jobs: loads whose table's pass has not yet run.
 
 ---
@@ -1904,7 +1929,7 @@ Each query's status says what its whole rebuilds were for and where the one runn
 - **`rebuilds`** — every whole rebuild since the server started, by cause (`byCause`: `create`, `refresh`, `skipLoad`, `restart`,
   `requeue`, `definition`, `lostResult`, … — the full list is in the [HTTP reference](../reference/http-api.md)), `inLast30Minutes`,
   and `restartsFromRowZero` (a rebuild whose resume point a compaction invalidated, read again from the first row: one rebuild, not
-  two). A rebuild that heals a hole is named for the hole, so a `:refresh` after a `"skip"` load counts `skipLoad`, not `refresh`.
+  two; **MqConverge, next train**: no rebuild resumes since the chunked rebuild was removed, so it reads `0`). A rebuild that heals a hole is named for the hole, so a `:refresh` after a `"skip"` load counts `skipLoad`, not `refresh`.
 - **`lastRebuild`** — the last one's `cause`, `startedUtc` and `publishedUtc`.
 - **`rebuildProgress`** — the rows read over the rows the rebuild estimated it would read, before it began, from the source's statistics
   (its window or filter applied, so a windowed query's 100 % is its window, not the table; the estimate reads no row, so a row group the

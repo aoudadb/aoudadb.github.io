@@ -1427,7 +1427,7 @@ its rows are in the result. On the publish line a merged load reports `name:merg
 publish that absorbed it reports `merged=N`. `mqPublishBacklog` still counts loads whose publish has not
 completed, merged or not.
 
-⚠️ **`mqPublishBacklog` counts pending load jobs, which hold no spill.** The `.mqspill` files in a query's `_build_runs/` belong to a rebuild in flight, or to a chunked rebuild waiting for memory (**BL-624, 0.15.0**); `mqSpillOutstandingBytes` is the figure to read, not a file count.
+⚠️ **`mqPublishBacklog` counts pending load jobs, which hold no spill.** The `.mqspill` files in a query's `_build_runs/` belong to a rebuild in flight (**MqConverge, next train**: no longer to a chunked rebuild waiting for memory, BL-624, 0.15.0, which is gone); `mqSpillOutstandingBytes` is the figure to read, not a file count.
 
 **(P45)** Six fields are appended after the ones above — `SpillRunsCreated`, `SpillRunsMerged`,
 `SpillWriteMs`, `SpillMergeMs`, `SpillRunBytesWritten`, `SpillBytesWritten` — reporting the job's
