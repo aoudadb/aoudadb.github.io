@@ -13,7 +13,7 @@ Last updated: 2026-08-13
 Coverage phases: P4 (Server & Clients), P6, P7, P16  
 Primary task folders: `docs/tasks/P4-Server-And-Clients-COMPLETION.md`, `docs/tasks/P6-COMPLETION.md`, `docs/tasks/P7-COMPLETION.md`, `docs/tasks/P16-COMPLETION.md`  
 Primary ADRs: `docs/decisions/0006-target-scope.md`, `docs/decisions/0026-aouda-cloud-and-hub-architecture.md`  
-Related functionality docs: `docs/dev/Functionality-HotCold-And-Memory.md`, `docs/dev/Functionality-Partitioning-And-Multitenancy.md`, `docs/dev/Functionality-Replication-And-Clustering.md`, `docs/dev/Functionality-Cloud-And-Hub.md`, `docs/dev/Functionality-Storage-And-Persistence.md`, `docs/dev/Functionality-Write-Path-Durability.md`
+Related functionality docs: `docs/dev/Functionality-HotCold-And-Memory.md`, `docs/dev/Functionality-Partitioning-And-Multitenancy.md`, `docs/dev/Functionality-Replication-And-Clustering.md`, `docs/dev/Functionality-Storage-And-Persistence.md`, `docs/dev/Functionality-Write-Path-Durability.md`
 
 ---
 
@@ -53,7 +53,7 @@ If your question is "What endpoints exist for operators?", go to:
 - Replication wire protocol details and write-concern semantics → `Functionality-Replication-And-Clustering.md`.
 - Memory budget internals and hot/cold demotion ladder → `Functionality-HotCold-And-Memory.md`.
 - On-disk storage layout and segment format → `Functionality-Storage-And-Persistence.md`.
-- Cloud, Hub, Kubernetes, and Docker packaging → `Functionality-Cloud-And-Hub.md`.
+- Cloud, Hub, Kubernetes, and Docker packaging → [Cloud and Hub](cloud-hub.md).
 - Studio and TypeScript client → `Functionality-Studio.md`, `Functionality-TypeScript-Client.md`.
 
 ---
@@ -1008,7 +1008,7 @@ curl -s http://localhost:5000/api/databases
 - `docs/dev/Functionality-HotCold-And-Memory.md` — Memory budget internals; `MemoryBudgetManager` per-engine.
 - `docs/dev/Functionality-Partitioning-And-Multitenancy.md` — `DatabaseManager` narrative and partition details; cross-link from here.
 - `docs/dev/Functionality-Replication-And-Clustering.md` — Wire protocol v2/v3, write concern, table subscription filtering.
-- `docs/dev/Functionality-Cloud-And-Hub.md` — CLI unification, Helm chart, Hub architecture.
+- [Cloud and Hub](cloud-hub.md) — CLI, Docker, Helm chart, Hub.
 - `docs/dev/Functionality-Storage-And-Persistence.md` — On-disk layout for each database's segment files.
 
 ---

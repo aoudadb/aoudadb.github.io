@@ -85,6 +85,14 @@ REMOVED: list[tuple[str, str, str]] = [
     # Operability S20 (aouda BL-1832): request members kept only to be refused, deleted; the server refuses them as members nobody has.
     (r"pinAllInMemory", "pinAllInMemory", "`storageTemperature: HotOnly`"),
     (r"pkUniquenessOverride", "pkUniquenessOverride", "a bulk load's `validation`"),
+    # Hub-1 H07: the old Hub (ADR 0078 D-5, deleted not bridged). A page names these only to say what became of them.
+    (r"credential vault", "credential vault", "nothing: Hub holds no secret of a customer's server, a server trusts Hub's issuer (Cloud and Hub 6.3)"),
+    (r"AOUDA_HUB_AOUDA_SERVICE_KEY", "AOUDA_HUB_AOUDA_SERVICE_KEY", "`Hub:Aouda:KeyFile`, `hubauth/hub-api`'s derived key"),
+    (r"AOUDA_HUB_AOUDA_ANON_KEY", "AOUDA_HUB_AOUDA_ANON_KEY", "nothing: Hub has one key, `hub-api`'s"),
+    (r"AOUDA_STUDIO_HUB_URL", "AOUDA_STUDIO_HUB_URL", "`NEXT_PUBLIC_HUB_URL`, set when Studio is built"),
+    (r"/api/auth/register", "/api/auth/register", "Hub's server's sign-up route, `/api/databases/hub/auth/signup`, called by Studio"),
+    (r"/api/servers/\{[^}/]*\}/credential", "/api/servers/{id}/credential", "nothing: the registry holds an address and an audience"),
+    (r"hub\.aouda\.dev", "hub.aouda.dev", "`hub.aouda.com`, Hub's issuer"),
 ]
 
 # Old words for a kind. "API key" is included: a provider credential is called a provider key.
@@ -116,10 +124,7 @@ STAND_IN_LINES: list[str] = [
 ]
 
 # Pages the fourth rule does not read yet, each with its reason. Remove a row with its cause.
-STAND_INS_PENDING: dict[str, str] = {
-    # 16 lines. The maintainer keeps the Hub pages as they are (Operability Q-5, 2026-11-24).
-    "guides/cloud-hub.md": "Operability Q-5",
-}
+STAND_INS_PENDING: dict[str, str] = {}
 
 # A prose line this long, of this many words, at most this many times in one page.
 _REPEAT_LENGTH = 45
@@ -136,6 +141,15 @@ EXEMPT_PREFIX = "_review/"
 # another page, and another removed name on the same page, are still hits (Operability S27, aouda BL-1868). A page is
 # never exempt as a whole, so a live paragraph that teaches the removed concept is still found.
 REMOVAL_TABLES: dict[str, dict[str, str]] = {
+    "guides/cloud-hub.md": {
+        "credential vault": "6.6 says what the earlier Hub kept and what replaced it",
+        "AOUDA_HUB_AOUDA_SERVICE_KEY": "6.6 says what the earlier Hub kept and what replaced it",
+        "AOUDA_HUB_AOUDA_ANON_KEY": "6.6 says what the earlier Hub kept and what replaced it",
+        "AOUDA_STUDIO_HUB_URL": "6.6 says what the earlier Hub kept and what replaced it",
+        "/api/auth/register": "6.6 says what the earlier Hub kept and what replaced it",
+        "/api/servers/{id}/credential": "6.6 says what the earlier Hub kept and what replaced it",
+        "hub.aouda.dev": "6.6 says what the earlier Hub kept and what replaced it",
+    },
     "clients/compatibility.md": {
         "mk_": "the 0.16.0 row says which surface the train removed",
         "RLS": "the 0.16.0 row says which surface the train removed",
@@ -186,11 +200,12 @@ def _compile(rows: list[tuple[str, str, str]]) -> list[tuple[re.Pattern[str], st
     compiled = []
     for pattern, name, replacement in rows:
         # A trailing `_` is a word character, so `\b` after `mk_` would miss `mk_svc_abc`.
-        # The spec's anchor is the leading one (`\bmk_`).
+        # The spec's anchor is the leading one (`\bmk_`). A route starts with `/`: no anchor, or `host/api/...` would not be found.
         tail = pattern[-1]
         word_tail = tail.isalnum() or (tail == "?" and len(pattern) > 1 and pattern[-2].isalnum())
         suffix = r"\b" if word_tail else ""
-        compiled.append((re.compile(r"\b" + pattern + suffix, re.IGNORECASE), name, replacement))
+        prefix = r"\b" if (pattern[0].isalnum() or pattern[0] == "_") else ""
+        compiled.append((re.compile(prefix + pattern + suffix, re.IGNORECASE), name, replacement))
     return compiled
 
 

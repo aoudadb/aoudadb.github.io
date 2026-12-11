@@ -189,6 +189,33 @@ await admin.connect();
 `client.auth.changePassword(currentPassword, newPassword)` changes the signed-in user's own password (`PUT …/auth/password`); it resolves
 with nothing.
 
+**MFA and password reset** (**Hub-1, next train**). A password sign-in of an account that holds an active factor answers an `aal1`
+session with `mfaRequired: true` and `mfaFactors` (each `{ id, type, maskedPhone?, status, createdAt }`). Step it up with a challenge
+and a code; `verifyFactor` adopts the new `aal2` session and reports it to `onTokensChanged` as `"signedIn"`, as `signIn` does:
+
+```typescript
+const result = await client.auth.signIn('user@example.com', 'secret');
+if (result.mfaRequired) {
+  const { challengeId } = await client.auth.challengeFactor(result.mfaFactors![0].id);
+  await client.auth.verifyFactor(challengeId, codeFromTheAuthenticatorApp, { deviceInfo: 'Ann’s laptop — MyApp' });
+}
+
+// Enrol a TOTP factor (needs an aal2 session): show totpUri as a QR code, and the recovery codes once
+const { factorId, totpUri, recoveryCodes } = await client.auth.enrollTotpFactor();
+const { challengeId } = await client.auth.challengeFactor(factorId);
+await client.auth.verifyFactor(challengeId, firstCode); // activates the factor
+const factors = await client.auth.listFactors();
+await client.auth.removeFactor(factorId);              // needs an aal2 session too
+```
+
+An `aal1` session's `enrollTotpFactor` or `removeFactor` rejects with `AoudaApiError` code `AUTH_MFA_STEP_UP_REQUIRED`.
+`client.auth.requestPasswordReset(email)` asks for a code by e-mail and resolves the same way whether or not the address is known;
+`client.auth.resetPassword(email, code, newPassword)` sets the password, ends every session of the user and adopts the new one (an
+`aal1` session when the user holds an active factor: check `listFactors()` and step up). A wrong or spent code rejects with
+`AUTH_RESET_TOKEN_INVALID`, `AUTH_RESET_TOKEN_EXPIRED` or `AUTH_RESET_TOKEN_EXHAUSTED`. These seven calls are for an app's users: a
+client built with `apiKey`, and a client of the server's own auth (`scope: 'server'`), refuse them before any request. No error they
+raise carries the code, the password or the session's token.
+
 **Keeping tokens across restarts** (**NativeClients, 0.4.0**): `client.auth.onTokensChanged(({ accessToken, refreshToken,
 reason }) => …)` is called on sign-in, on every refresh (automatic ones too) and on sign-out (`reason`: `"signedIn"` /
 `"refreshed"` / `"signedOut"`); it returns the unsubscribe, and any number of listeners may subscribe. Persist the pair each time

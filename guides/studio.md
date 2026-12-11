@@ -24,7 +24,7 @@ Aouda Studio is the web management console for Aouda. It provides:
 - **Import and Export** — load a CSV, JSON or JSONL file into a table; export a whole table or filter as CSV or JSONL (**StudioControl, next train**)
 - **Cluster Management** — node operations, topology, backup, configuration
 - **Admin Console** — monitoring, access (principals, roles, sign-up, credentials, sessions, audit log), the declaration the server runs on, streaming (table + named query), bulk-load job monitor
-- **Hub Integration** — team server management, authentication, multi-server switching
+- **Hub Integration** — sign in to Hub, organisations, registered servers, opening a server by an identity token (**Hub-1, next train**)
 - **AI Integration** — natural language cluster operations
 
 **Listener.** Studio always connects to the **admin** listener (`GET /api/databases` is the probe). Pointing it at the data-plane listener yields 404, not “no auth”. Studio is an operator client: it connects with a key or a session of a `_serverauth` principal. A browser app on the data-plane holds no key at all. See [Direct client access](direct-client-access.md).
@@ -60,7 +60,7 @@ Aouda Studio is the web management console for Aouda. It provides:
 | Subscribe by named-query name | §13 Streaming Explorer |
 | Seed an explicit auto-increment ID on Add Row | §5.5 Identity-insert |
 | Manage branches | §5 Branches |
-| Connect Studio to servers | §9 Hub Integration |
+| Open a team's servers through Hub | §9 Hub Integration |
 | Deploy Studio (self-hosted / Docker) | §11 Deployment |
 | Install Aouda interactively (Aouda.Setup) | §12 Aouda.Setup Installer |
 
@@ -554,12 +554,23 @@ The only replication setting Studio edits is the cluster timing above. It has no
 
 ## 9) Hub Integration
 
+{: .note }
+Studio's Hub mode (**Hub-1, next train**) is built and not released. It works with Aouda Hub as [Cloud and Hub §6](cloud-hub.md#aouda-hub)
+describes it: Hub keeps your organisations and the list of your servers and signs a short-lived identity token; each server decides who comes
+in. Studio never sends Hub a customer's data, and Hub never holds a key or a password of a server.
+
 ### Two Operating Modes
 
-| Mode | How to Activate | Behavior |
+The mode is decided when Studio is **built**: `next build` inlines `NEXT_PUBLIC_HUB_URL`, and nothing reads it at run time. A Studio
+image or deployment is one mode or the other.
+
+| Mode | How it is built | Behavior |
 |------|----------------|----------|
-| Direct | Set `NEXT_PUBLIC_AOUDA_URL` (build-time) or `AOUDA_STUDIO_DEFAULT_SERVER` (runtime) | Single server, no login required |
-| Hub | Set `NEXT_PUBLIC_HUB_URL` (build-time) | Login to Hub, browse org servers, switch between them |
+| Direct | `NEXT_PUBLIC_HUB_URL` empty (the default, and the published image) | One server, connected with the Connect dialog or a default server; no Hub involved |
+| Hub | `NEXT_PUBLIC_HUB_URL` set to Hub's origin | Sign in to Hub (with a second factor), pick an organisation, open any server it has registered |
+
+A Docker build takes it as an argument: `docker build --build-arg NEXT_PUBLIC_HUB_URL=https://hub.example.com -t aouda-studio:hub .`
+Hub's origin is both Hub's API and, under `/api/databases/hub/auth/…`, Hub's server's sign-in routes ([Cloud and Hub §6.4](cloud-hub.md#64-hosting-hub)).
 
 ### Environment Variables
 
@@ -570,40 +581,92 @@ Studio uses two categories of environment variables:
 | Variable | Purpose | Default |
 |----------|---------|---------|
 | `NEXT_PUBLIC_AOUDA_URL` | Default server URL (fallback when `AOUDA_STUDIO_DEFAULT_SERVER` is not set at runtime) | `http://localhost:5000` |
-| `NEXT_PUBLIC_HUB_URL` | Hub API URL; when non-empty, enables Hub login mode | `""` (disabled) |
+| `NEXT_PUBLIC_HUB_URL` | Hub's origin; when non-empty, this build is the Hub mode | `""` (direct mode) |
 
 **Runtime variables** — read by the Next.js server process at startup. Can be set on the Docker container without rebuilding the image.
 
 | Variable | Purpose | Default |
 |----------|---------|---------|
 | `AOUDA_STUDIO_DEFAULT_SERVER` | Default Aouda server URL (takes precedence over `NEXT_PUBLIC_AOUDA_URL`) | — |
-| `AOUDA_STUDIO_HUB_URL` | Hub API URL at runtime | — |
 | `AOUDA_STUDIO_THEME` | UI theme: `system`, `light`, or `dark` | `system` |
 | `AOUDA_STUDIO_CONFIG_PATH` | Path to `aouda-studio.config.json` | `./aouda-studio.config.json` |
 
-**Resolution order** for `defaultServer`:
+**Resolution order** for `defaultServer` (direct mode):
 1. `AOUDA_STUDIO_DEFAULT_SERVER` (runtime env)
 2. `defaultServer` field in `aouda-studio.config.json`
 3. `NEXT_PUBLIC_AOUDA_URL` (build-time env)
 4. Hard-coded default: `http://localhost:5000`
 
+### Signing in to Hub
+
+`/login` is the whole flow: sign up, sign in, answer the second factor, enrol one, reset a password. Studio calls **Hub's server** for all
+of it, directly, so Hub's backend never handles a password.
+
+- **Every Hub user has a second factor.** A new account goes straight to enrolment: Studio shows the authenticator's setup URI and secret as
+  text, asks for the first code, and verifies it. It then ends the account's other sessions, because a session made before the factor existed
+  would otherwise keep passing Hub's gate. The recovery codes the enrolment returns are shown once, then: keep them. A sign-in of an account
+  that has a factor asks for the code, or one of the recovery codes. Removing the last factor warns first and
+  sends you back to enrolment; until you enrol, Hub answers `HUB_MFA_REQUIRED`.
+- **Where the tokens live.** Hub's access token is in memory only. Hub's refresh token is in `sessionStorage` of the tab (it survives a reload,
+  not a closed tab) and never in `localStorage`. A reload signs in again from it; no server is open after a reload until you choose it again, which is a new
+  mint and exchange.
+- **Signing out** of Hub, or Hub answering `HUB_MFA_REQUIRED`, closes every open customer session in the tab. "Sign out everywhere" ends all of
+  the account's Hub sessions.
+
+### The Hub Console
+
+`/hub` (and the organisation selector of the top bar, which lists every organisation you belong to):
+
+- **Organisations**: create one (you are its owner); accept an invitation by its code.
+- **Members**: roles, removal, leaving. **Invitations**: create one for a role (its code is shown once, with a copy button), list, revoke.
+- **Registry**: register a server with its address (and, if it has one, its data-plane address), edit its name, description and tags, delete it.
+  The address and the audience are shown read-only, with the reason: they are fixed for the registration's life.
+- **Trust lines**: under each registration, exactly as Hub returns them: the issuer, the audience, the organisation, your own subject, and the
+  two lines to paste into the server's declaration, a **named trust** (for you, and the only way to administer the server) and
+  **organisation sign-in** (every member, data access only), each with a copy button, when to use which, and the break-glass advice. What
+  they mean is [Cloud and Hub §6.3](cloud-hub.md#63-letting-hubs-users-into-your-server).
+- **Account**: your e-mail address and your **subject** (the principal id a server's trust names), Sign out and Sign out everywhere. **Second factors**: list and remove.
+
+A control your role may not use is hidden (the role table is in [Cloud and Hub §6.2](cloud-hub.md#62-using-hub)); Hub decides every action
+regardless, and a Hub role never decides anything on a customer's server.
+
+### Opening a Server
+
+Choosing a server in the switcher does three things, and only the first involves Hub:
+
+1. **Mint.** Studio asks Hub for an identity token for that registration (`POST …/servers/{id}/identity-token`).
+2. **Check.** Studio compares the address Hub returned with the registration's. If they differ, it refuses and sends the token nowhere.
+3. **Exchange.** Studio sends the token **to that server only**, at `POST /api/auth/oidc/token`, and drops it. The answer is a session of a
+   principal of *that server*. Studio keeps it in memory, never in `localStorage`, `sessionStorage`, a cookie or on `window`, and every call after
+   this is browser-direct to the server.
+
+About a minute before the session ends Studio repeats the mint and the exchange and swaps the session. There is one exchange per server per tab,
+however many calls and subscriptions share it, and an open subscription is re-opened on the new session. A call answered
+`401 AUTH_CREDENTIAL_EXPIRED` renews once. A renewal that fails is reported and not retried (a `429` excepted: it is tried again after its
+`Retry-After`); the session ends at its own expiry.
+
+**When it does not open**, Studio says why in these terms:
+
+| Studio says | What it means | What to do |
+|---|---|---|
+| This server does not trust Hub yet | the server has no trust of Hub's issuer | add the trust line shown on the registration to the server and reload it |
+| Its trust pins another audience, organisation, `aal` or user | a trust exists but does not match this token | compare it with the registration's trust line (an audience is per registration) |
+| The principal for you is disabled, or more than one matches | the server's principal for your subject is off, or two trusts match | ask the server's operator |
+| The server cannot read Hub's signing keys | it cannot fetch Hub's discovery document and key set | let it reach Hub's issuer over HTTPS, or give it Hub's key set as a declared `jwks.file` |
+| The server's clock and this computer's disagree | a session would end before Studio could renew it, or the token reads as expired or not yet valid | fix the clock on the server (or here) |
+| The server cannot be reached, or does not allow Studio's origin | a network error or a CORS refusal | add Studio's origin to the server's `Aouda:StudioOrigin` or `Aouda:CorsOrigins` |
+| The server is limiting sign-ins from this address | the server limits sign-in and exchange to 20 a minute per client address | Studio waits the `Retry-After` it is given (30 seconds if none); many people behind one address share that budget |
+| A Hub message (not a member, second factor, rate limit…) | Hub refused the mint | the code's meaning is in [Cloud and Hub §6.5](cloud-hub.md#65-reference) |
+
 ### Server Switcher
 
 Top bar component that:
-1. Shows current connected server
-2. In Hub mode: dropdown with org selector and server list
-3. Health check on server selection
-4. Auto-applies stored vault credentials
-5. Prompts for credentials when none stored
+1. Shows the current server and the selected organisation
+2. In Hub mode: a dropdown with the organisation selector and the organisation's registered servers
+3. Opens the chosen server as above
+4. Shows what Hub or the server answered when it could not
 
-### Authentication Flow
-
-1. Hub login (email/password → JWT tokens)
-2. Server selection from registry
-3. Server auth detection (health check)
-4. Credential lookup in Hub vault
-5. If no credential → auth dialog (a key or email/password)
-6. Optional "Save to Hub" for credential vault storage
+The dashboard's per-server health card calls each registered server's `/health` **from the browser**, with no credential; Hub is not involved.
 
 ---
 
@@ -765,12 +828,11 @@ Manual ops required once per deployment: create the Vercel project, attach the `
 
 ### Local Config File
 
-`aouda-studio.config.json` provides server connections when Hub is unavailable:
+`aouda-studio.config.json` sets the default server and the theme (the runtime variables of [§9](#environment-variables) win over it):
 ```json
 {
-  "servers": [
-    { "name": "Local", "url": "http://localhost:5000" }
-  ]
+  "defaultServer": "http://localhost:5000",
+  "theme": "system"
 }
 ```
 
@@ -939,7 +1001,7 @@ In manual mode no server is running yet, so it creates no admin and prints the c
 
 ### Multi-Server Dashboard
 
-In Hub mode: aggregate health overview across all registered servers.
+In Hub mode: a health card per server the selected organisation has registered; Studio's browser reads each server's `/health` ([§9](#server-switcher)).
 
 ### What Studio Shows to Whom
 

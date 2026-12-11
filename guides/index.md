@@ -82,7 +82,7 @@ Use this mapping as the baseline when planning doc updates:
 | Auth foundation and two-layer auth | P12, P14 | `docs/dev/Functionality-Auth-And-Authorization.md` |
 | Testing package and developer testing workflows | P13 | `docs/dev/Functionality-Testing-And-DX.md` |
 | Schema lifecycle and evolution patterns | Cross-phase (notably P3/P4/P7/P12/P14) | `docs/dev/Functionality-Schema-Lifecycle.md` |
-| Server CLI, Docker, Kubernetes, cloud, Hub | P16 | `docs/dev/Functionality-Cloud-And-Hub.md` |
+| Server CLI, Docker, Kubernetes, cloud, Hub | P16, Hub-1 | [Cloud and Hub](cloud-hub.md) |
 | **Server configuration** (precedence, install bootstrap, restart) | P34 / P4 | `guides/server-configuration.md` |
 | **Declare a server in one file** (`aouda.json`, `Aouda:Declaration`, overlays) | BL-1463 | `guides/declaration.md`, `reference/declaration.md` |
 | **Declared databases** (`databases` in `aouda.json`, wipe and start) | BL-1379 / BL-1388 / BL-1392 | `guides/declared-databases.md` |
@@ -196,7 +196,7 @@ This section tracks the per-domain documents and maturity level.
 | Testing and developer experience | `docs/dev/Functionality-Testing-And-DX.md` | Approved baseline |
 | Distribution and licensing | `docs/dev/Functionality-Distribution-And-Licensing.md` | Approved baseline — updated P16 (CLI, Docker, Helm, K8s operator) |
 | **Server configuration** (precedence, install, persistence) | `guides/server-configuration.md` | **Published** — canonical operator reference |
-| Cloud, Hub, and deployment | `docs/dev/Functionality-Cloud-And-Hub.md` | **New** — P16 (Hub backend, cloud control plane, K8s operator, Docker) |
+| Cloud, Hub, and deployment | [Cloud and Hub](cloud-hub.md) | **Published** — P16 (CLI, Docker, Helm), Hub-1 (Hub on the principals model); managed clusters are not available |
 | Studio management console | `docs/dev/Functionality-Studio.md` | **New** — P5/P6/P9/P12/P16 (data explorer, cluster ops, Hub integration) |
 | TypeScript client SDK | `docs/dev/Functionality-TypeScript-Client.md` | **New** — P5/P10/P12/P15/P16 (query builder, joins, aggregates, admin APIs, MCP tools) |
 | Market data / stock quotes (use case) | `guides/market-data.md` | **Rewritten P40 S09** — browser-tier first; `ifParam` (**Query-3, next train**), `orderByChoices`, computed MQ ranking, `collapse_inserts`. Fixture: `examples/p40-browser-tier/` |

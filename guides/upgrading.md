@@ -229,7 +229,7 @@ TypeScript: no retry, no reconnect, no fallback. So an upgrade moves together:
 What an old client gets from the new server: `400 PROTOCOL_VERSION_UNSUPPORTED` on every HTTP call, with the server's version in the
 message and the response header; its socket opens only when it names no version in `auth` (no SDK before this train does), and its
 data calls are refused anyway. What a new client gets from an old server: `400 UNSUPPORTED_VERSION` ("Supported versions: 1-2") on
-HTTP, and its socket is ended by the client because the old `auth_ok` names `1`. A caller that names no version — `curl`, a probe, Hub, a
+HTTP, and its socket is ended by the client because the old `auth_ok` names `1`. A caller that names no version — `curl`, a probe, a
 replica join — is served by both. The `aouda` CLI and the installer of this train name `3`: run the CLI of
 the server's release, since against another a command prints the server's refusal and exits `1`. Across this train's format bump that means **two CLIs**: the old release's `aouda dump` against the old server, and this
 release's `aouda load` against the new one ([Dump and load](dump-load.md)); this release's `aouda dump` against a 0.17 server is refused
