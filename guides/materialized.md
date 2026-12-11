@@ -425,7 +425,7 @@ as a bulk-loaded table's is. A `topNPerGroup` rebuild still writes through the b
 `:refresh`, a pooled refresh, a requeued or a restart's rebuild reads the source in its one scan, and a few workers fold it, each
 holding a fixed few MB whatever the result's size — no accumulator of every group and nothing written to `_build_runs/`; groups
 that do not fit a worker go to partition files under the database's `tmp/batchfold/`, removed when the build ends (and at the next
-open after a crash). The finished groups are written into segments as above. Every query of the type over one source shares the scan.
+open after a crash). The finished groups are written into segments as above, **each segment in the result's key order**, whichever worker or partition finished them (**MqConverge, next train**; until then a build on more than one worker wrote its workers' groups mixed, and its segments carried no key order for a read to use). Every query of the type over one source shares the scan.
 **A load into such a result that holds no row is a batch build too**: the table's pass hands the query to the rebuild rather than
 folding the load's every group itself; a load into a result that holds rows is folded by the pass, as before. Not yet a batch build:
 a `filter`, a `topNPerGroup`, a query over another query's windowed result, and a grouping or a `min` / `max` / order the fold
