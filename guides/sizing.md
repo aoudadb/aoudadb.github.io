@@ -1010,8 +1010,8 @@ nothing (691 MB for a 300,000-row delete under a 64 MB budget that refused the s
 update in pieces. **A statement that alone exceeds the read path's ceiling** — its matches, or a read's held result,
 more than the database's transient budget (`T15`) even with nothing else running — is refused `400 STATEMENT_TOO_LARGE` with **no
 `Retry-After`**, because the same statement is refused the same way on an idle server; it was the `503`, and a client that honoured its
-`Retry-After` looped. The `503` is now only the refusal a retry can satisfy: other work held the memory. And `POST …/materialized-queries/{name}/query` is held to `MaxResultRows` and the read budget like every other
-read; page a large result through `/query` with a filter and a limit. Embedded hosting (`Advisory`) records both and refuses
+`Retry-After` looped. The `503` is now only the refusal a retry can satisfy: other work held the memory. A materialized query's result is read
+through `/query`, a page at a time ((**MemExact, next train**): its own route, which read it whole, is retired). Embedded hosting (`Advisory`) records both and refuses
 neither. The cold-metadata figure in `/server/memory` now also counts the read path's segment handles (each cold segment's footer,
 page indexes and deletion mask), which its eviction rung releases under pressure (**BL-816, 0.3.0**).
 

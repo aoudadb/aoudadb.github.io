@@ -87,7 +87,7 @@ application.
 | `SubscriptionConsumerQueueCapacity` (**BL-1421, 0.12.0**) | `10_000` | The unread-event bound of every subscription consumer on this client (table and named-query subscribes, typed tables too). Validated `>= 1` when the client is built (`ArgumentOutOfRangeException`-style refusal at construction). `SubscribeOptions.ConsumerQueueCapacity` overrides it for one subscription. See §8a. |
 | `AutoCreateSchema` | `false` | Typed inserts create a missing table from the type, `inferred` (**BL-1179, next train**). The client changes no table otherwise: the `AutoReconcileSchema` and `ReconcilePolicy` options are deleted (**BL-1179, next train**; a configuration that still names them is ignored). A typed insert or update tells the server the types of the columns the table lacks (the write's `shape`), and the server adds them to an `inferred` or `open` table; a `declarative` table answers `409 SCHEMA_EVOLUTION_FORBIDDEN`. See [Schema § Writes add columns](../guides/schema.md#writes-add-columns). |
 | `TreatMissingAsEmpty` | `false` | A query on a missing table returns no rows instead of an error. |
-| `MaxResultRows` (**Query-3, next train**) | `1_000_000` | The most rows a table handle's read with no `Limit` returns: it follows the query's cursor page by page and fails `RESULT_TOO_LARGE` past this, never a silent cut. Set it to the server's `Aouda:Query:MaxResultRows` (the server does not publish it). A read with a `Limit`, `QueryAsync` and `QueryPagesAsync` are one page each and never reach it. See §4. |
+| `MaxResultBytes` (**MemExact, next train**) | `67_108_864` (64 MiB) | The most data bytes a result the client holds **whole** may hold: a table handle's `ToListAsync()` / `ToColumnarAsync()` with no `Limit` (it follows the query's cursor page by page, counts each page's bytes as it arrives and fails `RESULT_TOO_LARGE` past this, naming the bytes and the bound, before it asks the next page — never a silent cut, never a silent buffer), and a subscription's snapshot (handed over as one event: past this the subscription ends `RESULT_TOO_LARGE`). Bytes are counted as a column-batch frame carries them: a fixed-width value its width, a string its UTF-8 length. `StreamAsync()`, `QueryAsync` and `QueryPagesAsync` hold one page and never reach it. It replaces `MaxResultRows`, a row count that bounded nothing a client could size (removed, no alias). See §4. |
 | `ConsistencyTokenStore` | in-memory, per client | Holds the read-your-writes token. Share one store between clients that must see each other's writes. See [Freshness](../guides/freshness.md). |
 
 ```csharp
@@ -385,13 +385,17 @@ is refused (`QUERY_STAGE_INVALID`, `Path` `/offset`).
 `GetTable(name)` returns a `RemoteTableQuery`, a handle for the rows of one table: `Select`, `OrderBy`, `ThenBy`, `Skip`, `Limit`,
 `ToListAsync()`, `FirstOrDefaultAsync()`, `CountAsync()`, the inserts of §5 and the writes of [Writes take an expression](#writes-take-an-expression). It has no filter: to read some of a table's rows, send a spec. A
 read **with a `Limit` is one page** of at most that many rows. A read **with no `Limit` returns every row**: the handle follows the cursor
-page by page, up to `AoudaClientOptions.MaxResultRows` (default 1 000 000, the server's own `Aouda:Query:MaxResultRows`, which the server does not
-publish: set it to match) and then fails with `RESULT_TOO_LARGE` rather than cut the answer. A page of such a read is `min(10 000, ceiling)` rows. A query with
-no unique order that does not fit one page cannot be continued, so it fails `RESULT_TOO_LARGE` too, naming the fix: an `OrderBy` on a unique
-key, or a `Limit`.
+page by page (10 000 rows a page) and holds them all, so it is bounded: (**MemExact, next train**) past `AoudaClientOptions.MaxResultBytes` of data (64 MiB by
+default) it fails with `RESULT_TOO_LARGE`, naming the bytes and the bound, rather than cut the answer or buffer without end. To read a result of
+any size, **stream it**: `StreamAsync()` (rows as dictionaries) or `StreamAsync<T>()` yields every row once, in order, holding one page, and asks
+the server for the next page only when you have taken the last row of the one before. A query with no unique order that does not fit one page
+cannot be continued, so both fail `RESULT_TOO_LARGE` too — the stream before it gives any row — naming the fix: an `OrderBy` on a unique key, or
+a `Limit`. A server whose `Aouda:Query:MaxResultRows` is below 10 000 refuses the whole read's page (`QUERY_LIMIT_OUT_OF_RANGE`): give it a `Limit`.
 
 ```csharp
-var everyRegion = await client.GetTable("regions").OrderBy("id").ToListAsync();     // every row, a page at a time
+var everyRegion = await client.GetTable("regions").OrderBy("id").ToListAsync();     // every row, a page at a time, up to MaxResultBytes
+await foreach (var row in client.GetTable("trades").OrderBy("id").StreamAsync())     // any size: one page held at a time
+    Process(row);
 long open = (await client.QueryAsync(Query.From("orders").Where(Eq(Col("status"), Literal("open")))
     .Aggregate(Agg.Count().As("n")).Build())).GetColumn<long>("n")[0];
 ```
@@ -527,7 +531,7 @@ query's result replaced while the read was starting; nothing was read) is read a
 written against it runs on either. The answer of the embedded one is the engine's `ColumnarResult` (`Columns`, `Types`, one array per column in
 `Data`, `RowCount`, `NextCursor`); `QueryAsync<T>` maps it to rows. A refusal is the same `AoudaException` with `ErrorCode` and `Path` — and the same type and status as the remote client's (`AoudaRequestException` for a 400 or 409, `AoudaNotFoundException` for a 404; **Query-3 S09h, next train**) — and a spec that names another
 database is `DATABASE_NOT_FOUND`. The table handle of the embedded database reads and writes as the remote one does (`Select`, `OrderBy`, `Skip`,
-`Limit`, `ToListAsync()` — every row up to the engine's `Aouda:Query:MaxResultRows`, then `RESULT_TOO_LARGE` — `UpdateAsync(where, …)`,
+`Limit`, `ToListAsync()` — every row up to `MaxResultBytes` of data on the embedded options (64 MiB), then `RESULT_TOO_LARGE` (**MemExact, next train**) — `StreamAsync()`, `UpdateAsync(where, …)`,
 `DeleteAsync(where, …)`), and the typed `Where(expression)` is the same expression. **The engine's own read builders are gone**: `engine.Table(…)`
 with `Where(column, op, value)`, `Count()`, `GroupBy(…)`, `Join(…)` and the aggregate terminals is not public (`TableQuery` is internal); an embedded read
 is a spec through `QueryAsync`. A literal takes the type of its context on both surfaces (`"2026-11-30T00:00:00Z"` against a `Timestamp` column is that instant, `"12.50"` against a `Decimal(18,2)` column is that decimal), and what the column cannot hold is refused with the server's text.
@@ -1285,6 +1289,10 @@ Console.WriteLine($"{client.ActiveConsumers} consumers on {client.ActiveServerSu
   and the recovery: `The subscription consumer fell behind: <capacity> events were queued unread. It was removed from the shared subscription; the
   other consumers are unaffected. There is no resume: subscribe again to get a fresh snapshot. To tolerate a longer stall, raise
   AoudaClientOptions.SubscriptionConsumerQueueCapacity (client-wide) or SubscribeOptions.ConsumerQueueCapacity (this subscription); or read faster.`
+- (**MemExact, next train**) **A snapshot is held to `MaxResultBytes`.** It is handed over whole (one `Snapshot` event, which the shared subscription keeps for a
+  joiner), so its pages' data bytes are counted as they arrive; past the bound the subscription ends with an `AoudaException` whose
+  `ErrorCode` is `RESULT_TOO_LARGE`, naming the bytes and the bound, instead of buffering without end. Narrow the subscription (`where`,
+  `limit`) or raise the option.
 - **A joiner may get a subscription of its own.** The shared subscription keeps at most 100 000 rows (a fixed SDK limit that equals the server's default `MaxSnapshotRows`; changing the server key does not change it) to
   seed joiners. Beyond that, or when it cannot keep them exact (the SDK learns the key columns from the first `delete` it receives, so a
   projection that leaves out the primary key, a table without one, rows equal in every column, an `upsert` before any delete (the

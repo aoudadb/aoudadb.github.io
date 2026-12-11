@@ -1460,7 +1460,7 @@ statement. Before, a write this large waited and was refused `503 MEMORY_BUDGET_
 `AoudaConflictError` and re-sent under a `retryPolicy`: nothing was read, and the next read is bound to the
 query's current result. The server answers it when the query was dropped and re-created with other columns during the read (or its
 result rebuilt more than four times during it); it was `500 INTERNAL_ERROR` on `/query` and `400 INVALID_REQUEST` on
-`materializedQueries.query`, which were not re-sent. A subscription whose subscribe is refused it subscribes again, fresh, as it does on
+`materializedQueries.query` (removed: (**MemExact, next train**)), which were not re-sent. A subscription whose subscribe is refused it subscribes again, fresh, as it does on
 `MQ_NOT_READY` — five times between two snapshots that land, after 250, 500, 1000, 2000 and 4000 ms, on a budget of its own — and the
 sixth refusal goes to `onError` (before, the first ended the subscription).
 
@@ -2766,6 +2766,13 @@ per-subscription `consumerQueueCapacity` on `subscribe` (table and named query) 
 driven by callbacks that is never iterated is not "behind": past that many unread events it stops
 queuing, and iterating it afterwards throws.)
 
+(**MemExact, next train**) **A snapshot is held to `maxResultBytes`.** A subscription's snapshot is handed over whole (one `snapshot` event, which a shared
+subscription keeps for a late joiner), so its pages' data bytes are counted as they arrive — a fixed-width value its width, a string its
+UTF-8 length, as a column-batch frame carries them. Past `AoudaClientOptions.maxResultBytes` (default 67 108 864, 64 MiB; an integer of at
+least 1, refused at construction otherwise) the subscription ends with the new `AoudaResultTooLargeError` (`code: "RESULT_TOO_LARGE"`, with
+`held` and `bound`) on its iterator and `onError`, instead of buffering without end. Narrow the subscription (`where`, `limit`) or raise
+the option.
+
 **The protocol version**. The client speaks protocol version `4` (`PROTOCOL_VERSION`, exported with
 `PROTOCOL_VERSION_HEADER` and `PROTOCOL_VERSION_UNSUPPORTED`) and names it on every request — data, auth and long poll, set last so a
 `defaultHeaders` entry cannot override it — and in the realtime `auth` (`protocol_version`). `localNetworkFetch`, which an application
@@ -3396,12 +3403,9 @@ const status = await client.materializedQueries.status('filter');
 // currentLagMs is not that number — under a steady insert stream it grows for as long as the
 // stream runs, however promptly each commit is applied.
 
-// Query results (returns all rows; options reserved for future use)
-const results = await client.materializedQueries.query('filter');
-// results.columns / results.data: the column arrays the server sends (Lead S14, 0.6.0); results.rowCount
-// results.data: the cells as the body carries them (a decimal's string, a Timestamp's text, "NaN" as a string)
-// results.rows: Record<string, unknown>[] — the cells as objects, each read by its column's type (see below)
-// results.columnTypes: the columns whose type a value does not say (Decimal(p,s), Timestamp, Date, Expression, arrays, a wide Int64, a non-finite float)
+// Query results: the result is a table — read it a page at a time (MemExact, next train: materializedQueries.query is removed)
+const page = await client.query('filter').limit(1000).execute();
+// page.rows, page.nextCursor; every page: for await (const p of client.query('filter').orderBy(fx.col('id')).pages()) { … }
 // results.stats: { rowsScanned, rowsReturned, executionMs }; results.token
 
 // Drop
@@ -3441,8 +3445,9 @@ list is fixed when the query is created: a source column added later never reach
 `409 MATERIALIZED_QUERY_RESULT_SCHEMA_STALE` until the rebuild publishes, so read again), and a drop of a column the query uses is refused with `COLUMN_DROP_REFERENCED`
 (see [Table Operations](#table-operations)).
 
-A result is read with `materializedQueries.query(name)`, or through the query builder with the result's name as the source,
-`client.query('filter')`.
+A result is read through the query builder with the result's name as the source, `client.query('filter')` — `execute()` for a
+page, `pages()` for every page. (**MemExact, next train**) `materializedQueries.query(name)`, which read the whole result in one body from a route that
+is retired, is removed with `MaterializedQueryExecuteResult` and `MaterializedQueryExecuteOptions` (no alias).
 
 **Windows** (**Horizon, 0.5.0**): `create`'s third argument, its options, takes `window: { keep, column? }` (`MaterializedQueryWindow`), for an aggregate with
 a time bucket or a top-N per group grouped by a time column; the result stores only its groups within `keep` of the server's clock, and
@@ -3813,7 +3818,11 @@ cell goes through: it gives the value of [Values in an answer](#values-in-an-ans
 A query (`execute()`, `toColumnar()`, `namedQueries.execute()`) asks for the binary
 [column-batch frame](../reference/http-api.md#post-apidatabasesdbquery)
 (`Accept: application/vnd.aouda.column-batch-v2, application/json;q=0.5`) and reads whatever the server sends by its
-`Content-Type`. An older server, or a result a frame cannot carry, answers JSON as before.
+`Content-Type`. An older server, or a result a frame cannot carry, answers JSON as before. (**MemExact, next train**) A frame answer is read from the
+response's stream **a frame at a time** — each frame read and checked as soon as its bytes have arrived — never read into one buffer first
+(`arrayBuffer()`), so a cut or malformed body is refused at the frame it breaks. A platform whose `fetch` gives no body stream (React
+Native) reads the page whole. A stream that fails while it is read is a connection error (`AoudaConnectionError`, re-sent under a
+`retryPolicy` as before), not a malformed answer.
 
 (**Lead S09, 0.6.0; breaking**) The frames are `ACB2`: the body ends with an **end frame** that carries the row count, the
 `stats`, `totalMatches` and `warnings` (they were `X-Aouda-*` headers). A body without one — cut anywhere, between two frames
