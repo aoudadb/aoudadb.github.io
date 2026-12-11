@@ -281,7 +281,7 @@ the `Abundant` resource mode), borrowing of idle headroom between classes, and `
 removed; a class orders the queue and does not cap what it may hold. The resource modes those fractions differed by are
 deleted too (**WorkloadCore S17, 0.3.0**).
 
-(**MqConverge, next train**) **`Background` and `Maintenance` never take the apply reserve** (nor, **MqConverge B2, next train**, the maintenance reserve kept for a batch build's two workers). Their grants and steps are tested against the room less both reserves (the [table above](#memory-maxtotalrambytes-and-what-it-splits-into) gives their formulas), so a queued apply in `Streaming` is served while rebuilds hold everything else. A materialized query's rebuild or pass that is refused waits on what refused it — the queue, the heap, the write-ahead log or the read path's ceiling — and one that can never fit is not retried (see [Materialized queries](materialized.md)).
+(**MqConverge, next train**) **`Background` and `Maintenance` never take the apply reserve** (nor, **MqConverge B2, next train**, the maintenance reserve kept for a batch build's workers — two from a 128 MiB ceiling, one from 64 MiB, none below). Their grants and steps are tested against the room less both reserves (the [table above](#memory-maxtotalrambytes-and-what-it-splits-into) gives their formulas), so a queued apply in `Streaming` is served while rebuilds hold everything else. A materialized query's rebuild or pass that is refused waits on what refused it — the queue, the heap, the write-ahead log or the read path's ceiling — and one that can never fit is not retried (see [Materialized queries](materialized.md)).
 
 ## Background page scrubber
 
