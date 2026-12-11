@@ -421,14 +421,18 @@ the table's write buffer or its key index, and nothing is spilled and merged for
 files before the new result is published, and the result's key map is loaded when a keyed write or read first needs it,
 as a bulk-loaded table's is. A `topNPerGroup` rebuild still writes through the buffer, flushing as above.
 
-**An `aggregate`, `latestPerKey` or `firstPerKey` rebuild is a batch build** (**MqConverge, next train**): a create, a
+**An `aggregate`, `latestPerKey`, `firstPerKey` or `filter` rebuild is a batch build** (**MqConverge, next train**; a `filter` too since **MqConverge B4c, next train**): a create, a
 `:refresh`, a pooled refresh, a requeued or a restart's rebuild reads the source in its one scan, and a few workers fold it, each
 holding a fixed few MB whatever the result's size — no accumulator of every group and nothing written to `_build_runs/`; groups
 that do not fit a worker go to partition files under the database's `tmp/batchfold/`, removed when the build ends (and at the next
-open after a crash). The finished groups are written into segments as above. A result without a window has **each segment in its key order**, whichever worker or partition finished them (**MqConverge, next train**; until then a build on more than one worker wrote its workers' groups mixed, and its segments carried no key order for a read to use); a windowed result, whose segments are cut by time, is still written a segment a time slice in no key order. Every query of the type over one source shares the scan.
+open after a crash). A `filter` folds nothing: its workers hand the rows the scan selects (its predicate is the scan's) to its
+writer, projected to its `selectColumns` and the source's key, as its build always wrote them. The rows a worker has finished and
+not yet written are held inside its fixed share too (a quarter of it, whatever the result's size; **MqConverge B4c, next train**).
+The finished groups and rows are written into segments as above. A result without a window has **each segment in its key order**, whichever worker or partition finished them (**MqConverge, next train**; until then a build on more than one worker wrote its workers' groups mixed, and its segments carried no key order for a read to use); a windowed result, whose segments are cut by time, is still written a segment a time slice in no key order. Every query of the type over one source shares the scan.
 **A load into such a result that holds no row is a batch build too**: the table's pass hands the query to the rebuild rather than
-folding the load's every group itself; a load into a result that holds rows is folded by the pass, as before. Not yet a batch build:
-a `filter`, a `topNPerGroup`, a query over another query's windowed result, and a grouping or a `min` / `max` / order the fold
+folding the load's every group itself; a load into a result that holds rows is folded by the pass, as before (a `filter`'s load is
+applied by the pass whatever its result holds). Not yet a batch build:
+a `topNPerGroup`, a query over another query's windowed result, and a grouping or a `min` / `max` / order the fold
 does not type yet (a group-by over a `Double`; a `min`, `max` or order over a string or a bool; an unsigned, `Date`, `Guid` or
 `Decimal128` column; more than four group-by parts). Those keep the build that partitions and spills
 ([§2.11b](#211b-what-a-rebuild-costs-and-what-bounds-it)), and a source with both kinds is still read once: the
@@ -1825,12 +1829,12 @@ group** while it does.
 group per minute per symbol, and that set is what has to fit in memory. An hourly or daily rollup
 over the same data is 60× or 1440× smaller.
 
-(**MqConverge, next train**) **Not for a batch build.** An `aggregate`, `latestPerKey` or `firstPerKey` rebuild the batch fold
+(**MqConverge, next train**) **Not for a batch build.** An `aggregate`, `latestPerKey`, `firstPerKey` or `filter` rebuild the batch fold
 takes ([§2.3.1](#where-a-materialized-querys-result-lives)) still reads the whole source in one scan, but holds no entry per group: each of its workers
 holds a fixed share (4 MB at most, less under a small budget), and its memory does not grow with the result. The first one or
 two may be drawn from the maintenance reserve, which holds two workers from a 128 MB share and one from 64 MB; with no room for
-the first, the rebuild is refused before it starts and requeued, as any rebuild is, and without room for a second it runs on one. The grant, the partitions and the spill below are the build of the queries it does not take yet (a `filter`,
-a `topNPerGroup`, and the others listed above).
+the first, the rebuild is refused before it starts and requeued, as any rebuild is, and without room for a second it runs on one. The grant, the partitions and the spill below are the build of the queries it does not take yet (a `topNPerGroup`,
+and the others listed above).
 
 ### Its memory: a grant, and what happens past it (**WorkloadCore S12, 0.3.0**)
 
