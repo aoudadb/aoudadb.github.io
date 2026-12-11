@@ -136,7 +136,7 @@ Use one of these Studio modes:
 
 - **Direct mode (local Docker/npm)** — open Studio, click the server URL in the top nav (or wait for the first-run **Connect** dialog), and paste a key of a `_serverauth` principal. **Settings → Access** shows which principal it is.
 - **Hosted Studio (`studio.aouda.com`)** — the same **Connect** dialog: your server URL and the key. Use Chrome or Edge for localhost connections.
-- **Hub mode** (**Hub-1, next train**; a Studio built with `NEXT_PUBLIC_HUB_URL`) — sign in on `/login` to Hub with a password and a second factor, pick an organisation and open a server it has registered. Studio exchanges a short-lived identity token at that server for a session there, so the server must trust Hub; Hub holds no credential of it ([Studio §9](../guides/studio.md#9-hub-integration), [Cloud and Hub §6](../guides/cloud-hub.md#6-aouda-hub-hub-1-next-train)).
+- **Hub mode** (**Hub-1, next train**; a Studio built with `NEXT_PUBLIC_HUB_URL`) — sign in on `/login` to Hub with a password and a second factor, pick an organisation and open a server it has registered. Studio exchanges a short-lived identity token at that server for a session there, so the server must trust Hub; Hub holds no credential of it ([Studio §9](../guides/studio.md#9-hub-integration), [Cloud and Hub §6](../guides/cloud-hub.md#aouda-hub)).
 
 For direct mode, use a server auth credential (`/api/auth/...`) such as:
 

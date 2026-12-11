@@ -301,7 +301,7 @@ Full documentation: `docs/dev/Kubernetes-Helm-Deployment-Guide.md`.
 
 ---
 
-## 6) Aouda Hub (**Hub-1, next train**)
+## 6) Aouda Hub (**Hub-1, next train**) {#aouda-hub}
 
 Aouda Hub is where a team keeps **who belongs to which organisation** and **which Aouda servers the organisation runs**, and the
 issuer that lets [Studio](studio.md#9-hub-integration) open any of those servers after one sign-in. It is itself an Aouda application: its users and its tables live on
@@ -376,12 +376,13 @@ server directly, needs none of this and is unchanged.
    with `Retry-After`), sends it only to the address Hub returned with it, exchanges it there, and keeps the resulting session of *that
    server* in memory. About a minute before it ends Studio repeats the two steps; there is no refresh token, Hub's answer is the renewal.
    What each refusal at the server means is on the [Studio page](studio.md#opening-a-server).
-8. **When Hub is down**, servers go on working. Sessions already exchanged run to their end, at most five minutes; after that anyone with
+8. **When Hub is down**, servers go on working. Sessions already exchanged run to their end, at most the identity token's lifetime (five
+   minutes by default); after that anyone with
    another credential on the server (a key, a password) signs in directly, as in the "No Hub" way. A principal whose *only* credential is a
    Hub trust cannot, until Hub is back ([break-glass](#63-letting-hubs-users-into-your-server)).
 9. **Your account.** `GET /api/me` answers who you are, whether you hold a factor and your organisations. `DELETE /api/me` deletes the account
-   (not while you are the only owner of an organisation). Every member sees the organisation's audit; a `viewer` sees only their own rows. The
-   audit holds the token's `jti`, audience and expiry, never the token.
+   (not while you are the only owner of an organisation). An `owner` or an `admin` sees the organisation's whole audit; a `member` or a
+   `viewer` sees only their own rows. The audit holds the token's `jti`, audience and expiry, never the token.
 
 ### 6.3 Letting Hub's users into your server
 
@@ -468,6 +469,9 @@ principal's trusts are the file's, and a run-time one is refused with `409 DECLA
 - **One key source per issuer on a server.** Every trust and entry naming Hub shares one source for its keys: the issuer's discovery
   (the default), or a declared `jwks.file`. Mixing them is `409 AUTH_OIDC_JWKS_CONFLICT`, so moving from one to the other means changing every
   Hub line at once.
+- **Allow Studio's origin.** Studio calls your server from the browser, at the registration's address, so that listener's CORS must admit
+  Studio's origin. The admin listener's defaults are `https://studio.aouda.com` and `https://hub.aouda.com`; add a self-hosted Studio with
+  `Aouda:StudioOrigin`, or replace the list with `Aouda:CorsOrigins` ([§8](#cors)). Otherwise Studio reports the server as unreachable.
 - **Break-glass.** A principal whose only credential is a Hub trust cannot sign in while Hub is down. Keep a key or a password on at least
   one `_serverauth` principal of every server you let Hub users operate.
 
@@ -539,7 +543,9 @@ named trust, the mint, the exchange, a query at the customer, a member's removal
 **data-plane** listener, so that a browser can sign up, sign in and enrol a factor without Hub's backend handling a password. The data plane
 serves a browser only the application auth routes (not `auth/admin`), discovery, `whoami`, the exchange and named artifacts, so nothing
 else of Hub's server opens through the edge. Hub's server's **admin** listener has no published port and no route in the edge: only
-`hub-api` reaches it, on a network of its own.
+`hub-api` reaches it, on a network of its own. Hub's server reads `X-Forwarded-For` from the edge's one address only
+(`Aouda:ForwardedHeaders:Enabled` and `:KnownProxies`, [Behind a reverse proxy](../deployment/reverse-proxy.md)); without it every browser
+is one client address to the server's per-address sign-up and sign-in limits.
 
 **Settings.** Hub's backend reads the `Hub` section (the environment form is `Hub__Aouda__Url`). It refuses to start, naming the key, when
 one is missing or wrong.
@@ -613,7 +619,7 @@ everything in it.
 | `GET /api/organizations/{org}/members`, `PATCH`, `DELETE …/members/{principalId}` | a member; owner or admin (an admin over members and viewers); anyone removes themselves |
 | `GET`, `POST /api/organizations/{org}/invitations`, `DELETE …/invitations/{id}` | owner or admin (an admin invites members and viewers) |
 | `POST /api/invitations/accept` `{ "code" }` | any user |
-| `GET /api/organizations/{org}/audit` | a member (a viewer sees its own rows) |
+| `GET /api/organizations/{org}/audit` | a member (an owner or admin sees every row; a member or viewer only its own) |
 | `GET`, `POST /api/organizations/{org}/servers`; `GET`, `PATCH`, `DELETE …/servers/{id}` | members read; owner or admin write |
 | `POST /api/organizations/{org}/servers/{id}/identity-token` | a member. Answers `{ token, expiresAt, url, dataPlaneUrl }` with `Cache-Control: no-store` |
 | `/api/projects…`, `/api/projects/{id}/clusters…` | members read; owner or admin write ([§7](#7-managed-cloud)) |
@@ -626,7 +632,7 @@ everything in it.
 | `HUB_FORBIDDEN` | 403 | your role does not allow the action |
 | `HUB_NOT_FOUND` | 404 | not found, or you are not a member |
 | `HUB_REQUEST_INVALID`, `HUB_SLUG_INVALID`, `HUB_NAME_REQUIRED`, `HUB_ROLE_INVALID`, `HUB_URL_INVALID`, `HUB_REGISTRATION_ADDRESS_FIXED` | 400 | the body is not what the route takes |
-| `HUB_SLUG_TAKEN`, `HUB_LAST_OWNER`, `HUB_ALREADY_MEMBER`, `HUB_CONFLICT` | 409 | a slug in use; the last owner; already a member (the code stays unused); a concurrent change |
+| `HUB_SLUG_TAKEN`, `HUB_LAST_OWNER`, `HUB_ALREADY_MEMBER`, `HUB_CONFLICT` | 409 | a slug in use; the last owner; already a member (the invitation stays unused); a project or cluster whose state refuses the change ([§7](#7-managed-cloud)) |
 | `HUB_INVITATION_INVALID` | 404 | a code that is unknown, used, revoked or expired |
 | `HUB_RATE_LIMITED` | 429 | too many mints; `Retry-After` says how long |
 | `HUB_SERVER_UNAVAILABLE` | 503 | Hub cannot reach its own server |
@@ -657,7 +663,7 @@ this one is a clean cut, with nothing to migrate.
 ## 7) Managed Cloud
 
 **Managed clusters are not available.** Aouda does not yet run servers for anyone: the earlier sections of this page describe servers you
-run yourself, and Hub ([§6](#6-aouda-hub-hub-1-next-train)) lists them, it does not start them. The next phase of Hub's work (Hub-2) plans
+run yourself, and Hub ([§6](#aouda-hub)) lists them, it does not start them. The next phase of Hub's work (Hub-2) plans
 the part where Aouda runs a customer's cluster and Hub holds its own operator credentials for the infrastructure it uses; nothing on this
 page promises its shape or its date.
 

@@ -555,7 +555,7 @@ The only replication setting Studio edits is the cluster timing above. It has no
 ## 9) Hub Integration
 
 {: .note }
-Studio's Hub mode (**Hub-1, next train**) is built on `main` and not released. It works with Aouda Hub as [Cloud and Hub §6](cloud-hub.md#6-aouda-hub-hub-1-next-train)
+Studio's Hub mode (**Hub-1, next train**) is built and not released. It works with Aouda Hub as [Cloud and Hub §6](cloud-hub.md#aouda-hub)
 describes it: Hub keeps your organisations and the list of your servers and signs a short-lived identity token; each server decides who comes
 in. Studio never sends Hub a customer's data, and Hub never holds a key or a password of a server.
 
@@ -566,7 +566,7 @@ image or deployment is one mode or the other.
 
 | Mode | How it is built | Behavior |
 |------|----------------|----------|
-| Direct | `NEXT_PUBLIC_HUB_URL` empty (the default; the published image and `studio.aouda.com`, [§10](#10-hosted-studio-at-studioaoudacom)) | One server, connected with the Connect dialog or a default server; no Hub involved |
+| Direct | `NEXT_PUBLIC_HUB_URL` empty (the default, and the published image) | One server, connected with the Connect dialog or a default server; no Hub involved |
 | Hub | `NEXT_PUBLIC_HUB_URL` set to Hub's origin | Sign in to Hub (with a second factor), pick an organisation, open any server it has registered |
 
 A Docker build takes it as an argument: `docker build --build-arg NEXT_PUBLIC_HUB_URL=https://hub.example.com -t aouda-studio:hub .`
@@ -604,10 +604,12 @@ of it, directly, so Hub's backend never handles a password.
 
 - **Every Hub user has a second factor.** A new account goes straight to enrolment: Studio shows the authenticator's setup URI and secret as
   text, asks for the first code, and verifies it. It then ends the account's other sessions, because a session made before the factor existed
-  would otherwise keep passing Hub's gate. A sign-in of an account that has a factor asks for the code. Removing the last factor warns first and
+  would otherwise keep passing Hub's gate. The recovery codes the enrolment returns are shown once, then: keep them. A sign-in of an account
+  that has a factor asks for the code, or one of the recovery codes. Removing the last factor warns first and
   sends you back to enrolment; until you enrol, Hub answers `HUB_MFA_REQUIRED`.
 - **Where the tokens live.** Hub's access token is in memory only. Hub's refresh token is in `sessionStorage` of the tab (it survives a reload,
-  not a closed tab) and never in `localStorage`. A reload signs in again from it and opens the server again with a new mint and exchange.
+  not a closed tab) and never in `localStorage`. A reload signs in again from it; no server is open after a reload until you choose it again, which is a new
+  mint and exchange.
 - **Signing out** of Hub, or Hub answering `HUB_MFA_REQUIRED`, closes every open customer session in the tab. "Sign out everywhere" ends all of
   the account's Hub sessions.
 
@@ -640,7 +642,8 @@ Choosing a server in the switcher does three things, and only the first involves
 
 About a minute before the session ends Studio repeats the mint and the exchange and swaps the session. There is one exchange per server per tab,
 however many calls and subscriptions share it, and an open subscription is re-opened on the new session. A call answered
-`401 AUTH_CREDENTIAL_EXPIRED` renews once. A renewal that fails is reported and not retried; the session ends at its own expiry.
+`401 AUTH_CREDENTIAL_EXPIRED` renews once. A renewal that fails is reported and not retried (a `429` excepted: it is tried again after its
+`Retry-After`); the session ends at its own expiry.
 
 **When it does not open**, Studio says why in these terms:
 
