@@ -134,7 +134,7 @@ If you initialize server auth (for example with `aouda init`) and then open Stud
 
 Use one of these Studio modes:
 
-- **Direct mode (local Docker/npm)** — open Studio, click the server URL in the top nav (or wait for the first-run **Connect** dialog), and paste a key of a `_serverauth` principal. **Settings → Access** shows which principal it is.
+- **Direct mode (local Docker/npm)** — open Studio, click the server URL in the top nav (or wait for the first-run **Connect** dialog), and paste a key of a `_serverauth` principal. The user menu's **My access** shows which principal it is (**AppView, next train**; before it, **Settings → Access**).
 - **Hosted Studio (`studio.aouda.com`)** — the same **Connect** dialog: your server URL and the key. Use Chrome or Edge for localhost connections.
 - **Hub mode** (`NEXT_PUBLIC_HUB_URL` is set) — sign in on `/login` with your Hub account, then select a registered server and provide server credentials when prompted.
 

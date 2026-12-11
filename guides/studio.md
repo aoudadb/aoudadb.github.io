@@ -7,7 +7,7 @@ parent: "Guides"
 # Aouda Studio — Web Management Console
 
 _Domain: Studio UI features, data explorer, cluster management, admin operations_
-_Status: Studio 0.16.0 (Principals: Access and Declaration pages); behaviour marked **next train** is on the phase branch and not in a release_
+_Status: Studio 0.16.0 (Principals: Access and Declaration pages); behaviour marked **next train** is on the phase branch and not in a release — including **AppView**: the Console and App views, sign-in with an email and password of any auth database, and the Access pages under `/access/…`, which replace Settings → Access_
 _Primary Phases: P5, P6, P9, P12, P16, P34, P36, P37 (thin), P39, Principals, Operability_
 _Repo: `aouda-studio` (Next.js / React)_
 
@@ -18,16 +18,17 @@ _Repo: `aouda-studio` (Next.js / React)_
 Aouda Studio is the web management console for Aouda. It provides:
 
 - **Data Explorer** — browse, query, filter, edit, and navigate data (admin listener)
+- **Console and App views** (**AppView, next train**) — the same server in two looks: **Console** is the database tool (grids, query worksheet, schema, admin); **App** shows tables as lists and rows as item pages edited in place, with foreign keys as dropdowns, for the people who run a business on Aouda rather than the database. A switch in the top bar changes the look and keeps your place; **what** you see and may do comes only from the server's answer to `whoami`
 - **Schema Management** — view/edit tables, columns, ERD diagrams, insert-time compute
 - **Named Artifacts** — catalog from `schema.export()`, test/subscribe by name, structured authoring via schema apply
 - **Memory and Storage** — what each table and database holds in memory and on disk, every residency setting of a table, database memory options, and flush, demote and checkpoint, for one table or many at once (**StudioControl, next train**)
 - **Import and Export** — load a CSV, JSON or JSONL file into a table; export a whole table or filter as CSV or JSONL (**StudioControl, next train**)
 - **Cluster Management** — node operations, topology, backup, configuration
-- **Admin Console** — monitoring, access (principals, roles, sign-up, credentials, sessions, audit log), the declaration the server runs on, streaming (table + named query), bulk-load job monitor
+- **Admin Console** — monitoring, access (users, services, roles, the databases an auth database governs, sign-up and settings, activity: one set of pages per auth database, **AppView, next train**), the declaration the server runs on, streaming (table + named query), bulk-load job monitor
 - **Hub Integration** — team server management, authentication, multi-server switching
 - **AI Integration** — natural language cluster operations
 
-**Listener.** Studio always connects to the **admin** listener (`GET /api/databases` is the probe). Pointing it at the data-plane listener yields 404, not “no auth”. Studio is an operator client: it connects with a key or a session of a `_serverauth` principal. A browser app on the data-plane holds no key at all. See [Direct client access](direct-client-access.md).
+**Listener.** Studio always connects to the **admin** listener (`GET /api/databases` is the probe). Pointing it at the data-plane listener yields 404, not “no auth”. Studio is an operator client: it connects with a key or a session of a `_serverauth` principal. (**AppView, next train:** it also signs in the people of an application auth database with their email and password, on the same listener — [Connecting with a Key](#connecting-with-a-key).) A browser app on the data-plane holds no key at all. See [Direct client access](direct-client-access.md).
 
 ---
 
@@ -38,6 +39,9 @@ Aouda Studio is the web management console for Aouda. It provides:
 | Access Studio instantly (no install) | §10 Hosted Studio at `studio.aouda.com` |
 | Connect to a server from Studio | §10.1 Connect-to-Server Dialog |
 | Browse and query table data | §3 Data Explorer |
+| Work with rows as lists and pages (edit in place, foreign keys as dropdowns) | §3 The App view |
+| Switch between the database tool and the business look | §3 Console and App |
+| Sign in as a person of an application with an email and password | §13 Connecting with a Key |
 | Run join or aggregate queries | §4 Query Worksheet |
 | Manage cluster nodes | §6 Cluster Management |
 | View backups and restore | §7 Backup Management |
@@ -67,6 +71,44 @@ Aouda Studio is the web management console for Aouda. It provides:
 ---
 
 ## 3) Data Explorer
+
+### Console and App (**AppView, next train**)
+
+Studio shows the same server in two **views**, chosen with the switch in the top bar. The view is *how* you see things; *what* you may see and do comes only from the server's answer to [`whoami`](../auth/whoami.md), and switching never changes it.
+
+| | Console | App |
+|---|---|---|
+| For | Operators and developers: the database tool, as the rest of this guide describes it | The people who run a business on Aouda: tables as lists, rows as pages |
+| Pages | Grid, Query worksheet, Schema, Admin, Cluster, Settings | Tables, a list per table, an item page per row, New, and the Access pages |
+| A control you may not use | Shown, and the server refuses it with its code and `remedy` (as before) | **Not rendered.** New, Save, Duplicate and Delete appear only when you may write or delete the table; a table you may not read is not listed |
+
+- **First view.** A credential that holds `manage` on `server` starts in Console; every other starts in App. The choice you make is remembered per browser (the old **Full / Data Owner** profile switcher is gone; a stored profile is ignored).
+- **The switch keeps your place.** A table's grid becomes its list and back; a row's record page, or the grid filtered to one key, becomes that row's item page and back; Access is the same page in both views. A page with no counterpart (the Query worksheet, a cluster page) opens the App's tables of the current database. If a grid or an item has unsaved edits, the switch asks before it leaves them.
+- **Sidebar.** In App: **DATA** (the tables of the current database you may read, up to 50, then **All tables (n)**), **PINNED** (pins you may read, across databases) and **AUTH**. Console keeps its sections and shows **AUTH** where Settings → Access used to be. Nothing is listed until `whoami` has answered. Below 640 px wide the sidebar opens as a drawer from a menu button, and the top bar keeps to icons.
+- **The command palette** (Ctrl/Cmd+K) lists the tables you may read and opens them in the view you are in; its **Access: …** entries are the AUTH entries — one per auth database you may manage. In the App view it offers **Create Table** and **Create Branch** only with `manage` on the current database.
+
+### The App view (**AppView, next train**)
+
+| Page | Address | What it shows |
+|---|---|---|
+| Tables | `/app/{database}` | The tables of the database you may read, with row counts where the server gives them. A viewer granted only some tables by name sees those (with no count) rather than nothing |
+| List | `/app/{database}/{table}` | Every column, **50 rows at a time**, with the total (a `count` aggregate); a search on the column you pick (the first text column by default; `like '%text%'`, or `=` on a key column of another type), filters from the filter builder as removable chips, a sort by a column header, saved views and the pin. A partitioned table asks for its partition before it reads anything |
+| Item | `/app/{database}/{table}/item?<key>` | One row, titled `<table> <key>`: every column as a field in table order |
+| New | `/app/{database}/{table}/new` | The same fields for a new row |
+
+All reads are bounded: one page and one count, never the whole table, so a list of a table of millions of rows is as quick as a small one.
+
+**Item page.** The control is picked by the column's **type**: a switch for a boolean (a nullable one has **Set to null**), a date picker, a date-time picker (UTC, to the second), a numeric text input for every number (an `Int64` past 2^53 and a `Decimal` stay exact), text for a string or a GUID. Computed (`derived`), stamped, formula, auto-increment, array and key columns are shown read-only with the reason. Edit in place and press **Save**: Studio sends **one update, addressed by the row's key**, with only the fields you changed. When the server refuses it, the message appears at the field it is about (a derived column, a check on one column, a duplicate) and otherwise at the top, with the server's code and remedy. **Delete** asks first; **Duplicate** opens New with the row's values. A table without a primary key has a list and no item page.
+
+**New.** A column's literal default is filled in, a `NOT NULL` column is marked required (and an empty one is refused before sending), and an auto-increment column is offered only when identity insert is permitted. A column you leave empty is not sent, so the server's default (or null) applies.
+
+**What you see and may do follows your permissions.** Without `read` on the table the page is a refusal, not a request; reading only, you see values and no controls; New, Save, Duplicate and Delete need `write` (and `delete`). A `where` on a statement narrows rows, not the control: a table with a conditional `write` shows the edit controls and the server refuses a row outside the condition.
+
+**Foreign keys.** A column that **declares** a reference to another table is a dropdown of that table's rows; each option is the key plus the rest of the row (`2 · Female`; columns in table order, nulls skipped, truncated to one line). A target of up to 200 rows is a plain select; a larger one is a search the server runs, 20 rows a time. The value links to the row it names. Below the item's fields, each table that references it lists its **first 10 rows** that point here, with **View all** (that table's list, filtered to this row, as a removable chip) and **Add** (New with the reference filled in). The dropdown needs `read` on the target, **Add** needs `write` on the other table, and the child sections need `read` on every table of the database (the server's rule for finding them). Only references declared in the schema are followed — never one guessed from a column's name.
+
+**Accounts.** A column that holds a person's id — declared `"holds": "principal"` in the schema, or a `derived: { identity: "subject" }` column — shows the account it names (the email, active or disabled, a link to the user's page; "No account" for an id nobody has). Editing it is a search of the governing auth database's accounts (**Link to an account**), and an item without an account offers **Create sign-in account** (it asks for the email, creates the account, sends the invite and links the row). The link is informational: Studio checks nothing on write and never blocks or cascades a delete. Ids are looked up only for someone who may list the accounts.
+
+**No presentation settings.** Studio stores no labels, display columns, choice lists, field order or titles. A value restricted to a set is a foreign key to a lookup table, and its field is a dropdown; when the engine gains column enums, the field will follow them.
 
 ### Table Browser
 
@@ -156,10 +198,12 @@ To copy whole databases rather than one table's rows, **ADMIN → Databases** ca
 
 ### Entity Detail View
 
-Per-record detail page with:
-- All fields displayed and editable
-- Related records listed by foreign key
-- Delete with confirmation
+The Console's per-record page (`/databases/{db}/tables/{table}/record?<key>`) shows:
+- All fields of one row, read-only
+- Related records listed by foreign key (declared and inferred references)
+- A row of a table partitioned outside its key is read by its key **and** its partition columns (**AppView, next train**); a link that carries the key without the partition says which column it needs and reads nothing
+
+Editing a row in place, with one Save, Duplicate and Delete with a confirmation, is the App view's **item page** ([The App view](#the-app-view-appview-next-train)); the switch maps one to the other and back.
 
 ### Formula columns (**next train**)
 
@@ -403,7 +447,7 @@ Named-query / named-mutation / materialized-query changes render as human labels
 ### Opening a table to the browser
 
 A table has no switch for it (**BL-1464, 0.16.0**). A browser runs named queries and mutations only, and may run one when `anonymous`, `signup` or
-the user's role holds an `execute` statement for it. Write the statement in **Settings → Access**, or in `aouda.json` when the declaration owns the
+the user's role holds an `execute` statement for it. Write the statement on the role's page under **Access** (the AUTH section of the sidebar; **Execute** boxes for named queries and mutations, **AppView, next train**), or in `aouda.json` when the declaration owns the
 object; put its `where` in the same change for anything a user owns.
 
 Details: [Direct client access](direct-client-access.md).
@@ -422,7 +466,7 @@ Persisted through schema **export → patch → apply** (same pipeline as other 
 
 ### 5.6) Named Artifacts
 
-Sidebar: **SCHEMA → Named Artifacts**. Hidden with SCHEMA for Data Owner (correct).
+Sidebar: **SCHEMA → Named Artifacts**, in the Console view. The App view has no SCHEMA section (**AppView, next train**; the old Data Owner profile that hid it is gone).
 
 Named queries and named mutations live in `aouda.schema.json`. Identity is the **unique name**. Inventory is `schema.export()` only. There is **no** runtime `POST …/register`. Omitting a name deletes the definition (one Delete).
 
@@ -935,7 +979,7 @@ In manual mode no server is running yet, so it creates no admin and prints the c
 
 ### Connection Monitor
 
-**ADMIN → Connections** shows the server URL and the auth scope Studio uses ("Server auth (global)"), the live sessions of the server auth database (`GET /api/auth/admin/sessions`, paged by 20; **Revoke this session** and **Revoke all for this user** from the row's menu), and a metrics summary: active connections, materialized queries, queries per second.
+**ADMIN → Connections** shows the server URL and the auth scope Studio uses ("Server auth (global)"), the live sessions of the server auth database, and a metrics summary: active connections, materialized queries, queries per second. Sessions are listed per principal (`GET /api/auth/_serverauth/principals/{name}/sessions`; **AppView, next train** — the old `GET /api/auth/admin/sessions` is gone): a page of 20 principals, each with its newest 20 sessions, **Next** and **Previous** to walk the principals; a principal whose sessions cannot be read says so in its row and the rest still show. **Revoke this session** and **Revoke all for this user** are on each row. The sessions of an application auth database are on its **Activity** tab ([Access](#access)).
 
 ### Multi-Server Dashboard
 
@@ -943,19 +987,22 @@ In Hub mode: aggregate health overview across all registered servers.
 
 ### What Studio Shows to Whom
 
-Studio reads `GET /api/auth/whoami` for the connected credential and uses its statements as a **hint for which pages to show**. It allows and denies nothing: every call goes to the server, and a control the server refuses shows the server's message, its code and its `remedy`. Until `whoami` has answered, the entries below stay hidden.
+Studio reads `GET /api/auth/whoami` for the connected credential and decides what to show from its statements, in one place, by the server's own rules (**AppView, next train**: a wildcard `*` or `<db>/table/*` does not reach an auth database's tables or `_settings`; table names compare exactly, so `orders` and `ORDERS` are two tables; a statement with a `where` grants the control and the server refuses a row outside the condition; a disabled principal holds nothing; a limited key's `limit` is applied). The server decides in the end: every call goes to it, and a control it refuses shows the server's message, its code and its `remedy`. Until `whoami` has answered, nothing is offered.
 
-| The credential holds | Studio shows |
+**In the App view a control you may not use is not rendered**; **the Console view** keeps showing its pages and lets the server refuse. The Console's entries by what the credential holds:
+
+| The credential holds | Console shows |
 |---|---|
-| anything | The data, schema and query pages, **Dashboard** and **Monitoring** (the **Full** profile) |
+| anything | The data, schema and query pages, **Dashboard** and **Monitoring** |
 | `manage` on `server` or on a database | In addition: the operational pages (**Backups**, **Databases**, **Logs**, **Alerts**, **Slow queries**, **Connections**, **Streaming**, **Bulk Load**), the **SETTINGS** section (**Server** with the log levels and checkpoint, **Database**), the write controls on **Materialized**, **Named Artifacts** and **Migrations**, and **CLUSTER** on a node that is not standalone |
-| `manage` on `server` | In addition: **Settings → Access** and **Settings → Declaration** |
+| `manage` on `server` | In addition: **Settings → Declaration** |
+| `manage` on an auth database's principals, roles or the auth database | The **AUTH** entry for that auth database, in both views (**Access**) |
 
-The profile switcher (**Full** or **Data Owner**) is a preference of the browser, not a permission: **Data Owner** shows only Tables, pinned tables and saved views.
+The view (Console or App) is a preference of the browser, not a permission ([Console and App](#console-and-app-appview-next-train)): it changes how you see the data and never what you may do. The old **Full / Data Owner** profile is gone.
 
 ### Connecting with a Key
 
-The Connect dialog (the first-run dialog, or the server URL in the top bar) takes the **Server URL** and, optionally, a key (`aouda_<id>_<secret>`) of a `_serverauth` principal. **Remember key on this browser** is on by default. Studio asks the admin listener first, with no credential (`GET /api/databases`), and shows what the answer means:
+The Connect dialog (the first-run dialog, or the server URL in the top bar) takes the **Server URL** and, optionally, a key (`aouda_<id>_<secret>`) of a `_serverauth` principal. **Remember key on this browser** is on by default. (**AppView, next train:** the dialog's **Sign in with email** is the other way in; see below.) Studio asks the admin listener first, with no credential (`GET /api/databases`), and shows what the answer means:
 
 | The server answers | Studio shows |
 |---|---|
@@ -965,11 +1012,13 @@ The Connect dialog (the first-run dialog, or the server URL in the top bar) take
 | `503 SERVER_STARTING` | "The server is starting up", and tries again after the server's `Retry-After` |
 | `200` | A message that this server is of another release than this Studio |
 
-A key is then proved with `GET /api/auth/whoami`; a refusal is shown as the server wrote it, with its `remedy`. Studio holds **one** credential, a key or a session, stored with its kind; it never works the kind out from the text. A saved credential the server refuses is dropped and the dialog asks again. The connection card on **Settings → Access** takes a key too (**Connect**, **Disconnect**) and shows "Connected as `<authDatabase>/<name>`".
+A key is then proved with `GET /api/auth/whoami`; a refusal is shown as the server wrote it, with its `remedy`. Studio holds **one** credential, a key or a session, stored with its kind; it never works the kind out from the text. A saved credential the server refuses is dropped and the dialog asks again.
+
+**Sign in with email** (**AppView, next train**). The Connect dialog's second path takes an email and password and asks where the account lives: **this server** (an operator, a principal of `_serverauth`; `POST /api/auth/signin`) or **an application**, named by its auth database or by any database it governs (`POST /api/databases/{db}/auth/signin`, on the admin listener). Listing databases needs a credential, so the name is typed; Studio remembers the place per server (not the email or the password). When the account has a second factor the sign-in answers `aal1` and Studio asks for the code and verifies it; an `aal1` session is never kept. The session is refreshed by Studio itself shortly before it expires (one refresh at a time, across tabs), and ends with "Your session has ended. Sign in again." when the server refuses the refresh. **Remember on this browser** is **off** by default for an email sign-in (it would keep a 30-day refresh token in the browser) and on for a key. The user menu names who is signed in (`auth/kari@example.com`, `Session · aal2`) and **Sign out** ends the session on the server and forgets it here (a key has no sign-out). A person who can see no database list (an application principal may not list databases) lands on the database it signed in through or opens one by name.
 
 ### Materialized Queries Browser
 
-- **Materialized** (under DATA, for the Full profile) lists the queries of the current database: name, source table, type, a state badge (Ready, Building, Rebuilding, Error, …), a **Behind** pill when the result is not current, **Freshness** and the row count. **Ready** still means readable.
+- **Materialized** (under DATA, in the Console view) lists the queries of the current database: name, source table, type, a state badge (Ready, Building, Rebuilding, Error, …), a **Behind** pill when the result is not current, **Freshness** and the row count. **Ready** still means readable.
 - A query that is behind reads "Behind for 1 min 30 s" (the server's `currentLagMs`), and its detail page and **Definition** sheet give the full `staleReason` as text. A current query shows "Updated <time>" and no lag. (**Studio BL-MQ-01, BL-MQ-02, next train**)
 - The detail page shows the query's result in a read-only grid, with **Definition** and **Refresh**.
 - With a credential that may administer (the second row above): **Create** (a dialog: name, source table, pattern type and its filter, group-by and order-by columns) and **Drop**. On a database whose schema the declaration file owns, both are disabled and badged ([Declaration](#declaration)).
@@ -978,47 +1027,48 @@ This page talks to the **runtime** MQ HTTP API. Schema-file desired state is a d
 
 ### Access
 
-**Settings → Access** (`/settings/access`; **BL-1464, 0.16.0**) is the page for the principals, roles, sign-up, credentials and sessions of one auth database at a time. Its menu entry shows for a credential that holds `manage` on `server`; the page itself is the server's to refuse. See [Principals](../auth/principals.md), [Credentials](../auth/credentials.md) and [Declared access](declared-access.md) for the model.
+**Access** is the **AUTH** section of the sidebar, in both views (**AppView, next train**; **BL-1464, 0.16.0** built the Settings → Access page it replaces, which is gone — `/settings/access` answers nothing, there is no redirect). Each auth database has its own pages, `/access/{authDatabase}/…`: *Server auth* (`_serverauth`, the operators) and every application auth database. An auth database is in the sidebar only for a credential that may manage it (`manage` on its principals, its roles or the auth database itself); otherwise Studio does not show it and asks it nothing. Every page and control below is shown only to someone the server would let use it — a control you may not use is not rendered. The server decides in the end: a refusal shows its code, message and `remedy`. See [Principals](../auth/principals.md), [Credentials](../auth/credentials.md), [Authorization](../auth/authorization.md) and [Declared access](declared-access.md) for the model.
 
-- **Auth database.** *Server* is `_serverauth`; one more button per application auth database (a database of kind `application`). With none, the page says so: choose *Create `auth` and link* when you create a database, or declare one. The auth database and the tab are in the address: `/settings/access?authDatabase=<name>&tab=<id>`.
-- **Tabs.** *Who am I*, *Principals*, *Roles*, *Sign-up* (application auth databases only, `_serverauth` takes no signup), *Sessions* and *Audit log* (both *Server* only; **BL-1986, next train**), and *OIDC discovery*. Below, `…` is `/api/auth/{authDatabase}`.
+The page of an auth database shows its name, its kind ("Operators · every database" or "App auth · N databases") and tabs; each tab is offered only for the grant its first read asks. Below, `…` is `/api/auth/{authDatabase}`.
 
-| Tab | Shows, and lets an operator | Server routes | The principal needs `manage` on |
-|---|---|---|---|
-| *Who am I* | [`whoami`](../auth/whoami.md) of the connection's own credential: the principal (id, source, disabled), the credential (type, id, source, version, root, created, expires, parent, a limited key's statements, a session's `signedInWith`, `aal`, issuer and subject), the listener, the `permissionVersion`, the roles, attributes and every statement with where it came from. A **Policy database** field filters the policy to one database. **Create a limited key** (below) | `GET /api/auth/whoami[?database=]`, `POST /api/auth/keys` | nothing: any credential may ask who it is, and may limit itself |
-| *Principals* | The list, searched by name and filtered by source (all, declared, runtime, signup, builtin). **Create principal** (a slug or an email; a password only for an email; description, roles and attributes; statements, added with the editor a principal's page has, and **Create** waits for a valid `where`; **BL-1988, next train**: the form's *Add statement* used to add a statement it did not show). For one principal: save its name (a rename keeps the id), description, roles, statements and attributes; **Disable** / **Enable**; **Delete** (type the name; its credentials and sessions end). `anonymous` takes statements and attributes only, and Studio says that what is granted there is public | `…/principals`, `…/principals/{name}` | `<auth>/principal/*` for the list and a create; the principal for the rest. A write must also cover every statement it grants |
-| *Roles* | The roles, built-ins (`admin`, `writer`, `reader`) read-only; **Create role**; a role's description and statements, who holds it and how many principals it reaches; **Delete** names its holders | `…/roles`, `…/roles/{name}` | `<auth>/role/*`, or the role |
-| *Sign-up* | **enabled**, the roles and the statements a signed-up principal gets, **Save sign-up**. It warns that people who sign up can do nothing until you grant them something | `…/signup` | `<auth>` |
-| *Sessions* (*Server* only) | The sessions of the server auth database (user, device, IP, created, expires); **Revoke this session**, **Revoke all for this user** | `/api/auth/admin/sessions` | the server auth database and its principals |
-| *Audit log* (*Server* only) | The audit rows, filtered by user id, action, and a from / to date | `/api/auth/admin/audit-log` | the server auth database and its principals |
-| *OIDC discovery* | The OIDC discovery URL and the JWKS URL of the auth database, each with **Copy** | none (the URLs are built) | nothing |
+| Tab | Address | Shows, and lets you do | Server routes | Needs `manage` on |
+|---|---|---|---|---|
+| **Users** | `…/users` | The people of the auth database — principals named by an email — 50 at a time, with a search and status, role and "made by" filters that **the server runs** (so it stays quick with ten thousand users), and a **Next** for more. Each shows its status, roles, how they sign in (Password, Password · MFA, their provider, or Not set) and how they were made (`aouda.json`, Studio or the API, Sign-up). Someone who signed in through an organisation's provider (`signup.oidc`, named `oidc-…`) is shown by their username, marked **not verified by Aouda**, with the provider's issuer. **Create user** (an email, a description, roles, optionally a password) and **Invite user** (creates the user without a password and emails an invite) | `…/principals` | `<auth>/principal/*` |
+| **Services** | `…/services` | The principals named by a slug — the ones that sign in with a key — with their keys (how many are active, the newest) and the OIDC issuers they trust; the same search and filters. **Create service** (never takes a password). A service opens its own page: mint, limit, revoke and delete keys, add and remove OIDC trusts | `…/principals`, `…/credentials` | `<auth>/principal/*` |
+| **Roles** | `…/roles` | The roles, built-ins (`admin`, `writer`, `reader`) read-only, with who holds each; **Create role**. A role opens on its own page (below) | `…/roles` | `<auth>/role/*` |
+| **Databases** | `…/databases` | What the auth database governs: each database's table count, the roles that reach it (judged by the server's rules) and what `anonymous` may do there, with a link to its tables | `…/roles`, `…/principals`, the databases | any of the three above |
+| **Sign-up & settings** | `…/settings` | Whether sign-up is on, the roles people get, each organisation sign-in (`signup.oidc`) with its issuer, pinned claims and roles, and the OIDC discovery and JWKS URLs. Saving keeps the organisation entries. *Server auth* has **Settings** only (it takes no sign-up) | `…/signup` | `<auth>` |
+| **Activity** | `…/activity` | The sessions (user, device, address, created, expires, and the **Assurance** level the server answers: `aal1` or `aal2`) and the audit log (time, action, resource, actor, address; filters by principal, actor, action and date), a page at a time — for *Server auth* and for every application auth database. An entry with no actor shows "—" | `…/principals/{name}/sessions`, `…/audit-log` | `<auth>/principal/*` |
 
-**Credentials of a principal.** The principal's page lists each credential by id and kind (a stored key, a limited key, a derived key, an OIDC trust, whether a password is set), with its name, source, who made it, when it expires and its parent. A secret is never listed.
+**A user's page** (`…/users/{name}`) is the screen a company would otherwise build in its own admin app. It shows who the person is (status, how they were made), **what they may do in plain words** from their own statements and their roles — which tables, which actions, which rows ("only rows where region is one of their region values") — with the statements themselves only under **Advanced: as declaration**; their **attributes as values**, added and removed one at a time (each change is one `PATCH …/attributes/{attribute}` the server applies inside its lock, so two administrators changing one person never lose each other's values); how they sign in (password, second factors, keys and trusts, open sessions); the **keys and OIDC trusts** the same way a service's page has them; **Linked records** (below) and **what happened to them recently**. From the header an administrator can **reset the password** (Studio generates one and shows it once; the person is asked for a new one at next sign-in), **send the invite again**, **disable or enable** the person and **delete** them (type the name; their credentials and sessions end); second factors can be listed and removed (not on *Server auth*, which has none) and sessions ended one by one or all at once. Description, roles (a checklist with each role's description) and the email (a rename keeps the id) are saved together with one **Save**. A user owned by `aouda.json` is read-only, with a badge ("Declared in `<file>` at `<pointer>`"), except for the account actions the server allows on it. **On your own page** none of the administrator's actions is offered — the server refuses them on oneself (`AUTH_SELF_SERVICE_REQUIRED`) — and a notice says where a person changes their own password and second factor.
 
-- **Mint key** (name and expiry are optional; no expiry is the default). The key is shown **once**, in a box that is not an input, with **Copy**; closing without copying asks first, and the box clears itself after ten minutes or when the connection changes. The server keeps only a hash.
+**Linked records.** For each database the auth database governs that you may read, and each column that holds this person's id (`holds: "principal"`; see [The App view](#the-app-view-appview-next-train)), the page shows how many rows hold their id and the first ten, each linking to that row's item page. Reads are bounded and the count says what was not searched. The link is informational; deleting the account never touches the rows.
+
+**A role's page** (`…/roles/{name}`) is a grid per governed database: tables × **Read / Write / Delete**, a **"Which rows"** rule per table built from columns, operators and values — or the signed-in person's id, name or an attribute — and named queries and mutations as **Execute** boxes. Its members are listed; its statements appear only under **Advanced: as declaration**, and a statement the grid cannot show is kept as written, never dropped. Built-in and `aouda.json` roles are read-only and say so. A grant is offered only as far as you hold it yourself (the server takes a role's added statement only from a writer whose policy covers it), and saving keeps every grant you did not touch exactly as it was written.
+
+**Keys and OIDC trusts** (a service's page, or a user's). Each credential is listed by id and kind (a stored key, a limited key, a derived key, an OIDC trust, whether a password is set) with its name, source, who made it, when it expires and its parent. A secret is never listed.
+
+- **Mint key** (name and expiry are optional; no expiry is the default). The key is shown **once**, in a box that is not an input, with **Copy**; closing without copying asks first, and the box clears itself after ten minutes or when the connection changes. The server keeps only a hash, and Studio keeps nothing.
 - **Add trust** (an OIDC trust): issuer (`https://…`), audience, subject and optional claims; a workload exchanges its issuer's token at `POST /api/auth/oidc/token`. An issuer the server cannot reach by discovery needs `jwks`, which exists only in the declaration.
-- **Revoke** a stored or limited key, and **Delete** one (an OIDC trust is **Remove**): the sessions and sockets holding it end at once, or, for a trust, within the sessions' lifetime (at most an hour). Revoking the credential Studio is using says that you will be signed out. A limited key dies with its parent.
-- **Create a limited key** (on *Who am I*): a short-lived key for the connected principal alone. **expiresIn** is an ISO 8601 duration (presets 15 min to 24 h); choose *Narrow to these statements* (one statement) or *No narrowing — expires only*. It can only narrow what the principal holds.
+- **Revoke** a stored or limited key, and **Delete** one (an OIDC trust is **Remove**): the sessions and sockets holding it end at once, or, for a trust, within the sessions' lifetime (at most an hour). Revoking the credential Studio is using says that you will be signed out. A limited key dies with its parent. A `404` from a revoke or delete is **not** "done": the server answers it both for a key already removed and for one whose owner you may not manage, so Studio says the server did not do it and reads the list again.
+- **A key or trust for yourself, when your account has a second factor,** needs a session that completed MFA (`403 AUTH_MFA_STEP_UP_REQUIRED`): Studio lists your active factors, sends the code, verifies it and sends the same request again. Connected with a key, it says why it cannot.
+- **Create a limited key** (on your own page): a short-lived key for the connected principal alone. **expiresIn** is an ISO 8601 duration (presets 15 min to 24 h); choose *Narrow to these statements* (one statement) or *No narrowing — expires only*. It can only narrow what the principal holds.
 
-**Statements.** The editor offers the actions `read`, `write`, `execute`, `manage`, `delete`, `set-identity` and `*`, the resources (`server`, `<db>`, `<db>/table/<t>`, `<db>/query/<q>`, `<db>/mutation/<m>`, `<authdb>/principal/<n>`, `<authdb>/role/<r>`), a **Where (JSON)** field, **Embargo seconds** on a `read`, and an **unrestricted** box that asks for confirmation. A member the form does not show is carried unchanged. A warning the server returns with a save (a statement that names a column its table lacks) is shown under the statements. A statement's `where` is also summarised as text; for a `where` that has both `and` and `or` that text carries no parentheses, so read the JSON when it matters.
+**My access.** The user menu's **My access** shows who you are signed in as and what this credential may do — [`whoami`](../auth/whoami.md): the principal (id, source, disabled), the credential (type, id, source, version, root, created, expires, parent, a limited key's statements, a session's `signedInWith`, `aal`, issuer and subject), the listener, the `permissionVersion`, the roles, attributes and every statement with where it came from; a **Policy database** field filters the policy to one database. It replaces the old *Who am I* tab. The user menu also names the signed-in principal (`auth/kari@example.com`, `Session · aal2`) and signs the session out.
 
-**Declared objects.** A declared principal, role or `signup` setting is read-only: a badge says "Declared in `<file>` at `<pointer>`", the fields are disabled, and the one thing the server still allows is offered: **Disable** / **Enable** for a declared principal, and **Revoke** for a declared key or derived key ("Revoked here, still declared": the revocation is kept on this server only, and the file still declares the key, so remove it there). A `409 DECLARED_IN_CONFIGURATION` is shown as the server wrote it.
+**Statements.** Under **Advanced: as declaration** the editor offers the actions `read`, `write`, `execute`, `manage`, `delete`, `set-identity` and `*`, the resources (`server`, `<db>`, `<db>/table/<t>`, `<db>/query/<q>`, `<db>/mutation/<m>`, `<authdb>/principal/<n>`, `<authdb>/role/<r>`), a **Where (JSON)** field, **Embargo seconds** on a `read`, and an **unrestricted** box that asks for confirmation. A member the form does not show is carried unchanged. A warning the server returns with a save (a statement that names a column its table lacks) is shown under the statements. A statement's `where` is also summarised as text; for a `where` that has both `and` and `or` that text carries no parentheses, so read the JSON when it matters.
 
-**Refusals.** A refusal shows the server's code and message and its `remedy`: the statement to grant (`grant`), a `where` to add (`add-where`), the credential to use (`use-credential-of`), or "an operator must act". Studio offers the next step and performs none; it never turns `unrestricted` on for you.
+**Declared objects.** A declared principal, role or `signup` setting is read-only: a badge says "Declared in `<file>` at `<pointer>`", the fields are disabled, and the one thing the server still allows is offered: **Disable** / **Enable** (and the account actions) for a declared principal, and **Revoke** for a declared key or derived key ("Revoked here, still declared": the revocation is kept on this server only, and the file still declares the key, so remove it there). A `409 DECLARED_IN_CONFIGURATION` is shown as the server wrote it.
 
-**A table's schema view** has a **Who can reach this table** card (**Show** / **Hide**): the statements of the governing auth databases that name the table, with who holds each, a link to the Access page, and a note that anonymous and signup rows are reachable by anyone. It is a listing, not a decision (a limited key, a credential or `disabled` are not applied); it needs `manage` on the principals to read, and says when it is incomplete.
+**Refusals.** A refusal shows the server's code and message and its `remedy`: the statement to grant (`grant`), a `where` to add (`add-where`), the credential to use (`use-credential-of`), or "an operator must act". Studio offers the next step and performs none; it never turns `unrestricted` on for you. A list the server answers `503` (memory pressure) is shown as that, not as an empty list.
+
+**A table's schema view** has a **Who can reach this table** card (**Show** / **Hide**): the statements of the governing auth databases that name the table, judged by the server's rules (a wildcard does not reach an auth database's tables), with who holds each and a link to that holder's page in the auth database the statement was read from. It is a listing, not a decision (a limited key, a credential or `disabled` are not applied); it needs `manage` on the principals to read, and says when it is incomplete.
 
 What a declared principal that is not connected would be allowed is [`aouda policy explain`](../reference/cli.md#policy-explain), offline.
 
-> **Sessions and Audit log are the server auth database's** (`/api/auth/admin/…`; **BL-1986, next train**). An application auth database has neither route, so Studio offers the two tabs only for *Server*, and a `?tab=sessions` or `?tab=audit` address on an application auth database opens the first tab. Before this train the two tabs were offered there and answered `404`.
+> **The routes under Access** (**AppView, next train**). Studio of this train reads `…/principals` as a page (`{ principals, total, nextCursor }`, at most 100 by default; **BL-2102**), the sessions of every auth database from [`…/principals/{name}/sessions`](../reference/http-api.md#principal-sessions) and its audit log from [`…/audit-log`](../reference/http-api.md#audit-log) (**BL-2103**; `/api/auth/admin/sessions…` and `/api/auth/admin/audit-log` are gone), and a person's password, invite and MFA from [`…/principals/{name}/password`, `…/invite` and `…/mfa/…`](../reference/http-api.md#principal-account) (**BL-2106**; the `/api/databases/{db}/auth/admin/users/{id}/…` routes are gone). A Studio of 0.16.0 still calls the old routes and shows those parts refused against a server of this train.
 
-> **The server routes move in the next train** (**BL-2103, next train**): `/api/auth/admin/sessions…` and `/api/auth/admin/audit-log` are gone (`404`), and every auth database — `_serverauth` and an application one — has [`…/principals/{name}/sessions`](../reference/http-api.md#principal-sessions) and [`…/audit-log`](../reference/http-api.md#audit-log) instead. A Studio that still calls the old routes shows the *Sessions* and *Audit log* tabs and the Connections sessions list refused against a server of that train, until it moves to the new routes.
-
-> **The principal list answers a page in the next train** (**BL-2102, next train**): `GET …/principals` answers `{ principals, total, nextCursor }`, at most 100 principals by default, not an array. A Studio built on `@aouda/client` 0.16.0 expects an array, so its *Principals* tab fails against a server of that train until it moves to a client that reads the page ([`…/principals`](../reference/http-api.md#principal-list)).
-
-> **A person's password, invite and MFA move in the next train** (**BL-2106, next train**): `/api/databases/{db}/auth/admin/users/{id}/…` (`password`, `invite`, `mfa/enroll`, `mfa/factors`) are gone (`404`); every auth database has [`…/principals/{name}/password`, `…/invite` and `…/mfa/…`](../reference/http-api.md#principal-account) instead, keyed by the principal's name. A Studio that still calls the old routes has those actions refused against a server of that train.
-
-> **An auth database's tables in the data explorer** (**BL-2107, next train**): `admin`'s `*` no longer reaches an auth database's tables, so the data explorer gets `403 AUTH_POLICY_DENIED` for an application auth database's page and table list; a statement that names the auth database reads its tables that hold no secret, and the others answer `403 AUTH_TABLE_SECRET` for everyone. See [Auth databases' tables](../auth/authorization.md#auth-databases-tables). The *Access* page is unaffected: it uses `/api/auth/…`. The same holds for `_settings` (**BL-2119, next train**): no data route reads or writes it for any caller (`403 AUTH_TABLE_SECRET` / `AUTH_TABLE_READ_ONLY`); the server's settings pages use `/admin/…`.
+> **An auth database's tables in the data explorer** (**BL-2107, next train**): `admin`'s `*` no longer reaches an auth database's tables, so the data explorer gets `403 AUTH_POLICY_DENIED` for an application auth database's page and table list; a statement that names the auth database reads its tables that hold no secret, and the others answer `403 AUTH_TABLE_SECRET` for everyone. See [Auth databases' tables](../auth/authorization.md#auth-databases-tables). The Access pages are unaffected: they use `/api/auth/…`. The same holds for `_settings` (**BL-2119, next train**): no data route reads or writes it for any caller (`403 AUTH_TABLE_SECRET` / `AUTH_TABLE_READ_ONLY`); the server's settings pages use `/admin/…`.
 
 ### Declaration
 
@@ -1093,3 +1143,4 @@ Tables with derived columns, checks, or transforms reject `:begin` unless the cl
 | Principals (0.16.0) | Access page (principals, roles, statements, sign-up, credentials, OIDC trusts, limited keys, who you are), Declaration page (view, plan, export), declared databases and schemas read-only, one credential from `whoami`, the old auth and keys pages removed | `aouda/docs/tasks/Principals/` |
 | StudioControl (**next train**) | Memory & storage console, a table's Storage & memory tab, database memory options, backups with progress, history and a destination test, CSV / JSON / JSONL import, whole-table export, log levels, node disk and CPU, config field mutability, checkpoint, declaration Apply; slow queries and alerts say what they are | `aouda/docs/tasks/StudioControl/` |
 | Operability (**next train**) | Reads the cut contracts (member lag from the replication status, a numeric materialized-query lag), a grid that sorts, edits and deletes what it shows, filter groups the worksheet runs, Expression columns and `explain`, retention, point-in-time restore and prune, a real-server smoke test | `aouda/docs/tasks/Operability/` |
+| AppView (**next train**) | The Console and App views and their switch (the Full / Data Owner profile is gone), `usePermissions` (what Studio shows follows `whoami`), email sign-in for every auth database, the App view (tables, lists, item and new pages, foreign-key dropdowns, child rows, account links), and Access in the App look under `/access/{authDatabase}/…` (users, services, roles, databases, sign-up & settings, activity, a user's page), which replaces Settings → Access | `aouda-studio/docs/tasks/AppView/` |
