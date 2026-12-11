@@ -425,7 +425,17 @@ as a bulk-loaded table's is. A `topNPerGroup` rebuild still writes through the b
 `:refresh`, a pooled refresh, a requeued or a restart's rebuild reads the source in its one scan, and a few workers fold it, each
 holding a fixed few MB whatever the result's size — no accumulator of every group and nothing written to `_build_runs/`; groups
 that do not fit a worker go to partition files under the database's `tmp/batchfold/`, removed when the build ends (and at the next
-open after a crash). The finished groups are written into segments as above. A result without a window has **each segment in its key order**, whichever worker or partition finished them (**MqConverge, next train**; until then a build on more than one worker wrote its workers' groups mixed, and its segments carried no key order for a read to use); a windowed result, whose segments are cut by time, is still written a segment a time slice in no key order. Every query of the type over one source shares the scan.
+open after a crash that left no resume point, below). The finished groups are written into segments as above. A result without a window has **each segment in its key order**, whichever worker or partition finished them (**MqConverge, next train**; until then a build on more than one worker wrote its workers' groups mixed, and its segments carried no key order for a read to use); a windowed result, whose segments are cut by time, is still written a segment a time slice in no key order. Every query of the type over one source shares the scan.
+**A batch build resumes** (**MqConverge, next train**). It reads its source a few million rows at a time, and after each such
+chunk it checkpoints: the groups its workers hold go to their partition files, the result rows written so far are committed, and
+a resume point naming both and the source segments read is written under `tmp/batchfold/cursors/`. A build stopped for capacity
+(refused memory, out of managed heap, the log full), by a close or by a crash keeps them, and its next attempt — the requeue, a
+`:refresh`, or the rebuild after a restart — reads only the segments it had not read. After a memory failure that attempt runs on
+at most half the workers. The resume point is not used, and the build reads its source from the first row (counted in
+`restartsFromRowZero`, [below](#rebuild-loop)), when a segment it read has changed since (a row deleted from it, or compacted or
+merged into another), when rows were added in the key range of a segment it folded in key order, when a query's definition,
+result columns, window or retention cut moved, or when the queries rebuilt together over the source are no longer the same set. A
+resume point written by another version is never read. A build that publishes, or fails for any other reason, removes it.
 **A load into such a result that holds no row is a batch build too**: the table's pass hands the query to the rebuild rather than
 folding the load's every group itself; a load into a result that holds rows is folded by the pass, as before. Not yet a batch build:
 a `filter`, a `topNPerGroup`, a query over another query's windowed result, and a grouping or a `min` / `max` / order the fold
@@ -1883,9 +1893,10 @@ Four things are worth knowing about it, because it is disk you did not ask for:
 - **Only a rebuild spills** (**WorkloadCore S10, 0.3.0**). A bulk load does no materialized-query work while it streams; its rows
   are brought in by the table's pass, and a build that outgrows its memory grant (at most a quarter of the governed budget while
   the budget is enforced; uncapped under `Advisory`) partitions and writes runs to `_build_runs/` until it publishes. A batch build
-  (**MqConverge, next train**) writes nothing there. (**MqConverge, next train**) No file outlives its build: the chunked rebuild
-  that kept its run file for a cursor when it was refused memory (**BL-624, 0.15.0**) is gone, with its cursor files, and a rebuild
-  refused memory reads its source again from the first row when its requeue runs.
+  (**MqConverge, next train**) writes nothing there. (**MqConverge, next train**) No file outlives its build here: the chunked
+  rebuild that kept its run file for a cursor when it was refused memory (**BL-624, 0.15.0**) is gone, with its cursor files. A batch
+  build keeps its resume point and partition files under `tmp/batchfold/` instead, until it resumes
+  ([§2.3.1](#where-a-materialized-querys-result-lives)).
 - **The volume is what the build's groups exceed its grant by** (**WorkloadCore S12, 0.3.0**: no longer an accumulator
   ceiling). It reads all of it back at publish.
 
@@ -1928,8 +1939,9 @@ Each query's status says what its whole rebuilds were for and where the one runn
 
 - **`rebuilds`** — every whole rebuild since the server started, by cause (`byCause`: `create`, `refresh`, `skipLoad`, `restart`,
   `requeue`, `definition`, `lostResult`, … — the full list is in the [HTTP reference](../reference/http-api.md)), `inLast30Minutes`,
-  and `restartsFromRowZero` (a rebuild whose resume point a compaction invalidated, read again from the first row: one rebuild, not
-  two; **MqConverge, next train**: no rebuild resumes since the chunked rebuild was removed, so it reads `0`). A rebuild that heals a hole is named for the hole, so a `:refresh` after a `"skip"` load counts `skipLoad`, not `refresh`.
+  and `restartsFromRowZero` (a rebuild whose resume point no longer held — a segment it had read changed or was compacted, among the
+  cases in [§2.3.1](#where-a-materialized-querys-result-lives) — read again from the first row: one rebuild, not two; **MqConverge,
+  next train**: a batch build's resume point, counted when it had read anything). A rebuild that heals a hole is named for the hole, so a `:refresh` after a `"skip"` load counts `skipLoad`, not `refresh`.
 - **`lastRebuild`** — the last one's `cause`, `startedUtc` and `publishedUtc`.
 - **`rebuildProgress`** — the rows read over the rows the rebuild estimated it would read, before it began, from the source's statistics
   (its window or filter applied, so a windowed query's 100 % is its window, not the table; the estimate reads no row, so a row group the
@@ -2028,7 +2040,9 @@ read path's ceiling, or the grant — and once that is more than the resource co
 `T15`, or the heap's room — below), the query is left stale and readable, counted as abandoned, until a `:refresh` or the next
 change rebuilds it. A heap refusal that itself asked more than the heap's room could ever be — the broker's line (80 % of the heap
 limit, or the limit less the measured GC overhead once there is one) with nothing else live — is **`Error`** at once with the reason;
-it waited for ever before (**MqConverge, next train**). A rebuild that **can never fit** — its memory floor is larger than any grant the database's (or the server's) budget
+it waited for ever before (**MqConverge, next train**). A batch build that ran out of heap asks what it measured — its workers'
+memory and what the heap grew by in the chunk it failed in — never more than the heap's room, since its next attempt runs on at most
+half the workers (**MqConverge, next train**). A rebuild that **can never fit** — its memory floor is larger than any grant the database's (or the server's) budget
 could hold, the `STATEMENT_TOO_LARGE` case — is no longer retried and then left stale: the query goes to **`Error`** with the
 reason, and a `:refresh` once the budget or the rebuild's settings change clears it. An apply that ran out of heap is likewise
 rebuilt only once the heap has recovered, not at once into the same heap.
