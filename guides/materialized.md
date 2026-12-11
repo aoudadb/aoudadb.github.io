@@ -825,7 +825,9 @@ arrives whose groups cannot be worked out, or once the repair is holding more th
 `current: false`, its frontier at the hole) until the repair and the commits it held have landed. A repair that cannot be
 done exactly — a whole hole, a `filter` query over a source without a primary key, a source with retention, a `topNPerGroup`
 query that keeps its groups resident — is healed by a whole-query rebuild; so is a repair that fails. A query whose rebuild is
-already running is left to that rebuild (if a hole lands after its snapshot, it finishes stale and the hole is healed after it), and a
+already running is left to that rebuild (if a hole lands after its snapshot, it finishes stale and the hole is healed after it — by a
+repair of that hole's groups when it is one, not a second whole rebuild: the rebuild heals every hole recorded before its snapshot,
+**MqConverge, next train**), and a
 query a `skip` load left stale waits for your `:refresh` even when an apply to it fails: the refresh heals every hole at once. A repair
 that is waiting for memory waits (it is not turned into a whole rebuild). The status's `repairs` counts them
 (`started`, `groupsRepaired`, `rowsRead`; [Status response](../reference/http-api.md)) beside the whole rebuilds.
@@ -1912,6 +1914,19 @@ Each query's status says what its whole rebuilds were for and where the one runn
   with an unwindowed one (see [2.11d](#amplification)). A windowed query rebuilt alone reads its window: a 35-day query over 120 days
   of source reads about 35 days of rows.
 
+(**MqConverge, next train**) **One scan of a source at a time, for every whole rebuild over it.** Every whole rebuild — a `:refresh`
+(single or [pooled](#211a-refreshing-several-queries-at-once-pooled-refresh)), a rebuild refused for capacity and retried, the restart's
+rebuild after an open, a load's [deferred pass](#deferred-loads), a hole's heal, the `rebuild`-currency coordinator — joins its source's
+next scan. While one scan of a source runs, every whole rebuild asked for a query over it waits, and the next scan rebuilds them all
+together: a source is never read by two whole rebuilds at once, and however many callers ask during a scan, they cost one more scan.
+Before, a `:refresh`, a retried rebuild and the restart's rebuild each scanned on their own, beside any other (a lab run had five build
+tables of one source at once). Each query is still counted under its own cause in `rebuilds.byCause` (a retried rebuild that joins a
+`:refresh` is a `requeue`), and a `:refresh` that joins a scan still answers its own query's capacity refusal (`503`), not another's.
+Cancelling a `:refresh` stops its wait, not the scan, which other callers share. **What a group's scan publishes, and when:** one scan
+feeds every query of the group, and each query is published once its own result is written, one after another; each is current at the
+scan's snapshot, plus the commits that landed while it ran, which were held and are applied to the new result once, at its publish. A
+commit during the scan does not restart it.
+
 **Three whole rebuilds of one query in thirty minutes is a loop.** It writes a `Warning` line (below, 2.13) and the
 `materializedQueries` component of `GET /health/detailed` reads `degraded`, naming the query, until the thirty minutes pass with
 fewer. A `create` counts. The numbers are fixed (no setting): a query rebuilt that often is reading its whole source again and
@@ -1985,7 +2000,10 @@ waits for the log to fall back under `T26` and asks for no memory; a refusal by 
 transient budget) waits until reads hold less of that ceiling. A later refusal of the same query moves the wait to the newer
 resource. Each time the same rebuild is refused again, what it waits for doubles — room under the heap's line, room under the
 read path's ceiling, or the grant — and once that is more than the resource could ever give (the largest grant, or the whole
-`T15`), the query is left stale and readable, counted as abandoned, until a `:refresh` or the next change rebuilds it. A rebuild that **can never fit** — its memory floor is larger than any grant the database's (or the server's) budget
+`T15`, or the heap's room — below), the query is left stale and readable, counted as abandoned, until a `:refresh` or the next
+change rebuilds it. A heap refusal that itself asked more than the heap's room could ever be — the broker's line (80 % of the heap
+limit, or the limit less the measured GC overhead once there is one) with nothing else live — is **`Error`** at once with the reason;
+it waited for ever before (**MqConverge, next train**). A rebuild that **can never fit** — its memory floor is larger than any grant the database's (or the server's) budget
 could hold, the `STATEMENT_TOO_LARGE` case — is no longer retried and then left stale: the query goes to **`Error`** with the
 reason, and a `:refresh` once the budget or the rebuild's settings change clears it. An apply that ran out of heap is likewise
 rebuilt only once the heap has recovered, not at once into the same heap.
