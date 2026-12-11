@@ -85,7 +85,7 @@ Studio shows the same server in two **views**, chosen with the switch in the top
 - **First view.** A credential that holds `manage` on `server` starts in Console; every other starts in App. The choice you make is remembered per browser (the old **Full / Data Owner** profile switcher is gone; a stored profile is ignored).
 - **The switch keeps your place.** A table's grid becomes its list and back; a row's record page, or the grid filtered to one key, becomes that row's item page and back; Access is the same page in both views. A page with no counterpart (the Query worksheet, a cluster page) opens the App's tables of the current database. If a grid or an item has unsaved edits, the switch asks before it leaves them.
 - **Sidebar.** In App: **DATA** (the tables of the current database you may read, up to 50, then **All tables (n)**), **PINNED** (pins you may read, across databases) and **AUTH**. Console keeps its sections and shows **AUTH** where Settings → Access used to be. Nothing is listed until `whoami` has answered. Below 640 px wide the sidebar opens as a drawer from a menu button, and the top bar keeps to icons.
-- **The command palette** (Ctrl/Cmd+K) lists the tables you may read and opens them in the view you are in; its **Access: …** entries are the AUTH entries — one per auth database you may manage.
+- **The command palette** (Ctrl/Cmd+K) lists the tables you may read and opens them in the view you are in; its **Access: …** entries are the AUTH entries — one per auth database you may manage. In the App view it offers **Create Table** and **Create Branch** only with `manage` on the current database.
 
 ### The App view (**AppView, next train**)
 
