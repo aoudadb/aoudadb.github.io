@@ -6556,6 +6556,58 @@ the gen-2 is usually a full collection forced at a peak, while work held its res
 released them; the difference reads two to three times the real gap (**WorkloadCore, 0.3.0**). Expect a share of
 10–20 MB that no reservation can own on any server: the runtime, ASP.NET's caches and pooled buffers.
 
+#### The readings and the budget's source (**MemExact, next train**)
+
+Two blocks on `GET /api/server/memory`, both absent from an older server:
+
+**`reconciliation`** — three readings taken every sampling tick (10 s), each with its tolerance and its breaches since start (a breach
+is also logged as a warning, at most one a second):
+
+| Field | Type | Meaning |
+|---|---|---|
+| `reconciliation.pool` | object | The page pool's own arithmetic: `exact`, `committedBytes`, `usedBytes`, `creditBytes`, `deferredBytes`, `freeBytes`, `quarantinedBytes`, `orphanBytes`, `returningBytes`, `differenceBytes`, `errors` (strings), `breaches`. Tolerance **0**: `differenceBytes` is 0 and `errors` empty, always. |
+| `reconciliation.kernel` | object | The kernel's count of the pool's memory against its committed bytes: `method` (`pagemap`, `smaps`, or `weak` where the OS has no per-mapping count — Windows), `committedBytes`, `residentBytes`, `swappedBytes`, `gapBytes`, `toleranceBytes` (one 2 MiB extent), `withinTolerance`, `breaches`. |
+| `reconciliation.process` | object | Anonymous RSS against the pool + the GC's committed bytes + the runtime's native memory: `method` (`smaps`, or `weak`), `rssAnonBytes`, `poolResidentBytes`, `gcCommittedBytes`, `runtimeBytes` (the last minute reading: `runtimeStacksBytes`, `runtimeCodeBytes`, `runtimeMallocBytes`, `runtimeOtherBytes`), `runtimeHighWaterBytes` (over ten readings — what the heap's limit leaves room for), `unexplainedBytes` (negative when the terms count more than the process holds; reported, not a breach), `toleranceBytes` (`max(16 MiB, 2 %)` of the configured total), `withinTolerance`, `breaches`. |
+| `reconciliation.atUtc` | string | When the readings were taken. |
+
+**`budget`** — the effective total and where it came from ([sizing](../guides/sizing.md#the-budget-follows-the-cgroup-memexact-next-train)):
+
+| Field | Type | Meaning |
+|---|---|---|
+| `budget.effectiveBytes` | integer | The total in force. |
+| `budget.operatorBytes` | integer | The configured (or derived) total before the cgroup's cap. |
+| `budget.source` | string | `configured`, `derived`, `memory.max` or `memory.high` — what set `effectiveBytes`. |
+| `budget.cgroupHeadroomBytes` | integer or null | `max(64 MiB, 5 %)` of the cgroup's limit; null without one. |
+| `budget.lastChange` | object or null | `fromBytes`, `toBytes`, `atUtc`, `reason`, `status` (`Applied`, `Pending` while draining, `Rejected` — retried every tick when the cgroup asked). |
+| `budget.cgroup` | object or null | The last reading of the process's cgroup v2: `maxBytes`, `highBytes`, `limitBytes` (the lower), `currentBytes`, `fileBytes` (page cache), `unreclaimableBytes`, `eventsHigh`, `eventsMax`, `eventsOom`, `eventsOomKill`, `pressureSomeAvg10`, `atUtc`. Null without a cgroup v2 (or on Windows). |
+
+A page the server's page pool cannot give (an account at its limit, the pool full, or the cgroup's headroom) is refused
+**503 `MEMORY_BUDGET_EXCEEDED`** with a `Retry-After`, as every memory refusal is.
+
+#### `GET /api/server/memory/accounts` (**MemExact, next train**)
+
+The server's memory as a tree of accounts with exact numbers. Server-admin only, like the rest of `/api/server/*`. Every byte the
+server's page pool holds belongs to exactly one account and a parent's bytes are the sum of its children's; the reservations and
+charges of the parts not yet on pages are accounts too, each saying what its number is (`basis`).
+
+| Field | Type | Meaning |
+|---|---|---|
+| `configuredBytes` | integer | The configured (or derived) `MaxTotalRamBytes`. |
+| `process.rssAnonBytes` / `process.runtimeBytes` / `process.managedCommittedBytes` / `process.heapHardLimitBytes` | integer | The process's anonymous RSS, the runtime's native memory (its high-water), the GC's committed bytes and the heap's hard limit `T4'`. |
+| `pool` | account | The pool's root and every account below it (below). |
+| `reserves` / `databaseReserves` | array / object | The server's reserves and each database's (`name`: `foreground`, `apply`, `maintenance`; `bytes`, `heldBytes`). |
+| `admission.waiters` | array | Every request waiting for memory now, in order: `workClass`, `database`, `kind` (`grant`, `admission`), `minimumBytes`, `desiredBytes`, `category`, `sinceUtc`, `waitedMilliseconds`, `place` (1 is the head of its class), `aheadBytes`, `blockedBy` (`root`: the process's room; `ownCap`: its database's cap), `pot` (`maintenance`, `apply` or null). |
+| `admission.counters` | array | Per class since start: `waits`, `waitMilliseconds`, `refusals` (waits that ended `503 MEMORY_BUDGET_EXCEEDED`), `waiting`. |
+| `reconciliation`, `budget` | object | As on `GET /api/server/memory` (above). |
+| `timestamp` | string | When the tree was read. |
+
+An **account**: `name`, `path` (`pool/<database>/<name>`), `kind` (`pool`, `database`, `owner`, `operator`), `basis` (`pool` and
+`database`: sums; `pages`: an owner's pages, exact; `grant`: a running unit's granted memory — its minimum and its limit; `lease`: a
+reservation by category and class; `consumer`: a sampled charge of a part not yet on pages), `usedBytes`, `creditBytes`, `heldBytes`,
+`chargedBytes`, `minimumBytes`, `limitBytes` (null when unbounded), `peakBytes`, `spillBytes`, `subtreeSpillBytes`, `spillPeakBytes`,
+`spillLimitBytes` (null when unbounded), `category` and `workClass` (a lease's or a grant's), `consumer` (a consumer's kind), and
+`children`.
+
 #### `runtime` — the process's own counters (**IngestAtSpeed S01, 0.1.40**)
 
 Additive. Cumulative since process start, except the two heap figures. Take the difference between
