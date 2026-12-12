@@ -1077,7 +1077,7 @@ table", since 0.9.0). The `error` names the column, its type and the clause: `AR
 | `PARTITION_FILTER_REQUIRED` | 400 | binding | the source | A partitioned source with no partition filter and no `crossPartitionAccess` |
 | `QUERY_AGGREGATE_OVERFLOW` | 400 | run | the aggregate | An exact `sum` outside its type |
 | `QUERY_SPILL_LIMIT_EXCEEDED` | 400 | run | the join | A query's spill files passed `Aouda:Query:MaxSpillBytes` |
-| `RESULT_TOO_LARGE` | 400 | run | — | Only the whole-result read of a materialized query, a frame export that is held, and a principal-list page with `role` over the setting (**BL-2124, next train**) can reach it now |
+| `RESULT_TOO_LARGE` | 400 | run | — | Only a frame export that is held and a principal-list page with `role` over the setting (**BL-2124, next train**) can reach it now; no query spec does ((**MemExact, next train**) the whole-result read of a materialized query that did is retired) |
 | `STATEMENT_TOO_LARGE` | 400 | run | `/group`, `/distinct` or `/orderBy`; none for another stage | A stage that alone exceeds what one request may hold. No `Retry-After` |
 | `MEMORY_BUDGET_EXCEEDED` | **503** + `Retry-After` | run | as `STATEMENT_TOO_LARGE` | Other work holds the memory; retry after `Retry-After` |
 | `MATERIALIZED_QUERY_RESULT_SCHEMA_STALE` | **409** | binding | the source's `table`; `—` on the result's own route | A materialized result is being **rebuilt** to a new schema — a carried column of its source was dropped or retyped (a column added never reaches it). **Retry** once the rebuild has published; there is nothing to drop or re-create, and a process that stops first rebuilds it at the next open. Not a `Retry-After` |
@@ -2656,7 +2656,7 @@ a browser read `Retry-After` as `null` on every 429 / 503).
 | a query's spill files | `Aouda:Query:MaxSpillBytes`, default 16 GiB | `QUERY_SPILL_LIMIT_EXCEEDED`, `path` at the join |
 | a cursor | 24 hours (`Aouda:Query:CursorLifetime`); 8 192 characters | `QUERY_CURSOR_INVALID`, `QUERY_CURSOR_TOO_LARGE` |
 
-A page is bounded by `limit`, so a spec's answer never reaches `RESULT_TOO_LARGE`; that code now belongs only to the whole-result read of a [materialized query](#materialized-query-endpoints).
+A page is bounded by `limit`, so a spec's answer never reaches `RESULT_TOO_LARGE`. (**MemExact, next train**) Nor does any other query surface: the whole-result read of a [materialized query](#materialized-query-endpoints), which did, is retired.
 
 **Memory.** One query is one memory grant, and every stage of it — each source's scan, a join's build side, a group's accumulators, a `distinct` set, a top-*k* sort, the rows of the result — is charged against it as it grows. A join that does not fit **spills to disk** and runs on; a group, a `distinct` or a sort that does not fit is refused, by why it was refused:
 

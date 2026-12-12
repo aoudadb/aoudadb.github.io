@@ -1428,17 +1428,19 @@ GET /api/databases/shop/materialized-queries/latest_per_key
 DELETE /api/databases/shop/materialized-queries/latest_per_key
 ```
 
-**Query MQ result set directly:**
+**Read the result** — as the table it is, through `/query` (**MemExact, next train**: the route
+`POST …/materialized-queries/{name}/query`, which answered the whole result in one body, is retired and answers `404`):
 
 ```http
-POST /api/databases/shop/materialized-queries/latest_per_key/query
+POST /api/databases/shop/query
+Content-Type: application/json
+
+{ "database": "shop", "from": { "table": "latest_per_key" }, "limit": 1000 }
 ```
 
-The route takes no body. The answer is column arrays — `{ "columns": [...], "data": [[...], ...], "rowCount": N, "stats": {...}, "token": "..." }`, one array
-per column in the result's declared order (**Lead S12, 0.6.0; breaking**: it was `"rows": [{…}]`, one object per row). It is the **whole**
-result: past `Aouda:Query:MaxResultRows` it is refused `400 RESULT_TOO_LARGE` (golden `refuse-result-too-large`), and when the read budget is
-short `503` with `Retry-After`; read a large result through `/query` with `limit` and `after`. See the
-[HTTP reference](../reference/http-api.md#materialized-query-endpoints).
+The answer is `/query`'s: column arrays — `{ "columns": [...], "data": [[...], ...], "rowCount": N, ... }`, one array per column in the
+result's declared order — a page at a time. A result of more than one page is read with an `orderBy` on its key and `after` from each page's
+`nextCursor`. See the [HTTP reference](../reference/http-api.md#post-apidatabasesdbquery).
 
 **The cells are `/query`'s value forms** (**Query-3, next train**): a decimal is a **string** at its column's scale (`"187.5000"`), a `Timestamp` is
 ISO text in UTC with a `Z` (`"2026-11-30T15:30:00Z"`), a `Date` is `yyyy-MM-dd`, a `Float32` / `Double` that is not finite is `"NaN"`, `"Infinity"` or
