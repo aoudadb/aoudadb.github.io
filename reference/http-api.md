@@ -1080,7 +1080,7 @@ table", since 0.9.0). The `error` names the column, its type and the clause: `AR
 | `RESULT_TOO_LARGE` | 400 | run | — | Only a frame export that is held and a principal-list page with `role` over the setting (**BL-2124, next train**) can reach it now; no query spec does ((**MemExact, next train**) the whole-result read of a materialized query that did is retired) |
 | `STATEMENT_TOO_LARGE` | 400 | run | `/group`, `/distinct` or `/orderBy`; none for another stage | A stage that alone exceeds what one request may hold. No `Retry-After` |
 | `MEMORY_BUDGET_EXCEEDED` | **503** + `Retry-After` | run | as `STATEMENT_TOO_LARGE` | Other work holds the memory; retry after `Retry-After` |
-| `MATERIALIZED_QUERY_RESULT_SCHEMA_STALE` | **409** | binding | the source's `table`; `—` on the result's own route | A materialized result is being **rebuilt** to a new schema — a carried column of its source was dropped or retyped (a column added never reaches it). **Retry** once the rebuild has published; there is nothing to drop or re-create, and a process that stops first rebuilds it at the next open. Not a `Retry-After` |
+| `MATERIALIZED_QUERY_RESULT_SCHEMA_STALE` | **409** | binding | the source's `table` ((**MemExact, next train**) the result's own route, where it was `—`, is retired) | A materialized result is being **rebuilt** to a new schema — a carried column of its source was dropped or retyped (a column added never reaches it). **Retry** once the rebuild has published; there is nothing to drop or re-create, and a process that stops first rebuilds it at the next open. Not a `Retry-After` |
 | `NAMED_QUERY_OPTIONAL_PREDICATE_INVALID` | 400 | validator, apply | the `ifParam` | An `ifParam` outside a named definition, or not in a conjunct position (under `or`, `not`, `conditional`, an `on`, a `select`) |
 | `NAMED_QUERY_PROJECTION_REQUIRED` | 400 | apply | `/…/spec` | A named definition with no `select` |
 | `NAMED_QUERY_UNCAPPED_LIMIT` | 400 | apply | `/…/spec/limit` | A definition with no `limit`, or a `limit` parameter with no `max` of 1 to 10 000 |
@@ -2556,7 +2556,7 @@ answer is the same either way. It is in the frame response's end frame too (**Le
 
 **`stats.windowCompletionRows` (**Horizon, 0.5.0**):** a read of a windowed materialized query's result that reached below
 its horizon — the number of source rows read to compute that part with the query's own build code. Omitted when nothing was
-computed. A read of a windowed result, through `POST …/query` or its own route, is complete for any range: groups at or after the horizon come from the result, the rest from
+computed. A read of a windowed result through `POST …/query` ((**MemExact, next train**) its own route is retired) is complete for any range: groups at or after the horizon come from the result, the rest from
 the source ([Materialized Queries](../guides/materialized.md)).
 
 **JSON written from the columns (**ColumnarRead, 0.3.0**):** the JSON answer is written straight from the query's columns into the response and sent as they are written (chunked), instead of being built whole first. (**Query-3, next train**) A `Double` / `Float32` result cell that is `NaN` or infinite, which a JSON number cannot be, is the string `"NaN"`, `"Infinity"` or `"-Infinity"` — a finite value is a number and a null is `null`, and the column's `types` entry says the column is a float. Before, such a cell was a `500 INTERNAL_ERROR`. Column-batch frames carry these values as they are.
