@@ -2294,7 +2294,8 @@ one result (**Query-3, next train**: a windowed result read through `/query` is 
 What it costs is the caller's question, and visible:
 
 - **`stats.windowCompletionRows`** on `POST …/query` and on the materialized-query endpoint is the number of source rows the
-  computation read; it is absent when nothing was computed.
+  computation folded (those the read's predicate, pushed to the source, selected — not every row its scan decoded); it is absent
+  when nothing was computed.
 - **A read with no time bound computes the whole history below `H`** — it asked for everything.
 - **The computed groups are charged to the read's memory budget.** A part that fits half of what the read may still grow to is
   folded at once; a larger one is folded **in pieces** — bucket-aligned ranges of the source's time, all from one pinned view
@@ -2303,6 +2304,15 @@ What it costs is the caller's question, and visible:
   `Retry-After`) as a stored read of that size is ([sizing](sizing.md#windowed-results)).
 - **A read ordered by the window column with a `LIMIT`** (a keyset page) computes only the pieces it needs, in its own
   direction. An unordered `LIMIT` that the stored part satisfies computes nothing.
+- (**MemExact, next train**) **A page after the first** (`after`) computes from its cursor's first key on when that key is the
+  window's time bucket or a column the query groups by (not a decimal or a float): the groups before it are not folded again. **A page ordered by the result's key** — what a client that streams a result asks for — whose first
+  column is an integer group column (`SecurityId`) computes the groups of its page: pieces of that column from the cursor, one
+  value wide and doubling, stopping once the page is full. It does so where the source's statistics keep that column apart (a
+  source partitioned or clustered by it, as the Rates quote tables are partitioned by `SecurityId`, `Source`); on a source whose
+  every row group holds every value it computes the part once a page, as before. A first key that is a string group column is
+  not cut: the page computes from its cursor's value to the end. A first key that is a decimal or a float group column, an
+  aggregate output or a computed value does not narrow the part: every page computes the whole part below `H`, as before. Before, every page of such a read computed the whole
+  history below `H` — on a 50 M-row Rates load, 13–20 s a page.
 - A windowed query over another windowed result computes its part below `H` from its upstream's answer, which is complete by
   the same rule.
 

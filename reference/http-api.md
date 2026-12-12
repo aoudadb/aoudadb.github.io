@@ -2402,7 +2402,7 @@ A `select` that follows a `group.aggregates` may name only the group's outputs; 
 **Pages.** `limit` defaults to 1000 and is `1` to `10000`; a `limit` of `0` is an error, never "all rows". There are two ways to the next page:
 
 - **`offset`**: skip rows. Needs `orderBy`, and `offset + limit` may not pass `Aouda:Query:MaxResultRows`. Each page is a fresh read, so pages are not consistent with each other.
-- **`after`** (a keyset cursor): pass the previous answer's **`nextCursor`** as `after`, with the same spec otherwise. It needs `orderBy`, excludes `offset` above 0, and has no row ceiling: this is how a result of more than 10 000 rows is read.
+- **`after`** (a keyset cursor): pass the previous answer's **`nextCursor`** as `after`, with the same spec otherwise. It needs `orderBy`, excludes `offset` above 0, and has no row ceiling: this is how a result of more than 10 000 rows is read. (**MemExact, next train**) A page after the first reads from its cursor on: the row groups whose first order key lies wholly before the cursor are skipped, and the part of a windowed result below its horizon is computed from the cursor's first key on, not from the start, when that key is the window's time bucket or a column the query groups by (not a decimal or a float) ([Materialized Queries](../guides/materialized.md#reads-below-the-horizon)). Ordered by a windowed result's key whose first column is an integer group column the source keeps apart (partitioned or clustered by it), a page computes only the groups of its page.
 
 A page's answer carries `nextCursor` **exactly when** more rows follow it and the spec can page (the server reads `limit + 1` rows and returns `limit`); on the last page it is absent, and an absent `nextCursor` always means "no more rows". It is an opaque string (base64url): do not parse it. In a frame answer it is the header `X-Aouda-Next-Cursor`.
 
@@ -2556,7 +2556,10 @@ answer is the same either way. It is in the frame response's end frame too (**Le
 
 **`stats.windowCompletionRows` (**Horizon, 0.5.0**):** a read of a windowed materialized query's result that reached below
 its horizon — the number of source rows read to compute that part with the query's own build code. Omitted when nothing was
-computed. A read of a windowed result through `POST …/query` ((**MemExact, next train**) its own route is retired) is complete for any range: groups at or after the horizon come from the result, the rest from
+computed. It counts the source rows the computation folded — those the read's predicate, pushed to the source, selected — not every
+row its scan decoded. (**MemExact, next train**) On a page after the first it counts the rows from the cursor's first key on; on a page
+ordered by an integer group key the source keeps apart, the rows of the groups the page needed (about one page's worth), not the whole
+history. A read of a windowed result through `POST …/query` ((**MemExact, next train**) its own route is retired) is complete for any range: groups at or after the horizon come from the result, the rest from
 the source ([Materialized Queries](../guides/materialized.md)).
 
 **JSON written from the columns (**ColumnarRead, 0.3.0**):** the JSON answer is written straight from the query's columns into the response and sent as they are written (chunked), instead of being built whole first. (**Query-3, next train**) A `Double` / `Float32` result cell that is `NaN` or infinite, which a JSON number cannot be, is the string `"NaN"`, `"Infinity"` or `"-Infinity"` — a finite value is a number and a null is `null`, and the column's `types` entry says the column is a float. Before, such a cell was a `500 INTERNAL_ERROR`. Column-batch frames carry these values as they are.
