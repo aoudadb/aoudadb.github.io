@@ -4734,7 +4734,7 @@ table's rows and schema. No credential: `401`. A table that does not exist (name
 | `rowCount` | number | The total live row count — the same number as `GET …/tables`. |
 | `memory.hotBytes` | number | Bytes of the table's hot (in-memory) segments. |
 | `memory.writeBufferBytes` | number | Bytes of rows written and not yet flushed to a segment. |
-| `memory.cacheBytes` | number | Bytes of the table's pages in the database's read cache: since **MemExact, next train** the pool pages holding them, each the smallest page class (4 KiB … 2 MiB) that holds its page. |
+| `memory.cacheBytes` | number | Bytes of the table's pages in the database's read cache: since **MemExact, next train** the pool memory each occupies — a slot of 256 B … 2 KiB in a shared 4 KiB pool page for a page of up to 2 KiB, else the smallest pool page (4 KiB … 2 MiB) that holds it. |
 | `memory.totalBytes` | number | The sum of the three. `0` means nothing of the table is resident. The database-wide consumers the server charges per kind (primary-key index, key map, bloom filters, dictionaries, vector indexes) are **not** in it; `GET /api/server/memory` has them per database. |
 | `storage.hotSegments` | number | Hot segments (in memory, also flushed to disk). |
 | `storage.coldSegments` | number | Cold segments (compressed, on disk). |

@@ -60,11 +60,13 @@ page pool, each database, and below it every running unit's grant, the reservati
 of the parts not yet on pages.
 
 **The page cache is on pages** (**MemExact, next train**): the first owner whose data lives in the page pool. Each database's cache is
-its account `page-cache`, and a cached page is read from its file straight into one pool page — the smallest of 4 KiB, 16 KiB, 64 KiB,
-256 KiB, 1 MiB and 2 MiB that holds it. The account's number is those pages, exact (a page a running read still holds counts until the
-read lets it go), and its limit is the cache's `T12`, so the cache never holds more than its cap. Because a cached page occupies a whole
-pool page, the same `T12` holds fewer cached pages than their raw sizes add up to — the account's numbers are what the memory costs. A
-cached page larger than 2 MiB is read but not kept.
+its account `page-cache`, and a cached page is read from its file straight into pool memory: a page of up to 2 KiB into a slot — 256,
+512, 1,024 or 2,048 bytes — of a 4 KiB pool page it shares with cached pages of the same slot size, a larger one into a pool page of its
+own, the smallest of the ten sizes from 4 KiB to 2 MiB (each a power of two) that holds it. The account's number is the pool pages it
+holds, exact (a page a running read still holds counts until the read lets it go; a shared pool page is given back with its last slot),
+and its limit is the cache's `T12`, so the cache never holds more than its cap. Because a cached page occupies a whole slot or pool page,
+the same `T12` holds fewer cached pages than their raw sizes add up to — the account's numbers are what the memory costs. A cached page
+larger than 2 MiB is read but not kept.
 
 ## Small hosts (under 1 GB)
 
@@ -519,7 +521,7 @@ nothing.
 it will touch before it reads them. If they fit in the database's page cache (`T12`), every page it reads is kept,
 as before. If they do not — a full pass over a table many times the cache, such as a GROUP BY over 100 M rows —
 the read keeps pages until it **holds** half the cache and reads the rest into buffers it hands back as soon as
-each page is decoded (half counted in the cache's own unit — the pool page each cached page occupies — **MemExact, next train**). The pages it finds already cached count toward that half (**Lead S22a, 0.6.0**), so
+each page is decoded (half counted in the cache's own unit — the slot or pool page each cached page occupies — **MemExact, next train**). The pages it finds already cached count toward that half (**Lead S22a, 0.6.0**), so
 repeating the read hits the half its first run kept and keeps nothing more; the other half keeps what other reads
 had. An export streamed as column-batch frames (a `/query` with no page that asks for frames with `Accept`) is one
 read for this rule, however many batches the server scans it in (**Lead S22a, 0.6.0**: before, each batch counted as a read
