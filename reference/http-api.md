@@ -4734,7 +4734,7 @@ table's rows and schema. No credential: `401`. A table that does not exist (name
 | `rowCount` | number | The total live row count — the same number as `GET …/tables`. |
 | `memory.hotBytes` | number | Bytes of the table's hot (in-memory) segments. |
 | `memory.writeBufferBytes` | number | Bytes of rows written and not yet flushed to a segment. |
-| `memory.cacheBytes` | number | Bytes of the table's pages in the database's read cache. |
+| `memory.cacheBytes` | number | Bytes of the table's pages in the database's read cache: since **MemExact, next train** the pool pages holding them, each the smallest page class (4 KiB … 2 MiB) that holds its page. |
 | `memory.totalBytes` | number | The sum of the three. `0` means nothing of the table is resident. The database-wide consumers the server charges per kind (primary-key index, key map, bloom filters, dictionaries, vector indexes) are **not** in it; `GET /api/server/memory` has them per database. |
 | `storage.hotSegments` | number | Hot segments (in memory, also flushed to disk). |
 | `storage.coldSegments` | number | Cold segments (compressed, on disk). |
@@ -6466,7 +6466,9 @@ The governor's ledger covers every holder the engine keeps on purpose. Besides t
 in `reservedByCategory`), each database charges its caches, registries and queues to it as **consumers**: the page cache, the
 bloom store, segment handles, cold segment metadata, catalog shards, flushed hot segments, change rings, materialized-query
 update queues, the sparse primary-key index, the L3 key map, graph and vector buffers, and what a table keeps between merges.
-Consumer charges are sampled on the governor's reconciliation tick (every 10 s) and on every pass of the memory broker.
+Consumer charges are sampled on the governor's reconciliation tick (every 10 s) and on every pass of the memory broker — except the
+page cache's, which is not sampled (**MemExact, next train**): it is the pool pages its account holds, exact at every page
+(`GET /api/server/memory/accounts`, below).
 
 Each consumer also reports what it could **release** on request — the page cache, bloom indexes, segment handles, cold segment
 metadata, catalog shards and cold sparse-PK entries by dropping them (they are re-read from disk on next use), hot segments by
@@ -6605,7 +6607,7 @@ charges of the parts not yet on pages are accounts too, each saying what its num
 | `timestamp` | string | When the tree was read. |
 
 An **account**: `name`, `path` (`pool/<database>/<name>`), `kind` (`pool`, `database`, `owner`, `operator`), `basis` (`pool` and
-`database`: sums; `pages`: an owner's pages, exact; `grant`: a running unit's granted memory — its minimum and its limit; `lease`: a
+`database`: sums; `pages`: an owner's pages, exact — the page cache's `page-cache` account under each database, whose `consumer` is `PageCache` (**MemExact, next train**); `grant`: a running unit's granted memory — its minimum and its limit; `lease`: a
 reservation by category and class; `consumer`: a sampled charge of a part not yet on pages), `usedBytes`, `creditBytes`, `heldBytes`,
 `chargedBytes`, `minimumBytes`, `limitBytes` (null when unbounded), `peakBytes`, `spillBytes`, `subtreeSpillBytes`, `spillPeakBytes`,
 `spillLimitBytes` (null when unbounded), `category` and `workClass` (a lease's or a grant's), `consumer` (a consumer's kind), and
