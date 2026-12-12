@@ -2556,8 +2556,10 @@ answer is the same either way. It is in the frame response's end frame too (**Le
 
 **`stats.windowCompletionRows` (**Horizon, 0.5.0**):** a read of a windowed materialized query's result that reached below
 its horizon — the number of source rows read to compute that part with the query's own build code. Omitted when nothing was
-computed. (**MemExact, next train**) On a page after the first it counts the rows from the cursor's first key on; on a page ordered by
-an integer group key the source keeps apart, the rows of the groups the page needed (about one page's worth), not the whole history. A read of a windowed result through `POST …/query` ((**MemExact, next train**) its own route is retired) is complete for any range: groups at or after the horizon come from the result, the rest from
+computed. It counts the source rows the computation folded — those the read's predicate, pushed to the source, selected — not every
+row its scan decoded. (**MemExact, next train**) On a page after the first it counts the rows from the cursor's first key on; on a page
+ordered by an integer group key the source keeps apart, the rows of the groups the page needed (about one page's worth), not the whole
+history. A read of a windowed result through `POST …/query` ((**MemExact, next train**) its own route is retired) is complete for any range: groups at or after the horizon come from the result, the rest from
 the source ([Materialized Queries](../guides/materialized.md)).
 
 **JSON written from the columns (**ColumnarRead, 0.3.0**):** the JSON answer is written straight from the query's columns into the response and sent as they are written (chunked), instead of being built whole first. (**Query-3, next train**) A `Double` / `Float32` result cell that is `NaN` or infinite, which a JSON number cannot be, is the string `"NaN"`, `"Infinity"` or `"-Infinity"` — a finite value is a number and a null is `null`, and the column's `types` entry says the column is a float. Before, such a cell was a `500 INTERNAL_ERROR`. Column-batch frames carry these values as they are.
