@@ -19,11 +19,45 @@ Aouda treats `MaxTotalRamBytes` as a **process RSS ceiling**, not an advisory su
 > above the setting, `MALLOC_ARENA_MAX=2`) is no longer needed. The startup log states the reserve and the arena cap, and every
 > lowering of the heap's limit is logged with the reading behind it.
 >
+> **What "outside the heap" is measured as (MemExact, next train).** The memory outside the GC heap is no longer read as
+> anonymous RSS less the GC's committed bytes — which would count Aouda's own page pool as overhead and lower the heap twice for
+> every page it commits. The server reads `/proc/self/smaps` once a minute and adds up the runtime's own mappings by class (thread
+> stacks, JIT code, malloc arenas and the rest), leaving out the page pool's named mappings and the GC's regions; the heap's limit is
+> the ceiling less that reading's high-water (plus slack) less the pool's committed bytes. Every 10 s anonymous RSS is reconciled
+> against the three (`reconciliation.process` on `GET /api/server/memory`): more than `max(16 MiB, 2 %)` of the ceiling unexplained
+> is counted as a breach and logged as a warning.
+>
 > **Only an explicit ceiling is held this way (BL-983, 0.4.0).** The heap's limit is lowered at runtime only when
 > `MaxTotalRamBytes` is set — in configuration, with `--max-memory`, or by a live resize. A budget the server derives from the host
 > (the default) already leaves the rest of the grant outside it (30 % of a container's limit), and its heap limit stays fixed for
 > the process's life: lowering it as well left a 512 MB container's heap too small for materialized-query maintenance. The startup log
 > says which applies.
+
+## The budget follows the cgroup (**MemExact, next train**)
+
+At a cgroup's `memory.max` the kernel does not fail an allocation — it runs the OOM killer — and at `memory.high` it throttles. So
+the server stays under the lower of the two **by its own count**, and reads them as they change, not once at boot:
+
+- The **effective total** is `MaxTotalRamBytes` (or the derived 70 % of the cgroup's limit) capped by the lowest `memory.max` /
+  `memory.high` on the process's cgroup path less a headroom of `max(64 MiB, 5 %)` of the limit. The cgroup is re-read every 10 s
+  and when its `memory.events` changes; a lowered limit shrinks the budget through the same drain a live resize uses (caches
+  released, running work spilling, new work waiting), and a raised one gives the room back. A shrink the GC refuses at first is
+  retried every tick until it lands — the cgroup's limit is the promise. Nothing of it is persisted: the configured value stays
+  what you set.
+- The server's **page pool** commits memory only while the cgroup's limit less what the kernel cannot reclaim (`memory.current` less
+  its page cache, which the kernel reclaims before it kills) keeps that headroom free.
+- **PSI**: `memory.pressure`'s `some avg10` at 10 % or more wakes the memory broker to release caches early. It refuses nothing.
+
+`GET /api/server/memory`'s `budget` says which number is in force and why (`configured`, `derived`, `memory.max`, `memory.high`),
+the last change, and the cgroup's `memory.events` (`high`, `max`, `oom`, `oom_kill`). On Windows and without a cgroup v2 the
+configured or derived total applies as before.
+
+**Who waits for memory.** Work asks for memory before it starts; what does not fit waits in its class's queue, bounded by its timeout
+and then refused `503 MEMORY_BUDGET_EXCEEDED` with a `Retry-After`. `GET /api/server/memory/accounts` lists every waiter — its
+class, database, minimum and desired bytes, since when, its place and whether the process's room or its database's cap holds it —
+and each class's waits, total wait time and refusals since start. It also shows the server's memory as a **tree of accounts**: the
+page pool, each database, and below it every running unit's grant, the reservations by category and class, and the sampled charges
+of the parts not yet on pages.
 
 ## Small hosts (under 1 GB)
 
