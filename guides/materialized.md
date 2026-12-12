@@ -449,7 +449,10 @@ resume point written by another version is never read. A build that publishes, o
 **A load into a source that held nothing before it is a batch build too** (the first load into a fresh table): the table's pass
 hands the query to the rebuild rather than folding the load's every group itself. Any later load is folded, or applied as inserts,
 by the pass, as before — also into a result that is still empty, such as a `filter` whose predicate matches nothing yet or a
-windowed query while history below its window loads, which a whole build at every load would have read in full each time. Every
+windowed query while history below its window loads, which a whole build at every load would have read in full each time. A
+query built on such a query's result (a `topNPerGroup` over a rollup) is rebuilt from the new result once it publishes, as after any
+whole build of its upstream: until then it is behind, and a `:commit` that waits for the load's queries (`mqWaitMs`) does not wait
+for it — `mqStatus` is `"behind"` as soon as the others are current (**MqConverge, next train**). Every
 column type a query can group, order or aggregate by is folded (**MqConverge, next train**; until then a group-by over a `Double`, a `min`,
 `max` or order over a string or a bool, an unsigned, `Date`, `Guid` or `Decimal128` column and more than four group-by parts were not).
 Not yet a batch build: a query over another query's windowed result, a query that selects an array or vector column, and a grouping of more than 64 parts. Those keep the build that partitions and spills
