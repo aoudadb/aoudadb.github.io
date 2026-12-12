@@ -27,6 +27,34 @@ Aouda treats `MaxTotalRamBytes` as a **process RSS ceiling**, not an advisory su
 > against the three (`reconciliation.process` on `GET /api/server/memory`): more than `max(16 MiB, 2 %)` of the ceiling unexplained
 > is counted as a breach and logged as a warning.
 >
+> (**MqConverge, next train**) **The heap's limit is never lowered into the GC's working room.** On .NET 10.0.16 a Server GC
+> collecting at its heap hard limit can crash the process with a segfault inside the runtime (a runtime bug, not Aouda's): after a
+> collection it needs a fresh memory region for each generation it emptied, on each of its heaps, and at the limit it cannot get one.
+> The room it needs therefore depends on the GC's shape, not on the size of the heap: three regions for each GC heap, plus 16 MiB, at
+> least 32 MiB. It is kept above what the runtime itself counts against its limit, which is more than the committed bytes the GC
+> reports: the runtime also counts its own bookkeeping (card, brick and mark tables, about 1 % of the heap), so the server adds 1/64
+> of the committed bytes to them. The GC has one heap per core (the most it can use; the Workstation GC has one) and 4 MiB regions on any host with
+> more than about 40 MiB of memory per core. The startup line "Runtime GC configuration" states the room, its heap count and its region
+> size. The server lowers the heap's limit only as far as leaves that room above what the GC has committed (and, for the native
+> reserve, at least 5 % of it, the heap watchdog's headroom), and it no longer forces a collection with less than that room free.
+> A live shrink is held to the same line.
+>
+> What the heap's limit keeps free, as a part of the limit when the heap fills it (the room, and the bookkeeping's 1/64):
+>
+> | GC shape | Room | At a 448 MiB ceiling | At 1 GiB | At 16 GiB | At 100 GiB |
+> |---|---|---|---|---|---|
+> | 16 cores, Server GC (4 MiB regions) | 209.5 MiB | 48 % of it | 22 % | 2.8 % | 1.8 % |
+> | 4 cores | 64.4 MiB | 16 % | 7.8 % | 2.0 % | 1.6 % |
+> | 2 cores | 40.2 MiB | 10.5 % | 5.5 % | 1.8 % | 1.6 % |
+> | Workstation GC | 32 MiB | 8.7 % | 4.7 % | 1.8 % | 1.6 % |
+>
+> At a large heap this holds back far less than the fifth of the limit the first version of this guard kept. At a small ceiling on a
+> many-core host it can hold back more than the native reserve may lower: the heap's limit then stays where it is, and the process may
+> run above an explicit ceiling rather than put the GC where it can crash. Below about 1 GiB on such a host, memory outside the heap
+> (with the Server GC, mostly the GC's own per-heap bookkeeping) can take half an explicit ceiling, so the heap runs at its limit and
+> the process can still die there. This was reproduced at 448 MiB with a heavy materialized-query load: avoid ceilings that small
+> for such a load, or give the server fewer cores (BL-2147).
+>
 > **Only an explicit ceiling is held this way (BL-983, 0.4.0).** The heap's limit is lowered at runtime only when
 > `MaxTotalRamBytes` is set — in configuration, with `--max-memory`, or by a live resize. A budget the server derives from the host
 > (the default) already leaves the rest of the grant outside it (30 % of a container's limit), and its heap limit stays fixed for
@@ -419,6 +447,9 @@ not warn.
 (**BL-784, 0.3.0**) **A runtime shrink checks the live heap first.** A shrink is refused when its heap limit would put
 the live heap above 85 % of it, and a shrink that cannot drain within 10 minutes is rejected and the budget restored. Before,
 such a shrink stayed `Pending` for ever.
+(**MqConverge, next train**) At its end, after the drain, a shrink is also rejected when the new heap limit would leave less
+than the GC's working room above what the runtime counts (above: three regions a GC heap, plus 16 MiB, above what the GC has
+committed and 1/64 of it for the runtime's bookkeeping; before, only a limit below committed was rejected), and the budget is restored: the rejection gives the reason and the committed bytes.
 
 (**BL-783, 0.3.0**) The bloom-index cache shows in `bloomFilterBytes`, counts in the database's usage, and its size scales
 with the budget.
