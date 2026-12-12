@@ -427,7 +427,9 @@ holding a fixed few MB whatever the result's size — no accumulator of every gr
 that do not fit a worker go to partition files under the database's `tmp/batchfold/`, removed when the build ends (and at the next
 open after a crash). A `filter` folds nothing: its workers hand the rows the scan selects (its predicate is the scan's) to its
 writer, projected to its `selectColumns` and the source's key, as its build always wrote them. The rows a worker has finished and
-not yet written are held inside its fixed share too (a quarter of it, whatever the result's size).
+not yet written are held inside its fixed share too (a quarter of it), plus the memory the budget grants at once for the rows that keep a
+result in few segments; when the budget refuses that, the build holds them anyway, up to a fixed number of rows, and counts the excess as
+over its grant, as a write past its grant does, so that a result is never split into more segments than a read can take whole.
 The finished groups and rows are written into segments as above. A result without a window has **each segment in its key order**, whichever worker or partition finished them (**MqConverge, next train**; until then a build on more than one worker wrote its workers' groups mixed, and its segments carried no key order for a read to use); a windowed result, whose segments are cut by time, is still written a segment a time slice in no key order. Every query of the type over one source shares the scan.
 **A load into such a result that holds no row is a batch build too**: the table's pass hands the query to the rebuild rather than
 folding the load's every group itself; a load into a result that holds rows is folded by the pass, as before (a `filter`'s load is
