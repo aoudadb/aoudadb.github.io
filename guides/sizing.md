@@ -20,12 +20,28 @@ Aouda treats `MaxTotalRamBytes` as a **process RSS ceiling**, not an advisory su
 > lowering of the heap's limit is logged with the reading behind it.
 >
 > (**MqConverge, next train**) **The heap's limit is never lowered into the GC's working room.** On .NET 10.0.16 a Server GC
-> collecting at its heap hard limit can crash the process with a segfault inside the runtime (a runtime bug, not Aouda's). The
-> server now lowers the heap's limit only as far as leaves a fifth of it beyond what the GC has committed, and it no longer forces a
-> collection on a heap fuller than that. A live shrink is held to the same line. While the heap is large, the process therefore takes
-> longer to come down under an explicit ceiling. Below about 1 GiB, memory outside the heap (with the Server GC, mostly the GC's own
-> per-heap bookkeeping) can take half an explicit ceiling, so the heap runs at its limit and the process can still die there. This was
-> reproduced at 448 MiB with a heavy materialized-query load: avoid ceilings that small for such a load (BL-2147).
+> collecting at its heap hard limit can crash the process with a segfault inside the runtime (a runtime bug, not Aouda's): after a
+> collection it needs a fresh memory region for each generation it emptied, on each of its heaps, and at the limit it cannot get one.
+> The room it needs therefore depends on the GC's shape, not on the size of the heap: three regions for each GC heap, plus 16 MiB, at
+> least 32 MiB. The GC has one heap per core (the most it can use; the Workstation GC has one) and 4 MiB regions on any host with
+> more than about 40 MiB of memory per core. The startup line "Runtime GC configuration" states the room, its heap count and its region
+> size. The server lowers the heap's limit only as far as leaves that room above what the GC has committed (and, for the native
+> reserve, at least 5 % of it, the heap watchdog's headroom), and it no longer forces a collection with less than that room free.
+> A live shrink is held to the same line.
+>
+> | GC shape | Room | At a 448 MiB ceiling | At 1 GiB | At 16 GiB | At 100 GiB |
+> |---|---|---|---|---|---|
+> | 16 cores, Server GC (4 MiB regions) | 209.5 MiB | 47 % of it | 20 % | 1.3 % | 0.2 % |
+> | 4 cores | 64.4 MiB | 14 % | 6.3 % | 0.4 % | 0.06 % |
+> | 2 cores | 40.2 MiB | 9 % | 3.9 % | 0.25 % | 0.04 % |
+> | Workstation GC | 32 MiB | 7 % | 3.1 % | 0.2 % | 0.03 % |
+>
+> At a large heap this holds back far less than the fifth of the heap the first version of this guard kept. At a small ceiling on a
+> many-core host it can hold back more than the native reserve may lower: the heap's limit then stays where it is, and the process may
+> run above an explicit ceiling rather than put the GC where it can crash. Below about 1 GiB on such a host, memory outside the heap
+> (with the Server GC, mostly the GC's own per-heap bookkeeping) can take half an explicit ceiling, so the heap runs at its limit and
+> the process can still die there. This was reproduced at 448 MiB with a heavy materialized-query load: avoid ceilings that small
+> for such a load, or give the server fewer cores (BL-2147).
 >
 > **Only an explicit ceiling is held this way (BL-983, 0.4.0).** The heap's limit is lowered at runtime only when
 > `MaxTotalRamBytes` is set — in configuration, with `--max-memory`, or by a live resize. A budget the server derives from the host
@@ -384,9 +400,9 @@ not warn.
 (**BL-784, 0.3.0**) **A runtime shrink checks the live heap first.** A shrink is refused when its heap limit would put
 the live heap above 85 % of it, and a shrink that cannot drain within 10 minutes is rejected and the budget restored. Before,
 such a shrink stayed `Pending` for ever.
-(**MqConverge, next train**) At its end, after the drain, a shrink is also rejected when what the GC has committed would
-fill more than 80 % of the new heap limit (before, only above all of it), and the budget is restored: the rejection gives the
-reason and the committed bytes.
+(**MqConverge, next train**) At its end, after the drain, a shrink is also rejected when the new heap limit would leave less
+than the GC's working room above what the GC has committed (above: three regions a GC heap, plus 16 MiB; before, only a limit
+below committed was rejected), and the budget is restored: the rejection gives the reason and the committed bytes.
 
 (**BL-783, 0.3.0**) The bloom-index cache shows in `bloomFilterBytes`, counts in the database's usage, and its size scales
 with the budget.
