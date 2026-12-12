@@ -6558,7 +6558,7 @@ released them; the difference reads two to three times the real gap (**WorkloadC
 
 #### The readings and the budget's source (**MemExact, next train**)
 
-Two blocks on `GET /api/server/memory`, both absent from an older server:
+Three blocks on `GET /api/server/memory`, absent from an older server:
 
 **`reconciliation`** — three readings taken every sampling tick (10 s), each with its tolerance and its breaches since start (a breach
 is also logged as a warning, at most one a second):
@@ -6580,6 +6580,9 @@ is also logged as a warning, at most one a second):
 | `budget.cgroupHeadroomBytes` | integer or null | `max(64 MiB, 5 %)` of the cgroup's limit; null without one. |
 | `budget.lastChange` | object or null | `fromBytes`, `toBytes`, `atUtc`, `reason`, `status` (`Applied`, `Pending` while draining, `Rejected` — retried every tick when the cgroup asked). |
 | `budget.cgroup` | object or null | The last reading of the process's cgroup v2: `maxBytes`, `highBytes`, `limitBytes` (the lower), `currentBytes`, `fileBytes` (page cache), `unreclaimableBytes`, `eventsHigh`, `eventsMax`, `eventsOom`, `eventsOomKill`, `pressureSomeAvg10`, `atUtc`. Null without a cgroup v2 (or on Windows). |
+
+**`admission`** — every request waiting for memory now and each class's counters since start: the same object as
+`GET /api/server/memory/accounts`' `admission` (below).
 
 A page the server's page pool cannot give (an account at its limit, the pool full, or the cgroup's headroom) is refused
 **503 `MEMORY_BUDGET_EXCEEDED`** with a `Retry-After`, as every memory refusal is.
