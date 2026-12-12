@@ -6513,6 +6513,11 @@ the floored budget.
 | `heapFit.maintenanceUntrackedBytes` | top level | integer | What background and maintenance work's room deducts now: `untrackedAtLastGen2Bytes` while a hard limit is bound, else `0`. |
 | `heapFit.maintenanceRoomBytes` | top level | integer | The room a maintenance grant is tested against now, before what the ledger already holds: the smaller of the ceiling and the line, less the held reserve, the apply reserve, the maintenance reserve (**MqConverge B2, next train**) and `heapFit.maintenanceUntrackedBytes`. |
 | `heapOutOfMemoryByComponent` | top level | object | Heap out-of-memory errors since the server started, each counted once, by the engine component that was allocating when it was thrown (not again where an `await` or a catch passed it on) (`other` past 64 names, `unattributed` with none). An out-of-memory error lands on whoever allocates next: this says where the heap ran out, not what filled it. |
+| `minimumCeiling.minimumBytes` | top level | integer | (**MqConverge, next train**) The smallest explicit ceiling at which a heavy materialized-query load ran without the process dying, for this server's GC shape (the [sizing guide](../guides/sizing.md)'s minimum: 1 GiB on 16 cores, carried to other core counts by the GC's working room). |
+| `minimumCeiling.ceilingBytes` | top level | integer | The ceiling it is judged against: the one in force (`serverMaxBytes`, after a live resize). |
+| `minimumCeiling.ceilingIsExplicit` | top level | boolean | Whether the ceiling is the operator's (`Aouda:Memory:MaxTotalRamBytes`, `--max-memory`) rather than derived from the host. A derived ceiling is never judged. |
+| `minimumCeiling.materializedQueries` | top level | integer | The materialized queries the open databases hold. |
+| `minimumCeiling.below` | top level | boolean | `true` when an explicit ceiling is under `minimumBytes` and at least one materialized query is defined. The server then logs a warning at start and at every create of a materialized query; it refuses nothing. |
 
 #### Grants, the queue and the held reserve (**WorkloadCore S06, 0.3.0**)
 
