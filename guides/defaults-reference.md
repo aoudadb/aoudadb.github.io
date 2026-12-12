@@ -415,7 +415,7 @@ are hexadecimal). See [Sizing — garbage collection and the thread pool](sizing
 | Setting | Default | Override | Why |
 |---|---|---|---|
 | Server GC | on | `DOTNET_gcServer=0` | one heap per core; the write and read paths allocate in parallel |
-| Heap hard limit | 85 % of the memory the process may use | — (the memory budget lowers it further) | a second ceiling under the governed budget |
+| Heap hard limit | 85 % of the memory the process may use | — (the memory budget lowers it further) | a second ceiling under the governed budget. (**MqConverge, next train**) It is never lowered so far that what the GC has committed would fill more than 80 % of it: a .NET 10 Server GC at its hard limit can crash the process |
 | DATAS (dynamic adaptation) | on | `DOTNET_GCDynamicAdaptationMode=0` | the heap count and gen-0 budget follow the load, not the core count; off is cheaper on a bulk load but keeps one heap per visible core |
 | Thread-pool spin limit | **10** (.NET's default 70) (**LoadScan, 0.5.0**) | `DOTNET_ThreadPool_UnfairSemaphoreSpinLimit=46` (hexadecimal) | idle workers spin less before they sleep: 6–11 % less CPU per row on a steady bulk load, 15–20 % on a fresh server's first million; reads within ±10 % |
 

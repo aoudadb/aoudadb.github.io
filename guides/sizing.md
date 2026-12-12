@@ -19,6 +19,14 @@ Aouda treats `MaxTotalRamBytes` as a **process RSS ceiling**, not an advisory su
 > above the setting, `MALLOC_ARENA_MAX=2`) is no longer needed. The startup log states the reserve and the arena cap, and every
 > lowering of the heap's limit is logged with the reading behind it.
 >
+> (**MqConverge, next train**) **The heap's limit is never lowered into the GC's working room.** On .NET 10.0.16 a Server GC
+> collecting at its heap hard limit can crash the process with a segfault inside the runtime (a runtime bug, not Aouda's). The
+> server now lowers the heap's limit only as far as leaves a fifth of it beyond what the GC has committed, and it no longer forces a
+> collection on a heap fuller than that. A live shrink is held to the same line. While the heap is large, the process therefore takes
+> longer to come down under an explicit ceiling. Below about 1 GiB, memory outside the heap (with the Server GC, mostly the GC's own
+> per-heap bookkeeping) can take half an explicit ceiling, so the heap runs at its limit and the process can still die there. This was
+> reproduced at 448 MiB with a heavy materialized-query load: avoid ceilings that small for such a load (BL-2147).
+>
 > **Only an explicit ceiling is held this way (BL-983, 0.4.0).** The heap's limit is lowered at runtime only when
 > `MaxTotalRamBytes` is set — in configuration, with `--max-memory`, or by a live resize. A budget the server derives from the host
 > (the default) already leaves the rest of the grant outside it (30 % of a container's limit), and its heap limit stays fixed for
@@ -376,6 +384,9 @@ not warn.
 (**BL-784, 0.3.0**) **A runtime shrink checks the live heap first.** A shrink is refused when its heap limit would put
 the live heap above 85 % of it, and a shrink that cannot drain within 10 minutes is rejected and the budget restored. Before,
 such a shrink stayed `Pending` for ever.
+(**MqConverge, next train**) At its end, after the drain, a shrink is also rejected when what the GC has committed would
+fill more than 80 % of the new heap limit (before, only above all of it), and the budget is restored: the rejection gives the
+reason and the committed bytes.
 
 (**BL-783, 0.3.0**) The bloom-index cache shows in `bloomFilterBytes`, counts in the database's usage, and its size scales
 with the budget.
