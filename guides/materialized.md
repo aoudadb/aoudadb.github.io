@@ -435,7 +435,7 @@ not yet written are held inside its fixed share too (a quarter of it), plus the 
 result in few segments; when the budget refuses that, the build holds them anyway, up to a fixed number of rows and at most as much
 again as its workers' own memory, and counts the excess as over its grant, as a write past its grant does, so that a result is not
 split into more segments than a read can take whole. Past that, the rows are written as a segment of their own.
-The finished groups and rows are written into segments as above. A result without a window has **each segment in its key order**, whichever worker or partition finished them (**MqConverge, next train**; until then a build on more than one worker wrote its workers' groups mixed, and its segments carried no key order for a read to use); a windowed result, whose segments are cut by time, is still written a segment a time slice in no key order, and so is a `topNPerGroup`'s, which is keyed by its source's key. Every query of these types over one source shares the scan.
+The finished groups and rows are written into segments as above. A result without a window has **each segment in its key order**, whichever worker or partition finished them (**MqConverge, next train**; until then a build on more than one worker wrote its workers' groups mixed, and its segments carried no key order for a read to use). The build reads the source's segments in the order of their keys (**MqConverge, next train**), so when their key ranges do not overlap each worker's result segments continue one another: a few segments a worker. **Rows still in the source's write buffer have no order:** while a trickle of commits lands during the build, every group is folded by its key's hash, and the result is written in many small segments (a daily candle of two million groups: about a thousand). A windowed result, whose segments are cut by time, is still written a segment a time slice in no key order, and so is a `topNPerGroup`'s, which is keyed by its source's key. Every query of these types over one source shares the scan.
 **A batch build resumes** (**MqConverge, next train**). It reads its source a few million rows at a time, and after each such
 chunk it checkpoints: the groups its workers hold go to their partition files, the result rows written so far are committed, and
 a resume point naming both and the source segments read is written under `tmp/batchfold/cursors/`. A build stopped for capacity
@@ -449,7 +449,10 @@ resume point written by another version is never read. A build that publishes, o
 **A load into a source that held nothing before it is a batch build too** (the first load into a fresh table): the table's pass
 hands the query to the rebuild rather than folding the load's every group itself. Any later load is folded, or applied as inserts,
 by the pass, as before — also into a result that is still empty, such as a `filter` whose predicate matches nothing yet or a
-windowed query while history below its window loads, which a whole build at every load would have read in full each time. Every
+windowed query while history below its window loads, which a whole build at every load would have read in full each time. A
+query built on such a query's result (a `topNPerGroup` over a rollup) is rebuilt from the new result once it publishes, as after any
+whole build of its upstream: until then it is behind, and a `:commit` that waits for the load's queries (`mqWaitMs`) does not wait
+for it — `mqStatus` is `"behind"` as soon as the others are current (**MqConverge, next train**). Every
 column type a query can group, order or aggregate by is folded (**MqConverge, next train**; until then a group-by over a `Double`, a `min`,
 `max` or order over a string or a bool, an unsigned, `Date`, `Guid` or `Decimal128` column and more than four group-by parts were not).
 Not yet a batch build: a query over another query's windowed result, a query that selects an array or vector column, and a grouping of more than 64 parts. Those keep the build that partitions and spills
