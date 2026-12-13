@@ -136,8 +136,9 @@ segment uses (a dictionary of the distinct values where that is smaller), so a t
 or two a row; an array column is its payloads and four bytes a row. A hot segment loads from its file straight into those pages. The account's number is the pages, exact — what was an estimate
 (a string at two bytes a character, a hot segment loaded from disk counted at its file's length) is gone — and the ledger's
 `HotSegments` charge is that account (`GET /api/server/memory/accounts`: `basis: pages`). A page the account cannot get — the
-database's cap reached — refuses that flush or load the same way a refused reservation did before (the flush or the activation is
-retried, and a read never answers fewer rows). A segment the broker demotes, a coalesce merges or a retirement drops gives its pages
+database's cap reached — seals that flush cold, as a refused hot admission does (a `HotOnly` table's flush is retried instead), refuses
+a load (the activation is retried), and leaves a promotion, a hot coalesce, a column type rewrite or a bulk load's hot copy undone: the
+rows stay where they were, and a read never answers fewer rows. A segment the broker demotes, a coalesce merges or a retirement drops gives its pages
 back when the last read that could still see it ends — not when the garbage collector next runs.
 
 ## Small hosts (under 1 GB)
