@@ -1866,8 +1866,9 @@ worker's share less what the worker holds beside its tables (its part of the fin
 buffers, the rows it is folding), and its pages count inside the grant once. When the account has no page left for the groups a worker
 is about to fold, the worker writes its groups out to its spill files there and goes on — it never holds more than its share. If even an
 empty table cannot take one batch's groups, the rebuild is refused for memory and requeued, resuming from its last checkpoint on fewer
-workers, as any rebuild refused for capacity is. A scan may run one worker more than it was granted; that worker shares a grant with
-another. String values and group keys, and a `topNPerGroup`'s kept rows, are still held outside the pages.
+workers, as any rebuild refused for capacity is. A scan may run one worker more than it was granted; that worker's account is under
+the database's own, counted there like the granted ones. String values and group keys, and a `topNPerGroup`'s kept rows, are still held
+outside the pages.
 
 ### Its memory: a grant, and what happens past it (**WorkloadCore S12, 0.3.0**)
 
