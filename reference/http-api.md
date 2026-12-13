@@ -6378,7 +6378,7 @@ The response is large and has grown with every memory-related release; this sect
 | `hotDrainBytesPerSecond` | number | Resident hot bytes **released** per second by hot→cold demotion, across every database. |
 | `hotDrainStalled` | boolean | `true` when any database's drain **tried and failed** in the last sampling interval. |
 | `processHotCeilingBytes` | integer | The hot ceiling across every open database. **Not** the sum of the per-database ceilings: each database's ceiling has a 32 MB floor, so that sum grows with the database count and can exceed what the runtime will commit. |
-| `processHotResidentBytes` | integer | Resident hot bytes across every open database — the figure `processHotCeilingBytes` bounds. |
+| `processHotResidentBytes` | integer | Resident hot bytes across every open database — the figure `processHotCeilingBytes` bounds. (**MemExact, next train**) A hot segment's bytes are the pages it holds in the database's `hot-tier` account, exact; they were an estimate (a loaded segment its file's length). |
 | `heapSustainedDegradation` | boolean | `true` when a **majority of a sliding window** of samples was above 90 % of the heap limit. |
 | `heapDegradedSinceUtc` | string? | When that began (ISO 8601), or `null` while healthy. |
 | `heapDegradedForSeconds` | number? | How long it has been true. **The field to alert on.** |
@@ -6617,7 +6617,7 @@ charges of the parts not yet on pages are accounts too, each saying what its num
 | `timestamp` | string | When the tree was read. |
 
 An **account**: `name`, `path` (`pool/<database>/<name>`), `kind` (`pool`, `database`, `owner`, `operator`), `basis` (`pool` and
-`database`: sums; `pages`: an owner's pages, exact — the page cache's `page-cache` account under each database, whose `consumer` is `PageCache` (**MemExact, next train**); `grant`: a running unit's granted memory — its minimum and its limit; `lease`: a
+`database`: sums; `pages`: an owner's pages, exact — the page cache's `page-cache` account under each database, whose `consumer` is `PageCache` (**MemExact, next train**), and the hot tier's `hot-tier` account, whose `consumer` is `HotSegments` (**MemExact, next train**: no `consumer.HotSegments` sampled account any more); `grant`: a running unit's granted memory — its minimum and its limit; `lease`: a
 reservation by category and class; `consumer`: a sampled charge of a part not yet on pages), `usedBytes`, `creditBytes`, `heldBytes`,
 `chargedBytes`, `minimumBytes`, `limitBytes` (null when unbounded), `peakBytes`, `spillBytes`, `subtreeSpillBytes`, `spillPeakBytes`,
 `spillLimitBytes` (null when unbounded), `category` and `workClass` (a lease's or a grant's), `consumer` (a consumer's kind), and
