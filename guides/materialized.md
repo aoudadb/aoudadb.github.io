@@ -456,7 +456,7 @@ column type a query can group, order or aggregate by is folded (**MqConverge, ne
 A query over another query's windowed result is a batch build too (**MqConverge, next train**): its source's stored segments and
 the part computed from the source below them are folded once, in one scan with the result's other readers; so is a query that
 selects an array column, whose values are carried through the fold as they are stored. A query the batch build cannot build — one
-that selects a `Vector` column, or groups by more than 64 parts — is refused at create (`400 INVALID_REQUEST`, `cannot be built:
+that carries a `Vector` column (selects it, or keeps the whole row of a source that has one), or groups by more than 64 parts — is refused at create (`400 INVALID_REQUEST`, `cannot be built:
 <reason>`; [§2.11b](#211b-what-a-rebuild-costs-and-what-bounds-it)); until this release those kept an older build that partitioned
 and spilled. Ties on the order column (`first`, `last`, latest- and first-per-key) are
 broken by the source's primary key, as on every other path.
@@ -1866,7 +1866,7 @@ Until this release a query over another query's windowed result, a query that se
 than 64 parts were rebuilt by an older build that held one entry per group in a growing grant, split its groups into partitions
 past it and spilled them to the query's `_build_runs/` directory. That build is deleted: a windowed result is a batch build's
 source (its stored segments and the part computed from its source, folded once), an array column is carried through the fold as
-it is stored, and a definition the batch build cannot build — one that selects a `Vector` column, or groups by more than 64 parts
+it is stored, and a definition the batch build cannot build — one that carries a `Vector` column (selects it, or keeps the whole row of a source that has one), or groups by more than 64 parts
 — is **refused at create** with `400 INVALID_REQUEST`, `Materialized query '<name>' cannot be built: <reason>.`, and nothing is
 registered. What went with it:
 
