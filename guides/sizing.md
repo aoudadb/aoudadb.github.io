@@ -854,8 +854,10 @@ that arrives in a bucket folds into that bucket's one group.
   with nothing rewritten.
 - **A rebuild folds only the window** — it reads its source from the horizon — so its grant ([§ rebuilds](materialized.md#211b-what-a-rebuild-costs-and-what-bounds-it))
   is sized by the window's groups, not the history's.
-- **A read below the horizon is charged to the read's budget**, as its computed groups grow. A part that fits half of what the read
-  may still grow to is folded at once; a larger one in bucket-aligned pieces, one held at a time, as a stored read holds one
+- **A read below the horizon is charged to the read's budget**, as its computed groups grow. (**MqConverge, next train**) That
+  charge is everything the piece holds: the fold's fixed working memory (the batch build's few MB, at most a quarter of the piece's
+  share unless the plan needs more; it spills to the database's temporary directory past that), the groups written, and the copy the read scans, which was
+  uncharged before. A part whose groups and their copy fit half of what the read may still grow to is folded at once; a larger one in bucket-aligned pieces, one held at a time, as a stored read holds one
   segment. A single bucket that alone outgrows the read-path ceiling is refused, as a stored read of that size is —
   `400 STATEMENT_TOO_LARGE` with no `Retry-After`; it was `503` + `Retry-After`, which no retry could satisfy. `stats.windowCompletionRows` says how many source rows the part read. Before the pieces, reading one ticker's minute-candle
   history keyset-paged 10,000 at a time needed 8.5 MB against a 512 MB server's 4 MB read ceiling, and was refused on every retry.
