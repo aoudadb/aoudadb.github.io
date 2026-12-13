@@ -2248,8 +2248,9 @@ What it costs is the caller's question, and visible:
   was charged but its groups were then written a second time into an uncharged copy, and at 100 million rows that copy ran the
   server out of heap. A part whose groups and their copy fit beside the fold's working memory in half of what the read may still grow to is folded at once; a larger one is folded **in pieces** — bucket-aligned ranges of the source's time, all from one pinned view
   of the source, each scanned into the read's result and let go before the next — so a long history holds one piece at a
-  time, as a stored read holds one segment. A single bucket that alone outgrows the read's ceiling is refused (`503` +
-  `Retry-After`) as a stored read of that size is ([sizing](sizing.md#windowed-results)).
+  time, as a stored read holds one segment. A single bucket that alone outgrows the read's ceiling is refused
+  `400 STATEMENT_TOO_LARGE` with no `Retry-After`, as a stored read of that size is; one refused only because other work holds the
+  memory is `503` + `Retry-After` ([sizing](sizing.md#windowed-results)).
 - **A read ordered by the window column with a `LIMIT`** (a keyset page) computes only the pieces it needs, in its own
   direction. An unordered `LIMIT` that the stored part satisfies computes nothing.
 - A windowed query over another windowed result computes its part below `H` from its upstream's answer, which is complete by
