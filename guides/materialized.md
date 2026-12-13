@@ -433,7 +433,7 @@ not yet written are held inside its fixed share too (a quarter of it), plus the 
 result in few segments; when the budget refuses that, the build holds them anyway, up to a fixed number of rows and at most as much
 again as its workers' own memory, and counts the excess as over its grant, as a write past its grant does, so that a result is not
 split into more segments than a read can take whole. Past that, the rows are written as a segment of their own.
-The finished groups and rows are written into segments as above. A result without a window has **each segment in its key order**, whichever worker or partition finished them (**MqConverge, next train**; until then a build on more than one worker wrote its workers' groups mixed, and its segments carried no key order for a read to use). The build reads the source's segments in the order of their keys (**MqConverge, next train**), so when their key ranges do not overlap each worker's result segments continue one another: a few segments a worker. **Rows still in the source's write buffer have no order:** while a trickle of commits lands during the build, every group is folded by its key's hash, and the result is written in many small segments (a daily candle of two million groups: about a thousand). A windowed result, whose segments are cut by time, is still written a segment a time slice in no key order, and so is a `topNPerGroup`'s, which is keyed by its source's key. Every query of these types over one source shares the scan.
+The finished groups and rows are written into segments as above. A result without a window has **each segment in its key order**, whichever worker or partition finished them (**MqConverge, next train**; until then a build on more than one worker wrote its workers' groups mixed, and its segments carried no key order for a read to use). The build reads the source's segments in the order of their keys (**MqConverge, next train**), so when their key ranges do not overlap each worker's result segments continue one another: a few segments a worker. **Rows still in the source's write buffer** — a trickle of commits landing during the build — are read first and their groups noted, and the segments are still folded in order: a group the buffer also holds is finished together with the buffer's rows (**MqConverge, next train**; until then one buffered row made every group fold by its key's hash, and a daily candle of two million groups was written in about a thousand segments). A buffer of more rows than a worker holds groups is not read first, and the build folds by hash. A build that folds by hash (overlapping segments, a grouping that skips the sort's first column, a large buffer) writes each of its partitions in key order as one run of segments — a few segments a partition, not one for each table of groups it merged (**MqConverge, next train**). A windowed result, whose segments are cut by time, is still written a segment a time slice in no key order, and so is a `topNPerGroup`'s, which is keyed by its source's key. Every query of these types over one source shares the scan.
 **A batch build resumes** (**MqConverge, next train**). It reads its source a few million rows at a time, and after each such
 chunk it checkpoints: the groups its workers hold go to their partition files, the result rows written so far are committed, and
 a resume point naming both and the source segments read is written under `tmp/batchfold/cursors/`. A build stopped for capacity
@@ -441,7 +441,8 @@ a resume point naming both and the source segments read is written under `tmp/ba
 `:refresh`, or the rebuild after a restart — reads only the segments it had not read. After a memory failure that attempt runs on
 at most half the workers. The resume point is not used, and the build reads its source from the first row (counted in
 `restartsFromRowZero`, [below](#rebuild-loop)), when a segment it read has changed since (a row deleted from it, or compacted or
-merged into another), when rows were added in the key range of a segment it folded in key order, when a query's definition,
+merged into another), when rows were added in the key range of a segment it folded in key order, when it folded a segment in key order and the source's
+write buffer now holds rows (a trickle: the buffer may hold a group that segment already wrote, **MqConverge, next train**), when a query's definition,
 result columns, window or retention cut moved, or when the queries rebuilt together over the source are no longer the same set. A
 resume point written by another version is never read. A build that publishes, or fails for any other reason, removes it.
 **A load into a source that held nothing before it is a batch build too** (the first load into a fresh table): the table's pass
@@ -1857,7 +1858,7 @@ the remedy (raise the database's share). A `topNPerGroup`'s workers hold up to `
 holds more than that share.
 
 **High group cardinality costs disk and time, not memory**: a 1-minute-bucket rollup over years of ticks has one group per
-minute per symbol, and its groups pass through the partition files once. An hourly or daily rollup over the same data is 60× or
+minute per symbol, and its groups pass through the partition files once — and, where a partition holds more groups than a worker merges at once, through its sorted runs once more (a few times for a very large one), merged in key order (**MqConverge, next train**). An hourly or daily rollup over the same data is 60× or
 1440× smaller.
 
 ### Removed with the in-memory build (**MqConverge, next train**)
