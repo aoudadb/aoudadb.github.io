@@ -1864,6 +1864,16 @@ holds more than that share.
 minute per symbol, and its groups pass through the partition files once. An hourly or daily rollup over the same data is 60× or
 1440× smaller.
 
+(**MemExact, next train**) **A worker's share is a limit the memory pool keeps, not a promise.** A worker's group tables are pool
+pages on its own account, `fold.worker.<i>`, under its grant's account in `GET /api/server/memory/accounts`; the account's limit is the
+worker's share less what the worker holds beside its tables (its part of the finished rows waiting for the writer, its spill files'
+buffers, the rows it is folding), and its pages count inside the grant once. When the account has no page left for the groups a worker
+is about to fold, the worker writes its groups out to its spill files there and goes on — it never holds more than its share; a table
+that cannot take one batch's groups even empty has the worker write out its other tables too, their pages given back. If even then it
+cannot, the rebuild is refused for memory and requeued, resuming from its last checkpoint on fewer
+workers, as any rebuild refused for capacity is. String values and group keys, a carried array column's cells and a `topNPerGroup`'s kept rows are still
+held outside the pages.
+
 ### Removed with the in-memory build (**MqConverge, next train**)
 
 Until this release a query over another query's windowed result, a query that selected an array column and a grouping of more
