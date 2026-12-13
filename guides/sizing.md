@@ -677,8 +677,11 @@ files **once every WAL slot is past the job's closing frame**, at the next reten
 the only readers of the files:
 
 - **`system`**, which crash recovery uses. It moves when the hot tier flushes, to the oldest write still unflushed.
-- **Each backup's slot.** A point-in-time restore from that backup needs every load committed after its cut, so the files of loads and
-  builds after the last backup stay until the next backup moves the slot, or until the slot is dropped at `MaxSlotWalKeepBytes`.
+- **The backup slot**, at the newest backup's redo start. A point-in-time restore from that backup needs every load committed after its
+  cut, so the files of loads and builds after the last backup stay until the next backup moves the slot, or until the slot is dropped
+  at `MaxSlotWalKeepBytes`. The slot pins only the newest backup: a point-in-time restore from an **older** backup, to a time after a
+  load the store has since released, reads the WAL archive (which shipped the load's files with its log segment), or is refused up
+  front by the window rule when the archive does not hold that span. It never restores part of the way and then refuses the load.
 - **Each replica's slot**, held until the replica has applied the load.
 - **The archive's slot**, held until the archive has shipped the WAL segment and the files with it. An archive that has shipped
   nothing yet has no slot, and its first segment's loads wait for it.
