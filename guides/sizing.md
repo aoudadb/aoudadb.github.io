@@ -96,6 +96,11 @@ and its limit is the cache's `T12`, so the cache never holds more than its cap. 
 the same `T12` holds fewer cached pages than their raw sizes add up to — the account's numbers are what the memory costs. A cached page
 larger than 2 MiB is read but not kept.
 
+**A batch build's workers are on pages** (**MemExact, next train**): a worker of a materialized query's batch build folds into group
+tables made of pool pages on its account `fold.worker.<i>`, a child of its grant's account, limited to the worker's share (4 MiB at
+most) less what it holds beside them; the account's number is its pages, and they count inside the grant, not beside it. A worker that
+runs out of pages writes its groups to its spill files and goes on ([Materialized queries §2.11b](materialized.md#211b-what-a-rebuild-costs-and-what-bounds-it)).
+
 ## Small hosts (under 1 GB)
 
 Give the process only what remains after the OS. Flush and hot-tier thresholds scale with the budget, so many tables do not each assume a large in-memory buffer. Prefer `ColdPreferred` for archival tables. Ingest will throttle sooner than on a large box — that is the process staying up, not a crash.

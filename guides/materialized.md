@@ -1860,6 +1860,15 @@ the first, the rebuild is refused before it starts and requeued, as any rebuild 
 `topNPerGroup`'s workers hold up to `n` rows a group, so a large `n` over many groups holds more than that share. The grant, the partitions and the spill below are the build of the queries it does not take yet (those
 listed there).
 
+(**MemExact, next train**) **A worker's share is a limit the memory pool keeps, not a promise.** A worker's group tables are pool
+pages on its own account, `fold.worker.<i>`, under its grant's account in `GET /api/server/memory/accounts`; the account's limit is the
+worker's share less what the worker holds beside its tables (its part of the finished rows waiting for the writer, its spill files'
+buffers, the rows it is folding), and its pages count inside the grant once. When the account has no page left for the groups a worker
+is about to fold, the worker writes its groups out to its spill files there and goes on — it never holds more than its share. If even an
+empty table cannot take one batch's groups, the rebuild is refused for memory and requeued, resuming from its last checkpoint on fewer
+workers, as any rebuild refused for capacity is. A scan may run one worker more than it was granted; that worker shares a grant with
+another. String values and group keys, and a `topNPerGroup`'s kept rows, are still held outside the pages.
+
 ### Its memory: a grant, and what happens past it (**WorkloadCore S12, 0.3.0**)
 
 A rebuild asks for a **grant** of memory before it prepares anything — 1 MB to start — and holds it until it has published
