@@ -149,8 +149,10 @@ cold segment's key list: a full table holds an entry in three quarters of a slot
 **about 60–100 bytes per cold key** and **35–65 per buffered or hot key**. A table never grows by allocating a copy of itself: a full page
 splits into two, so no single step asks for more than a 64 KiB page — what made a large map's growth the first allocation to fail at a
 small budget is gone. A segment's keys the account cannot take are not loaded (the segment is checked by reading it, as when the
-governor refused it); an evicted or removed segment gives its pages back at once. The keys of rows already written to the log take their
-pages even past the account's room — they are part of a write that has happened — and are counted the moment they are taken.
+governor refused it); an evicted or removed segment gives its pages back at once. A write's new keys take their pages just before the
+write is logged, even past the account's room — they are part of a write that is happening — and are counted the moment they are taken;
+only a pool or cgroup with no page left refuses them, and then the write is refused before anything is logged (a `503` to retry), never
+half applied after it.
 
 **A batch build's workers are on pages** (**MemExact, next train**): a worker of a materialized query's batch build folds into group
 tables made of pool pages on its account `fold.worker.<i>`, a child of its grant's account, limited to the worker's share (4 MiB at
