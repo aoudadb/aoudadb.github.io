@@ -2246,7 +2246,7 @@ What it costs is the caller's question, and visible:
   piece holds at once: the fold's fixed working memory (a few MB at most, and no more than a quarter of the piece's share unless the
   query's plan needs more; past it the fold spills to temporary files), the piece's groups as they are written, and the copy the read scans. Before, the fold's state
   was charged but its groups were then written a second time into an uncharged copy, and at 100 million rows that copy ran the
-  server out of heap. A part whose groups and their copy fit half of what the read may still grow to is folded at once; a larger one is folded **in pieces** — bucket-aligned ranges of the source's time, all from one pinned view
+  server out of heap. A part whose groups and their copy fit beside the fold's working memory in half of what the read may still grow to is folded at once; a larger one is folded **in pieces** — bucket-aligned ranges of the source's time, all from one pinned view
   of the source, each scanned into the read's result and let go before the next — so a long history holds one piece at a
   time, as a stored read holds one segment. A single bucket that alone outgrows the read's ceiling is refused (`503` +
   `Retry-After`) as a stored read of that size is ([sizing](sizing.md#windowed-results)).
