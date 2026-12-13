@@ -7444,7 +7444,10 @@ this node; then it says where and why, and the node refuses the database's reads
 
 `cause` is the code of the server's log line `REPLICA_APPLY_STOPPED database=<db> position=<p> tag=<t> cause=<code>`; `tag` is `0` when the
 stop is not a frame's (`stream-frame-corrupt`: the stream failed its integrity check twice at that position, which stops the database's
-log as well); `retainedWalBytes` is the log the database keeps from its replay position — where a restart of the node replays from — to its end. The replica keeps appending and acknowledging
+log as well). (**BL-2150, next train**) A stop on an error that is not a frame's refusal (a pass that failed) has `tag` `0`, the error's
+type as its `cause` (`NullReferenceException`, say) and its message as `detail`, followed by the method it was thrown in
+(`… (at Aouda.Engine.Api.AoudaEngine.SomeMethod(…))`); the server's error log line carries the error with its whole stack, which is what
+to send with a report. `retainedWalBytes` is the log the database keeps from its replay position — where a restart of the node replays from — to its end. The replica keeps appending and acknowledging
 its log while its apply is stopped. The counter `aouda.replication.apply_stops_total` counts stops since the start.
 
 (**Replication-Build-2, next train**) `logIntakeStopped` is `null` unless the database's **log intake** is stopped on this replica: its
