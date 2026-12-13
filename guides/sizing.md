@@ -141,6 +141,17 @@ a load (the activation is retried), and leaves a promotion, a hot coalesce, a co
 rows stay where they were, and a read never answers fewer rows. A segment the broker demotes, a coalesce merges or a retirement drops gives its pages
 back when the last read that could still see it ends — not when the garbage collector next runs.
 
+**The key maps and the key cache are on pages** (**MemExact, next train**): the third owner in the page pool, and at a small budget the
+largest in steady state. Each database's cold key maps are its account `key-maps` and its write-buffer and hot-segment key caches its
+account `key-cache` (`GET /api/server/memory/accounts`: `basis: pages`; the ledger's `KeyMaps` and `L2KeyCaches` charges are those
+accounts). A key is one 32-byte entry of a hash table made of 4–64 KiB pool pages (24 bytes in the key cache), plus 16 bytes in its
+cold segment's key list: a full table holds an entry in three quarters of a slot or more, one just grown in three eighths, so budget
+**about 60–100 bytes per cold key** and **35–65 per buffered or hot key**. A table never grows by allocating a copy of itself: a full page
+splits into two, so no single step asks for more than a 64 KiB page — what made a large map's growth the first allocation to fail at a
+small budget is gone. A segment's keys the account cannot take are not loaded (the segment is checked by reading it, as when the
+governor refused it); an evicted or removed segment gives its pages back at once. The keys of rows already written to the log take their
+pages even past the account's room — they are part of a write that has happened — and are counted the moment they are taken.
+
 ## Small hosts (under 1 GB)
 
 Give the process only what remains after the OS. Flush and hot-tier thresholds scale with the budget, so many tables do not each assume a large in-memory buffer. Prefer `ColdPreferred` for archival tables. Ingest will throttle sooner than on a large box — that is the process staying up, not a crash.
@@ -333,7 +344,8 @@ tier, so an insert, upsert or materialized-query update learns whether a key exi
 segment. Budget **60–110 bytes per key** of the table's cold data — about 60 when the map's dictionary is full, up to
 ~110 right after it doubles (1 million keys ≈ 60–110 MB; the write buffer and hot segments were already covered).
 The map is charged what it actually holds, its dictionary's capacity included (**WorkloadCore, 0.3.0**; it was charged a
-flat 64 bytes per key, which a heap census measured at 84 on a working load). The memory comes from the same governed budget as the rest
+flat 64 bytes per key, which a heap census measured at 84 on a working load). (**MemExact, next train**) The map is pool pages now
+(about 60–100 bytes per key, exact: see [the budget follows the cgroup](#the-budget-follows-the-cgroup-memexact-next-train), "the key maps and the key cache are on pages", above), not a dictionary. The memory comes from the same governed budget as the rest
 of the key index, and more RAM means more tables answered from memory: when the governor refuses, a table
 simply keeps checking keys by reading its segments — correct, and slower — and `keyMapResident: false` on
 `GET /api/databases/{db}/tables` says so. The map is rebuilt in the background after a restart; nothing is stored on disk.
@@ -348,7 +360,8 @@ segment's key columns and covers it before it writes — a one-off cost per segm
 The old limit that stopped a map growing once key maps and resident query state held 40 % of the database's budget is
 gone: what bounds the map is the memory budget itself.
 
-(**MqConverge, next train**) **A map's growth is paid for before it happens.** When loading a segment's keys makes the map's
+(**MqConverge, next train**; replaced by the pages above in **MemExact, next train**, which grow a page at a time and leave nothing
+to pay for twice) **A map's growth is paid for before it happens.** When loading a segment's keys makes the map's
 dictionaries grow, they hold their old arrays and their new ones at once until the next collection; the load now asks the governor
 for both before it allocates anything, grows each dictionary once to the size it needs, and gives the old arrays' share back when
 it is done. For that moment a load needs room for the dictionaries it grows at about **one and a half times their new size** (a
