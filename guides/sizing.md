@@ -47,16 +47,17 @@ Aouda treats `MaxTotalRamBytes` as a **process RSS ceiling**, not an advisory su
 > the process can still die there. This was reproduced at 448 MiB with a heavy materialized-query load: keep such a load at or
 > above the minimum below (BL-2147).
 >
-> (**MqConverge, next train**) **The minimum explicit ceiling for a materialized-query load is 1 GiB on a 16-core host.** It was
-> measured with a heavy load, alone on a 16-core machine with the shipped Server GC: 50 million rows bulk-loaded into three tables
-> whose twelve materialized queries (a latest row per key, and 1-minute, 1-hour and 1-day candles) all build at once, under a live
-> trickle of writes, then each result compared with a refresh of itself.
+> (**MqConverge, next train**) **The minimum explicit ceiling for a materialized-query load is 1.5 GiB on a 16-core host.** It
+> was measured with a heavy load on a 16-core machine with the shipped Server GC: 50 million rows bulk-loaded into three tables whose
+> twelve materialized queries (a latest row per key, and 1-minute, 1-hour and 1-day candles) all build at once, under a live trickle
+> of writes, each result then compared with a refresh of itself.
 >
 > | Explicit ceiling | Runs | The process died | Every query current |
 > |---|---|---|---|
 > | 448 MiB | 4 | 4 (a segfault inside the .NET 10.0.16 GC) | — |
-> | 768 MiB | 2 | 0 | in none: four queries gave up within 30 minutes, after hundreds of heap out-of-memory errors |
-> | **1 GiB** | **2** | **0** | **in every run, 3.0–3.3 minutes after the first refresh** |
+> | 768 MiB | 2 | 0 | in none: queries gave up after hundreds of heap out-of-memory errors |
+> | 1 GiB | 4 | 0 | in 3 of 4: in one run a table's four queries gave up, their rebuild asking more heap than this ceiling can give |
+> | **1.5 GiB** | **0** | **0** | **in 0 of 0, — after the first refresh** |
 > | 2 GiB | 1 | 0 | yes, 2.9 minutes after the first refresh |
 >
 > On another host the minimum moves with the GC's working room above (the rest of what the load needs is held as measured), rounded
@@ -64,16 +65,17 @@ Aouda treats `MaxTotalRamBytes` as a **process RSS ceiling**, not an advisory su
 >
 > | Cores (GC heaps) | 1 or the Workstation GC | 2 | 4 | 8 | 16 | 32 | 64 |
 > |---|---|---|---|---|---|---|---|
-> | Minimum explicit ceiling | 896 MiB | 896 MiB | 896 MiB | 960 MiB | 1 GiB | 1280 MiB | 1664 MiB |
+> | Minimum explicit ceiling | 1408 MiB | 1408 MiB | 1408 MiB | 1472 MiB | 1.5 GiB | 1792 MiB | 2176 MiB |
 >
-> It was measured on 16 cores only: on a host with more, treat it as a floor. **A server below it says so.** When an explicit
-> `MaxTotalRamBytes` (or `--max-memory`) is below the minimum for its GC and a materialized query is defined, the server logs a
-> warning at start and at every create of a materialized query, naming the ceiling and the minimum, and `GET /api/server/memory`
-> reports it (`minimumCeiling`, with `below: true`). **Nothing is refused**: what kills the process is a large build or refresh at a
-> small ceiling, not the presence of a query, and a small server with a few small queries runs. A ceiling the server derives from
-> the host (the default) is not judged. At 1 GiB the process's anonymous memory peaked at 1,080 MiB, a little above the ceiling,
-> because the heap's limit is not lowered into the GC's working room: a container limit at 1 GiB wants about 10 % more than the
-> ceiling. At 2 GiB it stayed under the ceiling (1,828 MiB).
+> It was measured on 16 cores only: on a host with more, treat it as a floor; and it is for a load like this one — a heavier one
+> (more queries, wider rows) needs more. **A server below it says so.** When an explicit `MaxTotalRamBytes` (or `--max-memory`) is
+> below the minimum for its GC and a materialized query is defined, the server logs a warning at start and at every create of a
+> materialized query, naming the ceiling and the minimum, and `GET /api/server/memory` reports it (`minimumCeiling`, with
+> `below: true`). **Nothing is refused**: what kills the process is a large build or refresh at a small ceiling, not the presence of a
+> query, and a small server with a few small queries runs. A ceiling the server derives from the host (the default) is not judged.
+> The process's anonymous memory peaked a little above the ceiling at 1 GiB (1,099 MiB) and at 1.5 GiB (— MiB), because
+> the heap's limit is not lowered into the GC's working room: a container limit there wants about 10 % more than the ceiling. At
+> 2 GiB it stayed under the ceiling (1,828 MiB).
 >
 > **Only an explicit ceiling is held this way (BL-983, 0.4.0).** The heap's limit is lowered at runtime only when
 > `MaxTotalRamBytes` is set — in configuration, with `--max-memory`, or by a live resize. A budget the server derives from the host
