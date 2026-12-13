@@ -1999,9 +1999,10 @@ read path's ceiling, or the grant — and once that is more than the resource co
 `T15`, or the heap's room — below), the query is left stale and readable, counted as abandoned, until a `:refresh` or the next
 change rebuilds it. A heap refusal that itself asked more than the heap's room could ever be — the broker's line (80 % of the heap
 limit, or the limit less the measured GC overhead once there is one) with nothing else live — is **`Error`** at once with the reason;
-it waited for ever before (**MqConverge, next train**). A batch build that ran out of heap asks what it measured — its workers'
-memory and what the heap grew by in the chunk it failed in — never more than the heap's room, since its next attempt runs on at most
-half the workers (**MqConverge, next train**). A rebuild that **can never fit** — its memory floor is larger than any grant the database's (or the server's) budget
+it waited for ever before (**MqConverge, next train**). A batch build that ran out of heap asks what it held — its workers'
+grants, or, when more, what its workers' state and its finished rows held, measured from their arrays — never what the whole heap
+grew by while it ran (other work's allocations are not its own: a load beside it no longer makes it ask more and give up sooner), and
+never more than the heap's room, since its next attempt runs on at most half the workers (**MqConverge, next train**). A rebuild that **can never fit** — its memory floor is larger than any grant the database's (or the server's) budget
 could hold, the `STATEMENT_TOO_LARGE` case — is no longer retried and then left stale: the query goes to **`Error`** with the
 reason, and a `:refresh` once the budget or the rebuild's settings change clears it. An apply that ran out of heap is likewise
 rebuilt only once the heap has recovered, not at once into the same heap.
