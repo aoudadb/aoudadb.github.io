@@ -55,9 +55,9 @@ Aouda treats `MaxTotalRamBytes` as a **process RSS ceiling**, not an advisory su
 > | Explicit ceiling | Runs | The process died | Every query current |
 > |---|---|---|---|
 > | 448 MiB | 4 | 4 (a segfault inside the .NET 10.0.16 GC) | — |
-> | 768 MiB | @768N@ | 0 | in none: four queries gave up within 30 minutes, after hundreds of heap out-of-memory errors |
-> | **1 GiB** | **@1GN@** | **0** | **in every run, about 6.5 minutes after the first refresh** |
-> | 2 GiB | 1 | 0 | yes, in about 6 minutes |
+> | 768 MiB | 2 | 0 | in none: four queries gave up within 30 minutes, after hundreds of heap out-of-memory errors |
+> | **1 GiB** | **2** | **0** | **in every run, 3.0–3.3 minutes after the first refresh** |
+> | 2 GiB | 1 | 0 | yes, 2.9 minutes after the first refresh |
 >
 > On another host the minimum moves with the GC's working room above (the rest of what the load needs is held as measured), rounded
 > up to 64 MiB:
@@ -71,7 +71,7 @@ Aouda treats `MaxTotalRamBytes` as a **process RSS ceiling**, not an advisory su
 > warning at start and at every create of a materialized query, naming the ceiling and the minimum, and `GET /api/server/memory`
 > reports it (`minimumCeiling`, with `below: true`). **Nothing is refused**: what kills the process is a large build or refresh at a
 > small ceiling, not the presence of a query, and a small server with a few small queries runs. A ceiling the server derives from
-> the host (the default) is not judged. At 1 GiB the process's anonymous memory peaked at @RSS1G@ MiB, a little above the ceiling,
+> the host (the default) is not judged. At 1 GiB the process's anonymous memory peaked at 1,080 MiB, a little above the ceiling,
 > because the heap's limit is not lowered into the GC's working room: a container limit at 1 GiB wants about 10 % more than the
 > ceiling. At 2 GiB it stayed under the ceiling (1,828 MiB).
 >
