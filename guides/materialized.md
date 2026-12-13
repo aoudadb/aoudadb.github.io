@@ -453,9 +453,12 @@ whole build of its upstream: until then it is behind, and a `:commit` that waits
 for it — `mqStatus` is `"behind"` as soon as the others are current (**MqConverge, next train**). Every
 column type a query can group, order or aggregate by is folded (**MqConverge, next train**; until then a group-by over a `Double`, a `min`,
 `max` or order over a string or a bool, an unsigned, `Date`, `Guid` or `Decimal128` column and more than four group-by parts were not).
-Not yet a batch build: a query over another query's windowed result, a query that selects an array or vector column, and a grouping of more than 64 parts. Those keep the build that partitions and spills
-([§2.11b](#211b-what-a-rebuild-costs-and-what-bounds-it)), and a source with both kinds is still read once: the
-queries that share its scan all build the older way. Ties on the order column (`first`, `last`, latest- and first-per-key) are
+A query over another query's windowed result is a batch build too (**MqConverge, next train**): its source's stored segments and
+the part computed from the source below them are folded once, in one scan with the result's other readers; so is a query that
+selects an array column, whose values are carried through the fold as they are stored. A query the batch build cannot build — one
+that selects a `Vector` column, or groups by more than 64 parts — is refused at create (`400 INVALID_REQUEST`, `cannot be built:
+<reason>`; [§2.11b](#211b-what-a-rebuild-costs-and-what-bounds-it)); until this release those kept an older build that partitioned
+and spilled. Ties on the order column (`first`, `last`, latest- and first-per-key) are
 broken by the source's primary key, as on every other path.
 
 **A maintained result's own write buffer flushes on the same triggers as
@@ -644,8 +647,9 @@ the source answers it.
     still leaves the query stale. The frontier is that snapshot's position and the commits the new result actually
     applies, not the database log head. A bulk-load job the snapshot did not read stays owed, and the refresh does not claim
     current over it.
-  - **Memory budget**: a rebuild holds one grant. A build that outgrows it partitions and spills
-    through its build table instead of being retired (**WorkloadCore S12, 0.3.0**); a rebuild
+  - **Memory budget**: a rebuild's workers hold a fixed share each, and groups that do not fit go to partition files
+    (**MqConverge, next train**: every rebuild is a batch build; until then a build that outgrew its grant partitioned and
+    spilled through its build table, **WorkloadCore S12, 0.3.0**), so it is never retired for its size; a rebuild
     refused for capacity leaves the query readable, stale and requeued, never in `Error` — unless it can never fit, which
     is `Error` with the reason (**MqConverge, next train**). See
     [§2.11b](#211b-what-a-rebuild-costs-and-what-bounds-it).
@@ -1628,8 +1632,8 @@ Most of `auto`'s extra cost is memory pressure: while results do not fit in memo
 again. A table you keep loading into stays on `auto`, since each refresh reads the whole source table. Below about 2 000 rows per
 call, write with `InsertMany` rather than bulk load; from about 10 000 rows per job, bulk load. The numbers and the reasoning are in
 [Bulk load — loading a lot of data into tables with queries](bulk-load.md#loading-a-lot-of-data-into-tables-with-queries).
-A refresh, single or pooled, runs under the memory governor (since 0.3.0): it takes a grant before it starts, spills an aggregate's
-groups when the grant is full, and is refused `503` with `Retry-After` — its queries left readable and behind — when memory is short.
+A refresh, single or pooled, runs under the memory governor (since 0.3.0): it takes its workers' grants before it starts, spills
+the groups that do not fit them to partition files (**MqConverge, next train**: a batch build's), and is refused `503` with `Retry-After` — its queries left readable and behind — when memory is short.
 
 ### What a `Skip` load leaves behind
 
@@ -1841,109 +1845,50 @@ aouda mq refresh EquityTradeOhlc1M --await     # one name: the single-query rout
 ## 2.11b What a rebuild costs, and what bounds it
 
 A scan-fed rebuild — `:refresh`, restart restore, or a schema-change rebuild — reads the **whole
-source table**, not just rows added since the last build, and holds **one in-memory entry per output
-group** while it does.
+source table**, not just rows added since the last build.
 
-**The case to watch is high group cardinality**: a 1-minute-bucket rollup over years of ticks has one
-group per minute per symbol, and that set is what has to fit in memory. An hourly or daily rollup
-over the same data is 60× or 1440× smaller.
+(**MqConverge, next train**) **Every rebuild is a batch build** ([§2.3.1](#where-a-materialized-querys-result-lives)), and its
+memory does not grow with the result: each of its workers holds a fixed share (4 MB at most, less under a small budget), and the
+groups that do not fit a worker go to partition files under the database's `tmp/batchfold/`, removed when the build ends. The
+first one or two workers may be drawn from the maintenance reserve, which holds two workers from a 128 MB share and one from 64 MB;
+with no room for the first, the rebuild is refused before it starts and requeued, as any rebuild is, and without room for a second
+it runs on one. A rebuild whose first worker can never fit the database's budget is not retried: the query goes to `Error` with
+the remedy (raise the database's share). A `topNPerGroup`'s workers hold up to `n` rows a group, so a large `n` over many groups
+holds more than that share.
 
-(**MqConverge, next train**) **Not for a batch build.** An `aggregate`, `latestPerKey`, `firstPerKey` or `filter` rebuild the batch fold
-takes ([§2.3.1](#where-a-materialized-querys-result-lives)) still reads the whole source in one scan, but holds no entry per group: each of its workers
-holds a fixed share (4 MB at most, less under a small budget), and its memory does not grow with the result. The first one or
-two may be drawn from the maintenance reserve, which holds two workers from a 128 MB share and one from 64 MB; with no room for
-the first, the rebuild is refused before it starts and requeued, as any rebuild is, and without room for a second it runs on one. A
-`topNPerGroup`'s workers hold up to `n` rows a group, so a large `n` over many groups holds more than that share. The grant, the partitions and the spill below are the build of the queries it does not take yet (those
-listed there).
+**High group cardinality costs disk and time, not memory**: a 1-minute-bucket rollup over years of ticks has one group per
+minute per symbol, and its groups pass through the partition files once. An hourly or daily rollup over the same data is 60× or
+1440× smaller.
 
-### Its memory: a grant, and what happens past it (**WorkloadCore S12, 0.3.0**)
+### Removed with the in-memory build (**MqConverge, next train**)
 
-A rebuild asks for a **grant** of memory before it prepares anything — 1 MB to start — and holds it until it has published
-its result. While it scans, it grows the grant by doubling as its groups need, as long as no request of its class or a higher
-one is waiting for memory, up to **a quarter of the database's governed budget**. If the grant cannot be had at all, the
-rebuild does not start: the query stays readable and behind, and the rebuild waits for room (see 2.11c).
+Until this release a query over another query's windowed result, a query that selected an array column and a grouping of more
+than 64 parts were rebuilt by an older build that held one entry per group in a growing grant, split its groups into partitions
+past it and spilled them to the query's `_build_runs/` directory. That build is deleted: a windowed result is a batch build's
+source (its stored segments and the part computed from its source, folded once), an array column is carried through the fold as
+it is stored, and a definition the batch build cannot build — one that selects a `Vector` column, or groups by more than 64 parts
+— is **refused at create** with `400 INVALID_REQUEST`, `Materialized query '<name>' cannot be built: <reason>.`, and nothing is
+registered. What went with it:
 
-| Setting | Default | Meaning |
-|---|---|---|
-| `Aouda:MaterializedQueries:Rebuild:ReservationFloorBytes` | `1048576` (1 MB) | The grant a rebuild asks for before it starts, and the step its growth doubles from. |
-| `Aouda:MaterializedQueries:Rebuild:MaxPartitions` | `64` | How many partitions a build that outgrows its grant splits its groups into. |
-| ~~`…:ReservationCeilingBytes`~~, ~~`…:SpillEnabled`~~, ~~`…:PartitioningEnabled`~~ | — | **Removed (WorkloadCore S12, 0.3.0).** The grant is the build's bound; a configuration that still sets them starts and ignores them. |
-
-### What happens when a build outgrows its grant (**WorkloadCore S12, 0.3.0**)
-
-It **partitions and spills**, as often as it needs to, and finishes:
-
-1. An `aggregate`, `latestPerKey`, `firstPerKey` or `topNPerGroup` build splits its groups into `MaxPartitions` partitions
-   (in place — nothing already read is read again) and writes the groups it holds to disk scratch (below). It carries on
-   scanning; each time its groups outgrow the grant again, it writes them out again.
-2. At publish it folds **one partition at a time** — the partition's scratch and what it still holds — into the result.
-
-**A query is never retired for its size, and a build never starts over for memory.** Before this release a build was capped
-at 2 % of the database's share and, past that, partitioned only when a projection from the table's statistics said so;
-otherwise the largest query in the build was retired to `Error` until the cap rose. A 1-minute rollup of 8 M groups ended
-that way. The siblings of a large query are unaffected either way.
-
-Memory a build must hold that it cannot write out — a `filter` build whose result cannot be flushed during the build (an
-engine with no compaction) — is charged as working memory rather than refused.
-
-### The disk a build borrows while it runs
-
-An `aggregate`, `latestPerKey` or `firstPerKey` build that cannot hold its groups in memory splits
-them across partitions and writes the ones it is not holding to **scratch on disk**, under the
-query's own storage path:
-
-```
-<data>/materialized/<query>/_build_runs/<buildId>.mqspill
-```
-
-Four things are worth knowing about it, because it is disk you did not ask for:
-
-- **It is scratch and it is temporary.** A build deletes its own file when it finishes or fails, and
-  an engine open deletes the whole `_build_runs` directory unconditionally before restoring
-  anything. Nothing reads it back after the build that wrote it.
-- **One file per build** (**BL-620, 0.1.36**), however many times that build spills. Before this
-  it was one file per partition eviction — a 15.3 M-row bulk load into a table carrying six
-  materialized queries left about **152 000 files** behind, at a median of 9.4 KB each.
-- **Only a rebuild spills** (**WorkloadCore S10, 0.3.0**). A bulk load does no materialized-query work while it streams; its rows
-  are brought in by the table's pass, and a build that outgrows its memory grant (at most a quarter of the governed budget while
-  the budget is enforced; uncapped under `Advisory`) partitions and writes runs to `_build_runs/` until it publishes. A batch build
-  (**MqConverge, next train**) writes nothing there. (**MqConverge, next train**) No file outlives its build here: the chunked
-  rebuild that kept its run file for a cursor when it was refused memory (**BL-624, 0.15.0**) is gone, with its cursor files. A batch
-  build keeps its resume point and partition files under `tmp/batchfold/` instead, until it resumes
-  ([§2.3.1](#where-a-materialized-querys-result-lives)).
-- **The volume is what the build's groups exceed its grant by** (**WorkloadCore S12, 0.3.0**: no longer an accumulator
-  ceiling). It reads all of it back at publish.
-
-⚠️ **This directory is not a cache and is not a backup.** Do not back it up, and do not point a
-retention or archive tool at it — everything in it is mid-flight state for a build that is either
-running now or already dead.
+| Removed | What it was |
+|---|---|
+| `Aouda:MaterializedQueries:Rebuild:ReservationFloorBytes`, `…:Rebuild:MaxPartitions`, `…:Rebuild:MaxOutstandingSpillBytes` | The in-memory build's first grant, its partition count and its spill-ceiling report. A configuration that still sets them starts, and the server logs `Aouda:MaterializedQueries:Rebuild` as an unknown key at boot. (`ReservationCeilingBytes`, `SpillEnabled` and `PartitioningEnabled` went in **WorkloadCore S12, 0.3.0**.) |
+| `<data>/materialized/<query>/_build_runs/<buildId>.mqspill` | Its spill file; an engine open no longer looks for the directory. |
+| `aouda.materialized.spill_bytes`, `aouda.materialized.spill_ceiling_bytes` on `GET /api/admin/metrics` | The spill on disk and its ceiling. `aouda.materialized.pending_jobs_count` (the bulk loads a pass owes) stays. |
+| `mqScanStepsCharged` in the health check's `maintenance` details | The rebuild scan's charged steps; a batch build's scan holds no growing budget. |
+| `MqRebuildBytesReserved`, `MqAccumulatorGrowthsRefused`, `MqAccumulatorExcessCharged`, `MqBuildPartitioningAdopted`, `MqBuildPartitionsEvicted`, `MqBuildRunsWritten`, `MqBuildRunsFolded`, `MqBuildRunBytesWritten`, `MqBuildSpillGenerations`, `MqBuildSpillFilesCreated`, `MqBuildSpillCeilingExceeded`, `MqBuildsCompletedByPartitioning`, `MqRebuildScanBudgetGrowths`, `MqRebuildScanBudgetHighWaterBytes`, `MqAccumulatorSlackReleasedBytes` | Its counters. |
 
 ### Counters
 
 | Counter | What it tells you |
 |---|---|
-| `MqRebuildBytesReserved` | Memory a rebuild's grant grew by for its accumulators. |
-| `MqAccumulatorGrowthsRefused` | Times a build could not grow its grant and partitioned or spilled instead (**WorkloadCore S12, 0.3.0**). |
-| `MqAccumulatorExcessCharged` | Times a build held memory it could not write out, charged as working memory (**WorkloadCore S12, 0.3.0**). Zero is the expected value. |
-| ~~`MqRebuildSinksRetiredByBudget`~~ | **Removed (WorkloadCore S12, 0.3.0)**: nothing is retired for its size. |
-| `MqBuildPartitioningAdopted` | Builds that outgrew their grant and split their group space. |
-| `MqBuildPartitionsEvicted` | Partitions written out to disk scratch under budget pressure. |
-| `MqBuildRunsWritten` / `MqBuildRunsFolded` | Runs written to a build's spill file, and read back at publish. |
-| `MqBuildRunBytesWritten` | Bytes of disk scratch a build borrowed — the disk this memory bound trades for. |
-| `MqBuildSpillGenerations` | How many times a build spilled (**BL-620, 0.1.36**). This is the **file** count: one spill file per generation. `MqBuildRunsWritten ÷ MqBuildSpillGenerations` is how much each spill was worth. |
-| `MqBuildFoldGroupsClosed` | Groups a time-bucketed build finished and closed because its **sort-prefix watermark** passed them (**BL-623, 0.1.38**). |
+| `MqBuildFoldGroupsClosed` | Groups a time-bucketed fold finished and closed because its **sort-prefix watermark** passed them (**BL-623, 0.1.38**). |
 | `MqBuildFoldOutOfOrderRows` / `MqBuildFoldPrefixReturns` | How badly the input's order fits the fold: rows that arrived behind the watermark within one group prefix, and prefixes that came back after the watermark had left them (**BL-623, 0.1.38**). ⚠️ **Both are quality signals, never correctness ones** — the engine merges rather than overwrites, so disorder costs work and never a wrong answer. They are separate because a time-major stream scores `0` on the first and everything on the second. |
 | `MqRebuildPooledRequests` / `MqRebuildPooledQueries` / `MqRebuildSourceGroups` | Pooled refresh usage. `PooledQueries / SourceGroups` is how many queries each traversal served. |
+| ~~`MqRebuildSinksRetiredByBudget`~~ | **Removed (WorkloadCore S12, 0.3.0)**: nothing is retired for its size. |
 
-`MqBuildRunBytesWritten` only goes up. **How much scratch is on disk right now** is
-`aouda.materialized.spill_bytes` on `GET /api/admin/metrics`, per database, with `aouda.materialized.spill_ceiling_bytes` and
-`aouda.materialized.pending_jobs_count` (the bulk loads a pass owes) beside it (they were `mqSpillOutstandingBytes`,
-`mqSpillCeilingBytes` and `mqPublishBacklog` on `GET /api/server/metrics`, gone; **BL-624, 0.1.38**). The ceiling is
-`Aouda:MaterializedQueries:Rebuild:MaxOutstandingSpillBytes` (`-1`, the default, derives 10 % of the free space of the volume the database's directory is on — a mount below `/` included — with a
-1 GiB floor; `0` is unbounded). Crossing it is logged once and counted; it is a report, not a limit — no rebuild is refused and
-none in flight is interrupted. `mqSpillOutstandingBytes` is the run files of the builds in flight (**MqConverge, next train**: no
-longer a refused or closed chunked rebuild's kept file, or a file a restart left — BL-624, 0.15.0 — since none is kept). `mqPublishBacklog` counts the
-database's pending bulk-load jobs: loads whose table's pass has not yet run.
+`aouda.materialized.pending_jobs_count` on `GET /api/admin/metrics` counts the database's pending bulk-load jobs: loads whose
+table's pass has not yet run (it was `mqPublishBacklog` on `GET /api/server/metrics`, gone; **BL-624, 0.1.38**).
 
 ---
 
@@ -1988,7 +1933,7 @@ again, and `rebuilds.byCause` says what keeps causing it.
 `GET /api/databases/{db}/materialized-queries/{name}` returns the reason in `errorMessage`.
 
 (**WorkloadCore S12, 0.3.0**) **A query no longer lands in `Error` because its build outgrew its memory** — the build
-partitions and spills instead (2.11b). The `Error` this section used to describe ("…was retired from its rebuild because the
+partitions and spills instead (2.11b; **MqConverge, next train**: a batch build's workers hold a fixed share and spill to partition files). The `Error` this section used to describe ("…was retired from its rebuild because the
 build exceeded its memory budget…", with the `ReservationCeilingBytes` key to raise) is gone with that key. A rebuild refused
 memory before it starts is deferred, below; what reaches `Error` is a failure that is not about memory.
 
@@ -2284,7 +2229,7 @@ one result (**Query-3, next train**: a windowed result read through `/query` is 
 
 1. **At or after `H`, from the result table.** The read carries `window column ≥ H` (its snapshot's `H`), so a group still
    stored below it — built before the horizon last moved, waiting for expiry — is never returned.
-2. **Below `H`, computed from the source** with the accumulator a rebuild uses, so a computed group is the group maintenance
+2. **Below `H`, computed from the source** with the query's own group accumulator (**MqConverge, next train**: no longer a rebuild's, which is a batch build), so a computed group is the group maintenance
    would have stored. The read's predicate is pushed to the source through the bucket (`Minute >= a` becomes `Ts >= a`
    rounded up to the minute; a ticker condition carries over), so one series' day below `H` reads that series' day. A
    condition on an aggregate output (`close > 100`) is applied to the computed groups. A read whose time bound lies at or
