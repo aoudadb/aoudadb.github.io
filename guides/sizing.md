@@ -88,6 +88,12 @@ Aouda treats `MaxTotalRamBytes` as a **process RSS ceiling**, not an advisory su
 > the heap's limit is not lowered into the GC's working room: a container limit there wants about 10 % more than the ceiling. At
 > 2 GiB it stayed under the ceiling (1,828 MiB).
 >
+> **More rows need more when the results grow with them** (**MqConverge, next train**). The same load at 100 and 200 million rows
+> still converged at 1.5 GiB, but what it keeps resident grew: mostly the results' key maps (about 90 bytes per result row while
+> resident; here about 380 MiB at 50 million rows and 610 MiB at 200 million, as the minute and hour candles gained rows). At 200
+> million rows one refresh ran out of heap while writing its result beside those key maps; the server turned it into a deferral and
+> retried it. Leave room above the minimum for your results' rows, not only for the source's.
+>
 > **Only an explicit ceiling is held this way (BL-983, 0.4.0).** The heap's limit is lowered at runtime only when
 > `MaxTotalRamBytes` is set — in configuration, with `--max-memory`, or by a live resize. A budget the server derives from the host
 > (the default) already leaves the rest of the grant outside it (30 % of a container's limit), and its heap limit stays fixed for
