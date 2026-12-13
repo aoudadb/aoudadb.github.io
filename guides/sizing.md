@@ -129,6 +129,18 @@ and its limit is the cache's `T12`, so the cache never holds more than its cap. 
 the same `T12` holds fewer cached pages than their raw sizes add up to — the account's numbers are what the memory costs. A cached page
 larger than 2 MiB is read but not kept.
 
+**The hot tier is on pages** (**MemExact, next train**): the second owner in the page pool, and the largest by its cap. Each database's
+flushed and loaded hot segments are its account `hot-tier`: a column's values are packed into 64 KiB pool pages, the rest of the column
+into a few smaller ones (under 4 KiB of a column is left unused); a text column is stored as the same compressed string pages a cold
+segment uses (a dictionary of the distinct values where that is smaller), so a text column of a few hundred tickers costs about a byte
+or two a row; an array column is its payloads and four bytes a row. A hot segment loads from its file straight into those pages. The account's number is the pages, exact — what was an estimate
+(a string at two bytes a character, a hot segment loaded from disk counted at its file's length) is gone — and the ledger's
+`HotSegments` charge is that account (`GET /api/server/memory/accounts`: `basis: pages`). A page the account cannot get — the
+database's cap reached — seals that flush cold, as a refused hot admission does (a `HotOnly` table's flush is retried instead), refuses
+a load (the activation is retried), and leaves a promotion, a hot coalesce, a column type rewrite or a bulk load's hot copy undone: the
+rows stay where they were, and a read never answers fewer rows. A segment the broker demotes, a coalesce merges or a retirement drops gives its pages
+back when the last read that could still see it ends — not when the garbage collector next runs.
+
 ## Small hosts (under 1 GB)
 
 Give the process only what remains after the OS. Flush and hot-tier thresholds scale with the budget, so many tables do not each assume a large in-memory buffer. Prefer `ColdPreferred` for archival tables. Ingest will throttle sooner than on a large box — that is the process staying up, not a crash.
