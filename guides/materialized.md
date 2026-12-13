@@ -441,7 +441,8 @@ a resume point naming both and the source segments read is written under `tmp/ba
 `:refresh`, or the rebuild after a restart — reads only the segments it had not read. After a memory failure that attempt runs on
 at most half the workers. The resume point is not used, and the build reads its source from the first row (counted in
 `restartsFromRowZero`, [below](#rebuild-loop)), when a segment it read has changed since (a row deleted from it, or compacted or
-merged into another), when rows were added in the key range of a segment it folded in key order, when a query's definition,
+merged into another), when rows were added in the key range of a segment it folded in key order, when it folded a segment in key order and the source's
+write buffer now holds rows (a trickle: the buffer may hold a group that segment already wrote, **MqConverge, next train**), when a query's definition,
 result columns, window or retention cut moved, or when the queries rebuilt together over the source are no longer the same set. A
 resume point written by another version is never read. A build that publishes, or fails for any other reason, removes it.
 **A load into a source that held nothing before it is a batch build too** (the first load into a fresh table): the table's pass
