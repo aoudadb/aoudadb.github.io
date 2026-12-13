@@ -98,8 +98,9 @@ larger than 2 MiB is read but not kept.
 
 **The hot tier is on pages** (**MemExact, next train**): the second owner in the page pool, and the largest by its cap. Each database's
 flushed and loaded hot segments are its account `hot-tier`: a column's values are packed into 64 KiB pool pages, the rest of the column
-into a few smaller ones (under 4 KiB of a column is left unused), a text or array column as its UTF-8 bytes or payloads and four bytes a
-row. A hot segment loads from its file straight into those pages. The account's number is the pages, exact — what was an estimate
+into a few smaller ones (under 4 KiB of a column is left unused); a text column is stored as the same compressed string pages a cold
+segment uses (a dictionary of the distinct values where that is smaller), so a text column of a few hundred tickers costs about a byte
+or two a row; an array column is its payloads and four bytes a row. A hot segment loads from its file straight into those pages. The account's number is the pages, exact — what was an estimate
 (a string at two bytes a character, a hot segment loaded from disk counted at its file's length) is gone — and the ledger's
 `HotSegments` charge is that account (`GET /api/server/memory/accounts`: `basis: pages`). A page the account cannot get — the
 database's cap reached — refuses that flush or load the same way a refused reservation did before (the flush or the activation is
