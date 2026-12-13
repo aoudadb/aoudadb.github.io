@@ -68,7 +68,11 @@ Aouda treats `MaxTotalRamBytes` as a **process RSS ceiling**, not an advisory su
 > | Minimum explicit ceiling | 1408 MiB | 1408 MiB | 1408 MiB | 1472 MiB | 1.5 GiB | 1792 MiB | 2176 MiB |
 >
 > It was measured on 16 cores only: on a host with more, treat it as a floor; and it is for a load like this one — a heavier one
-> (more queries, wider rows) needs more. **A server below it says so.** When an explicit `MaxTotalRamBytes` (or `--max-memory`) is
+> (more queries, wider rows) needs more. (**MqConverge, next train**) **More rows need more when the results grow with them.** The same
+> load at 100 and 200 million rows still converged at 1.5 GiB, but what it keeps resident grew: mostly the results' key maps (about
+> 90 bytes per result row while resident; here about 380 MiB at 50 million rows and 610 MiB at 200 million, as the minute and hour
+> candles gained rows). At 200 million rows a refresh beside those key maps met one heap out-of-memory error, which the server turned
+> into a deferral and retried. Leave room above the minimum for your results' rows, not only for the source's. **A server below it says so.** When an explicit `MaxTotalRamBytes` (or `--max-memory`) is
 > below the minimum for its GC and a materialized query is defined, the server logs a warning at start and at every create of a
 > materialized query, naming the ceiling and the minimum, and `GET /api/server/memory` reports it (`minimumCeiling`, with
 > `below: true`). **Nothing is refused**: what kills the process is a large build or refresh at a small ceiling, not the presence of a
