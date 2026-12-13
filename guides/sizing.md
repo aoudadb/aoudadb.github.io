@@ -664,6 +664,37 @@ up to 4 GiB.
 The upward crossings, the refuse episode and a resize are Warnings; "Back under" is Information. A refusal used to be
 visible only in the HTTP answer. (The figures above are illustrative.)
 
+### The bulk-load store: what `bulk-wal` keeps on disk (**MqConverge, next train**) {#bulk-wal}
+
+Every `strict` bulk load, and every materialized query's build (it writes its result as bulk segments), keeps its segment files in the
+database's bulk-load store, `{db}/bulk-wal/`, so that a point-in-time restore, a replica or the WAL archive can still find them. The
+files are **hard links** to the table's own files, so while a segment lives they cost no disk. A `du` that reaches `bulk-wal/` first
+counts the shared bytes there, but they are the tables' bytes. Only each segment's small manifest is a copy.
+
+The store costs disk only once a segment is gone and the store still holds its files. A segment goes when a cold merge combines it,
+when it or its table is dropped or truncated, when a horizon retires it, or when a rebuild replaces a result. The store releases a job's
+files **once every WAL slot is past the job's closing frame**, at the next retention pass (after every checkpoint). Those slots are
+the only readers of the files:
+
+- **`system`**, which crash recovery uses. It moves when the hot tier flushes, to the oldest write still unflushed.
+- **Each backup's slot.** A point-in-time restore from that backup needs every load committed after its cut, so the files of loads and
+  builds after the last backup stay until the next backup moves the slot, or until the slot is dropped at `MaxSlotWalKeepBytes`.
+- **Each replica's slot**, held until the replica has applied the load.
+- **The archive's slot**, held until the archive has shipped the WAL segment and the files with it. An archive that has shipped
+  nothing yet has no slot, and its first segment's loads wait for it.
+
+So the store's own disk is what was merged, dropped or rebuilt within a backup's point-in-time window, a replica's lag or the archive's
+lag. With none of those, it is what was replaced since the hot tier last flushed.
+
+Before this train, a job's files went only when retention deleted the WAL segment holding its closing frame. A segment is deleted only
+after it fills (64 MiB) and only once it is no longer the active one. A load's frames carry its rows by reference, so a database written
+mostly by loads and builds fills its log slowly, and it kept every merged, dropped or rebuilt segment's bytes for hours (on a quiet
+database, for good). Here is the Rates shape at 50 M rows (1.5 GiB, three tables at once, one commit a second, cold merges on):
+
+| | Before this train | This train |
+|---|---|---|
+| Bytes only the store held after the load, the 12 builds, 16 minutes of trickle and cold merges, and the comparison's 12 dropped twin results | 227 MB (7,990 files); the WAL was 7.9 MB into its first 64 MiB segment, so nothing had been released in 32 minutes | 0 from the first flush that moved `system` past the builds, and through the 16 minutes of trickle and cold merges; at the run's end 14 MB (1,145 files) of the dropped twin results, waiting for the next flush |
+
 ## The hot tier is bounded across databases, not only within one
 
 Each database has its own hot ceiling, derived from its share of the memory budget. **On a small
