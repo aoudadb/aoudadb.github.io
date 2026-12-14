@@ -753,6 +753,55 @@ up to 4 GiB.
 The upward crossings, the refuse episode and a resize are Warnings; "Back under" is Information. A refusal used to be
 visible only in the HTTP answer. (The figures above are illustrative.)
 
+### The bulk-load store: what `bulk-wal` keeps on disk (**MqConverge, next train**) {#bulk-wal}
+
+Every `strict` bulk load, and every materialized query's build (it writes its result as bulk segments), keeps its segment files in the
+database's bulk-load store, `{db}/bulk-wal/`, so that a point-in-time restore, a replica or the WAL archive can still find them. The
+files are **hard links** to the table's own files, so while a segment lives they cost no disk. A `du` that reaches `bulk-wal/` first
+counts the shared bytes there, but they are the tables' bytes. Only each segment's small manifest is a copy.
+
+The store costs disk only once a segment is gone and the store still holds its files. A segment goes when a cold merge combines it,
+when it or its table is dropped or truncated, when a horizon retires it, or when a rebuild replaces a result. The store releases a job's
+files **once every WAL slot is past the job's closing frame**, at the next retention pass (after every checkpoint). Those slots are
+the only readers of the files:
+
+- **`system`**, which crash recovery uses. It moves when the hot tier flushes, to the oldest write still unflushed.
+- **The backup slot**, at the newest backup's redo start. A point-in-time restore from that backup needs every load committed after its
+  cut, so the files of loads and builds after the last backup stay until the next backup moves the slot, or until the slot is dropped
+  at `MaxSlotWalKeepBytes`. The slot pins only the newest backup: a point-in-time restore from an **older** backup, to a time after a
+  load the store has since released, reads the WAL archive (which shipped the load's files with its log segment), or is refused up
+  front by the window rule when the archive does not hold that span. It never restores part of the way and then refuses the load.
+- **Each replica's slot**, held until the replica has applied the load. A replica that joins from an image replays from the
+  image's redo start, which is always past every load the store has released. A cut that would start below one is abandoned and a new
+  one taken, never sent. The stream still sends the replica the log from the start of the WAL segment that holds the redo start, so
+  it can meet the closing record of a load the store has released: the replica keeps that record without the load's files, because
+  it never replays it, and its own store records that it does not hold them, so a point-in-time restore on the replica reads the
+  archive there. The store keeps how far it has released in `bulk-wal/released-through.json`. If that file cannot be read (damage,
+  or another version), a point-in-time restore treats every load as released and reads the archive. A replica's image is still cut
+  in that case, because the release rule alone keeps the image's redo start past every released load, and the server logs a warning
+  that names the file (**MqConverge, next train**).
+- **The archive's slot**, held until the archive has shipped the WAL segment and the files with it. An archive that has shipped
+  nothing yet has no slot, and its first segment's loads wait for it.
+
+A branch never reads the store or its database's log: it is cut from the database as it is now, so it holds a released load's rows
+in the segments it shares with the database.
+
+Each retention pass reads only the jobs it releases. The store keeps a count of what every job names in memory (about 60 bytes a
+stored file: some 16 MiB for 280,000 files), so a pass that releases one job of a thousand no longer reads the other jobs' indexes or lists every file. The first
+pass after a restart reads them all once (**MqConverge, next train**).
+
+So the store's own disk is what was merged, dropped or rebuilt within a backup's point-in-time window, a replica's lag or the archive's
+lag. With none of those, it is what was replaced since the hot tier last flushed.
+
+Before this train, a job's files went only when retention deleted the WAL segment holding its closing frame. A segment is deleted only
+after it fills (64 MiB) and only once it is no longer the active one. A load's frames carry its rows by reference, so a database written
+mostly by loads and builds fills its log slowly, and it kept every merged, dropped or rebuilt segment's bytes for hours (on a quiet
+database, for good). Here is the Rates shape at 50 M rows (1.5 GiB, three tables at once, one commit a second, cold merges on):
+
+| | Before this train | This train |
+|---|---|---|
+| Bytes only the store held after the load, the 12 builds, 16 minutes of trickle and cold merges, and the comparison's 12 dropped twin results | 227 MB (7,990 files); the WAL was 7.9 MB into its first 64 MiB segment, so nothing had been released in 32 minutes | 0 from the first flush that moved `system` past the builds, and through the 16 minutes of trickle and cold merges; at the run's end 14 MB (1,145 files) of the dropped twin results, waiting for the next flush |
+
 ## The hot tier is bounded across databases, not only within one
 
 Each database has its own hot ceiling, derived from its share of the memory budget. **On a small
@@ -943,8 +992,10 @@ that arrives in a bucket folds into that bucket's one group.
   with nothing rewritten.
 - **A rebuild folds only the window** — it reads its source from the horizon — so its grant ([§ rebuilds](materialized.md#211b-what-a-rebuild-costs-and-what-bounds-it))
   is sized by the window's groups, not the history's.
-- **A read below the horizon is charged to the read's budget**, as its computed groups grow. A part that fits half of what the read
-  may still grow to is folded at once; a larger one in bucket-aligned pieces, one held at a time, as a stored read holds one
+- **A read below the horizon is charged to the read's budget**, as its computed groups grow. (**MqConverge, next train**) That
+  charge is everything the piece holds: the fold's fixed working memory (the batch build's few MB, at most a quarter of the piece's
+  share unless the plan needs more; it spills to the database's temporary directory past that), the groups written, and the copy the read scans, which was
+  uncharged before. A part whose groups and their copy fit beside the fold's working memory in half of what the read may still grow to is folded at once; a larger one in bucket-aligned pieces, one held at a time, as a stored read holds one
   segment. A single bucket that alone outgrows the read-path ceiling is refused, as a stored read of that size is —
   `400 STATEMENT_TOO_LARGE` with no `Retry-After`; it was `503` + `Retry-After`, which no retry could satisfy. `stats.windowCompletionRows` says how many source rows the part read. Before the pieces, reading one ticker's minute-candle
   history keyset-paged 10,000 at a time needed 8.5 MB against a 512 MB server's 4 MB read ceiling, and was refused on every retry.
@@ -1098,7 +1149,14 @@ bytes, and the GC keeps its allocation budget committed above the live heap — 
 failed at 73 % live with 93 % committed while the broker, reading the live heap only, never acted. It now also keeps the
 committed bytes measured after a **compacting** full collection under **0.90 × `T4`** (the live-heap line stays 0.80 × `T4`),
 evicting reload-cost memory — key maps first — when they pass it. It never refuses on that figure. The headroom is sized for the
-largest single allocations seen: a tenth of `T4` is about 141 MB at 2 GB. In the same fix, a key map is charged by its arrays'
+largest single allocations seen: a tenth of `T4` is about 141 MB at 2 GB.
+
+(**MqConverge, next train**) **The broker leaves the GC its working room.** The committed line is never closer to `T4` than the
+GC's working room at its limit (three regions a GC heap and their mark arrays, plus a margin: 220 MB on 16 cores). A tenth of `T4` is less than that room below about
+2.2 GB on 16 cores: at a 1.5 GiB ceiling with 200 M rows the key maps held 680 MB, the live heap sat under its line, and the GC's
+committed bytes stayed inside its room for minutes, a full collection a second, until an apply ran out of heap. The broker now
+evicts key maps there, and a server that ran out of heap anyway writes the exception's stack to its log once (one line a throw site
+a minute) with the refusal it became. In the same fix, a key map is charged by its arrays'
 capacity and gives the slack back when a partition is evicted, and its first-copy dictionary is split into 64 shards, so no
 single growth step allocates hundreds of MB.
 
@@ -1170,7 +1228,12 @@ more than the database's transient budget (`T15`) even with nothing else running
 `Retry-After` looped. The `503` is now only the refusal a retry can satisfy: other work held the memory. A materialized query's result is read
 through `/query`, a page at a time ((**MemExact, next train**): its own route, which read it whole, is retired). Embedded hosting (`Advisory`) records both and refuses
 neither. The cold-metadata figure in `/server/memory` now also counts the read path's segment handles (each cold segment's footer,
-page indexes and deletion mask), which its eviction rung releases under pressure (**BL-816, 0.3.0**).
+page indexes and deletion mask), which its eviction rung releases under pressure (**BL-816, 0.3.0**). Until the next train an
+evicted footer was not always freed: once a read had decided segments from their footers' statistics, the table's version kept every
+footer it had read them from — about 0.3 bytes a source row (some 60 MB at 200 million rows), outside the figure — and a read that
+plans all its segments before reading them (fewer than 64 segments, a top-N, or one worker) kept each one's footer and page indexes
+until its last segment was read. A version now keeps none, and such a read lets go of a segment once it has read it; the segments it
+has planned and not yet read are still held while it runs (**MqConverge, next train**).
 
 ## Which rungs are actually running
 
