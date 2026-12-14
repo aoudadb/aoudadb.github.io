@@ -433,7 +433,7 @@ not yet written are held inside its fixed share too (a quarter of it), plus the 
 result in few segments; when the budget refuses that, the rows are handed to the writer there, never held past the grant. A worker's
 rows cut there go on in the segments they were filling; only the small pieces the build keeps to write together at its end can become a
 few segments of their own. A build holds no more than its workers' shares and what the budget granted.
-The finished groups and rows are written into segments as above. A result without a window has **each segment in its key order**, whichever worker or partition finished them (**MqConverge, next train**; until then a build on more than one worker wrote its workers' groups mixed, and its segments carried no key order for a read to use). The build reads the source's segments in the order of their keys (**MqConverge, next train**), so when their key ranges do not overlap each worker's result segments continue one another: a few segments a worker. **Rows still in the source's write buffer** — a trickle of commits landing during the build — are read first and their groups noted, and the segments are still folded in order: a group the buffer also holds is finished together with the buffer's rows (**MqConverge, next train**; until then one buffered row made every group fold by its key's hash, and a daily candle of two million groups was written in about a thousand segments). A buffer of more rows than a worker holds groups is not read first, and the build folds by hash. A build that folds by hash (overlapping segments, a grouping that skips the sort's first column, a large buffer) writes each of its partitions in key order as one run of segments — a few segments a partition, not one for each table of groups it merged (**MqConverge, next train**). A windowed result, whose segments are cut by time, is still written a segment a time slice in no key order, and so is a `topNPerGroup`'s, which is keyed by its source's key. Every query of these types over one source shares the scan.
+The finished groups and rows are written into segments as above. A result without a window has **each segment in its key order**, whichever worker or partition finished them (**MqConverge, next train**; until then a build on more than one worker wrote its workers' groups mixed, and its segments carried no key order for a read to use). The build reads the source's segments in the order of their keys (**MqConverge, next train**), so when their key ranges do not overlap each worker's result segments continue one another: a few segments a worker. **Rows still in the source's write buffer** — a trickle of commits landing during the build — are read first and their groups noted, and the segments are still folded in order: a group the buffer also holds is finished together with the buffer's rows (**MqConverge, next train**; until then one buffered row made every group fold by its key's hash, and a daily candle of two million groups was written in about a thousand segments). A buffer of more rows than a worker holds groups is not read first, and the build folds by hash. A build that folds by hash (overlapping segments, a grouping that skips the sort's first column, a large buffer) writes each of its partitions in key order as one run of segments — a few segments a partition, not one for each table of groups it merged (**MqConverge, next train**). A windowed result, whose segments are cut by time, is still written a segment a time slice in no key order, and so is a `topNPerGroup`'s, which is keyed by its source's key (or by its content, below). Every query of these types over one source shares the scan.
 **A batch build resumes** (**MqConverge, next train**). It reads its source a few million rows at a time, and after each such
 chunk it checkpoints: the groups its workers hold go to their partition files, the result rows written so far are committed, and
 a resume point naming both and the source segments read is written under `tmp/batchfold/cursors/`. A build stopped for capacity
@@ -451,7 +451,7 @@ Nor does a flush of the trickle between two attempts: the resume point names the
 outside those ranges is read as one it had not read, wherever it sorts (**MqConverge RC1, next train**; before, such a flush made every
 build of the source start over). A write buffer of more rows than a worker's residual table holds is not probed, and then a segment folded
 in key order can no longer be shown to hold its groups alone: the build starts over, and its line says so. A group with a null key, or one of a grouping whose queries are top-N with no
-aggregate (a top-N's result is keyed by its source's key), counts as written. The resume point is also not used when a query's definition,
+aggregate (a top-N's result is keyed by its source's key or its content), counts as written. The resume point is also not used when a query's definition,
 result columns, window or retention cut moved, or when the queries rebuilt together over the source are no longer the same set. A
 resume point written by another version is never read: the server discards it when it opens, counted in `restartsFromRowZero` for each
 of its queries, with their line. A build that publishes, or fails for any other reason, removes it.
@@ -858,7 +858,8 @@ refresh clears the mark (it was before: a stale result answered for its source w
 and a scope: the groups a lost or failed update touched (a commit past the maintenance backlog's bound, an apply that failed
 part-way, a change it could not apply exactly, a commit no memory grant could hold), the source partition values those groups
 fall in, or the whole query (a `"skip"` load, a query it is built on that is behind). A `filter` query's hole is the source
-rows' primary keys (**MqConverge, next train**; it was always the whole query), and whole over a source without one. `isStale` is
+rows' primary keys (**MqConverge, next train**; it was always the whole query), and whole over a source without one or whose key
+does not name one row (`pkUniqueness` `recent` / `bestEffort`). `isStale` is
 the ledger not being empty, the query's frontier stops at its first hole, and it is not `current` until the ledger is empty.
 The status's `repair` summarises it (`scope`, `holes`, `groupsUnderRepair` / `partitionsUnderRepair`;
 [Status response](../reference/http-api.md)). The ledger is bounded — past 4,096 groups they become their partition values or
@@ -869,7 +870,8 @@ coarsens, it never forgets a hole. The ledger is held in memory on each node, so
 groups or of partition values, the engine reads the source rows of just those — a plain group column by its value (a null one as
 `IS NULL`), a `truncateTo*` bucket as its time range, inside the query's window — and rewrites them, deleting any group that no
 longer has a row. Every type is repaired: an `aggregate`, `latestPerKey` or `firstPerKey` query by its groups, a `topNPerGroup`
-query by its groups (re-ranked; a row that fell out of a group's top N is removed), a `filter` query by its source's primary key
+query by its groups (re-ranked; a row that fell out of a group's top N is removed — over a source whose key does not name one row,
+each copy of a key ranked and written on its own, **MqConverge, next train**), a `filter` query by its source's primary key
 (a row that left the filter is removed), and a hole that coarsened to partition values by those partitions. The repairs of one
 source that are due together share **one** scan, each still writing only its own groups. A query built on a repaired result is
 brought current by the repair's changes, as by any write, not rebuilt; a change it cannot apply exactly (a deleted maximum) is a
@@ -877,7 +879,7 @@ hole of its own groups, repaired in turn once the result it reads is current. Co
 while it runs; a commit to a group under repair waits and is applied once, after it (as does every later commit, once one
 arrives whose groups cannot be worked out, or once the repair is holding more than 4,096 groups). The query stays stale (`isStale: true`,
 `current: false`, its frontier at the hole) until the repair and the commits it held have landed. A repair that cannot be
-done exactly — a whole hole, a `filter` query over a source without a primary key, a source with retention, a `topNPerGroup`
+done exactly — a whole hole, a `filter` query over a source without a primary key or whose key does not name one row, a source with retention, a `topNPerGroup`
 query that keeps its groups resident — is healed by a whole-query rebuild; so is a repair that fails. A query whose rebuild is
 already running is left to that rebuild (if a hole lands after its snapshot, it finishes stale and the hole is healed after it — by a
 repair of that hole's groups when it is one, not a second whole rebuild: the rebuild heals every hole recorded before its snapshot,
@@ -944,6 +946,18 @@ table** (the query's name): the rename is `409 TABLE_RENAME_REFERENCED`, naming 
 the table, and create the query again over the new name.
 
 A **primary-key change** of the source — a key cleared, changed or gained through a schema apply — marks every result of the table stale and rebuilds it too, because a result's identity follows its source's. A `filter` whose source loses its key rebuilds key-less (rows are then identified by their content), and a key column the result lacks is added. A change that would leave a `topNPerGroup` result without a source key is **refused** with `MATERIALIZED_QUERY_NEEDS_SOURCE_KEY` (a `Failed` entry in a schema apply, whose `reason` starts with the code; the code has no HTTP status of its own): no retry satisfies it — drop the `topNPerGroup` queries first, or keep a primary key.
+
+**A source whose key does not name one row** (**MqConverge, next train**). A `filter`'s and a `topNPerGroup`'s result is keyed by its
+source's key only when that key names one row — a `strict` table ([PK indexing](pk-indexing.md)). Over a `recent` or `bestEffort`
+source the result has no key and identifies a row by its content, so a key the source holds twice (two bulk loads of it, a
+`bestEffort` insert, a copy sealed cold under `recent`) is two result rows, exactly as the source's own read returns them; an insert, a
+bulk load, an upsert, an update or a delete of one copy changes the result as it changes that read, and a `:refresh` writes the same
+rows. A `topNPerGroup` ranks each copy on its own. (Before, the build wrote both copies and maintenance kept one of them, upserting by
+key: the result held one row fewer than the source's read after the first write to that key.) A **uniqueness change** of the source
+(`pkUniqueness` from `strict` to `recent` / `bestEffort`, or back) marks its `filter` and `topNPerGroup` results stale and rebuilds
+them under the identity the new mode gives, as a primary-key change does. A change away from `strict` that would leave a
+`topNPerGroup` over a `filter` result without a key is refused with `MATERIALIZED_QUERY_NEEDS_SOURCE_KEY`, as above. An aggregate and
+a per-key query are keyed by their groups and do not change: a copy is one more row of its group's fold, as in the source's read.
 
 The answer says where it came from: `QueryStats.RoutedToMaterializedQuery` / `MaterializedQueryName` in the .NET API,
 `stats.routedTo` over HTTP (JSON, and the frame response's end frame — **Lead S09, 0.6.0**: it was the `X-Aouda-Stats` header), `ClientQueryStats.RoutedTo` in the C# SDK,

@@ -197,7 +197,10 @@ Invariants:
   BL-1668.) A data directory an earlier release switched this way can still hold such a table: there the next DELETE or UPDATE of that
   key removes **every** live copy that existed when it committed, live and after a crash or a point-in-time restore. Under `BestEffort` an UPDATE or DELETE applies to **every** live copy its `where` matches — a
   `where` on the key alone matches all of them — in every tier, and a crash replays exactly that (**BL-557**, proved by
-  `Durability1S09BestEffortEveryCopyTests`; the rule above is unchanged).
+  `Durability1S09BestEffortEveryCopyTests`; the rule above is unchanged). Under `Recent` an UPDATE that matches several copies of one
+  key writes one row for them; since **MqConverge, next train** its change events carry each copy it collapsed as a `delete`, ahead of
+  the update (before, a subscriber and a materialized query never heard that those copies were gone). A `filter` or `topNPerGroup`
+  materialized query over a `Recent` or `BestEffort` table holds every copy its read returns ([Materialized queries](materialized.md)).
 - **Changing a table's mode away from `Strict` is safe under writes**: the ALTER waits for the table's writes in
   flight (up to 60 s), flushes the table, then switches — and is refused (a retryable conflict, nothing changed) if the writes do not
   finish or the flush fails. A write that read the old mode while the change began is answered `409 WRITE_CONFLICT` ("… read its key
