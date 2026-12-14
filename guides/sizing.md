@@ -691,8 +691,8 @@ the only readers of the files:
 A branch never reads the store or its database's log: it is cut from the database as it is now, so it holds a released load's rows
 in the segments it shares with the database.
 
-Each retention pass reads only the jobs it releases. The store keeps a count of what every job names in memory (about 40 bytes a
-stored file), so a pass that releases one job of a thousand no longer reads the other jobs' indexes or lists every file. The first
+Each retention pass reads only the jobs it releases. The store keeps a count of what every job names in memory (about 60 bytes a
+stored file: some 16 MiB for 280,000 files), so a pass that releases one job of a thousand no longer reads the other jobs' indexes or lists every file. The first
 pass after a restart reads them all once (**MqConverge, next train**).
 
 So the store's own disk is what was merged, dropped or rebuilt within a backup's point-in-time window, a replica's lag or the archive's
