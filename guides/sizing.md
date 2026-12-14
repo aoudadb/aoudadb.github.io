@@ -1117,9 +1117,10 @@ read; page a large result through `/query` with a filter and a limit. Embedded h
 neither. The cold-metadata figure in `/server/memory` now also counts the read path's segment handles (each cold segment's footer,
 page indexes and deletion mask), which its eviction rung releases under pressure (**BL-816, 0.3.0**). Until the next train an
 evicted footer was not always freed: once a read had decided segments from their footers' statistics, the table's version kept every
-footer it had read them from, and a large read kept each segment's footer and page indexes until its last segment was read — about
-0.3 bytes a source row (some 60 MB at 200 million rows), outside the figure. A footer is now held by its handle alone, and a read lets go
-of a segment once it has read it (**MqConverge, next train**).
+footer it had read them from — about 0.3 bytes a source row (some 60 MB at 200 million rows), outside the figure — and a read that
+plans all its segments before reading them (fewer than 64 segments, a top-N, or one worker) kept each one's footer and page indexes
+until its last segment was read. A version now keeps none, and such a read lets go of a segment once it has read it; the segments it
+has planned and not yet read are still held while it runs (**MqConverge, next train**).
 
 ## Which rungs are actually running
 
