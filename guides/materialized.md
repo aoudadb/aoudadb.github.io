@@ -1863,7 +1863,10 @@ memory does not grow with the result: each of its workers holds a fixed share (4
 groups that do not fit a worker go to partition files under the database's `tmp/batchfold/`, removed when the build ends. The
 first one or two workers may be drawn from the maintenance reserve, which holds two workers from a 128 MB share and one from 64 MB;
 with no room for the first, the rebuild is refused before it starts and requeued, as any rebuild is, and without room for a second
-it runs on one. A rebuild whose first worker can never fit the database's budget is not retried: the query goes to `Error` with
+it runs on one. (**MqConverge, next train**) That requeue waits for the first worker the way the worker itself asks: from the
+ordinary room **or** the maintenance reserve, so it runs as soon as a running build returns a worker, even while foreground work
+holds the rest of the budget; refused at that worker again, it asks for the same worker again, not twice as much. A requeue that
+follows any other refusal still waits for the room that refusal lacked (below). A rebuild whose first worker can never fit the database's budget is not retried: the query goes to `Error` with
 the remedy (raise the database's share). A `topNPerGroup`'s workers hold up to `n` rows a group, so a large `n` over many groups
 holds more than that share.
 
