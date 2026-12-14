@@ -1880,8 +1880,10 @@ first one or two workers may be drawn from the maintenance reserve, which holds 
 with no room for the first, the rebuild is refused before it starts and requeued, as any rebuild is, and without room for a second
 it runs on one. (**MqConverge, next train**) That requeue waits for the first worker the way the worker itself asks: from the
 ordinary room **or** the maintenance reserve, so it runs as soon as a running build returns a worker, even while foreground work
-holds the rest of the budget; refused at that worker again, it asks for the same worker again, not twice as much. A requeue that
-follows any other refusal still waits for the room that refusal lacked (below). A rebuild whose first worker can never fit the database's budget is not retried: the query goes to `Error` with
+holds the rest of the budget; refused at that worker again, it asks for the same worker again, not twice as much. The rebuild after
+a restart waits the same way before it starts. Either also waits for a small amount of ordinary memory beside that worker (64 KB), for
+the build's own bookkeeping, which the reserve does not cover: with every byte of the budget held, it waits rather than starting a
+build that would be refused at once. A requeue that follows any other refusal still waits for the room that refusal lacked (below). A rebuild whose first worker can never fit the database's budget is not retried: the query goes to `Error` with
 the remedy (raise the database's share). A `topNPerGroup`'s workers hold up to `n` rows a group, so a large `n` over many groups
 holds more than that share.
 
