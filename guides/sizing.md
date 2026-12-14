@@ -1147,7 +1147,8 @@ until its last segment was read. A version now keeps none, and such a read lets 
 has planned and not yet read are still held while it runs (**MqConverge, next train**). A materialized query's build of 64 segments or
 more on one worker — which is when memory is short: its second worker was refused, or it resumed on half its workers — no longer plans
 them all first: it plans each segment as it reaches it, as a build on several workers does, and holds one segment's page indexes at a
-time (**MqConverge, next train**).
+time; so does a read of a windowed result's history below its horizon, which folds each piece of time from the source on one worker
+(**MqConverge, next train**).
 
 ## Which rungs are actually running
 
