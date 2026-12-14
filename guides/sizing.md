@@ -29,7 +29,11 @@ Aouda treats `MaxTotalRamBytes` as a **process RSS ceiling**, not an advisory su
 > more than about 40 MiB of memory per core. The startup line "Runtime GC configuration" states the room, its heap count and its region
 > size. The server lowers the heap's limit only as far as leaves that room above what the GC has committed (and, for the native
 > reserve, at least 5 % of it, the heap watchdog's headroom), and it no longer forces a collection with less than that room free.
-> A live shrink is held to the same line.
+> A live shrink is held to the same line. (**MqConverge, next train**) That holds for every collection the server forces — the native
+> reserve's, a requeued rebuild's wait for memory, a live shrink's drain and the heap watchdog's — and all of them together force at
+> most one a minute. The watchdog forces its collection at 98 % of the limit, which is inside the room on any server below about
+> 10 GiB with 16 cores; there it forces none, logs why once, and decides on the GC's own full collection instead (the runtime runs
+> one before an allocation fails), so it still ends a process that is out of memory.
 >
 > What the heap's limit keeps free, as a part of the limit when the heap fills it (the room, and the bookkeeping's 1/64):
 >
@@ -444,6 +448,9 @@ such a shrink stayed `Pending` for ever.
 (**MqConverge, next train**) At its end, after the drain, a shrink is also rejected when the new heap limit would leave less
 than the GC's working room above what the runtime counts (above: three regions a GC heap, plus 16 MiB, above what the GC has
 committed and 1/64 of it for the runtime's bookkeeping; before, only a limit below committed was rejected), and the budget is restored: the rejection gives the reason and the committed bytes.
+(**MqConverge, next train**) While a shrink drains, the server forces at most one compacting collection a minute (it forced one
+a second), never with less than the GC's working room free below the heap limit still in force, and the drain's end does not wait
+for one: it ends when the memory budget's reservations fit the new budget, or at its 10 minutes.
 
 (**BL-783, 0.3.0**) The bloom-index cache shows in `bloomFilterBytes`, counts in the database's usage, and its size scales
 with the budget.
