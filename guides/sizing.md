@@ -1144,7 +1144,11 @@ evicted footer was not always freed: once a read had decided segments from their
 footer it had read them from — about 0.3 bytes a source row (some 60 MB at 200 million rows), outside the figure — and a read that
 plans all its segments before reading them (fewer than 64 segments, a top-N, or one worker) kept each one's footer and page indexes
 until its last segment was read. A version now keeps none, and such a read lets go of a segment once it has read it; the segments it
-has planned and not yet read are still held while it runs (**MqConverge, next train**).
+has planned and not yet read are still held while it runs (**MqConverge, next train**). A materialized query's build of 64 segments or
+more on one worker — which is when memory is short: its second worker was refused, or it resumed on half its workers — no longer plans
+them all first: it plans each segment as it reaches it, as a build on several workers does, and holds one segment's page indexes at a
+time; so does a read of a windowed result's history below its horizon, which folds each piece of time from the source on one worker
+(**MqConverge, next train**).
 
 ## Which rungs are actually running
 
