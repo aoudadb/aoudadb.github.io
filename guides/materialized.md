@@ -2030,7 +2030,17 @@ heap limit the server bound (80 % of it live, 90 % committed or the GC's working
 limit as the native reserve lowered it, or the limit less the GC overhead measured at the last compacting collections — is a **wait**,
 never `Error`: the requeue says what it waits for and is served when the limit or the overhead moves back. Until `GB1` that moving
 reading was the bound, and at a 768 MiB ceiling four queries went to `Error` when it dipped under their 64 MiB for a moment
-(**MqConverge `GB1`, next train**). A batch build that ran out of heap asks what it held — its workers'
+(**MqConverge `GB1`, next train**). Two of the figures that wait reads come only from the GC's **compacting** full collections —
+the bytes it kept committed after the last one, and the overhead measured over the last twelve — and an idle server may have none
+for an hour, so the wait never ended though the live heap had room (at a 768 MiB ceiling eight requeues waited 20 minutes and more
+each, on free memory the GC kept committed). A requeue that has waited a minute on those figures, with the live heap leaving room
+for what it asks under both of those lines (so that a collection, which gives back no more than what is not live, could serve it),
+now asks for **one compacting collection** — at most one a minute for the whole server — and reads them again; the server
+logs each one it forces (`heap wait: forced one compacting collection …`). None is forced while the GC's committed bytes leave
+less than its working room below the heap limit (or the runtime has just refused a lower limit, counting more than it reports), where
+a forced collection can crash the runtime: there, and so on a server below
+the [minimum ceiling](sizing.md) for its load, the wait lasts until the GC gives that memory back on its own, and the requeue's
+log line says no collection was forced and why (**MqConverge `GC1`, next train**). A batch build that ran out of heap asks what it held — its workers'
 grants, or, when more, what its workers' state and its finished rows held, measured from their arrays — never what the whole heap
 grew by while it ran (other work's allocations are not its own: a load beside it no longer makes it ask more and give up sooner), and
 never more than the heap's room, since its next attempt runs on at most half the workers (**MqConverge, next train**). A rebuild that **can never fit** — its memory floor is larger than any grant the database's (or the server's) budget
