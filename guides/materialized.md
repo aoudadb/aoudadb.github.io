@@ -17,7 +17,7 @@ Related functionality docs: `docs/dev/Functionality-Overview.md`, `docs/dev/Func
 
 ## Start Here
 
-> **A materialized query is a query spec (**Query-3, next train**).** You define one with the same `QuerySpec` that `POST …/query` takes — `from`, `where`, `group`, `select` — and the server **derives** what kind of result it is (a filter, an aggregate, a latest- or first-row per key, a top-N per group) from the spec's shape: [2.1.3](#defining-a-materialized-query). The create body is `{name, spec, window?, currency?}`; the members of the earlier shape (`sourceTable`, `type`, `config`, `configJson`, `version`) are refused `400 QUERY_FORM_RETIRED`.
+> **A materialized query is a query spec.** You define one with the same `QuerySpec` that `POST …/query` takes — `from`, `where`, `group`, `select` — and the server **derives** what kind of result it is (a filter, an aggregate, a latest- or first-row per key, a top-N per group) from the spec's shape: [2.1.3](#defining-a-materialized-query). The create body is `{name, spec, window?, currency?}`; the members of the earlier shape (`sourceTable`, `type`, `config`, `configJson`, `version`) are refused `400 QUERY_FORM_RETIRED`.
 >
 > **Declaring MQs in `aouda.schema.json`.** Materialized queries can be declared under a top-level `materializedQueries` map and managed by `schema diff` / `apply` / `export`, as well as created over HTTP. That is the recommended path for new work — it puts MQ definitions under the same review and CI gate as tables and named queries. An entry is `{spec, updateMode, storage, maxCoalesceMs, window, currency}`; the syntax and the drop-on-omit semantics are in [Schema management](schema-management.md#materialized-queries-in-the-schema-file).
 
@@ -73,15 +73,15 @@ At a high level, Aouda does this:
 3. Aouda stores the result as a normal catalog table (same namespace as other tables).
 4. New writes to the source table emit change events.
 5. The materialized-query maintainer applies only incremental changes to the result table.
-6. Reads query the result table directly (`POST …/materialized-queries/{name}/query`, or `POST …/query` with `from.table` set to the query's name), or a read of the source is auto-routed there when a match exists. A result is read in its **public vocabulary** (**Query-3, next train**): for an **aggregate** MQ the columns are its group keys and the `as` names of its aggregates and computed outputs, never the maintenance state (`_count`, `_max_*`, `_first_*_val`) — a query that names one is refused as an unknown column.
+6. Reads query the result table directly (`POST …/materialized-queries/{name}/query`, or `POST …/query` with `from.table` set to the query's name), or a read of the source is auto-routed there when a match exists. A result is read in its **public vocabulary**: for an **aggregate** MQ the columns are its group keys and the `as` names of its aggregates and computed outputs, never the maintenance state (`_count`, `_max_*`, `_first_*_val`) — a query that names one is refused as an unknown column.
 
 What is different in Aouda vs many systems:
 - The result is a regular table, not a special hidden object type.
 - The query name is the table name (unified namespace; no `_mq_` prefix), so it follows the
   [table-name rule](../reference/http-api.md#table-names), and may not start with `_` or exceed 100 characters. `aouda schema
   check`, the start and `POST …/materialized-queries` refuse a name that breaks it before anything is created (**BL-1468, 0.14.0**).
-- A result is subscribed as any table is: a `subscribe` message whose `spec` has `from.table` set to the query's name (**Query-3, next
-  train**; [Subscribing to a result](#subscribing-to-a-result)), not a custom protocol target.
+- A result is subscribed as any table is: a `subscribe` message whose `spec` has `from.table` set to the query's name
+  ([Subscribing to a result](#subscribing-to-a-result)), not a custom protocol target.
   **A rebuild is announced too (**BL-702, 0.2.0**):** when a change can only be applied by rebuilding the result
   (for example, deleting the source row that held an aggregate's `last`), a subscriber of the result receives the
   difference between the old and new result as ordinary `Insert` / `Update` / `Delete` events on the result table,
@@ -90,8 +90,8 @@ What is different in Aouda vs many systems:
   update event's `sum` of an integer column (the maintainer's event since **WorkloadCore S09, 0.3.0**; the
   insert's in-commit event before) is an `Int64`, as its insert event and every read already were
   (the JSON is the same, `12`), and a `sum` of a `Double` column is a `double` — `3` where it was `3.0`.
-  (**Query-3, next train**) **A decimal `sum` is a string in a change, as in a read:** `"1250.00"`, with the result's `column_types` naming the column
-  `Decimal(38,2)`; a `Timestamp` key (a time bucket) is ISO text in UTC and a `Date` key `yyyy-MM-dd` (**Query-3 S09i, next train**). A result subscription's messages are a table's.
+  **A decimal `sum` is a string in a change, as in a read:** `"1250.00"`, with the result's `column_types` naming the column
+  `Decimal(38,2)`; a `Timestamp` key (a time bucket) is ISO text in UTC and a `Date` key `yyyy-MM-dd`. A result subscription's messages are a table's.
 
 - User problem solved:
   - Avoid re-running expensive query logic (for example aggregates, latest-per-key projections) on every read.
@@ -106,7 +106,7 @@ What is different in Aouda vs many systems:
 
 ### 2.1.3 Defining a materialized query: a spec, and the kind the server derives {#defining-a-materialized-query}
 
-(**Query-3, next train**) A materialized query is defined by a **query spec** — the `QuerySpec` that `POST …/query` takes, limited to the
+A materialized query is defined by a **query spec** — the `QuerySpec` that `POST …/query` takes, limited to the
 shapes a result can maintain incrementally (the `Maintainable` restriction). You write the query you want kept; the server reads its shape
 and **derives the kind of result** from it. There is no `type` to choose.
 
@@ -237,14 +237,14 @@ The other two kinds differ from the last body in the `pick` alone (goldens `mq-f
 
 **Filter.** `where` is **any row-local expression** — comparisons, `and` / `or` / `not`, `in`, `like`, `isNull`, arithmetic, functions,
 `conditional` — evaluated by the same engine and with the same three-valued logic as a read of the table: a row whose predicate is unknown is
-not kept. A Filter's `where` is no longer refused for being a filter (**Query-3, next train**): it is refused only as a read's would be, a reserved function or node included (`QUERY_FEATURE_RESERVED`). A `Timestamp` or `Date` literal is **ISO text** (`"2026-01-01T00:02:00Z"`,
+not kept. A Filter's `where` is no longer refused for being a filter: it is refused only as a read's would be, a reserved function or node included (`QUERY_FEATURE_RESERVED`). A `Timestamp` or `Date` literal is **ISO text** (`"2026-01-01T00:02:00Z"`,
 `"2026-01-01"`); a number compared with such a column is `400 QUERY_EXPR_TYPE` at the comparison, as in a read. A spec with no `where` keeps
 every row. `select` items are bare columns under their own names.
 
 **Aggregate.** `group.by` is required (a keyless aggregate is not maintainable) and its items are bare columns or
 `dateTrunc(unit, column)` with `unit` one of `minute`, `hour`, `day`, `week`, `month`, `year`. The aggregates are `count` (of rows, or of a
 column), `sum`, `min`, `max`, `avg`, `first` and `last` over bare columns, each with an `as`; `first` and `last` take an `orderBy` of one
-bare column (below, [2.7](#27-core-concepts-and-mental-model)). A time bucket's output has its source column's type: a bucket of a `Timestamp` column is a `Timestamp`, of a `Date` column a `Date` (**Query-3 S09i, next train**).
+bare column (below, [2.7](#27-core-concepts-and-mental-model)). A time bucket's output has its source column's type: a bucket of a `Timestamp` column is a `Timestamp`, of a `Date` column a `Date`.
 
 **Computed outputs.** A `select` item of an Aggregate that is neither a key nor an aggregate is a **computed output**: an expression over
 the group's outputs, with an `as`, kept in the result and maintained with it ([an example](#top-gainers-by-change-percent)). It is typed as the
@@ -310,7 +310,7 @@ read whole too: its part below the horizon is computed from the source ([2.11e](
 |---|---|
 | What is a materialized query in simple terms? | `2.1.1 What a materialized query is (in plain language)` |
 | How does Aouda's approach work end-to-end? | `2.1.2 How it works in Aouda (step-by-step)` |
-| How do I define one, and what kind is it? | [`2.1.3 Defining a materialized query`](#defining-a-materialized-query) (**Query-3, next train**) |
+| How do I define one, and what kind is it? | [`2.1.3 Defining a materialized query`](#defining-a-materialized-query) |
 | What happens by default? | `2.3 Defaults and zero-config behavior` |
 | What is shipped vs planned vs reserved? | `2.4 Availability status` |
 | Which phase delivered what? | `2.5 Phase coverage matrix` |
@@ -381,7 +381,7 @@ If you create a materialized query from a spec and no other options:
 - `CreatedUtc` is auto-set if omitted.
 - Result table naming uses unified namespace (`result table name == MQ name`).
 - A read of the source through `POST …/query` (or `QueryAsync` in the embedded engine and the C# client) attempts MQ auto-routing when a
-  compatible MQ is `Ready` **and current** (**ColumnarRead S18, 0.3.0**; the spec's router since **Query-3, next train**;
+  compatible MQ is `Ready` **and current** (**ColumnarRead S18, 0.3.0**; the spec's router since **Query-3**;
   [routing](#routing-a-read-to-a-maintained-result)).
 - Result-table storage temperature defaults to **`Auto`** — for **every** query type, the same
   default an ordinary table has. Residency is policy, not something inferred from the query type.
@@ -399,7 +399,7 @@ If you create a materialized query from a spec and no other options:
 | `MaterializedQueryDefinition.CreatedUtc` | set to `DateTime.UtcNow` when missing | Definitions always have creation timestamp |
 | `MaterializedQueryDefinition.ResultTableName` | `Name` (BL-021) | Query/subscription uses normal table name |
 | `window` | none — every group is kept | (**Horizon, 0.5.0**) An `aggregate` with a time bucket or a `topNPerGroup` grouped by a time column may keep only its groups at or after a horizon; a read of anything older is computed from the source. [2.11e](#windows) |
-| Routing of a read of the source | auto-routing enabled | (**Query-3, next train**) A compatible single-source spec — rows, a `group` of aggregates, or a `pick` of one row per key, over HTTP, in the C# client and in the embedded engine alike — is served from an MQ result table that holds every commit the read can see. Routing never changes an answer, only its cost, and there is no per-read switch ([routing](#routing-a-read-to-a-maintained-result)) |
+| Routing of a read of the source | auto-routing enabled | A compatible single-source spec — rows, a `group` of aggregates, or a `pick` of one row per key, over HTTP, in the C# client and in the embedded engine alike — is served from an MQ result table that holds every commit the read can see. Routing never changes an answer, only its cost, and there is no per-read switch ([routing](#routing-a-read-to-a-maintained-result)) |
 | Result table temperature (**every** query type) | `Auto` | Hot while the tier has room, cold when it does not — the same default an ordinary table has. Declare `storage.storageTemperature` to choose instead. [2.3.1](#where-a-materialized-querys-result-lives) |
 | `SubscriptionManagerOptions.MaxLag` | `1 second` | Threshold for lag/backpressure signaling |
 | `SubscriptionManagerOptions.MaxQueueDepth` | `10000` | Queue bound for async MQ update processing; past it a query's batches go to its lane's backlog (**WorkloadCore S09, 0.3.0**) |
@@ -548,7 +548,7 @@ reader, so it cannot be cut by one caller's delay: its query endpoint, a `/query
 it answer `403 AUTH_EMBARGO_UNSUPPORTED` when every statement that admits the caller to the result carries
 [`embargoSeconds`](../auth/authorization.md#embargo); another statement without one lifts it.
 The caller's reads of the source table itself work, with the cutoff applied as any read's row condition is — and a read that is
-restricted by a row condition is not routed to a result at all (**Query-3, next train**; [routing](#routing-a-read-to-a-maintained-result)):
+restricted by a row condition is not routed to a result at all ([routing](#routing-a-read-to-a-maintained-result)):
 the source answers it.
 
 ## 2.4 Availability status (implementation honesty)
@@ -558,12 +558,12 @@ the source answers it.
 - Core infrastructure:
   - MQ definition/catalog/store/status lifecycle (`Building`, `Ready`, `Rebuilding`, `Error`).
   - Create/drop/list/status over HTTP (`POST` / `DELETE` / `GET …/materialized-queries`), in the C# client and the TypeScript client, and in the .NET engine.
-- Implemented query patterns (**Query-3, next train**: defined by a spec, the kind derived — [2.1.3](#defining-a-materialized-query)):
+- Implemented query patterns (defined by a spec, the kind derived — [2.1.3](#defining-a-materialized-query)):
   - `Filter`, `Aggregate`, `LatestPerKey`, `FirstPerKey`, `TopNPerGroup`.
 - Aggregate MQ extensions (P28):
   - `first` / `last` aggregates with an `orderBy` of one column, enabling OHLC (Open/High/Low/Close) candle patterns ([2.7](#27-core-concepts-and-mental-model)).
-  - Time-bucket group-by items: `dateTrunc` of a column with the unit `minute`, `hour`, `day`, `week`, `month` or `year`, alongside plain column group-by. A bucket's output has its source column's type: a bucket of a `Timestamp` column is a `Timestamp`, of a `Date` column a `Date` (**Query-3 S09i, next train**).
-  - (**Query-3, next train**) The stored definition holds the spec (format 4). A definition stored in the earlier form (a type and a config) is refused when it is read — `FILE_FORMAT_REFUSED: kind=mq-definition found=3 expected=4` — and there is no migration: drop and re-create the query from a spec.
+  - Time-bucket group-by items: `dateTrunc` of a column with the unit `minute`, `hour`, `day`, `week`, `month` or `year`, alongside plain column group-by. A bucket's output has its source column's type: a bucket of a `Timestamp` column is a `Timestamp`, of a `Date` column a `Date`.
+  - The stored definition holds the spec (format 4). A definition stored in the earlier form (a type and a config) is refused when it is read — `FILE_FORMAT_REFUSED: kind=mq-definition found=3 expected=4` — and there is no migration: drop and re-create the query from a spec.
 - Incremental maintenance:
   - Update routing via `MaterializedQuerySubscriptionManager` with `Async` and `Sync` modes.
   - Guard against infinite loops for result-table events.
@@ -575,7 +575,7 @@ the source answers it.
   is computed from the source, and expiry drops whole segments without writing. See [2.11e](#windows).
 - Planner integration:
   - Auto-routing from a read of the source table (a spec read, `POST …/query`) to a matching MQ in `Ready` state — and, since **ColumnarRead S18**, only when it is current ([routing](#routing-a-read-to-a-maintained-result)). The answer says where it came from: `stats.routedTo`.
-  - Routing decision visibility: the engine's `ExplainRoutingAsync`. (**Query-3, next train**) A read has no per-read routing switch, because a routed answer is the table's answer.
+  - Routing decision visibility: the engine's `ExplainRoutingAsync`. A read has no per-read routing switch, because a routed answer is the table's answer.
 - Streaming behavior:
   - Subscribe to MQ results through normal table subscription path.
   - No protocol-level MQ target-kind required.
@@ -672,7 +672,7 @@ Note: TypeScript and HTTP management surfaces for MQ lifecycle (create/drop/list
 ## 2.7 Core concepts and mental model
 
 - `MaterializedQueryDefinition`:
-  - Durable definition: the query's **spec** (**Query-3, next train**), update mode, storage preferences, window and currency. The source table, the kind and the maintainer's configuration are derived from the spec each time the definition is loaded; none of them is stored ([2.1.3](#defining-a-materialized-query)).
+  - Durable definition: the query's **spec**, update mode, storage preferences, window and currency. The source table, the kind and the maintainer's configuration are derived from the spec each time the definition is loaded; none of them is stored ([2.1.3](#defining-a-materialized-query)).
 - `MaterializedQueryEntry`:
   - Runtime catalog entry with current state and status metadata.
 - Result table:
@@ -741,11 +741,11 @@ Note: TypeScript and HTTP management surfaces for MQ lifecycle (create/drop/list
 - Routing decision:
   - Planner result that says "serve from MQ result table" or "scan base table."
 - Group keys (P28):
-  - A `group.by` item is a plain column, or a derived time-bucket expression: `dateTrunc(unit, column)` with `unit` one of `minute`, `hour`, `day`, `week`, `month`, `year`. A bucket's output has its source column's type (a `Timestamp` column's bucket is a `Timestamp`, a `Date` column's a `Date`; **Query-3 S09i, next train**), so candle result tables remain first-class time-series tables (range-queryable, partitionable).
+  - A `group.by` item is a plain column, or a derived time-bucket expression: `dateTrunc(unit, column)` with `unit` one of `minute`, `hour`, `day`, `week`, `month`, `year`. A bucket's output has its source column's type (a `Timestamp` column's bucket is a `Timestamp`, a `Date` column's a `Date`), so candle result tables remain first-class time-series tables (range-queryable, partitionable).
   - **A null group is a group of its own (**BL-691, 0.2.0**).** Grouping by a nullable column gives the rows with a null value their own result row, whose key reads back as `null` — it no longer shares a row (or a key) with the rows whose value is `0` / the type's default. A result created before this release keeps a non-nullable key column; drop and re-create it to get the null group.
 - `first` / `last` aggregate (P28):
   - An aggregate with an `orderBy` of one column that returns the value of its `arg` at the row with the least (`first`) or the greatest (`last`) value of that column. The aggregate maintainer tracks the running extreme value of the order column alongside each group's aggregate state. This enables OHLC candle patterns: Open = `first(bid)` ordered by `time`, Close = `last(bid)` ordered by `time`.
-  - **Ties and nulls (**Query-3, next train**).** A maintained `first` / `last` decides as the same query does when it is read: when two rows have the same order value, **the source's primary key breaks the tie** — `first` takes the row with the least key, `last` the row with the greatest, and a null part of the key sorts as the largest. A row whose order value is `null` is no candidate. A floating-point `NaN` is above every number. The same order and tie rule hold on every path — incremental maintenance, a bulk load, `:refresh` and a rebuild after a restart.
+  - **Ties and nulls.** A maintained `first` / `last` decides as the same query does when it is read: when two rows have the same order value, **the source's primary key breaks the tie** — `first` takes the row with the least key, `last` the row with the greatest, and a null part of the key sorts as the largest. A row whose order value is `null` is no candidate. A floating-point `NaN` is above every number. The same order and tie rule hold on every path — incremental maintenance, a bulk load, `:refresh` and a rebuild after a restart.
   - **Strings are compared by code point** in a maintained `first` / `last` order, in a `pick`'s order (latest, first, top-N) and in the key parts of a tie, as the query compares them. `min` and `max` of a **string** in an aggregate are the exception: a result still orders them by the server's culture, where a query orders by code point, so a read of the source with such a `min` / `max` is not routed to the result ([routing](#routing-a-read-to-a-maintained-result)).
 - Shadow-build rebuild (P31):
   - When `RefreshMaterializedQueryAsync` is called, a new maintainer is constructed from scratch and the result table is rebuilt via a full source-table scan. The old result table remains readable (with stale data) throughout. After rebuild, the new maintainer atomically replaces the old one and state transitions to `Ready`. Errors transition to `Error`; the rebuild window is never left as `Rebuilding` on any code path.
@@ -762,7 +762,7 @@ Invariants:
 ### Routing a read to a maintained result
 
 (**ColumnarRead S18, 0.3.0**) A question a materialized query already holds the answer to is answered from its result
-table. (**Query-3, next train**) The question is a read of a query spec — `POST …/query`, or `QueryAsync` in the C# client and the
+table. The question is a read of a query spec — `POST …/query`, or `QueryAsync` in the C# client and the
 embedded engine — and the one router decides for every read path: rows, a `group` of aggregates, or a `group.pick` of one row per key.
 It answers the spec's source relation, and every later stage (`having`, `select`, `orderBy`, `distinct`, the page) runs on it as on a
 scan's. A spec is routed only when it reads **one source** (a spec with `joins` is never routed, BL-010), the caller's statements do not
@@ -779,7 +779,7 @@ and the cases below are what is provable:
 | **LatestPerKey / FirstPerKey** | a `group.pick` of **one** row per key (a `LatestPerKey` answers a descending order, a `FirstPerKey` an ascending one) with the same keys (bare columns) and order column | the predicate only on the keys (filtering anything else does not commute with "the latest row per key"), the source has a primary key the result breaks ties by, and the order column and every column of the source key are of a type the result orders as a query does: an integer, `Timestamp`, `Date`, floating-point or `Decimal(p,s)` (`p` up to 18) — not a `String`. (**Query-3 S10**) A floating-point order (`NaN` above every number) and a source key with a nullable part (a null sorts as the largest) are routed: the result orders them as the query does |
 | **TopNPerGroup** | — | never routed; read it by name |
 
-(**Horizon, 0.5.0**) **A windowed result is not routed to** (**Query-3, next train**): the router declines it, and the source answers the
+(**Horizon, 0.5.0**) **A windowed result is not routed to**: the router declines it, and the source answers the
 question. Read a windowed result by its name, and every read is complete ([2.11e](#reads-below-the-horizon)). A read of a table with
 retention is not routed at all (**Known limitation (BL-1061)**, [2.11e](#queries-over-a-table-with-retention)).
 
@@ -821,7 +821,7 @@ DROP COLUMN, RENAME COLUMN and a changed column default mark the results stale *
 after it, so a crash in between cannot bring the old column back (**BL-810, 0.3.0**). A new expression for a derived
 column, and a column's new type, do the same: both rewrite stored values no change event carries. (**0.3.0**)
 
-**What a source's column change does to a result's columns** (**Query-3, next train**). A result's column list is
+**What a source's column change does to a result's columns**. A result's column list is
 fixed when the query is created ([2.1.3](#defining-a-materialized-query)), so the source's later changes reach it as follows:
 
 | The source changes | The result |
@@ -866,7 +866,7 @@ The answer says where it came from: `QueryStats.RoutedToMaterializedQuery` / `Ma
 
 High-level flow:
 
-1. A definition is created from a spec: the `Maintainable` restriction and the binder check it, the server derives the kind, the source and the maintainer's configuration, and the definition is stored with the spec (**Query-3, next train**).
+1. A definition is created from a spec: the `Maintainable` restriction and the binder check it, the server derives the kind, the source and the maintainer's configuration, and the definition is stored with the spec.
 2. Initial build scans source table and populates result table via maintainer.
 3. MQ state transitions to `Ready`.
 4. Source-table commits emit row changes.
@@ -934,7 +934,7 @@ Key implementation anchors:
 
 ### Walk-through C: Auto-routing query to MQ result table
 
-1. Entry point: a spec read — HTTP `POST …/query`, `QueryAsync` in the C# client and in the embedded engine — of one source (**ColumnarRead S18, 0.3.0**; the spec's router since **Query-3, next train**, which also ended `…/query/count`: a count is an aggregate).
+1. Entry point: a spec read — HTTP `POST …/query`, `QueryAsync` in the C# client and in the embedded engine — of one source (**ColumnarRead S18, 0.3.0**; the spec's router since **Query-3**, which also ended `…/query/count`: a count is an aggregate).
 2. Routing check:
    - the router (`MaterializedQueryRouter`) runs before the scan, with the WAL position the read must cover.
 3. Branching:
@@ -952,7 +952,7 @@ Key implementation anchors:
 1. Entry point:
    - .NET: `client.GetTable(queryName).SubscribeAsync(ct)`, or `client.SubscribeAsync(spec)` with a spec whose `from.table` is the name,
    - TypeScript: `client.query(queryName).subscribe(...)`.
-2. Protocol path (**Query-3, next train**):
+2. Protocol path:
    - the standard streaming `subscribe` message with `spec` = `{database, from: {table: queryName}, …}`: the same message as for a table.
 3. Runtime behavior:
    - snapshot sent first,
@@ -1002,7 +1002,7 @@ Key implementation anchors:
 
 | Setting | Type | Default | Allowed values | Where set | Notes |
 |---|---|---|---|---|---|
-| `spec` | `QuerySpec` | none (required) | the `Maintainable` shapes ([2.1.3](#defining-a-materialized-query)) | `POST …/materialized-queries`; `aouda.schema.json`; `CreateAsync` in both SDKs; `CreateMaterializedQueryAsync` in the engine | (**Query-3, next train**) The query. The kind (`Filter`, `Aggregate`, `LatestPerKey`, `FirstPerKey`, `TopNPerGroup`), the source and the maintainer's configuration are derived from it; there is no `type` or `config` to set. All five kinds ship end-to-end |
+| `spec` | `QuerySpec` | none (required) | the `Maintainable` shapes ([2.1.3](#defining-a-materialized-query)) | `POST …/materialized-queries`; `aouda.schema.json`; `CreateAsync` in both SDKs; `CreateMaterializedQueryAsync` in the engine | The query. The kind (`Filter`, `Aggregate`, `LatestPerKey`, `FirstPerKey`, `TopNPerGroup`), the source and the maintainer's configuration are derived from it; there is no `type` or `config` to set. All five kinds ship end-to-end |
 | `MaterializedQueryDefinition.UpdateMode` (`updateMode`) | enum | `Async` | `Async`, `Sync` | `aouda.schema.json`; .NET definition/helper APIs | (**WorkloadCore S09, 0.3.0**) No longer changes how updates are fed: both are queued at the commit and never dropped below the backlog's bound. A `Sync` query ignores `maxCoalesceMs` |
 | `MaterializedQueryDefinition.MaxCoalesceMs` (`maxCoalesceMs`) | int | `0` | `0`–`60000` | `aouda.schema.json`; `SetMaterializedQueryMaxCoalesceMsAsync` | **ColumnarMerge S10, 0.2.0.** Batches of an `Async` query coalesce this long before one apply |
 | `window` (`keep`, `column`) | object | none (no window) | `keep`: `<n>m` / `h` / `d` / `w`, a multiple of the bucket; `column`: the window column | `aouda.schema.json`; `window` beside `spec` on `POST …/materialized-queries`; both SDKs | (**Horizon, 0.5.0**) `aggregate` with a time bucket and `topNPerGroup` only; part of the definition, so changing it replaces the query. [2.11e](#windows) |
@@ -1036,7 +1036,7 @@ Materialized queries of every kind can be declared next to tables in `aouda.sche
 
 Admin HTTP `POST /api/databases/{db}/materialized-queries` remains; schema apply of a present map will drop HTTP-created names that are not listed.
 
-(**Query-3, next train**) An entry is `{spec, updateMode, storage, maxCoalesceMs, window, currency}`:
+An entry is `{spec, updateMode, storage, maxCoalesceMs, window, currency}`:
 
 | Member | Meaning |
 |---|---|
@@ -1084,7 +1084,7 @@ See [Schema Management](schema-management.md).
 
 ## 2.11 API and CLI coverage reference (complete + gap-aware)
 
-### C# example (create from a spec, read, status) (**Query-3, next train**)
+### C# example (create from a spec, read, status)
 
 ```csharp
 using Aouda.Abstractions.Query;
@@ -1137,7 +1137,7 @@ Expected result: each row in `candles_bid_1h` is keyed by `(symbol, time_bucket_
 
 ### Top gainers by change percent
 
-An aggregate materialized query may carry **computed outputs** — physical, always-nullable public columns of the result table whose value is an expression over that row's group-by and aggregate `as` names. They are maintained at write time, so a table-shaped read can `orderBy` them with the same TopK path as any other column. A computed output is a `select` item of the spec with an `as`; its type is the target of its top-level `cast` (**Query-3, next train**).
+An aggregate materialized query may carry **computed outputs** — physical, always-nullable public columns of the result table whose value is an expression over that row's group-by and aggregate `as` names. They are maintained at write time, so a table-shaped read can `orderBy` them with the same TopK path as any other column. A computed output is a `select` item of the spec with an `as`; its type is the target of its top-level `cast`.
 
 <!-- form of golden: mq-aggregate, as a declaration; the select item is the form of its computed outputs -->
 ```json
@@ -1206,7 +1206,7 @@ For sorts on a **base** table, use a stored `derived` column instead.
 
 A computed output is typed as the same expression is in a query, and an error in one row — an overflow, a division by zero, a `cast` that does not fit — is that value's `null`, not a failure ([2.1.3](#defining-a-materialized-query)). A result holds a computed output as `Int64`, `Double`, `String`, `Timestamp`, `Date` or `Decimal(p,s)`.
 
-**Decimals in an aggregate result** (**LoadSpeed S13, 0.4.0**; the types below **Query-3, next train**, ADR 0077 `D-4`). A decimal computed output is spelled with its precision and scale in the `cast`: `"Decimal(18,6)"`, or any `Decimal(p,s)` with `p` up to 38. The expression is computed exactly and then rounded half away from zero to that scale: `+` / `-` at the
+**Decimals in an aggregate result** (**LoadSpeed S13, 0.4.0**; the types below **Query-3**, ADR 0077 `D-4`). A decimal computed output is spelled with its precision and scale in the `cast`: `"Decimal(18,6)"`, or any `Decimal(p,s)` with `p` up to 38. The expression is computed exactly and then rounded half away from zero to that scale: `+` / `-` at the
 larger scale, `*` at the sum of the scales, `/` at max(6, either scale) — an integer `SUM / COUNT` is at 6 places; no scale is past 18. An
 expression with no top-level `cast` that has a decimal operand is a `Decimal(38,s)` at that scale. A value that does not fit its type is an
 error and never a `Double` — **that value's `null`** in a computed output ([2.1.3](#defining-a-materialized-query); see
@@ -1242,7 +1242,7 @@ Console.WriteLine(handle.MqRebuildStatus); // Completed
 
 ### TypeScript example (lifecycle management via `client.materializedQueries`)
 
-The TypeScript management API was shipped in P16 (Epic H, task H.3). Use `client.materializedQueries` to create, drop, list, check status, and query MQ results. (**Query-3, next train**) `create(name, spec, { window?, currency? })` takes a query spec — the one `client.query(…).build()` writes — and the server derives the kind from it.
+The TypeScript management API was shipped in P16 (Epic H, task H.3). Use `client.materializedQueries` to create, drop, list, check status, and query MQ results. `create(name, spec, { window?, currency? })` takes a query spec — the one `client.query(…).build()` writes — and the server derives the kind from it.
 
 ```typescript
 import { agg, asc, createAoudaClient, desc, fx } from "@aouda/client";
@@ -1330,7 +1330,7 @@ Common mistake: the dedicated `client.materializedQueries.*` API is for lifecycl
 
 ### HTTP / protocol examples
 
-**MQ lifecycle management (shipped in P16 SH2; the body is a spec since Query-3, next train):**
+**MQ lifecycle management (shipped in P16 SH2; the body is a spec since Query-3):**
 
 <!-- golden: mq-latest-per-key -->
 ```http
@@ -1385,7 +1385,7 @@ result: past `Aouda:Query:MaxResultRows` it is refused `400 RESULT_TOO_LARGE` (g
 short `503` with `Retry-After`; read a large result through `/query` with `limit` and `after`. See the
 [HTTP reference](../reference/http-api.md#materialized-query-endpoints).
 
-**The cells are `/query`'s value forms** (**Query-3, next train**): a decimal is a **string** at its column's scale (`"187.5000"`), a `Timestamp` is
+**The cells are `/query`'s value forms**: a decimal is a **string** at its column's scale (`"187.5000"`), a `Timestamp` is
 ISO text in UTC with a `Z` (`"2026-11-30T15:30:00Z"`), a `Date` is `yyyy-MM-dd`, a `Float32` / `Double` that is not finite is `"NaN"`, `"Infinity"` or
 `"-Infinity"`, and an array column is a JSON array. The body names, in a **`columnTypes`** object (column name to type), each column a reader
 could not tell from its values: every array column (`"Int32[]"`), `Timestamp`, `Date` and `Decimal(p,s)` column (`"Decimal(38,6)"`), a float column that
@@ -1413,7 +1413,7 @@ horizon computed from the source ([2.11e](#reads-below-the-horizon)).
 
 #### Subscribing to a result {#subscribing-to-a-result}
 
-(**Query-3, next train**) A result is a table, so it is subscribed with the table `subscribe` message: a **`spec`** whose `from.table` is the
+A result is a table, so it is subscribed with the table `subscribe` message: a **`spec`** whose `from.table` is the
 query's name. `target` and `filter` are retired (an `error` message with code `QUERY_FORM_RETIRED`, golden `refuse-form-retired-subscribe-target`).
 
 <!-- golden: subscribe-table (the message, with from.table the result's name and no where / select / orderBy) -->
@@ -1472,15 +1472,15 @@ The `mqRebuildStatus` field is returned in `GET /api/databases/appdb/bulk-load/{
 
 | Capability | .NET API | TypeScript API | HTTP/Protocol | Status | Notes |
 |---|---|---|---|---|---|
-| Create a latest-per-key MQ (a `pick` of one row per key, descending) | `client.MaterializedQueries.CreateAsync(name, spec, window, currency)`; engine `CreateMaterializedQueryAsync(name, spec, …)` | `client.materializedQueries.create(name, spec, { window, currency })` | `POST /api/databases/{db}/materialized-queries` `{name, spec, window?, currency?}` | Implemented | (**Query-3, next train**) TS and HTTP management surfaces shipped in P16; the body is a spec, and the kind is derived |
+| Create a latest-per-key MQ (a `pick` of one row per key, descending) | `client.MaterializedQueries.CreateAsync(name, spec, window, currency)`; engine `CreateMaterializedQueryAsync(name, spec, …)` | `client.materializedQueries.create(name, spec, { window, currency })` | `POST /api/databases/{db}/materialized-queries` `{name, spec, window?, currency?}` | Implemented | TS and HTTP management surfaces shipped in P16; the body is a spec, and the kind is derived |
 | Create an aggregate MQ (`group.by` and `group.aggregates`) | Same | Same | Same endpoint | Implemented | The kind is derived from the spec |
 | Create a filter MQ (a `where`, no `group`) | Same | Same | Same endpoint | Implemented | The kind is derived from the spec |
 | Create a first-per-key or top-N MQ (ascending `pick` of one row; `pick` of `n`) | Same | Same | Same endpoint | Implemented | The kind is derived from the spec |
 | Declare MQs in schema file | `schema apply` of `materializedQueries` | `npx @aouda/client schema apply` (raw JSON) | `POST /schema/diff` and `/schema/apply` | Implemented (BL-174) | Name identity; omit map = unmanaged; `{}` drops all; replace is drop+create |
 | Generic create/drop/list/status | `CreateMaterializedQueryAsync(name, spec, …)`, `DropMaterializedQueryAsync`, `ListMaterializedQueriesAsync`, `GetMaterializedQueryStatusAsync` | `client.materializedQueries.create/drop/list/status` | `GET/POST/DELETE /api/databases/{db}/materialized-queries[/{name}]` | Implemented | Full TS + HTTP surface shipped in P16 |
 | Query MQ results | `QueryAsync(Query.From(queryName)…)` and `QueryMaterializedAsync(...)` | `client.query(queryName)…execute()` or `client.materializedQueries.query(name)` | `POST /api/databases/{db}/query` (`from.table` = the name) or `POST /api/databases/{db}/materialized-queries/{name}/query` | Implemented | Two paths: a spec read of the result as a table, or the dedicated MQ query endpoint. The MQ endpoint reads the whole result: it is refused `400 RESULT_TOO_LARGE` past `Aouda:Query:MaxResultRows` (and `503` when the read budget is short, **BL-776, 0.3.0**) — read large results through `/query` with `limit` and `after` |
-| Subscribe MQ results | `GetTable(queryName).SubscribeAsync()`, or `SubscribeAsync(spec)` | `client.query(queryName).subscribe(...)` | the table `subscribe` message with `spec` = `{database, from: {table: queryName}}` | Implemented | (**Query-3, next train**) No MQ-specific target type; the spec is held to the `Live` restriction ([above](#subscribing-to-a-result)) |
-| Auto-routing base query to MQ | `QueryAsync(spec)` routes; `ClientQueryStats.RoutedTo` | `result.stats.routedTo` reports a route | `POST …/query` routes automatically; `stats.routedTo` (**ColumnarRead S18, 0.3.0**) | Partial | (**Query-3, next train**) Routing logic is server-side engine behavior; no surface has a flag to bypass it, since routing never changes an answer. `…/query/count` is gone: a count is an aggregate of the spec |
+| Subscribe MQ results | `GetTable(queryName).SubscribeAsync()`, or `SubscribeAsync(spec)` | `client.query(queryName).subscribe(...)` | the table `subscribe` message with `spec` = `{database, from: {table: queryName}}` | Implemented | No MQ-specific target type; the spec is held to the `Live` restriction ([above](#subscribing-to-a-result)) |
+| Auto-routing base query to MQ | `QueryAsync(spec)` routes; `ClientQueryStats.RoutedTo` | `result.stats.routedTo` reports a route | `POST …/query` routes automatically; `stats.routedTo` (**ColumnarRead S18, 0.3.0**) | Partial | Routing logic is server-side engine behavior; no surface has a flag to bypass it, since routing never changes an answer. `…/query/count` is gone: a count is an aggregate of the spec |
 | Explain routing decision | `ExplainRoutingAsync(...)` | Missing | Missing | Partial | .NET diagnostic API only |
 | Explicit on-demand MQ rebuild | `engine.RefreshMaterializedQueryAsync(name, ct)` | `client.materializedQueries.refresh(name, {await})` | `POST /api/databases/{db}/materialized-queries/{name}:refresh?await=true/false` | Implemented (P31) | Shadow-build; result readable throughout with stale data |
 | OHLC `first` / `last` aggregate | `Agg.First(expr, orderBy…)` / `Agg.Last(…)` in the spec | `agg.first(expr, orderBy…)` / `agg.last(…)` | Same `POST /api/databases/{db}/materialized-queries` | Implemented (P28) | An `aggregates` item with `fn` `first` or `last` and an `orderBy` of one column |
@@ -2000,7 +2000,7 @@ query without a window returns. Choosing too short a window makes old ranges slo
 ### Declaring a window {#declaring-a-window}
 
 `"window": { "keep": …, "column"? }` on the query's entry in `aouda.schema.json`, or beside `spec` in
-`POST /api/databases/{db}/materialized-queries` (**Query-3, next train**: the entry is `{spec, window, …}`):
+`POST /api/databases/{db}/materialized-queries` (the entry is `{spec, window, …}`):
 
 <!-- form of golden: mq-aggregate, as a declaration (no `database`), with a window -->
 ```json
@@ -2032,7 +2032,7 @@ query without a window returns. Choosing too short a window makes old ranges slo
   `window.column` names the one the window sits on.
 - **A top-N** takes a window when its `group.by` includes a time column of its source (a `Timestamp` or `Date`);
   `window.column` is required and names it. A `Date` column needs a `keep` of whole days or weeks. **A `pick` of one row per key with a
-  window is a windowed top-1** (**Query-3, next train**): the server derives a top-N with `n` 1, because a per-key result takes no window, and it
+  window is a windowed top-1**: the server derives a top-N with `n` 1, because a per-key result takes no window, and it
   takes this rule — `window.column` names the time column. Without a window, the same `pick` is a latest- or first-per-key result.
 - `schema export` writes the window. **Changing it changes the definition**: a replace (drop, then create), rebuilt for the
   new window. Nothing is migrated.
@@ -2092,7 +2092,7 @@ down to the minute.
 
 Every read of a windowed result — rows, `count`, aggregates, `group`, `distinct`, `orderBy` with `limit` / `offset`,
 a stream, `POST …/query` with `from.table` set to its name, `…/materialized-queries/{name}/query`, a named query — is answered in two parts, by one scan into
-one result (**Query-3, next train**: a windowed result read through `/query` is read whole, with the read's own predicate pushed to the source):
+one result (a windowed result read through `/query` is read whole, with the read's own predicate pushed to the source):
 
 1. **At or after `H`, from the result table.** The read carries `window column ≥ H` (its snapshot's `H`), so a group still
    stored below it — built before the horizon last moved, waiting for expiry — is never returned.
@@ -2123,7 +2123,7 @@ a stored, unwindowed result.
 
 ### A read of the source is not routed to a windowed result {#routing-inside-the-window}
 
-(**Query-3, next train**) A question on the source is **not** [routed](#routing-a-read-to-a-maintained-result) to a windowed result:
+A question on the source is **not** [routed](#routing-a-read-to-a-maintained-result) to a windowed result:
 the spec's router declines it, whatever its time bound, and the source answers. (Before, a question whose lower time bound on the
 window's source column lay at or after `H` was routed to it.) Read the windowed result by its name and every read is complete, as
 [above](#reads-below-the-horizon). Answering one question partly from the result and partly from the source (a routed union across `H`)
@@ -2147,7 +2147,7 @@ writes two catalog records — the horizon's and the batch — however many rows
 - A crash between the catalog batch and the files loses nothing and brings nothing back; the restart removes the leftover files.
 - **Replicas:** a replica maintains its materialized results itself, from the rows it replicates, and advances a windowed
   result's horizon on its own clock as a primary does; it logs nothing doing so, and takes no result horizon from its primary
-  (**Replication-Build-1, next train**; before, a replica took its primary's result rows and horizon).
+  (before, a replica took its primary's result rows and horizon).
   (A table's [retention](retention.md#replicas) horizon advances on each engine's own clock; an early expiry reaches replicas as a
   logged record.) An engine that is not a replica also logs every horizon once when it opens, so a table's horizon saved just
   before a crash still reaches replicas and point-in-time restores; a result's horizon is each node's own, and a restored result is
@@ -2179,7 +2179,7 @@ the result is still complete. When the horizon rises the subscriber receives one
 groups that left; the client drops every row it holds below the new horizon. The messages, their order in the stream and what
 an older client does: [real-time — horizons and range deletes](real-time.md#horizons-and-range-deletes).
 
-(**Query-3, next train**) A notice's time is written as the column's rows are: a `Timestamp` as ISO-8601 UTC with a `Z` (`"2026-10-01T00:30:00.123Z"`), a `Date` as
+A notice's time is written as the column's rows are: a `Timestamp` as ISO-8601 UTC with a `Z` (`"2026-10-01T00:30:00.123Z"`), a `Date` as
 `yyyy-MM-dd` (the first day at or after the cutoff). A subscription whose `select` does **not** carry the horizon column under its own name (a renamed
 column, a computed output of that name, or a projection without it) cannot apply the notice to its rows, so the notice is marked
 `ended: true`: the server has closed that subscription, and the SDK subscribes again and delivers a fresh `snapshot`.
@@ -2298,7 +2298,7 @@ Expected checks:
 **Ties on the order column (**BL-588, 0.2.0**).** When two rows of one key have the same order value (a
 coarse timestamp, a version), the row with the **lowest source primary key** wins — for a latest- and a first-per-key result
 alike (a descending order does not reverse it), and the same on every path: incremental maintenance, a bulk load, `:refresh` and a rebuild after a restart. A
-null part of the key sorts as the largest (**Query-3, next train**). An
+null part of the key sorts as the largest. An
 update of the winning row that leaves its order value alone keeps it the winner. For this the result table **always
 carries the source's primary-key columns**, even when the spec's `select` leaves them out (as a `topNPerGroup` result always
 has). A source table with no primary key has no tie-break. A maintained `first` / `last` aggregate breaks its ties by the same key, in its own direction: `first` takes the row with the least key, `last` the row with the greatest ([2.7](#27-core-concepts-and-mental-model)).
@@ -2376,7 +2376,7 @@ is the shape of "the latest curve per curve id" (the `LatestCurve` entry has the
 - **Reading it.** `POST …/materialized-queries/{name}/query` answers the result with a **`columnTypes`** object naming the array
   columns (`{"Tenors":"Int32[]","Rates":"Double[]"}`; absent when the result has none). (**BL-1402, 0.11.0**) It names `Timestamp`
   and `Date` columns too (`"Timestamp"`, `"Date"`), so a `latestPerKey` result, which always carries its ordering Timestamp, has it
-  (**Query-3, next train**: and `Decimal(p,s)` columns, with their cells as strings; the cell's form is the one `/query` writes, above). A subscription to the result is an
+  (and `Decimal(p,s)` columns, with their cells as strings; the cell's form is the one `/query` writes, above). A subscription to the result is an
   ordinary table subscription: its `snapshot` and `change` messages carry `column_types`, and a client treats a column not named
   there as a scalar. See [Array columns](array-columns.md#subscriptions-long-poll-and-materialized-queries).
 - **Latency of "the curve changed" to "the subscriber has it"** — *measured on `d03-aouda-kb`, 2026-10-29, by `Ar2CurveLatencyTests`:
@@ -2421,7 +2421,7 @@ Monitor first:
 
 - Definitions are persisted and restored through catalog/store.
 - Result tables are normal catalog tables and survive restart. Their changes are logged as one batch per
-  apply, and **those log records are for replicas**: a replica applies them and does not recompute. (**Replication-Build-1, next train**) No longer
+  apply, and **those log records are for replicas**: a replica applies them and does not recompute. No longer
   true: a replica skips them and maintains its results itself, from the rows it replicates (see **Replicas** under the windowed
   results).
 - On the primary, a result is restored from its **checkpoint** — its content at a known position in the log,
@@ -2442,7 +2442,7 @@ Monitor first:
   could not restore, one after another, before the database came up — so a restart took as long as scanning every
   source once per query. Now the open restores what it can and returns; the others come back **behind and `Building`**
   (`state: "Building"`, `current: false`, not routed; any read of it — by name, by `/query`, as a join's source, with a consistency
-  token or without — answers `MQ_NOT_READY` while it is `Building` or in `Error`, **Query-3 S09h, next train**) and are rebuilt **after** the open, one source table at a time (one scan per source for all its
+  token or without — answers `MQ_NOT_READY` while it is `Building` or in `Error`) and are rebuilt **after** the open, one source table at a time (one scan per source for all its
   queries), each once memory for it is free. Watch `state` and `current` on the status endpoint; a client that needs the
   result waits for `current` (or passes a consistency token and retries `MQ_NOT_READY`).
 - (**WorkloadCore S11, 0.3.0**) **A query that owes a bulk load restores from its checkpoint** (the load's pending job
@@ -2452,7 +2452,7 @@ Monitor first:
   partial state already holds. A rebuild interrupted by a crash, a shutdown or a memory refusal continues from its last
   chunk — provided none of those segments changed (a compaction that merged them, or a delete in them, starts it over). A
   group that includes a top-N query, or a filter without a predicate, rebuilds from the start; a filter with a predicate rebuilds on a
-  scan of its own, from the start, and the rest of its group resumes (**Query-3 S10f, next train**).
+  scan of its own, from the start, and the rest of its group resumes.
 - (**BL-927, 0.3.0**) **A rebuild no longer loses source rows to a cold coalesce running under it.** A rebuild reads one
   pinned view of its source; segments a coalesce merges meanwhile keep their files until the rebuild's read ends. Before, when
   memory pressure had released the table's catalog shard and it was loaded again, those files could be deleted under the
@@ -2483,7 +2483,7 @@ Suggested tuning sequence:
 | Symptom | Likely cause | What to do |
 |---|---|---|
 | Query against MQ name returns table not found | MQ not created, not ready, or dropped; same error shape as missing table | Verify MQ status in .NET host and table presence in catalog |
-| A filter MQ over a `Timestamp` or `Date` column is empty (up to 0.17.1) | Its value was written as ISO-8601 text (`"2026-01-01T00:02:00Z"`, `"2026-01-01"`), which a filter compared with the stored ticks or days as values of another type and never matched — built, maintained and rebuilt alike, with no error | (**Query-3, next train**) A filter's literal is typed by its column, as in a read: ISO-8601 text (an instant with any offset for a `Timestamp`, `yyyy-MM-dd` for a `Date`). A number against such a column — ticks, or days since 1970-01-01 — is `400 QUERY_EXPR_TYPE` at the comparison. A result built by an earlier version still lacks the rows it missed: refresh it once (`POST …/materialized-queries/{name}:refresh`) |
+| A filter MQ over a `Timestamp` or `Date` column is empty (up to 0.17.1) | Its value was written as ISO-8601 text (`"2026-01-01T00:02:00Z"`, `"2026-01-01"`), which a filter compared with the stored ticks or days as values of another type and never matched — built, maintained and rebuilt alike, with no error | A filter's literal is typed by its column, as in a read: ISO-8601 text (an instant with any offset for a `Timestamp`, `yyyy-MM-dd` for a `Date`). A number against such a column — ticks, or days since 1970-01-01 — is `400 QUERY_EXPR_TYPE` at the comparison. A result built by an earlier version still lacks the rows it missed: refresh it once (`POST …/materialized-queries/{name}:refresh`) |
 | A filter MQ does not answer a read whose constant looks the same | A filter result answers a read only when the read's constant **is** the filter's, as a value of the column's type: a `Double` as doubles (`0.3` is not `0.30000000000000004`, `0` is not `1e-40`), an integer, `Timestamp` or `Date` as exact 64-bit integers (a filter written `1e18` is not an integer and does not route), a `Bool`, a `String` (by `eq`) or a `Guid` by value; any other column type does not route | Write the filter's constant as the reads write it. Up to 0.17.1 the two were compared as decimals: a result `d eq 0` answered `d eq 1e-40` with no row, `d lt 0.3` answered `d lt 0.30000000000000004` without a row, and `d gt 1e29` answered `500` |
 | Base query does not auto-route | No compatible MQ, MQ not ready, or predicate/shape mismatch ([the rules](#routing-a-read-to-a-maintained-result): one source, no `joins`, no row rule on the caller, a source without retention, not a windowed or a top-N result) — or (**ColumnarRead S18, 0.3.0**) the MQ is stale, has updates queued, or has not yet incorporated the newest writes (under a continuous write load it often has not), or the database has no WAL | Use `ExplainRoutingAsync` and inspect the router's conditions; `stats.routedTo` says when a read was routed. A read that goes to the table returns the same answer |
 | MQ result update lag spikes | Async queue pressure or maintainer exceptions | Check queue/lag/error counters and consider `Sync` for critical flows |
@@ -2543,7 +2543,7 @@ Last verification date (UTC): `2026-03-31`.
   - No distinct error code for MQ-not-ready subscriptions (`TABLE_NOT_FOUND` is used).
   - User impact: clients cannot distinguish "table missing" vs "MQ exists but not ready" from error code alone.
 - Windows and retention (**Horizon, 0.5.0**):
-  - A windowed result is not routed to at all (**Query-3, next train**; before, a question that stayed inside its window was); a routed union across the horizon is not built.
+  - A windowed result is not routed to at all (before, a question that stayed inside its window was); a routed union across the horizon is not built.
   - Known limitation (BL-1060): only a query that splits its groups by the retention column may read a table with retention.
   - Known limitation (BL-1061): a read of a table with retention is not routed to a materialized result.
   - Known limitation (BL-1063): a rebuild over a table with retention recomputes only the groups at or after its cut and carries

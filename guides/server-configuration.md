@@ -134,7 +134,7 @@ CLI flag mappings include:
 | `--data-path` / `--data-dir` / `-d` | `Aouda:DataPath` |
 | `--port` / `-p` | `Aouda:Port` |
 | `--bind` | `Aouda:Bind` |
-| `--join` | `Aouda:Join` (**Replication-Build-2, next train**) Removed: refused at start, `SETTING_REMOVED` (membership is static; so is `--role`, `Aouda:Role`) |
+| `--join` | `Aouda:Join` Removed: refused at start, `SETTING_REMOVED` (membership is static; so is `--role`, `Aouda:Role`) |
 | `--max-memory` / `-m` | `Aouda:Memory:MaxTotalRamBytes` |
 | `--trusted-proxies-enabled` | `Aouda:ForwardedHeaders:Enabled` |
 | `--trusted-proxies` | `Aouda:ForwardedHeaders:KnownProxies` |
@@ -181,10 +181,10 @@ To change data path or port after install, update the **service command line** (
 | **Data path** | Service CLI / env / optional appsettings | Yes (service definition or env) | Yes (data dir unchanged) |
 | **Listen port** | Service CLI / env / optional appsettings | Yes | Yes |
 | **Memory budgets** (`memory.*`) | `PATCH /admin/config` | **Yes** — saved in the server's `_settings` database (`server.memory`) before it is applied (**BL-1016, 0.4.0**) and applied again at start. A saved `0` cap is "not set": the startup configuration's value stands | Yes |
-| **Log levels** (`logging.level`, `logging.categories`) | `PATCH /admin/config`, Studio | **Yes** — saved in `_settings` (`server.logging`) before they are applied, and applied again at start (**next train**; before it a saved level was restored and echoed but reached no logger, and a level saved then is not applied: set it again). Remove them with `null` to return to the startup levels | Yes |
+| **Log levels** (`logging.level`, `logging.categories`) | `PATCH /admin/config`, Studio | **Yes** — saved in `_settings` (`server.logging`) before they are applied, and applied again at start (before, a saved level was restored and echoed but reached no logger, and a level saved then is not applied: set it again). Remove them with `null` to return to the startup levels | Yes |
 | **Backup schedule, destination and retention policy** | `PUT /admin/backup/schedule`, `PUT /admin/backup/retention`, `aouda backup retention`, `PATCH /admin/config`, Studio | **Yes** — saved in the server's `_settings` database (`server.backup`) before it is applied (**BL-1016, 0.4.0**) and restored by a backup of that database. **No retention policy is set by default: nothing is pruned** | Yes |
-| **Cluster topology** | `POST /admin/cluster/join` etc. (**Replication-Build-2, next train**) Removed: `Aouda:ReplicaSet` only, identical on every member | **Yes** — `{DataPath}/cluster-state.json` (**Replication-Build-2, next train**) Not read: a saved cluster record is ignored (`CLUSTER_RECORD_IGNORED`) | Yes |
-| **Drain flags** | `PATCH /admin/cluster/...` (**Replication-Build-2, next train**) Removed (`POST /admin/cluster/drain/…` answers `404`) | **No** — in-memory only | Lost on restart |
+| **Cluster topology** | `POST /admin/cluster/join` etc. Removed: `Aouda:ReplicaSet` only, identical on every member | **Yes** — `{DataPath}/cluster-state.json` Not read: a saved cluster record is ignored (`CLUSTER_RECORD_IGNORED`) | Yes |
+| **Drain flags** | `PATCH /admin/cluster/...` Removed (`POST /admin/cluster/drain/…` answers `404`) | **No** — in-memory only | Lost on restart |
 | **Database data, WAL, catalogs** | Engine | Yes (under `{DataPath}`) | Yes |
 | **Auth users, API keys** | Engine (in data dir) | Yes | Yes |
 | **Env vars / CLI on service** | OS service, container, K8s manifest | Yes | Yes until manifest changed |
@@ -221,7 +221,7 @@ What `aouda reload` applies, and what takes a restart. A setting a reload cannot
 | Roles, `signup`, principals and their credentials | The file's access section | **Reload** | The file is the one writer of what it declares (`409 DECLARED_IN_CONFIGURATION` on the API) |
 | `authDatabase` of a database with **no link yet** | The file | **Reload** | Changing an existing link, or `kind`, is an **error**: the reload changes nothing |
 | A database's operational fields (`durability`, `maxMemoryShareBytes`, `memoryWeight`, `defaultTemperature`, `replicationMode`, `writeConcern`, `writeConcernTimeoutMs`, `onWriteConcernTimeout`) | The file | **Restart** | Re-applied at every start; a reload lists them under `restartRequired` |
-| `maxMemoryShareBytes`, `memoryWeight` of a database the file does **not** declare | [`PATCH /api/databases/{db}`](../reference/http-api.md#patch-apidatabasesdb) | **Immediately**, not a reload (**StudioControl S03, next train**) | Persisted; in force at once while the database is open. On a declared database the call refuses a changed member (`409 DECLARED_IN_CONFIGURATION`) |
+| `maxMemoryShareBytes`, `memoryWeight` of a database the file does **not** declare | [`PATCH /api/databases/{db}`](../reference/http-api.md#patch-apidatabasesdb) | **Immediately**, not a reload | Persisted; in force at once while the database is open. On a declared database the call refuses a changed member (`409 DECLARED_IN_CONFIGURATION`) |
 | `schemaAllowDestructive` | The file | **Restart** | A reload never applies a destructive change |
 | A database **removed** from the file | The file | Nothing | Reported as `orphaned` and left alone |
 | A `{ "file": path }` secret (`keyRoot`, a password seed) | The file the declaration names | **Reload** | The file is re-read. A `{ "env": NAME }` secret is the process environment: changing it takes a **restart** |
@@ -235,7 +235,7 @@ A reload refuses as a whole, changing nothing, when any finding is an error (`42
 
 ## 5) Cluster configuration overlay
 
-(**Replication-Build-2, next train**) **Membership is static.** A replica set is `Aouda:ReplicaSet` in the startup configuration (appsettings / env / CLI), configured
+**Membership is static.** A replica set is `Aouda:ReplicaSet` in the startup configuration (appsettings / env / CLI), configured
 identically on every member; a change of members or timings is a configuration change and a restart of every member. The overlay chain
 below is removed with the join, leave, drain and config-patch routes and `--join`: a server started with `--join` / `--role`
 (`Aouda:Join`, `Aouda:Role`) is refused (`SETTING_REMOVED`), and a cluster record an older build saved is not read
@@ -339,10 +339,10 @@ Every key below was read out of `src/Aouda.Server/Configuration/`; the defaults 
 | `Aouda:Memory:ForegroundQuiescenceWindow` | see `MemoryBudgetSection` | How long after the last foreground unit finishes before background work returns to full rate. |
 | `Aouda:Memory:PageCacheEnabled` | unset | Unset: **on**, within its `MaxPageCacheBytes` (`T12`) share (**ColumnarRead, 0.3.0** — it was off in `Constrained`, the resource mode every database started in; the modes are deleted, **WorkloadCore S17, 0.3.0**). `false` turns it off; `true` is the default said out loud. |
 | ~~`Aouda:Memory:ResourceMode`~~ | — | **Removed (WorkloadCore S17, 0.3.0)** with the resource mode: the engine no longer classifies itself `Constrained` / `Balanced` / `Abundant`, and its buffering thresholds are one formula on every host (see [Sizing](sizing.md#the-buffering-thresholds-are-one-formula-in-every-deployment-workloadcore-s17-030)). A server still configured with it logs a warning at boot. Was: pinned the resource state instead of measuring it. |
-| `Aouda:Query:MaxResultRows` | `1000000` | The most rows a read may reach (**Query-3, next train**): a `/query` whose `offset + limit` passes it is refused `400 QUERY_LIMIT_OUT_OF_RANGE` at `/offset`, and a server set below `1000` refuses a `/query` with no `limit` (the default page is 1 000 rows). The whole-result read of a materialized query past it is `400 RESULT_TOO_LARGE`, no `Retry-After` (**release blockers, 0.3.0**). A table read whole as frames goes through `POST …/tables/{name}/export`, which streams and is not held to it. It does not hold the server's own reads of who is asking — a credential, a principal's standing, the principal store — so a value below the number of principals or roles locks no one out. See [Query limits](defaults-reference.md#query-limits). |
-| `Aouda:Query:MaxBatchBytes` | `4194304` (4 MiB) | The upper bound of the variable-width bytes (strings) one batch of a query's stage may hold (**Query-3, next train**). See [Query limits](defaults-reference.md#query-limits). |
-| `Aouda:Query:MaxSpillBytes` | `17179869184` (16 GiB) | The bytes one query's joins may write to spill files; past it `400 QUERY_SPILL_LIMIT_EXCEEDED` (**Query-3, next train**). See [Sizing](sizing.md#query-memory). |
-| `Aouda:Query:CursorLifetime` | `24:00:00` | How long a `nextCursor` stays valid; an older one is `400 QUERY_CURSOR_INVALID` (**Query-3, next train**). |
+| `Aouda:Query:MaxResultRows` | `1000000` | The most rows a read may reach: a `/query` whose `offset + limit` passes it is refused `400 QUERY_LIMIT_OUT_OF_RANGE` at `/offset`, and a server set below `1000` refuses a `/query` with no `limit` (the default page is 1 000 rows). The whole-result read of a materialized query past it is `400 RESULT_TOO_LARGE`, no `Retry-After` (**release blockers, 0.3.0**). A table read whole as frames goes through `POST …/tables/{name}/export`, which streams and is not held to it. It does not hold the server's own reads of who is asking — a credential, a principal's standing, the principal store — so a value below the number of principals or roles locks no one out. See [Query limits](defaults-reference.md#query-limits). |
+| `Aouda:Query:MaxBatchBytes` | `4194304` (4 MiB) | The upper bound of the variable-width bytes (strings) one batch of a query's stage may hold. See [Query limits](defaults-reference.md#query-limits). |
+| `Aouda:Query:MaxSpillBytes` | `17179869184` (16 GiB) | The bytes one query's joins may write to spill files; past it `400 QUERY_SPILL_LIMIT_EXCEEDED`. See [Sizing](sizing.md#query-memory). |
+| `Aouda:Query:CursorLifetime` | `24:00:00` | How long a `nextCursor` stays valid; an older one is `400 QUERY_CURSOR_INVALID`. |
 | `residency.hotOnlyBackstop` | `RefuseWrites` | **Per table, not server config.** What a `HotOnly` pin does when honouring it would breach the ceiling — see [Hot/Cold](hot-cold.md#when-a-pin-cannot-be-honoured). |
 
 ## 11) Auth maintenance

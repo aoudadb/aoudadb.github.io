@@ -7,7 +7,7 @@ parent: "Guides"
 # Aouda Studio — Web Management Console
 
 _Domain: Studio UI features, data explorer, cluster management, admin operations_
-_Status: Studio 0.16.0 (Principals: Access and Declaration pages); behaviour marked **next train** is on the phase branch and not in a release_
+_Status: Studio 0.19.0; behaviour marked **next train** (Hub mode) is on the Hub-1 branch and not in a release_
 _Primary Phases: P5, P6, P9, P12, P16, P34, P36, P37 (thin), P39, Principals, Operability_
 _Repo: `aouda-studio` (Next.js / React)_
 
@@ -20,8 +20,8 @@ Aouda Studio is the web management console for Aouda. It provides:
 - **Data Explorer** — browse, query, filter, edit, and navigate data (admin listener)
 - **Schema Management** — view/edit tables, columns, ERD diagrams, insert-time compute
 - **Named Artifacts** — catalog from `schema.export()`, test/subscribe by name, structured authoring via schema apply
-- **Memory and Storage** — what each table and database holds in memory and on disk, every residency setting of a table, database memory options, and flush, demote and checkpoint, for one table or many at once (**StudioControl, next train**)
-- **Import and Export** — load a CSV, JSON or JSONL file into a table; export a whole table or filter as CSV or JSONL (**StudioControl, next train**)
+- **Memory and Storage** — what each table and database holds in memory and on disk, every residency setting of a table, database memory options, and flush, demote and checkpoint, for one table or many at once
+- **Import and Export** — load a CSV, JSON or JSONL file into a table; export a whole table or filter as CSV or JSONL
 - **Cluster Management** — node operations, topology, backup, configuration
 - **Admin Console** — monitoring, access (principals, roles, sign-up, credentials, sessions, audit log), the declaration the server runs on, streaming (table + named query), bulk-load job monitor
 - **Hub Integration** — sign in to Hub, organisations, registered servers, opening a server by an identity token (**Hub-1, next train**)
@@ -72,8 +72,8 @@ Aouda Studio is the web management console for Aouda. It provides:
 
 - Left sidebar: database selector, table list with row counts
 - Main area: paginated data grid with virtual scrolling
-- Cell editing: click to edit, inline validation, save on blur. A pending edit belongs to the row's primary key, so a reload, a sort or a delete that moves the rows does not move it onto another row (**next train**)
-- An `Int64` or `UInt64` cell is a text cell: a value past 2^53 keeps its digits through an edit, the JSON export and a bulk expression operand (`$inc`, `$mul`, …), and text that is not a whole number in the type's range is refused with a message instead of being written as `0` (**BL-1111, next train**)
+- Cell editing: click to edit, inline validation, save on blur. A pending edit belongs to the row's primary key, so a reload, a sort or a delete that moves the rows does not move it onto another row
+- An `Int64` or `UInt64` cell is a text cell: a value past 2^53 keeps its digits through an edit, the JSON export and a bulk expression operand (`$inc`, `$mul`, …), and text that is not a whole number in the type's range is refused with a message instead of being written as `0`
 - Row operations: insert, duplicate, delete with confirmation
 
 ### Filter Builder
@@ -92,10 +92,10 @@ Filters sync bidirectionally between the visual builder and the query bar text r
 
 ### Sorting and Pagination
 
-- Click column header to sort (ascending → descending → none). With a column projection, the header you click is the column that sorts; before, it sorted the column at that position in the table (**BL-1246, next train**)
+- Click column header to sort (ascending → descending → none). With a column projection, the header you click is the column that sorts; before, it sorted the column at that position in the table
 - `ORDER BY` in query bar
 - `LIMIT` / `OFFSET` with page navigation
-- Server-side count: a `count` aggregate on `POST .../query` (safe for large tables; the `.../query/count` route is retired, **Query-3, next train**)
+- Server-side count: a `count` aggregate on `POST .../query` (safe for large tables; the `.../query/count` route is retired)
 
 ### Bulk Mutation Panel
 
@@ -116,9 +116,9 @@ running WHERE-based updates, deletes, and truncations from the browser:
 TRUNCATE needs an unconditional `delete` statement on the table ([Bulk Mutations §4](bulk-mutations.md#4-truncate)).
 Studio does not check it: it asks you to type the table name to confirm, sends the request, and shows the server's refusal.
 A delete limit that is not a whole number above 0 is refused in the panel (Execute stays off and the panel says why); before, `0`
-or `-5` read as "no limit" and deleted every matching row (**BL-1111, next train**). A failed bulk delete reports "Deleted k of n",
+or `-5` read as "no limit" and deleted every matching row. A failed bulk delete reports "Deleted k of n",
 refreshes the grid and keeps the dialog on the rows not yet deleted, and a batch delete ordered descending is sent descending, so
-"delete the newest 10" deletes the newest (**BL-1111, BL-1838, next train**).
+"delete the newest 10" deletes the newest.
 
 See [Bulk Mutations guide](bulk-mutations.md) for the full API reference.
 
@@ -134,7 +134,7 @@ An **Import** button on the table toolbar (beside **Add row**), and **Bulk Load*
 | Check | **Check the whole file** reads all of it, lists up to 100 problems by row and column, and gives the exact counts. The load does not start while a problem is found unless **Skip rows that cannot be read** is ticked (those rows are left out, counted and listed). Changing the mapping or a setting drops the check |
 | Load | The file is read a second time and sent in batches; progress is the rows read and sent and the number of bodies the server acknowledged. The server's committed count is shown only when the load ends, with the job id; a difference from the rows sent is flagged. **Abort the load** aborts the job on the server |
 
-Limits and rules: CSV and JSONL are read as a stream with no size limit of Studio's own; a JSON array is read whole and may be at most 100 MiB. A timestamp without a zone is read as UTC; a decimal is never rounded. (**Query-3, next train**) A number in a JSON or JSONL file is read as written: an `Int64` past 2^53 and a decimal with more digits than a double holds are loaded exactly, as numbers or as text. A number the column cannot hold is refused naming its digits (a long fraction into an `Int64`, a value past a `Decimal`'s precision or scale); into a `Double` it is the nearest double, and into a `String` column its digits as written. There is no resume and no upsert: bulk-load inserts, and a failed load is started again from the file (if an abort came during the commit, check the table's row count first). Row numbers count records in the file (a CSV header is row 1).
+Limits and rules: CSV and JSONL are read as a stream with no size limit of Studio's own; a JSON array is read whole and may be at most 100 MiB. A timestamp without a zone is read as UTC; a decimal is never rounded. A number in a JSON or JSONL file is read as written: an `Int64` past 2^53 and a decimal with more digits than a double holds are loaded exactly, as numbers or as text. A number the column cannot hold is refused naming its digits (a long fraction into an `Int64`, a value past a `Decimal`'s precision or scale); into a `Double` it is the nearest double, and into a `String` column its digits as written. There is no resume and no upsert: bulk-load inserts, and a failed load is started again from the file (if an abort came during the commit, check the table's row count first). Row numbers count records in the file (a CSV header is row 1).
 
 ### Export All Rows
 
@@ -144,7 +144,7 @@ The table toolbar's **Export** menu has **Export all rows…** next to the CSV a
 - Where the browser can save a file as it is written (File System Access API), you choose the file first and rows are written as they arrive; otherwise they are held in memory (at most 256 MB, and the error says so) and downloaded at the end.
 - CSV writes null as an empty field and an empty string as `""`, with CRLF line ends and no BOM; arrays are JSON text. Vector columns are left out and named (use `aouda dump`). A value Studio cannot write exactly (a rounded `Int64`) stops the export instead of writing a wrong digit.
 - Progress shows rows and bytes against the count taken when the export started; **Cancel export** stops between pages and keeps no file.
-- A table with a `Strict` key (of any shape, a string or composite key too) is read by the server's cursor, so a row written during the export cannot make it skip or repeat one (**Query-3 S21f, next train**). Only a table the server cannot page (a `BestEffort` or `Recent` key) is read by `offset` (bounded at the server's `MaxResultRows`, 1 000 000 by default; a larger one is `aouda dump`) or by `key > last`, and that read can skip or repeat a row written during the export.
+- A table with a `Strict` key (of any shape, a string or composite key too) is read by the server's cursor, so a row written during the export cannot make it skip or repeat one. Only a table the server cannot page (a `BestEffort` or `Recent` key) is read by `offset` (bounded at the server's `MaxResultRows`, 1 000 000 by default; a larger one is `aouda dump`) or by `key > last`, and that read can skip or repeat a row written during the export.
 
 To copy whole databases rather than one table's rows, **ADMIN → Databases** carries a **Dump and load a database** panel with the `aouda dump` and `aouda load` commands. Studio runs neither: see [Dump and load](dump-load.md).
 
@@ -161,7 +161,7 @@ Per-record detail page with:
 - Related records listed by foreign key
 - Delete with confirmation
 
-### Formula columns (**next train**)
+### Formula columns {#formula-columns-next-train}
 
 An [`Expression` column](formulas.md) holds one formula per row. Studio shows and explains one; it has no formula editor, so it does not create or edit one ([§5.5](#expression-columns)).
 
@@ -205,7 +205,7 @@ Build multi-table joins visually:
 
 ### Filter Groups and the SQL Preview
 
-The worksheet's filter is a list of **groups**: the groups are joined by **OR**, and the conditions inside a group by the group's connector, a button that cycles **AND**, **OR** and **OR GROUP** (which starts a new group). The **SQL PREVIEW** is what runs, and so is the column projection you chose (**Studio BL-QUX-01, BL-QUX-03, next train**; before, OR between groups was not sent and the projection was not executed, and the page said so). The wire has no OR of AND groups, so Studio sends the filter as an AND of OR clauses; a filter that works out to more than 64 clauses (or 256 comparisons) is refused with a message that says to simplify it, and never run as an AND of everything. A condition with nothing to say yet (an empty `IN` list, a `BETWEEN` with no bounds) is neither sent nor shown in the preview.
+The worksheet's filter is a list of **groups**: the groups are joined by **OR**, and the conditions inside a group by the group's connector, a button that cycles **AND**, **OR** and **OR GROUP** (which starts a new group). The **SQL PREVIEW** is what runs, and so is the column projection you chose (before, OR between groups was not sent and the projection was not executed, and the page said so). The wire has no OR of AND groups, so Studio sends the filter as an AND of OR clauses; a filter that works out to more than 64 clauses (or 256 comparisons) is refused with a message that says to simplify it, and never run as an AND of everything. A condition with nothing to say yet (an empty `IN` list, a `BETWEEN` with no bounds) is neither sent nor shown in the preview.
 
 ### Expression SELECT (Computed Columns)
 
@@ -265,7 +265,7 @@ Each row in the columns table shows:
 | Column | Description |
 |--------|-------------|
 | **Name** | Column name |
-| **Type** | Aouda data type (e.g. `Int64`, `String`, `Timestamp`); an Expression column reads `Expression → drives <column>` (**next train**) |
+| **Type** | Aouda data type (e.g. `Int64`, `String`, `Timestamp`); an Expression column reads `Expression → drives <column>` |
 | **Nullable** | Yes / No |
 | **Key** | `PK (1)` for primary key with ordinal, `Partition`, `Cluster`, or `—` |
 | **Reference** | Foreign key target in `→ table.column` format, or `—` |
@@ -379,11 +379,11 @@ A field the server did not send (an older server) is disabled and says it is not
 
 ### Retention in the schema view
 
-**Retention** is also shown read-only in the schema view's Storage Policy summary: "Keeps 90d — rows before 2026-08-27 09:00 UTC are gone" (the horizon is always UTC), or "None — every row is kept" (**next train**). It is declared in the schema file and can be changed, never removed ([Retention](retention.md)). The table list's per-table summary carries no retention, so the page header of a table does not show it (**BL-1885, next train**).
+**Retention** is also shown read-only in the schema view's Storage Policy summary: "Keeps 90d — rows before 2026-08-27 09:00 UTC are gone" (the horizon is always UTC), or "None — every row is kept". It is declared in the schema file and can be changed, never removed ([Retention](retention.md)). The table list's per-table summary carries no retention, so the page header of a table does not show it.
 
 ### Expression columns
 
-An [`Expression` column](formulas.md) is declared in the schema file or with the SDK. Studio has no formula editor, so it does not create one: the Add-column dialog and the Create-table form say so, and `Expression` is not a type they offer. The schema view lists such a column as `Expression → drives <column>` and offers only **Rename** and **Delete** on it; the server refuses a change of its type, default, unique or derivation. How its cells read in the grid is in [§3 Formula columns](#formula-columns-next-train). (**next train**)
+An [`Expression` column](formulas.md) is declared in the schema file or with the SDK. Studio has no formula editor, so it does not create one: the Add-column dialog and the Create-table form say so, and `Expression` is not a type they offer. The schema view lists such a column as `Expression → drives <column>` and offers only **Rename** and **Delete** on it; the server refuses a change of its type, default, unique or derivation. How its cells read in the grid is in [§3 Formula columns](#formula-columns-next-train).
 
 ### Schema Diff View (Migrations Page)
 
@@ -447,15 +447,15 @@ The **CLUSTER** section (**Nodes**, **Replication**, **AI Ops**) is shown on a n
 
 | Operation | Where | Server API |
 |-----------|-------|------------|
-| Add node, Remove node, Drain, Timing | (**Replication-Build-2, next train**) Removed: membership is static, a set is its configuration ([Replication](replication.md#membership-is-static)) | `POST /admin/cluster/join`, `DELETE /admin/cluster/leave`, `POST /admin/cluster/drain/{addr}` answer `404`; `PATCH /admin/cluster/config` `405` |
-| Promote | **Replication → Operations**: **Promote this node** starts an election on this node (**Replication-Build-2, next train**: the page answers once the outcome is known, or shows the refusal in words) | `POST /admin/cluster/promote` |
-| Promote by hand | (**Replication-Build-2, next train**) **Replication → Operations**: **Promote by hand…**, naming the member that is down — a set of two data members with no tie-breaker only | `POST /admin/cluster/promote` with `down` |
-| Step down | **Replication → Operations**: **Step down this node** — the planned switchover, on the primary (**Replication-Build-2, next train**; it was *Trigger failover*) | `POST /admin/cluster/failover` |
+| Add node, Remove node, Drain, Timing | Removed: membership is static, a set is its configuration ([Replication](replication.md#membership-is-static)) | `POST /admin/cluster/join`, `DELETE /admin/cluster/leave`, `POST /admin/cluster/drain/{addr}` answer `404`; `PATCH /admin/cluster/config` `405` |
+| Promote | **Replication → Operations**: **Promote this node** starts an election on this node (the page answers once the outcome is known, or shows the refusal in words) | `POST /admin/cluster/promote` |
+| Promote by hand | **Replication → Operations**: **Promote by hand…**, naming the member that is down — a set of two data members with no tie-breaker only | `POST /admin/cluster/promote` with `down` |
+| Step down | **Replication → Operations**: **Step down this node** — the planned switchover, on the primary (it was *Trigger failover*) | `POST /admin/cluster/failover` |
 
 ### Cluster Topology Visualization
 
 **Nodes** shows a **Topology** diagram with one card per member, the primary first and witnesses last (a witness has a dashed border):
-- The role badge, the **This node** badge, and the member's address (**Replication-Build-2, next train**: the **Draining** badge is gone with drain; the tie-breaker is the card with the dashed border)
+- The role badge, the **This node** badge, and the member's address (the **Draining** badge is gone with drain; the tie-breaker is the card with the dashed border)
 - **Lag**, from the member's per-database lag in `GET /admin/replication/status` (`members`), the largest of its databases in bytes, with a count of the databases whose lag is unknown. Studio no longer takes lag from the topology, which carries none
 - **Hidden from reads** and **Not a read candidate**, from the topology
 
@@ -463,7 +463,7 @@ A member the server has no WAL position for, or no primary position to measure a
 
 Below the diagram the **Cluster nodes** table lists each member's address, role, temperature profile, hidden, read candidate, drain state and an **Open** link. **Replication** adds the node's own **Status** (role, primary, whether it can accept writes, fencing token), **Replication placement** (read candidates and members), **Per-database lag** (WAL position, primary position, lag in bytes, this node's own) and **Coverage** (per-table replication subscriptions).
 
-(**Replication-Build-2, next train**) No longer: the temperature profile, the drain state, the fencing token and **Coverage** are gone with the surfaces they showed. The **Cluster nodes** table lists each member's address, role, whether it is this node, hidden, read candidate and an **Open** link. **Replication** shows the node's **Status** (role, term, primary, whether it accepts writes, its lag, and on a primary the write-majority line), **Operations** (promote, promote by hand, step down: [Cluster Operations](#cluster-operations)), **Members** (address, node id, role, recovering, read candidate, hidden; and the read candidates), **Databases on this node** (WAL position, primary position, lag, applied position, the last epoch — term, start and writer — and whether its apply runs) and the **Replica set configuration**, read-only — `Aouda:ReplicaSet` is changed by restarting the members ([Replication](replication.md#what-a-member-reports)).
+No longer: the temperature profile, the drain state, the fencing token and **Coverage** are gone with the surfaces they showed. The **Cluster nodes** table lists each member's address, role, whether it is this node, hidden, read candidate and an **Open** link. **Replication** shows the node's **Status** (role, term, primary, whether it accepts writes, its lag, and on a primary the write-majority line), **Operations** (promote, promote by hand, step down: [Cluster Operations](#cluster-operations)), **Members** (address, node id, role, recovering, read candidate, hidden; and the read candidates), **Databases on this node** (WAL position, primary position, lag, applied position, the last epoch — term, start and writer — and whether its apply runs) and the **Replica set configuration**, read-only — `Aouda:ReplicaSet` is changed by restarting the members ([Replication](replication.md#what-a-member-reports)).
 
 ### Node Detail View
 
@@ -477,7 +477,7 @@ Below the diagram the **Cluster nodes** table lists each member's address, role,
 
 ## 7) Backup Management
 
-The **Backups** page (`/admin/backups`) below is the planned Studio surface (**BL-332, next train**).
+The **Backups** page (`/admin/backups`) below is the planned Studio surface.
 Released Studio (0.16.0) lists backups, triggers one, and restores an **exact** backup on one click, with no confirmation, from the
 list or from its recovery timeline of backup points; it saves the schedule through `PATCH /admin/config` and has no point-in-time
 restore, retention or prune. The server's own point-in-time restore is available over HTTP, both SDKs and `aouda backup restore`
@@ -797,7 +797,7 @@ The image is **`ghcr.io/aoudadb/aouda-studio`** (`aouda/studio`, the name older 
 
 Fully self-contained: no external CDN, font, or icon dependencies. Works air-gapped.
 
-### Studio's CI (**next train**)
+### Studio's CI
 
 Studio's own tests run against mocks. A **real-server smoke test** also exists (`npm run test:smoke` in `aouda-studio`): it runs Studio's own hooks and library, with the real `@aouda/client`, against a server (`AOUDA_SMOKE_URL`, `AOUDA_SMOKE_KEY`) through connect, browse (a formula table and a table with a retention), query (a formula cell, an exact `Int64` key, `explain` naming a division by zero) and listing backups. It fails, never skips, when there is no server, and `npm run test` never includes it. The workflow that runs it on every pull request, from the server's release archive, is prepared for the maintainer to publish; it is a check on Studio's source, not something you deploy.
 
@@ -1032,7 +1032,7 @@ A key is then proved with `GET /api/auth/whoami`; a refusal is shown as the serv
 ### Materialized Queries Browser
 
 - **Materialized** (under DATA, for the Full profile) lists the queries of the current database: name, source table, type, a state badge (Ready, Building, Rebuilding, Error, …), a **Behind** pill when the result is not current, **Freshness** and the row count. **Ready** still means readable.
-- A query that is behind reads "Behind for 1 min 30 s" (the server's `currentLagMs`), and its detail page and **Definition** sheet give the full `staleReason` as text. A current query shows "Updated <time>" and no lag. (**Studio BL-MQ-01, BL-MQ-02, next train**)
+- A query that is behind reads "Behind for 1 min 30 s" (the server's `currentLagMs`), and its detail page and **Definition** sheet give the full `staleReason` as text. A current query shows "Updated <time>" and no lag.
 - The detail page shows the query's result in a read-only grid, with **Definition** and **Refresh**.
 - With a credential that may administer (the second row above): **Create** (a dialog: name, source table, pattern type and its filter, group-by and order-by columns) and **Drop**. On a database whose schema the declaration file owns, both are disabled and badged ([Declaration](#declaration)).
 
@@ -1043,12 +1043,12 @@ This page talks to the **runtime** MQ HTTP API. Schema-file desired state is a d
 **Settings → Access** (`/settings/access`; **BL-1464, 0.16.0**) is the page for the principals, roles, sign-up, credentials and sessions of one auth database at a time. Its menu entry shows for a credential that holds `manage` on `server`; the page itself is the server's to refuse. See [Principals](../auth/principals.md), [Credentials](../auth/credentials.md) and [Declared access](declared-access.md) for the model.
 
 - **Auth database.** *Server* is `_serverauth`; one more button per application auth database (a database of kind `application`). With none, the page says so: choose *Create `auth` and link* when you create a database, or declare one. The auth database and the tab are in the address: `/settings/access?authDatabase=<name>&tab=<id>`.
-- **Tabs.** *Who am I*, *Principals*, *Roles*, *Sign-up* (application auth databases only, `_serverauth` takes no signup), *Sessions* and *Audit log* (both *Server* only; **BL-1986, next train**), and *OIDC discovery*. Below, `…` is `/api/auth/{authDatabase}`.
+- **Tabs.** *Who am I*, *Principals*, *Roles*, *Sign-up* (application auth databases only, `_serverauth` takes no signup), *Sessions* and *Audit log* (both *Server* only), and *OIDC discovery*. Below, `…` is `/api/auth/{authDatabase}`.
 
 | Tab | Shows, and lets an operator | Server routes | The principal needs `manage` on |
 |---|---|---|---|
 | *Who am I* | [`whoami`](../auth/whoami.md) of the connection's own credential: the principal (id, source, disabled), the credential (type, id, source, version, root, created, expires, parent, a limited key's statements, a session's `signedInWith`, `aal`, issuer and subject), the listener, the `permissionVersion`, the roles, attributes and every statement with where it came from. A **Policy database** field filters the policy to one database. **Create a limited key** (below) | `GET /api/auth/whoami[?database=]`, `POST /api/auth/keys` | nothing: any credential may ask who it is, and may limit itself |
-| *Principals* | The list, searched by name and filtered by source (all, declared, runtime, signup, builtin). **Create principal** (a slug or an email; a password only for an email; description, roles and attributes; statements, added with the editor a principal's page has, and **Create** waits for a valid `where`; **BL-1988, next train**: the form's *Add statement* used to add a statement it did not show). For one principal: save its name (a rename keeps the id), description, roles, statements and attributes; **Disable** / **Enable**; **Delete** (type the name; its credentials and sessions end). `anonymous` takes statements and attributes only, and Studio says that what is granted there is public | `…/principals`, `…/principals/{name}` | `<auth>/principal/*` for the list and a create; the principal for the rest. A write must also cover every statement it grants |
+| *Principals* | The list, searched by name and filtered by source (all, declared, runtime, signup, builtin). **Create principal** (a slug or an email; a password only for an email; description, roles and attributes; statements, added with the editor a principal's page has, and **Create** waits for a valid `where`; the form's *Add statement* used to add a statement it did not show). For one principal: save its name (a rename keeps the id), description, roles, statements and attributes; **Disable** / **Enable**; **Delete** (type the name; its credentials and sessions end). `anonymous` takes statements and attributes only, and Studio says that what is granted there is public | `…/principals`, `…/principals/{name}` | `<auth>/principal/*` for the list and a create; the principal for the rest. A write must also cover every statement it grants |
 | *Roles* | The roles, built-ins (`admin`, `writer`, `reader`) read-only; **Create role**; a role's description and statements, who holds it and how many principals it reaches; **Delete** names its holders | `…/roles`, `…/roles/{name}` | `<auth>/role/*`, or the role |
 | *Sign-up* | **enabled**, the roles and the statements a signed-up principal gets, **Save sign-up**. It warns that people who sign up can do nothing until you grant them something | `…/signup` | `<auth>` |
 | *Sessions* (*Server* only) | The sessions of the server auth database (user, device, IP, created, expires); **Revoke this session**, **Revoke all for this user** | `/api/auth/admin/sessions` | the server auth database and its principals |
@@ -1072,15 +1072,15 @@ This page talks to the **runtime** MQ HTTP API. Schema-file desired state is a d
 
 What a declared principal that is not connected would be allowed is [`aouda policy explain`](../reference/cli.md#policy-explain), offline.
 
-> **Sessions and Audit log are the server auth database's** (`/api/auth/admin/…`; **BL-1986, next train**). An application auth database has neither route, so Studio offers the two tabs only for *Server*, and a `?tab=sessions` or `?tab=audit` address on an application auth database opens the first tab. Before this train the two tabs were offered there and answered `404`.
+> **Sessions and Audit log are the server auth database's** (`/api/auth/admin/…`). An application auth database has neither route, so Studio offers the two tabs only for *Server*, and a `?tab=sessions` or `?tab=audit` address on an application auth database opens the first tab. Before this train the two tabs were offered there and answered `404`.
 
-> **The server routes move in the next train** (**BL-2103, next train**): `/api/auth/admin/sessions…` and `/api/auth/admin/audit-log` are gone (`404`), and every auth database — `_serverauth` and an application one — has [`…/principals/{name}/sessions`](../reference/http-api.md#principal-sessions) and [`…/audit-log`](../reference/http-api.md#audit-log) instead. A Studio that still calls the old routes shows the *Sessions* and *Audit log* tabs and the Connections sessions list refused against a server of that train, until it moves to the new routes.
+> **The server routes have moved**: `/api/auth/admin/sessions…` and `/api/auth/admin/audit-log` are gone (`404`), and every auth database — `_serverauth` and an application one — has [`…/principals/{name}/sessions`](../reference/http-api.md#principal-sessions) and [`…/audit-log`](../reference/http-api.md#audit-log) instead. A Studio that still calls the old routes shows the *Sessions* and *Audit log* tabs and the Connections sessions list refused against a current server, until it moves to the new routes.
 
-> **The principal list answers a page in the next train** (**BL-2102, next train**): `GET …/principals` answers `{ principals, total, nextCursor }`, at most 100 principals by default, not an array. A Studio built on `@aouda/client` 0.16.0 expects an array, so its *Principals* tab fails against a server of that train until it moves to a client that reads the page ([`…/principals`](../reference/http-api.md#principal-list)).
+> **The principal list answers a page**: `GET …/principals` answers `{ principals, total, nextCursor }`, at most 100 principals by default, not an array. A Studio built on `@aouda/client` 0.16.0 expects an array, so its *Principals* tab fails against a current server until it moves to a client that reads the page ([`…/principals`](../reference/http-api.md#principal-list)).
 
-> **A person's password, invite and MFA move in the next train** (**BL-2106, next train**): `/api/databases/{db}/auth/admin/users/{id}/…` (`password`, `invite`, `mfa/enroll`, `mfa/factors`) are gone (`404`); every auth database has [`…/principals/{name}/password`, `…/invite` and `…/mfa/…`](../reference/http-api.md#principal-account) instead, keyed by the principal's name. A Studio that still calls the old routes has those actions refused against a server of that train.
+> **A person's password, invite and MFA have moved**: `/api/databases/{db}/auth/admin/users/{id}/…` (`password`, `invite`, `mfa/enroll`, `mfa/factors`) are gone (`404`); every auth database has [`…/principals/{name}/password`, `…/invite` and `…/mfa/…`](../reference/http-api.md#principal-account) instead, keyed by the principal's name. A Studio that still calls the old routes has those actions refused against a current server.
 
-> **An auth database's tables in the data explorer** (**BL-2107, next train**): `admin`'s `*` no longer reaches an auth database's tables, so the data explorer gets `403 AUTH_POLICY_DENIED` for an application auth database's page and table list; a statement that names the auth database reads its tables that hold no secret, and the others answer `403 AUTH_TABLE_SECRET` for everyone. See [Auth databases' tables](../auth/authorization.md#auth-databases-tables). The *Access* page is unaffected: it uses `/api/auth/…`. The same holds for `_settings` (**BL-2119, next train**): no data route reads or writes it for any caller (`403 AUTH_TABLE_SECRET` / `AUTH_TABLE_READ_ONLY`); the server's settings pages use `/admin/…`.
+> **An auth database's tables in the data explorer**: `admin`'s `*` no longer reaches an auth database's tables, so the data explorer gets `403 AUTH_POLICY_DENIED` for an application auth database's page and table list; a statement that names the auth database reads its tables that hold no secret, and the others answer `403 AUTH_TABLE_SECRET` for everyone. See [Auth databases' tables](../auth/authorization.md#auth-databases-tables). The *Access* page is unaffected: it uses `/api/auth/…`. The same holds for `_settings`: no data route reads or writes it for any caller (`403 AUTH_TABLE_SECRET` / `AUTH_TABLE_READ_ONLY`); the server's settings pages use `/admin/…`.
 
 ### Declaration
 
@@ -1153,5 +1153,5 @@ Tables with derived columns, checks, or transforms reject `:begin` unless the cl
 | P37 | Data-plane 404 connect copy | `aouda-studio` P37 slices |
 | P39 | Operator parity: named artifacts, insert-time compute, route/tee, named-query subscribe, schema-file MQ maps, identity-insert, bulk-load intent copy | `aouda-studio/docs/tasks/P39/` |
 | Principals (0.16.0) | Access page (principals, roles, statements, sign-up, credentials, OIDC trusts, limited keys, who you are), Declaration page (view, plan, export), declared databases and schemas read-only, one credential from `whoami`, the old auth and keys pages removed | `aouda/docs/tasks/Principals/` |
-| StudioControl (**next train**) | Memory & storage console, a table's Storage & memory tab, database memory options, backups with progress, history and a destination test, CSV / JSON / JSONL import, whole-table export, log levels, node disk and CPU, config field mutability, checkpoint, declaration Apply; slow queries and alerts say what they are | `aouda/docs/tasks/StudioControl/` |
-| Operability (**next train**) | Reads the cut contracts (member lag from the replication status, a numeric materialized-query lag), a grid that sorts, edits and deletes what it shows, filter groups the worksheet runs, Expression columns and `explain`, retention, point-in-time restore and prune, a real-server smoke test | `aouda/docs/tasks/Operability/` |
+| StudioControl | Memory & storage console, a table's Storage & memory tab, database memory options, backups with progress, history and a destination test, CSV / JSON / JSONL import, whole-table export, log levels, node disk and CPU, config field mutability, checkpoint, declaration Apply; slow queries and alerts say what they are | `aouda/docs/tasks/StudioControl/` |
+| Operability | Reads the cut contracts (member lag from the replication status, a numeric materialized-query lag), a grid that sorts, edits and deletes what it shows, filter groups the worksheet runs, Expression columns and `explain`, retention, point-in-time restore and prune, a real-server smoke test | `aouda/docs/tasks/Operability/` |
