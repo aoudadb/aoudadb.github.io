@@ -952,7 +952,8 @@ source's key only when that key names one row — a `strict` table ([PK indexing
 source the result has no key and identifies a row by its content, so a key the source holds twice (two bulk loads of it, a
 `bestEffort` insert, a copy sealed cold under `recent`) is two result rows, exactly as the source's own read returns them; an insert, a
 bulk load, an upsert, an update or a delete of one copy changes the result as it changes that read, and a `:refresh` writes the same
-rows. A `topNPerGroup` ranks each copy on its own. (Before, the build wrote both copies and maintenance kept one of them, upserting by
+rows. A `topNPerGroup` ranks each copy on its own; two copies with one order value rank by the result's other columns next, so a
+build, a `:refresh` and maintenance keep the same copy at the `n`-th place. (Before, the build wrote both copies and maintenance kept one of them, upserting by
 key: the result held one row fewer than the source's read after the first write to that key.) A **uniqueness change** of the source
 (`pkUniqueness` from `strict` to `recent` / `bestEffort`, or back) marks its `filter` and `topNPerGroup` results stale and rebuilds
 them under the identity the new mode gives, as a primary-key change does. A change away from `strict` that would leave a
