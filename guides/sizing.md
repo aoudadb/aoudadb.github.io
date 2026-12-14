@@ -160,6 +160,17 @@ write is logged, even past the account's room — they are part of a write that 
 only a pool or cgroup with no page left refuses them, and then the write is refused before anything is logged (a `503` to retry), never
 half applied after it.
 
+**A segment's key read-back is on pages** (**MemExact, next train**): writing a segment's primary-key sidecars (the sparse index, the
+key map file, the key bloom — when a segment is sealed cold, coalesced or bulk-loaded), rebuilding them (a primary-key or key-type change,
+a replica's apply of one, a damaged sidecar's repair at open), and decoding a cold segment's keys for a key map read the key columns a
+few thousand rows at a time; no key column is held whole any more. What grows with the segment is one 16-byte key a row (plus 4 bytes a
+row while the keys of an unordered segment are sorted), held on the database's account `key-build` (`GET /api/server/memory/accounts`:
+`basis: pages`, `consumer: UnitWorkingMemory`) only while that segment is built, and only for a `Strict` table's key map or a key-map
+decode — so budget **about 20 bytes per row of the largest segment being built**, not the 56 to 72 bytes a row (and a text key's strings
+on top, uncounted) the old estimate held. The ledger's `UnitWorkingMemory` charge is those pages, exact. A seal that cannot get them (the
+pool or the cgroup full) is written without its key sidecars: the segment is then probed by reading it,
+correctly and more slowly. Sealing a hot segment to cold also no longer copies each of its columns whole before writing it.
+
 **The write buffer is on pages** (**MemExact, next train**): a table's buffered rows of every fixed-width column — the integers, floats,
 `Bool`, `Date`, `Timestamp`, `Guid` and both decimals — are pool pages, one page per chunk of 4,096 rows (4 KiB for a `Bool` or `Byte`,
 32 KiB for an 8-byte value, 64 KiB for a `Guid` or a `Decimal(p > 18, s)`), on the database's account `write-buffer.<class>` of the
