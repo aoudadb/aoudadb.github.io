@@ -6487,6 +6487,7 @@ full queue, which nothing can release, refuses it. Ordinary work meets the ceili
 | Field | Where | Type | Meaning |
 |---|---|---|---|
 | `chargedBytes` | top level, per database | integer | Consumer charges at the last sample — at the top level, every database's. |
+| `reservedByCategory` | per database | object | `reservedBytes` by category: `HraAppend`, `HotLoad`, `RecoveryWindow`, `PkIndexLoad`, `Transient` (reads, bulk-load ingest buffers, materialized-query applies, repairs and passes: the transient pool `T15` sizes a read's ceiling and a load's buffer against it), `ResidentQueryState`, and `BatchBuild` (**MqConverge, next train**: a materialized query's batch build — its workers' grants, the room its output draws and its result write — which until then was charged to `Transient`, so a build read as many times the pool and left a load beside it at its 8 MiB floor). Zero entries may be omitted. |
 | `chargedByConsumer` | top level, per database | object | `chargedBytes` by consumer: `PageCache`, `BloomFilters`, `SegmentHandles`, `ColdMetadata`, `CatalogShards`, `HotSegments`, `ChangeRings`, `MqUpdateQueues`, `SparsePkIndex`, `L3KeyMap`, `GraphVectorBuffers`, `HraScratch`, `BulkLoadQueues` (bulk-load slices queued past a refused reservation), `PasswordHashing` (password hashes running now: Argon2id holds 64 MiB per sign-in or password set while it runs), `UnitWorkingMemory` (a unit of work's own working memory while it runs: a cold segment's keys read back to index it, an update's copy of the table's buffered rows; counted when a reservation is decided since **WorkloadCore S06**) (both **WorkloadCore, 0.3.0**). Zero entries are omitted. |
 | `ledgerBytes` | top level, per database | integer | `reservedBytes + chargedBytes`: the whole ledger. |
 | `releasableBytes` | top level, per database | integer | What the consumers could release now by dropping cached data or demoting (re-read from disk on next use), at the last sample. Part of `ledgerBytes` (it may cover a loaded hot segment's reservation). |
@@ -6684,6 +6685,12 @@ What a reader can rely on:
 
 - **Every metric the server serves is in every answer**, keyed by its name, with an empty `points` when it has none. A name a reader does
   not know is to be ignored: adding a metric is not a break.
+- **`server`** does not change while the process runs. `version` is the release; `commit` is the git commit the server was built from,
+  or `null` when its build knew none — a build from a source archive with no git, or an image built locally (`docker build`,
+  `docker compose build`), whose context leaves `.git` out. (**MqConverge, next train**) The published image carries its commit: the
+  release hands the image's build the commit it was built from (until now the image answered `null`). A build in a git worktree whose
+  branch git had packed (`git pack-refs`, which `git gc` runs) also said `null`: the SDK's source-revision lookup misses a packed branch
+  in a worktree, and the server's build now asks git itself, so a build in any git checkout is stamped.
 - **Unknown is not zero.** A value the server does not know has **no point** (no backup yet, no checkpoint yet, no archive destination,
   no heap limit, no replication). A `0` was measured. A counter whose labels are a closed set sends every combination, zero included,
   unless the table says *sparse*; in a sparse metric an absent combination is zero.
