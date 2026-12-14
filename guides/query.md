@@ -948,7 +948,7 @@ A `200` is one JSON object of column arrays:
 | `rowCount` | Rows in this page. |
 | `nextCursor` | The cursor of the next page, when there is one (above). |
 | `warnings` | `QUERY_PAGE_CUT` when a page that cannot page was cut by `limit`. |
-| `stats` | `rowsScanned`, `rowsReturned`, `segmentsAccessed`, `executionMs`; `routedTo` when a materialized result answered; `spilledBytes` when a join or (**MemExact, next train**) a group spilled. |
+| `stats` | `rowsScanned`, `rowsReturned`, `segmentsAccessed`, `executionMs`; `routedTo` when a materialized result answered; `spilledBytes` when a join or (**MemExact, next train**) a group or a distinct spilled. |
 | `token` | A consistency token for read-your-writes. |
 
 Values are written in one form each ([the reference](../reference/http-api.md#post-apidatabasesdbquery) has them all): an integer is

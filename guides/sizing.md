@@ -1095,7 +1095,7 @@ next step does not fit the grant depends on the stage:
 | a **join's build side** (and the key set of a `semi` / `anti` join) | the build input's projected key and payload columns, and the hash index over the keys. Held until the probe ends | **it spills to disk and still answers.** A join is never refused for its memory grant (only past `MaxSpillBytes`, below) |
 | a `cross` join's held side | that side's columns | spills block by block; refused `400 QUERY_CROSS_JOIN_TOO_LARGE` past 10 000 000 emitted row pairs (a count of the rows the caller may read) |
 | `group` | the groups seen | (**MemExact, next train**) **it spills to disk and still answers** when every aggregate is `count`, `sum`, `avg`, `min`, `max`, `first` or `last` (below). A group with `countDistinct`, `median`, `percentile`, `percentileDisc`, `stddev`, `stddevPop` or a `pick` has no spill path yet: refused (below) |
-| `distinct` | the distinct rows seen | refused (below); no spill |
+| `distinct` | the distinct rows seen | (**MemExact, next train**) **it spills to disk and still answers** (below) |
 | `orderBy` with a page | `offset + limit` rows | refused (below) |
 | the result | the page's rows | refused (below) |
 
@@ -1128,7 +1128,9 @@ type, `inner` to `anti`).
 request's ceiling leaves, divided among the scan's workers) — or a step is refused — a worker writes the groups it holds, keys and each
 aggregate's running state, to 64 partitions by the hash of the key, and goes on with an empty table. After the scan each partition is read
 back and merged alone, and a partition that still does not fit is split on the next bits of the hash (at most three levels). The answer is
-the one a group that never spilled gives; the cost is disk I/O. A `distinct` does not spill yet.
+the one a group that never spilled gives; the cost is disk I/O. A `distinct` spills the same way, each row with the place it was first
+read: an ordered `distinct` ranks every partition's first rows by its order, an unordered one keeps the rows first read — the same rows
+in the same order as a `distinct` that never spilled.
 
 **A stage that cannot spill is refused with one of two codes**, by why: `400 STATEMENT_TOO_LARGE` (no `Retry-After`) when the stage's
 state alone passes the most one request may hold on an idle server, so the same query is refused the same way on any retry;
