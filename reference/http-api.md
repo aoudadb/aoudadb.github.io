@@ -6508,7 +6508,7 @@ the floored budget.
 | Field | Where | Type | Meaning |
 |---|---|---|---|
 | `heapFit.ceilingBytes` | top level | integer or `null` | The heap-fit ceiling: the line below, floored at `heapFit.floorBytes`. `null` until a hard limit is bound and a compacting collection has been seen. |
-| `heapFit.lineBytes` | top level | integer or `null` | The measured line: the GC hard limit less `heapFit.measuredGcOverheadBytes`, before the floor; (**MqConverge, next train**) less the GC's working room at its limit too (the [sizing guide](../guides/sizing.md)). `null` until measured. |
+| `heapFit.lineBytes` | top level | integer or `null` | The measured line: the GC hard limit less `heapFit.measuredGcOverheadBytes`, before the floor. `null` until measured. |
 | `heapFit.measuredGcOverheadBytes` | top level | integer | What the GC held committed above the live heap: the largest of the last 12 compacting full collections. |
 | `heapFit.floorBytes` | top level | integer | Half the configured governed budget: the floor the foreground's ceiling keeps. |
 | `heapFit.floorBindingSeconds` | top level | number | How long, in total since the server started, the floor has held the ceiling above the measured line. |

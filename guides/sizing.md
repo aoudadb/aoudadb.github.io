@@ -1048,8 +1048,7 @@ evicting reload-cost memory — key maps first — when they pass it. It never r
 largest single allocations seen: a tenth of `T4` is about 141 MB at 2 GB.
 
 (**MqConverge, next train**) **The broker leaves the GC its working room.** The committed line is never closer to `T4` than the
-GC's working room at its limit (three regions a GC heap and their mark arrays, plus a margin: 220 MB on 16 cores), and the
-heap-fit line below (`T4` less the measured overhead) is lowered by the same room. A tenth of `T4` is less than that room below about
+GC's working room at its limit (three regions a GC heap and their mark arrays, plus a margin: 220 MB on 16 cores). A tenth of `T4` is less than that room below about
 2.2 GB on 16 cores: at a 1.5 GiB ceiling with 200 M rows the key maps held 680 MB, the live heap sat under its line, and the GC's
 committed bytes stayed inside its room for minutes, a full collection a second, until an apply ran out of heap. The broker now
 evicts key maps there, and a server that ran out of heap anyway writes the exception's stack to its log once (one line a throw site
