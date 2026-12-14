@@ -682,9 +682,15 @@ the only readers of the files:
   at `MaxSlotWalKeepBytes`. The slot pins only the newest backup: a point-in-time restore from an **older** backup, to a time after a
   load the store has since released, reads the WAL archive (which shipped the load's files with its log segment), or is refused up
   front by the window rule when the archive does not hold that span. It never restores part of the way and then refuses the load.
-- **Each replica's slot**, held until the replica has applied the load. A replica that joins from an image catches up from the
+- **Each replica's slot**, held until the replica has applied the load. A replica that joins from an image replays from the
   image's redo start, which is always past every load the store has released. A cut that would start below one is abandoned and a new
-  one taken, never sent (**MqConverge, next train**).
+  one taken, never sent. The stream still sends the replica the log from the start of the WAL segment that holds the redo start, so
+  it can meet the closing record of a load the store has released: the replica keeps that record without the load's files, because
+  it never replays it, and its own store records that it does not hold them, so a point-in-time restore on the replica reads the
+  archive there. The store keeps how far it has released in `bulk-wal/released-through.json`. If that file cannot be read (damage,
+  or another version), a point-in-time restore treats every load as released and reads the archive. A replica's image is still cut
+  in that case, because the release rule alone keeps the image's redo start past every released load, and the server logs a warning
+  that names the file (**MqConverge, next train**).
 - **The archive's slot**, held until the archive has shipped the WAL segment and the files with it. An archive that has shipped
   nothing yet has no slot, and its first segment's loads wait for it.
 
