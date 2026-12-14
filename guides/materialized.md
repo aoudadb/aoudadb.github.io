@@ -441,15 +441,20 @@ a resume point naming both and the source segments read is written under `tmp/ba
 `:refresh`, or the rebuild after a restart — reads only the segments it had not read. After a memory failure that attempt runs on
 at most half the workers. The resume point is not used, and the build reads its source from the first row (counted in
 `restartsFromRowZero`, [below](#rebuild-loop)), when a segment it read has changed since (a row deleted from it, or compacted or
-merged into another), when a segment was added since — a flush of the write buffer, a load — that sorts among the segments it had read
-(the resume point names them by their place in the build's reading order) or whose rows fall in the key range of a segment it folded in key
-order, when the source's write buffer now holds rows of a group a segment it folded in key order already wrote (that segment wrote the
+merged into another) or an older segment was compacted away (the source's segments moved under the ones it read), when a segment was
+added since — a flush of the write buffer, a load — whose rows fall in the key range of a segment it folded in key order, when the source's
+write buffer now holds rows of a group a segment it folded in key order already wrote (that segment wrote the
 group without them, **MqConverge, next train**). A segment folded in key order leaves its first and last group open for the rest of the
 source, so a trickle into new groups does not stop a resume, nor does a trickle at the newest time into a table partitioned by series
-(each segment holds one series, and a candle's open bucket is its segment's last group): the buffer's rows are folded with the rest. A group with a null key, or one of a grouping whose queries are top-N with no
+(each segment holds one series, and a candle's open bucket is its segment's last group): the buffer's rows are folded with the rest.
+Nor does a flush of the trickle between two attempts: the resume point names the segments it read by id, and a segment added since
+outside those ranges is read as one it had not read, wherever it sorts (**MqConverge RC1, next train**; before, such a flush made every
+build of the source start over). A write buffer of more rows than a worker's residual table holds is not probed, and then a segment folded
+in key order can no longer be shown to hold its groups alone: the build starts over, and its line says so. A group with a null key, or one of a grouping whose queries are top-N with no
 aggregate (a top-N's result is keyed by its source's key), counts as written. The resume point is also not used when a query's definition,
 result columns, window or retention cut moved, or when the queries rebuilt together over the source are no longer the same set. A
-resume point written by another version is never read. A build that publishes, or fails for any other reason, removes it.
+resume point written by another version is never read: the server discards it when it opens, counted in `restartsFromRowZero` for each
+of its queries, with their line. A build that publishes, or fails for any other reason, removes it.
 **A load into a source that held nothing before it is a batch build too** (the first load into a fresh table): the table's pass
 hands the query to the rebuild rather than folding the load's every group itself. Any later load is folded, or applied as inserts,
 by the pass, as before — also into a result that is still empty, such as a `filter` whose predicate matches nothing yet or a
@@ -2568,7 +2573,9 @@ Monitor first:
   maintenance counters in `/health/detailed`'s `materializedQueries` details, `maintenance` (**MqConverge, next train**).
 - **The log category `Aouda.MaterializedQueries`** (**MqConverge, next train**) — one line per transition of a query, held at
   `Information` by the shipped defaults (beside startup and the `:commit` line; every other category is at `Warning`):
-  `HoleRecorded` (its cause and scope), `RebuildStarted` (its cause) and `RebuildPublished`, `RebuildRestartedFromRowZero`,
+  `HoleRecorded` (its cause and scope), `RebuildStarted` (its cause) and `RebuildPublished`, `RebuildRestartedFromRowZero` (why the
+  build's resume point did not hold — the segment that changed or moved, the segment folded in key order that another now reaches into,
+  a write buffer that was not probed, a resume point of another version — one line for each query counted in `restartsFromRowZero`),
   `ApplyWaited` (an apply's memory grant waited more than one sampling tick), `RequeueWaiting` (a rebuild refused memory, waiting on
   its pool) — and at `Warning` `RebuildLoop` (three whole rebuilds in thirty minutes) and `GaveUp` (a rebuild refused for good, a
   requeue abandoned). Each names the database, the query and its fields as a message template. At most one line per query and kind
