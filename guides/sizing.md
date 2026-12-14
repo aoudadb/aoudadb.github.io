@@ -888,8 +888,10 @@ that arrives in a bucket folds into that bucket's one group.
   with nothing rewritten.
 - **A rebuild folds only the window** — it reads its source from the horizon — so its grant ([§ rebuilds](materialized.md#211b-what-a-rebuild-costs-and-what-bounds-it))
   is sized by the window's groups, not the history's.
-- **A read below the horizon is charged to the read's budget**, as its computed groups grow. A part that fits half of what the read
-  may still grow to is folded at once; a larger one in bucket-aligned pieces, one held at a time, as a stored read holds one
+- **A read below the horizon is charged to the read's budget**, as its computed groups grow. (**MqConverge, next train**) That
+  charge is everything the piece holds: the fold's fixed working memory (the batch build's few MB, at most a quarter of the piece's
+  share unless the plan needs more; it spills to the database's temporary directory past that), the groups written, and the copy the read scans, which was
+  uncharged before. A part whose groups and their copy fit beside the fold's working memory in half of what the read may still grow to is folded at once; a larger one in bucket-aligned pieces, one held at a time, as a stored read holds one
   segment. A single bucket that alone outgrows the read-path ceiling is refused, as a stored read of that size is —
   `400 STATEMENT_TOO_LARGE` with no `Retry-After`; it was `503` + `Retry-After`, which no retry could satisfy. `stats.windowCompletionRows` says how many source rows the part read. Before the pieces, reading one ticker's minute-candle
   history keyset-paged 10,000 at a time needed 8.5 MB against a 512 MB server's 4 MB read ceiling, and was refused on every retry.
@@ -1043,7 +1045,14 @@ bytes, and the GC keeps its allocation budget committed above the live heap — 
 failed at 73 % live with 93 % committed while the broker, reading the live heap only, never acted. It now also keeps the
 committed bytes measured after a **compacting** full collection under **0.90 × `T4`** (the live-heap line stays 0.80 × `T4`),
 evicting reload-cost memory — key maps first — when they pass it. It never refuses on that figure. The headroom is sized for the
-largest single allocations seen: a tenth of `T4` is about 141 MB at 2 GB. In the same fix, a key map is charged by its arrays'
+largest single allocations seen: a tenth of `T4` is about 141 MB at 2 GB.
+
+(**MqConverge, next train**) **The broker leaves the GC its working room.** The committed line is never closer to `T4` than the
+GC's working room at its limit (three regions a GC heap and their mark arrays, plus a margin: 220 MB on 16 cores). A tenth of `T4` is less than that room below about
+2.2 GB on 16 cores: at a 1.5 GiB ceiling with 200 M rows the key maps held 680 MB, the live heap sat under its line, and the GC's
+committed bytes stayed inside its room for minutes, a full collection a second, until an apply ran out of heap. The broker now
+evicts key maps there, and a server that ran out of heap anyway writes the exception's stack to its log once (one line a throw site
+a minute) with the refusal it became. In the same fix, a key map is charged by its arrays'
 capacity and gives the slack back when a partition is evicted, and its first-copy dictionary is split into 64 shards, so no
 single growth step allocates hundreds of MB.
 
