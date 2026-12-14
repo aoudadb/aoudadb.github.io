@@ -2007,8 +2007,10 @@ waits for the log to fall back under `T26` and asks for no memory; a refusal by 
 transient budget) waits until reads hold less of that ceiling. A later refusal of the same query moves the wait to the newer
 resource. Each time the same rebuild is refused again, what it waits for doubles — room under the heap's line, room under the
 read path's ceiling, or the grant — and once that is more than the resource could ever give (the largest grant, or the whole
-`T15`, or the heap's room — below), the query is left stale and readable, counted as abandoned, until a `:refresh` or the next
-change rebuilds it. A heap refusal that itself asked more than the heap's room could ever be on this server — the broker's line at the
+`T15`, or the heap's room — below), the query is left stale and readable, counted as abandoned, until a `:refresh` rebuilds it (an
+insert into its source does not: a stale query takes no batches). The largest grant is read at the budget's ceiling with no measured GC overhead, not as the overhead holds the
+budget down for a moment (**MqConverge `GB1`, next train**; before, a heap ask over the lowered budget was abandoned while the
+overhead was high, and nothing asked for the query again). A heap refusal that itself asked more than the heap's room could ever be on this server — the broker's line at the
 heap limit the server bound (80 % of it live, 90 % committed or the GC's working room below the limit), with nothing live — is
 **`Error`** at once with the reason; it waited for ever before (**MqConverge, next train**). A moment when the room is smaller — the
 limit as the native reserve lowered it, or the limit less the GC overhead measured at the last compacting collections — is a **wait**,
