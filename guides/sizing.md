@@ -449,8 +449,10 @@ such a shrink stayed `Pending` for ever.
 than the GC's working room above what the runtime counts (above: three regions a GC heap, plus 16 MiB, above what the GC has
 committed and 1/64 of it for the runtime's bookkeeping; before, only a limit below committed was rejected), and the budget is restored: the rejection gives the reason and the committed bytes.
 (**MqConverge, next train**) While a shrink drains, the server forces at most one compacting collection a minute (it forced one
-a second), never with less than the GC's working room free below the heap limit still in force, and the drain's end does not wait
-for one: it ends when the memory budget's reservations fit the new budget, or at its 10 minutes.
+a second), never with less than the GC's working room free below the heap limit still in force. Its end waits for the memory
+budget's reservations to fit the new budget **and** for the GC's committed heap to leave its working room below the new heap limit
+(the rule above), whichever collection brings it there — the next one the server may force, or the GC's own. A shrink that still
+does not fit at its 10 minutes is rejected with that reason and the budget restored.
 
 (**BL-783, 0.3.0**) The bloom-index cache shows in `bloomFilterBytes`, counts in the database's usage, and its size scales
 with the budget.
