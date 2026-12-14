@@ -5123,7 +5123,7 @@ A percentage is of the database's memory budget, resolved when declared, at open
 `floor` and `ceiling` are not `"all"`; a floor above its ceiling, a pin above its ceiling, and `pin: "all"` with a ceiling are `400`; a
 `ColdPreferred` table declares no `hot` tier (`400`). The write buffer is not yet a tier you declare (its text and array columns are not yet
 counted exactly). A [materialized query](../guides/materialized.md)'s residency is its result table's: declare it here, on the result's
-name; a rebuild carries it. [`GET /api/server/memory/accounts`](#get-apiservermemoryaccounts) explains each table's tiers.
+name; a rebuild carries it. [`GET /api/server/memory/accounts`](#get-apiservermemoryaccounts-memexact-next-train) explains each table's tiers.
 
 ⚠️ **`memoryRowCap` and `memoryFilter` are enforced on `Auto` tables only.** On
 a `HotOnly` or `ColdPreferred` table they validate and persist, and the maintenance sweep ignores
