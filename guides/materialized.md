@@ -443,8 +443,13 @@ a resume point naming both and the source segments read is written under `tmp/ba
 `:refresh`, or the rebuild after a restart — reads only the segments it had not read. After a memory failure that attempt runs on
 at most half the workers. The resume point is not used, and the build reads its source from the first row (counted in
 `restartsFromRowZero`, [below](#rebuild-loop)), when a segment it read has changed since (a row deleted from it, or compacted or
-merged into another), when rows were added in the key range of a segment it folded in key order, when it folded a segment in key order and the source's
-write buffer now holds rows (a trickle: the buffer may hold a group that segment already wrote, **MqConverge, next train**), when a query's definition,
+merged into another), when a segment was added since — a flush of the write buffer, a load — that sorts among the segments it had read
+(the resume point names them by their place in the build's reading order) or whose rows fall in the key range of a segment it folded in key
+order, when the source's write buffer now holds rows of a group a segment it folded in key order already wrote (that segment wrote the
+group without them, **MqConverge, next train**). A segment folded in key order leaves its first and last group open for the rest of the
+source, so a trickle into new groups does not stop a resume, nor does a trickle at the newest time into a table partitioned by series
+(each segment holds one series, and a candle's open bucket is its segment's last group): the buffer's rows are folded with the rest. A group with a null key, or one of a grouping whose queries are top-N with no
+aggregate (a top-N's result is keyed by its source's key), counts as written. The resume point is also not used when a query's definition,
 result columns, window or retention cut moved, or when the queries rebuilt together over the source are no longer the same set. A
 resume point written by another version is never read. A build that publishes, or fails for any other reason, removes it.
 **A load into a source that held nothing before it is a batch build too** (the first load into a fresh table): the table's pass
@@ -2245,8 +2250,8 @@ one result (**Query-3, next train**: a windowed result read through `/query` is 
 
 1. **At or after `H`, from the result table.** The read carries `window column ≥ H` (its snapshot's `H`), so a group still
    stored below it — built before the horizon last moved, waiting for expiry — is never returned.
-2. **Below `H`, computed from the source** with the query's own group accumulator (**MqConverge, next train**: no longer a rebuild's, which is a batch build), so a computed group is the group maintenance
-   would have stored. The read's predicate is pushed to the source through the bucket (`Minute >= a` becomes `Ts >= a`
+2. **Below `H`, computed from the source** by the same batch fold a rebuild of the query runs (**MqConverge, next train**: it was
+   the query's group accumulator), so a computed group is the group a rebuild would have stored. The read's predicate is pushed to the source through the bucket (`Minute >= a` becomes `Ts >= a`
    rounded up to the minute; a ticker condition carries over), so one series' day below `H` reads that series' day. A
    condition on an aggregate output (`close > 100`) is applied to the computed groups. A read whose time bound lies at or
    after `H` computes nothing.
@@ -2257,11 +2262,15 @@ What it costs is the caller's question, and visible:
   computation folded (those the read's predicate, pushed to the source, selected — not every row its scan decoded); it is absent
   when nothing was computed.
 - **A read with no time bound computes the whole history below `H`** — it asked for everything.
-- **The computed groups are charged to the read's memory budget.** A part that fits half of what the read may still grow to is
-  folded at once; a larger one is folded **in pieces** — bucket-aligned ranges of the source's time, all from one pinned view
+- **The computed groups are charged to the read's memory budget.** (**MqConverge, next train**) The read is charged for everything a
+  piece holds at once: the fold's fixed working memory (a few MB at most, and no more than a quarter of the piece's share unless the
+  query's plan needs more; past it the fold spills to temporary files), the piece's groups as they are written, and the copy the read scans. Before, the fold's state
+  was charged but its groups were then written a second time into an uncharged copy, and at 100 million rows that copy ran the
+  server out of heap. A part whose groups and their copy fit beside the fold's working memory in half of what the read may still grow to is folded at once; a larger one is folded **in pieces** — bucket-aligned ranges of the source's time, all from one pinned view
   of the source, each scanned into the read's result and let go before the next — so a long history holds one piece at a
-  time, as a stored read holds one segment. A single bucket that alone outgrows the read's ceiling is refused (`503` +
-  `Retry-After`) as a stored read of that size is ([sizing](sizing.md#windowed-results)).
+  time, as a stored read holds one segment. A single bucket that alone outgrows the read's ceiling is refused
+  `400 STATEMENT_TOO_LARGE` with no `Retry-After`, as a stored read of that size is; one refused only because other work holds the
+  memory is `503` + `Retry-After` ([sizing](sizing.md#windowed-results)).
 - **A read ordered by the window column with a `LIMIT`** (a keyset page) computes only the pieces it needs, in its own
   direction. An unordered `LIMIT` that the stored part satisfies computes nothing.
 - (**MemExact, next train**) **A page after the first** (`after`) computes from its cursor's first key on when that key is the

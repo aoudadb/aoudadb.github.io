@@ -90,7 +90,9 @@ larger governed budget than 32 GB affords at these weights.
 ## Hot tier and ingest admission
 
 (**BL-914, 0.3.0**) The memory broker frees memory when the live heap passes **0.80 × the heap limit (`T4`)** — and now
-also when what the GC has committed after a compacting full collection passes **0.90 × `T4`**. Neither is configurable, and
+also when what the GC has committed after a compacting full collection passes **0.90 × `T4`**. (**MqConverge, next train**) The
+committed line is never closer to `T4` than the GC's working room at its limit (the room under [the minimum ceiling](sizing.md),
+220 MB on 16 cores): at a 1.5 GiB ceiling that is `T4` less the room, not 0.90 × `T4`. Neither is configurable, and
 neither refuses a write: both evict (key maps first). See [Sizing — when the GC heap gets tight](sizing.md#what-happens-when-the-gc-heap-gets-tight).
 
 The reclaim ladder from [Sizing](sizing.md#what-happens-when-the-hot-tier-fills), key by key. The
