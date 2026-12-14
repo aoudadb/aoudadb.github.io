@@ -6684,6 +6684,10 @@ What a reader can rely on:
 
 - **Every metric the server serves is in every answer**, keyed by its name, with an empty `points` when it has none. A name a reader does
   not know is to be ignored: adding a metric is not a break.
+- **`server`** does not change while the process runs. `version` is the release; `commit` is the git commit the server was built from,
+  or `null` when its build knew none — a build from a source archive with no git. (**MqConverge, next train**) A build in a git worktree
+  whose branch git had packed (`git pack-refs`, which `git gc` runs) also said `null`: the SDK's source-revision lookup misses a packed
+  branch in a worktree, and the server's build now asks git itself, so a build in any git checkout is stamped.
 - **Unknown is not zero.** A value the server does not know has **no point** (no backup yet, no checkpoint yet, no archive destination,
   no heap limit, no replication). A `0` was measured. A counter whose labels are a closed set sends every combination, zero included,
   unless the table says *sparse*; in a sparse metric an absent combination is zero.
