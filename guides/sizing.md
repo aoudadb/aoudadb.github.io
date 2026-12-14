@@ -691,7 +691,7 @@ the only readers of the files:
 A branch never reads the store or its database's log: it is cut from the database as it is now, so it holds a released load's rows
 in the segments it shares with the database.
 
-Each retention pass reads only the jobs it releases. The store keeps a count of what every job names in memory (about 32 bytes a
+Each retention pass reads only the jobs it releases. The store keeps a count of what every job names in memory (about 40 bytes a
 stored file), so a pass that releases one job of a thousand no longer reads the other jobs' indexes or lists every file. The first
 pass after a restart reads them all once (**MqConverge, next train**).
 
