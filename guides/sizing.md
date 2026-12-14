@@ -759,9 +759,24 @@ the only readers of the files:
   at `MaxSlotWalKeepBytes`. The slot pins only the newest backup: a point-in-time restore from an **older** backup, to a time after a
   load the store has since released, reads the WAL archive (which shipped the load's files with its log segment), or is refused up
   front by the window rule when the archive does not hold that span. It never restores part of the way and then refuses the load.
-- **Each replica's slot**, held until the replica has applied the load.
+- **Each replica's slot**, held until the replica has applied the load. A replica that joins from an image replays from the
+  image's redo start, which is always past every load the store has released. A cut that would start below one is abandoned and a new
+  one taken, never sent. The stream still sends the replica the log from the start of the WAL segment that holds the redo start, so
+  it can meet the closing record of a load the store has released: the replica keeps that record without the load's files, because
+  it never replays it, and its own store records that it does not hold them, so a point-in-time restore on the replica reads the
+  archive there. The store keeps how far it has released in `bulk-wal/released-through.json`. If that file cannot be read (damage,
+  or another version), a point-in-time restore treats every load as released and reads the archive. A replica's image is still cut
+  in that case, because the release rule alone keeps the image's redo start past every released load, and the server logs a warning
+  that names the file (**MqConverge, next train**).
 - **The archive's slot**, held until the archive has shipped the WAL segment and the files with it. An archive that has shipped
   nothing yet has no slot, and its first segment's loads wait for it.
+
+A branch never reads the store or its database's log: it is cut from the database as it is now, so it holds a released load's rows
+in the segments it shares with the database.
+
+Each retention pass reads only the jobs it releases. The store keeps a count of what every job names in memory (about 60 bytes a
+stored file: some 16 MiB for 280,000 files), so a pass that releases one job of a thousand no longer reads the other jobs' indexes or lists every file. The first
+pass after a restart reads them all once (**MqConverge, next train**).
 
 So the store's own disk is what was merged, dropped or rebuilt within a backup's point-in-time window, a replica's lag or the archive's
 lag. With none of those, it is what was replaced since the hot tier last flushed.

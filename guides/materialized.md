@@ -432,9 +432,9 @@ open after a crash that left no resume point, below). A `filter` folds nothing: 
 writer, projected to its `selectColumns` and the source's key, as its build always wrote them. A `topNPerGroup` keeps each group's best
 `n` rows in its workers (ranked as it is maintained: the order value, then the source's key) and writes them once each. The rows a worker has finished and
 not yet written are held inside its fixed share too (a quarter of it), plus the memory the budget grants at once for the rows that keep a
-result in few segments; when the budget refuses that, the build holds them anyway, up to a fixed number of rows and at most as much
-again as its workers' own memory, and counts the excess as over its grant, as a write past its grant does, so that a result is not
-split into more segments than a read can take whole. Past that, the rows are written as a segment of their own.
+result in few segments; when the budget refuses that, the rows are handed to the writer there, never held past the grant. A worker's
+rows cut there go on in the segments they were filling; only the small pieces the build keeps to write together at its end can become a
+few segments of their own. A build holds no more than its workers' shares and what the budget granted.
 The finished groups and rows are written into segments as above. A result without a window has **each segment in its key order**, whichever worker or partition finished them (**MqConverge, next train**; until then a build on more than one worker wrote its workers' groups mixed, and its segments carried no key order for a read to use). The build reads the source's segments in the order of their keys (**MqConverge, next train**), so when their key ranges do not overlap each worker's result segments continue one another: a few segments a worker. **Rows still in the source's write buffer** — a trickle of commits landing during the build — are read first and their groups noted, and the segments are still folded in order: a group the buffer also holds is finished together with the buffer's rows (**MqConverge, next train**; until then one buffered row made every group fold by its key's hash, and a daily candle of two million groups was written in about a thousand segments). A buffer of more rows than a worker holds groups is not read first, and the build folds by hash. A build that folds by hash (overlapping segments, a grouping that skips the sort's first column, a large buffer) writes each of its partitions in key order as one run of segments — a few segments a partition, not one for each table of groups it merged (**MqConverge, next train**). A windowed result, whose segments are cut by time, is still written a segment a time slice in no key order, and so is a `topNPerGroup`'s, which is keyed by its source's key. Every query of these types over one source shares the scan.
 **A batch build resumes** (**MqConverge, next train**). It reads its source a few million rows at a time, and after each such
 chunk it checkpoints: the groups its workers hold go to their partition files, the result rows written so far are committed, and
@@ -443,15 +443,20 @@ a resume point naming both and the source segments read is written under `tmp/ba
 `:refresh`, or the rebuild after a restart — reads only the segments it had not read. After a memory failure that attempt runs on
 at most half the workers. The resume point is not used, and the build reads its source from the first row (counted in
 `restartsFromRowZero`, [below](#rebuild-loop)), when a segment it read has changed since (a row deleted from it, or compacted or
-merged into another), when a segment was added since — a flush of the write buffer, a load — that sorts among the segments it had read
-(the resume point names them by their place in the build's reading order) or whose rows fall in the key range of a segment it folded in key
-order, when the source's write buffer now holds rows of a group a segment it folded in key order already wrote (that segment wrote the
+merged into another) or an older segment was compacted away (the source's segments moved under the ones it read), when a segment was
+added since — a flush of the write buffer, a load — whose rows fall in the key range of a segment it folded in key order, when the source's
+write buffer now holds rows of a group a segment it folded in key order already wrote (that segment wrote the
 group without them, **MqConverge, next train**). A segment folded in key order leaves its first and last group open for the rest of the
 source, so a trickle into new groups does not stop a resume, nor does a trickle at the newest time into a table partitioned by series
-(each segment holds one series, and a candle's open bucket is its segment's last group): the buffer's rows are folded with the rest. A group with a null key, or one of a grouping whose queries are top-N with no
+(each segment holds one series, and a candle's open bucket is its segment's last group): the buffer's rows are folded with the rest.
+Nor does a flush of the trickle between two attempts: the resume point names the segments it read by id, and a segment added since
+outside those ranges is read as one it had not read, wherever it sorts (**MqConverge RC1, next train**; before, such a flush made every
+build of the source start over). A write buffer of more rows than a worker's residual table holds is not probed, and then a segment folded
+in key order can no longer be shown to hold its groups alone: the build starts over, and its line says so. A group with a null key, or one of a grouping whose queries are top-N with no
 aggregate (a top-N's result is keyed by its source's key), counts as written. The resume point is also not used when a query's definition,
 result columns, window or retention cut moved, or when the queries rebuilt together over the source are no longer the same set. A
-resume point written by another version is never read. A build that publishes, or fails for any other reason, removes it.
+resume point written by another version is never read: the server discards it when it opens, counted in `restartsFromRowZero` for each
+of its queries, with their line. A build that publishes, or fails for any other reason, removes it.
 **A load into a source that held nothing before it is a batch build too** (the first load into a fresh table): the table's pass
 hands the query to the rebuild rather than folding the load's every group itself. Any later load is folded, or applied as inserts,
 by the pass, as before — also into a result that is still empty, such as a `filter` whose predicate matches nothing yet or a
@@ -2016,10 +2021,16 @@ waits for the log to fall back under `T26` and asks for no memory; a refusal by 
 transient budget) waits until reads hold less of that ceiling. A later refusal of the same query moves the wait to the newer
 resource. Each time the same rebuild is refused again, what it waits for doubles — room under the heap's line, room under the
 read path's ceiling, or the grant — and once that is more than the resource could ever give (the largest grant, or the whole
-`T15`, or the heap's room — below), the query is left stale and readable, counted as abandoned, until a `:refresh` or the next
-change rebuilds it. A heap refusal that itself asked more than the heap's room could ever be — the broker's line (80 % of the heap
-limit, or the limit less the measured GC overhead once there is one) with nothing else live — is **`Error`** at once with the reason;
-it waited for ever before (**MqConverge, next train**). A batch build that ran out of heap asks what it held — its workers'
+`T15`, or the heap's room — below), the query is left stale and readable, counted as abandoned, until a `:refresh` rebuilds it (an
+insert into its source does not: a stale query takes no batches). The largest grant is read at the budget's ceiling with no measured GC overhead, not as the overhead holds the
+budget down for a moment (**MqConverge `GB1`, next train**; before, a heap ask over the lowered budget was abandoned while the
+overhead was high, and nothing asked for the query again). A heap refusal that itself asked more than the heap's room could ever be on this server — the broker's line at the
+heap limit the server bound (80 % of it live, 90 % committed or the GC's working room below the limit), with nothing live — is
+**`Error`** at once with the reason; it waited for ever before (**MqConverge, next train**). A moment when the room is smaller — the
+limit as the native reserve lowered it, or the limit less the GC overhead measured at the last compacting collections — is a **wait**,
+never `Error`: the requeue says what it waits for and is served when the limit or the overhead moves back. Until `GB1` that moving
+reading was the bound, and at a 768 MiB ceiling four queries went to `Error` when it dipped under their 64 MiB for a moment
+(**MqConverge `GB1`, next train**). A batch build that ran out of heap asks what it held — its workers'
 grants, or, when more, what its workers' state and its finished rows held, measured from their arrays — never what the whole heap
 grew by while it ran (other work's allocations are not its own: a load beside it no longer makes it ask more and give up sooner), and
 never more than the heap's room, since its next attempt runs on at most half the workers (**MqConverge, next train**). A rebuild that **can never fit** — its memory floor is larger than any grant the database's (or the server's) budget
@@ -2587,7 +2598,9 @@ Monitor first:
   maintenance counters in `/health/detailed`'s `materializedQueries` details, `maintenance` (**MqConverge, next train**).
 - **The log category `Aouda.MaterializedQueries`** (**MqConverge, next train**) — one line per transition of a query, held at
   `Information` by the shipped defaults (beside startup and the `:commit` line; every other category is at `Warning`):
-  `HoleRecorded` (its cause and scope), `RebuildStarted` (its cause) and `RebuildPublished`, `RebuildRestartedFromRowZero`,
+  `HoleRecorded` (its cause and scope), `RebuildStarted` (its cause) and `RebuildPublished`, `RebuildRestartedFromRowZero` (why the
+  build's resume point did not hold — the segment that changed or moved, the segment folded in key order that another now reaches into,
+  a write buffer that was not probed, a resume point of another version — one line for each query counted in `restartsFromRowZero`),
   `ApplyWaited` (an apply's memory grant waited more than one sampling tick), `RequeueWaiting` (a rebuild refused memory, waiting on
   its pool) — and at `Warning` `RebuildLoop` (three whole rebuilds in thirty minutes) and `GaveUp` (a rebuild refused for good, a
   requeue abandoned). Each names the database, the query and its fields as a message template. At most one line per query and kind
