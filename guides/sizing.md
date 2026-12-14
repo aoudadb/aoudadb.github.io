@@ -682,9 +682,18 @@ the only readers of the files:
   at `MaxSlotWalKeepBytes`. The slot pins only the newest backup: a point-in-time restore from an **older** backup, to a time after a
   load the store has since released, reads the WAL archive (which shipped the load's files with its log segment), or is refused up
   front by the window rule when the archive does not hold that span. It never restores part of the way and then refuses the load.
-- **Each replica's slot**, held until the replica has applied the load.
+- **Each replica's slot**, held until the replica has applied the load. A replica that joins from an image catches up from the
+  image's redo start, which is always past every load the store has released. A cut that would start below one is abandoned and a new
+  one taken, never sent (**MqConverge, next train**).
 - **The archive's slot**, held until the archive has shipped the WAL segment and the files with it. An archive that has shipped
   nothing yet has no slot, and its first segment's loads wait for it.
+
+A branch never reads the store or its database's log: it is cut from the database as it is now, so it holds a released load's rows
+in the segments it shares with the database.
+
+Each retention pass reads only the jobs it releases. The store keeps a count of what every job names in memory (about 32 bytes a
+stored file), so a pass that releases one job of a thousand no longer reads the other jobs' indexes or lists every file. The first
+pass after a restart reads them all once (**MqConverge, next train**).
 
 So the store's own disk is what was merged, dropped or rebuilt within a backup's point-in-time window, a replica's lag or the archive's
 lag. With none of those, it is what was replaced since the hot tier last flushed.
