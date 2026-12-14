@@ -17,7 +17,7 @@ _Repo: `aouda-client-ts`_
 
 `@aouda/client` is the official TypeScript client library for Aouda. It provides:
 
-- **Type-safe query builder** — one composable query spec (**Query-3, next train**): `client.query(...)` with `fx` expressions, `agg` aggregates, joins, paging and `subscribe()`
+- **Type-safe query builder** — one composable query spec: `client.query(...)` with `fx` expressions, `agg` aggregates, joins, paging and `subscribe()`
 - **CRUD operations** — insert, update, delete with full type safety
 - **Schema management** — create/alter tables, type generation CLI
 - **Branch operations** — create, delete, diff, merge via `client.branches.*`
@@ -189,7 +189,7 @@ await admin.connect();
 `client.auth.changePassword(currentPassword, newPassword)` changes the signed-in user's own password (`PUT …/auth/password`); it resolves
 with nothing.
 
-**MFA and password reset** (**Hub-1, next train**). A password sign-in of an account that holds an active factor answers an `aal1`
+**MFA and password reset**. A password sign-in of an account that holds an active factor answers an `aal1`
 session with `mfaRequired: true` and `mfaFactors` (each `{ id, type, maskedPhone?, status, createdAt }`). Step it up with a challenge
 and a code; `verifyFactor` adopts the new `aal2` session and reports it to `onTokensChanged` as `"signedIn"`, as `signIn` does:
 
@@ -295,7 +295,7 @@ only subscribes makes no call that would refresh the token first. The client now
 token's own expiry says it is still valid: the server's clock decides), and what was open resumes. A credential that cannot renew — a key past its
 expiry, a refresh the server refuses, an OIDC session (no refresh token) — is refused at that reconnect and ends every subscription and stream by
 name, once. A revoke, a sign-out elsewhere or a disabled user still ends everything at once. Before, every subscription and write stream ended
-with `AUTH_CREDENTIAL_EXPIRED` at the access token's lifetime (15 minutes by default). The C# client renews it too (**next train**).
+with `AUTH_CREDENTIAL_EXPIRED` at the access token's lifetime (15 minutes by default). The C# client renews it too.
 
 Before this, an open connection was neither replaced by a sign-in nor closed by `signOut()`: the earlier user's subscriptions, and new ones
 made after the next sign-in, delivered the earlier user's rows and their streams wrote as that user, until the connection was lost; then the
@@ -388,7 +388,7 @@ await access.roles.create({
 await access.principals.create({ name: 'ann@example.com', roles: ['member'], attributes: { rooms: ['room_42'] } });
 await access.principals.update('ann@example.com', { attributes: { rooms: ['room_42', 'room_43'] } });   // replaces the member
 
-// One page at a time (BL-2102, next train): at most `limit` (default 100), walked by `nextCursor`.
+// One page at a time: at most `limit` (default 100), walked by `nextCursor`.
 const page = await access.principals.list({ q: 'ann', role: 'member', limit: 50 });
 const next = page.nextCursor ? await access.principals.list({ q: 'ann', role: 'member', limit: 50, cursor: page.nextCursor }) : null;
 const { principals: [byId] } = await access.principals.list({ ids: ['6f1c2b9e-4d1a-4c3e-9b7a-2f0e8d5c1a3b'] });
@@ -400,16 +400,16 @@ await access.credentials.revoke(id);
 
 | Call | Route |
 |---|---|
-| `principals.list(options?)` / `get` / `create` / `update` / `delete` | `/api/auth/{authDatabase}/principals[/{name}]`. `list` answers one page, `{ principals, total, nextCursor }`, and takes `q`, `ids`, `role`, `source`, `disabled`, `limit` and `cursor` ([Principal list](../reference/http-api.md#principal-list); **BL-2102, next train**) |
+| `principals.list(options?)` / `get` / `create` / `update` / `delete` | `/api/auth/{authDatabase}/principals[/{name}]`. `list` answers one page, `{ principals, total, nextCursor }`, and takes `q`, `ids`, `role`, `source`, `disabled`, `limit` and `cursor` ([Principal list](../reference/http-api.md#principal-list)) |
 | `roles.list` / `get` / `create` / `update` / `delete` | `/api/auth/{authDatabase}/roles[/{name}]` |
 | `signup.get` / `set` | `/api/auth/{authDatabase}/signup` |
 | `credentials(name).list` / `mintKey` / `addOidcTrust` | `…/principals/{name}/credentials`, `/keys`, `/oidc` |
 | `credentials.delete(id)` / `revoke(id)` | `…/credentials/{id}`, `…/credentials/{id}/revoke` |
-| `principals.changeAttributeValues(name, attribute, { add?, remove? })` | `PATCH …/principals/{name}/attributes/{attribute}`: one attribute's values, applied to the stored value, so concurrent writers both land; answers `{ attributes }` ([Attribute values](../reference/http-api.md#attribute-values); **BL-2104, next train**). .NET: `client.Access.ChangeAttributeValuesAsync` |
-| `principals.sessions(name).list(options?)` / `end(id)` / `endAll()` | (**BL-2103, next train**) `GET` / `DELETE …/principals/{name}/sessions[/{id}]`, for `_serverauth` and an application auth database: one page of the principal's sessions (`{ sessions, nextCursor }`, `limit` and `cursor`), one session ended (its refresh family and its live access tokens) or all ([Sessions of a principal](../reference/http-api.md#principal-sessions)) |
-| `auditLog.list(options?)` | (**BL-2103, next train**) `GET …/audit-log`: one page, newest first, `{ entries, nextCursor }`, filtered by `principal`, `actor`, `action`, `from`, `to` ([Audit log](../reference/http-api.md#audit-log)) |
-| `principals.setPassword(name, { password, forcePasswordChange? })` / `invite(name)` | (**BL-2106, next train**) `PUT …/principals/{name}/password` (every session of the principal ends) and `POST …/principals/{name}/invite` (a reset code by email), for `_serverauth` and an application auth database; the caller's own principal is `400 AUTH_SELF_SERVICE_REQUIRED` ([Administering a principal's account](../reference/http-api.md#principal-account)) |
-| `principals.mfa(name).enrollPhone(phone)` / `list()` / `delete(factorId)` | (**BL-2106, next train**) `POST …/principals/{name}/mfa/enroll`, `GET` / `DELETE …/principals/{name}/mfa/factors[/{factorId}]`, on an application auth database (`_serverauth`: `400 AUTH_MFA_UNSUPPORTED`; `enrollPhone` and `delete` on the caller's own principal: `400 AUTH_SELF_SERVICE_REQUIRED`) |
+| `principals.changeAttributeValues(name, attribute, { add?, remove? })` | `PATCH …/principals/{name}/attributes/{attribute}`: one attribute's values, applied to the stored value, so concurrent writers both land; answers `{ attributes }` ([Attribute values](../reference/http-api.md#attribute-values)). .NET: `client.Access.ChangeAttributeValuesAsync` |
+| `principals.sessions(name).list(options?)` / `end(id)` / `endAll()` | `GET` / `DELETE …/principals/{name}/sessions[/{id}]`, for `_serverauth` and an application auth database: one page of the principal's sessions (`{ sessions, nextCursor }`, `limit` and `cursor`), one session ended (its refresh family and its live access tokens) or all ([Sessions of a principal](../reference/http-api.md#principal-sessions)) |
+| `auditLog.list(options?)` | `GET …/audit-log`: one page, newest first, `{ entries, nextCursor }`, filtered by `principal`, `actor`, `action`, `from`, `to` ([Audit log](../reference/http-api.md#audit-log)) |
+| `principals.setPassword(name, { password, forcePasswordChange? })` / `invite(name)` | `PUT …/principals/{name}/password` (every session of the principal ends) and `POST …/principals/{name}/invite` (a reset code by email), for `_serverauth` and an application auth database; the caller's own principal is `400 AUTH_SELF_SERVICE_REQUIRED` ([Administering a principal's account](../reference/http-api.md#principal-account)) |
+| `principals.mfa(name).enrollPhone(phone)` / `list()` / `delete(factorId)` | `POST …/principals/{name}/mfa/enroll`, `GET` / `DELETE …/principals/{name}/mfa/factors[/{factorId}]`, on an application auth database (`_serverauth`: `400 AUTH_MFA_UNSUPPORTED`; `enrollPhone` and `delete` on the caller's own principal: `400 AUTH_SELF_SERVICE_REQUIRED`) |
 
 A write to an object the declaration file owns is refused `409 DECLARED_IN_CONFIGURATION`. In .NET the same calls are on `client.Access` (the sessions and the audit log: `ListSessionsAsync`, `EndSessionAsync`, `EndSessionsAsync`, `ListAuditLogAsync`; a principal's account: `SetPasswordAsync`, `InviteAsync`, `EnrollMfaPhoneAsync`, `ListMfaFactorsAsync`, `DeleteMfaFactorAsync`).
 
@@ -417,7 +417,7 @@ A write to an object the declaration file owns is refused `409 DECLARED_IN_CONFI
 
 ## 4) Query Builder
 
-(**Query-3, next train; breaking**) One composable query (ADR 0076):
+(**breaking**) One composable query (ADR 0076):
 `client.query(...)` writes the one request every read takes, a **query spec**, and runs it. `execute()` reads one page, `pages()` reads
 every page, `subscribe()` opens a live view ([Real-Time Streaming](#10-real-time-streaming)). A builder is **immutable**: every method
 returns a new builder, so a base query can be branched, and `build()` gives the spec it would send. Nothing is evaluated in the client.
@@ -612,7 +612,7 @@ const { rows: [{ count }] } = await client.query('orders')
 ```
 
 The server counts and returns only the number. `agg.count(expression)` counts the rows where the expression is not null.
-(**Query-3, next train**: `POST …/query/count` answers `404 QUERY_FORM_RETIRED`.)
+(`POST …/query/count` answers `404 QUERY_FORM_RETIRED`.)
 
 ### Reading across partitions — `source(...).crossPartitionAccess()`
 
@@ -761,7 +761,7 @@ A spec the server will not run is an `AoudaApiError` (an `AoudaValidationError` 
 validator found several, `error.errors` lists each as `{ code, error, path }`. **Reserved members** (a subquery source, a window, an
 `asof` join, a `with` or `union`) have no builder method; a body that names one is refused `QUERY_FEATURE_RESERVED`.
 
-### Values in an answer (**Query-3, next train; breaking**) {#values-in-an-answer}
+### Values in an answer (**breaking**) {#values-in-an-answer}
 
 A value has **one form per type, on every way it reaches you**: a page of `execute()` or `pages()` (a JSON body or [column-batch frames](#query-responses-are-column-batch-frames-columnarread-s16-030)),
 `toColumnar()`, a named execute, a batch slot, a materialized-query read, a `returning` row, and a subscription's `snapshot` and `change` rows (the JSON
@@ -802,7 +802,7 @@ decimal, a `Timestamp` and a `Date`; `"NaN"` for a non-finite float). `exact(row
 `scaledToNumber` is gone: there is no number form of a decimal. `toColumnar().data` holds the answer's cells as the server wrote them (text for a decimal, a `Timestamp`
 and a `Date`, a non-finite float as its string, a `bigint` for a 64-bit integer past 2^53 − 1); the rows are the values in the table.
 
-#### Dates as objects — the `dates` option (**Query-3, next train**) {#dates-option}
+#### Dates as objects — the `dates` option {#dates-option}
 
 Text is the default, on purpose: it is lossless (an Aouda `Timestamp` has 100-ns precision, a `Date` object keeps milliseconds), it has no calendar-date shift
 across time zones, and it is unchanged when an application publishes a feed it consumed. For an application that expects objects, the client option `dates` converts
@@ -832,13 +832,13 @@ What the option covers, and what it leaves as the wire has it:
 - **A value read in any mode writes back**: a `Temporal.Instant` is written to the tick, a `Date` within its millisecond, a `Temporal.PlainDate` as
   its day. That holds for an insert's body, a frame written to the server, an expression literal (`fx.lit`) and the arguments of a named subscribe
   (on both wire modes, JSON and MessagePack).
-- **A shared subscription's keys are held exactly in every mode** (**Query-3, next train**). The rows a client keeps for a later subscriber of
+- **A shared subscription's keys are held exactly in every mode**. The rows a client keeps for a later subscriber of
   the same query are identified by the text the server sent, so two `Timestamp` keys 100 ns apart are two rows even with `dates: 'date'`; a
   later subscriber is handed them as `Date`s, which read as the same millisecond.
 
 ### Named queries: execute, page and batch
 
-(**Query-3, next train**) A named query is a query spec with holes, declared in the schema document
+A named query is a query spec with holes, declared in the schema document
 ([below](#named-queries-named-mutations-and-materialized-queries-in-a-schema-document)) and run by name. There is no call that creates one.
 `client.namedQueries.execute(name, args, options?)` binds `args` to the definition's parameters; the options are `orderByIndex` (which of the
 definition's `orderByChoices` replaces its `orderBy`), `after`, `crossPartitionAccess`, `atLeast` and `signal`. The guide:
@@ -896,7 +896,7 @@ for (const slot of slots) {
 
 `client.namedMutations.execute(name, args)` runs a named mutation.
 
-### What was removed (**Query-3, next train; breaking**)
+### What was removed (**breaking**)
 
 The fluent read on a table handle is gone: `client.table(name)` is a table's **writes** ([CRUD Operations](#7-crud-operations)), and its
 `where(column, operator, value)`, `whereGroup`, `orderBy`, `limit`, `select`, `selectExpr`, `join` and the other joins, `joinWhere`,
@@ -913,7 +913,7 @@ member, what replaces it and protocol 4; the `@aouda/client` of this train and t
 
 ## 5) Joins
 
-(**Query-3, next train**) Seven join types are supported: `innerJoin`, `leftJoin`, `rightJoin`, `fullJoin`, `semiJoin`, `antiJoin` and
+Seven join types are supported: `innerJoin`, `leftJoin`, `rightJoin`, `fullJoin`, `semiJoin`, `antiJoin` and
 `crossJoin`. A source is a table name or `source(table, alias)`; the **alias** is how an expression says which source a column is of
 (`fx.col('name', 'c')`), and it is needed when two sources share a column name or a table is joined to itself. A join takes one or more
 `on(left, right)` pairs, **all of which must match**; `crossJoin` takes none. `left` is an expression over the sources before the join and
@@ -1190,7 +1190,7 @@ const euOrders = await client.query(source('orders', 'o'))
 
 ## 6) Aggregates
 
-(**Query-3, next train**) An aggregate is an entry of the spec's `group.aggregates`, and **every aggregate is named**: `agg.sum(e).as('total')`
+An aggregate is an entry of the spec's `group.aggregates`, and **every aggregate is named**: `agg.sum(e).as('total')`
 (an aggregate with no name is refused `QUERY_OUTPUT_NAME_REQUIRED`). The answer's columns are the group keys, then the aggregates, in the
 order written. Aggregates combine with `where`, joins, `having`, `select`, `distinct`, `orderBy` and the page.
 
@@ -1450,7 +1450,7 @@ decimal column whose every value in the batch fits 64 bits at the column's large
 `ScaledDecimal` kind (8) — what a server `Decimal(p ≤ 18, s)` column stores (**ColumnarCore S13, 0.2.0**; a server
 from an earlier train refuses that kind with a `400`, so pair this client with a server of the same train). (**LoadSpeed
 S13, 0.4.0**) A batch of row objects whose decimals do not fit that way goes as JSON, where it was sent as the 16-byte `Decimal` kind (6), which the server refuses.
-(**Query-3, next train**) A [`ColumnBatch`](#column-batches-lead-s14-060) decimal column that holds a value of more than 64 bits goes as the `ScaledDecimal128` kind (10: 16 bytes a row, up to 38 digits, scale 0–18,
+A [`ColumnBatch`](#column-batches-lead-s14-060) decimal column that holds a value of more than 64 bits goes as the `ScaledDecimal128` kind (10: 16 bytes a row, up to 38 digits, scale 0–18,
 what a `Decimal(p > 18, s)` column stores), and a decimal sent as JSON column arrays (before frames are advertised, a bulk load's JSON plan, a named mutation's batch argument) is its string at the scale
 once it is past 64 bits, read exactly. A frame carries one scale per decimal column, and a decimal cell stored into a **`String`** column is the value's **shortest text** (`2.50` is stored `2.5`, `3` beside `2.50` is `3` and `2.5`); a number in a JSON
 column array stores as it was written. See [HTTP API insert](../reference/http-api.md#post-apidatabasesdbtablesnamerows).
@@ -1574,9 +1574,9 @@ await client.table('trades').insert(batch);       // one insert; frames once the
 | `column.string(name, values)` | strings | String (a dictionary of the values each frame's rows use) |
 | `column.dictionary(name, dictionary, codes)` | the distinct values and one `Uint32Array` code per row (Arrow / Parquet dictionaries) | String |
 | `column.timestamp(name, values)` / `column.timestampTicks(name, ticks)` | `Date`s or epoch ms / `BigInt64Array` of 100-ns ticks since the Unix epoch | Timestamp |
-| `column.decimal(name, values, scale)` | `string`, `number` or `bigint` values at one scale (a number by the text `JSON.stringify` gives it; a `bigint` is a whole number: `3n` at scale 6 is `3.000000`) | ScaledDecimal (kind 8), or **ScaledDecimal128 (kind 10)** when a value needs more than 64 bits (**Query-3, next train**) |
+| `column.decimal(name, values, scale)` | `string`, `number` or `bigint` values at one scale (a number by the text `JSON.stringify` gives it; a `bigint` is a whole number: `3n` at scale 6 is `3.000000`) | ScaledDecimal (kind 8), or **ScaledDecimal128 (kind 10)** when a value needs more than 64 bits |
 | `column.scaledDecimal(name, unscaled, scale)` | `BigInt64Array` of unscaled values, each `v / 10^scale` | ScaledDecimal (kind 8; a server `Decimal(p ≤ 18, s)`) |
-| `column.scaledDecimal128(name, unscaled, scale)` (**Query-3, next train**) | `bigint[]` of unscaled values, each `v / 10^scale`, up to 38 digits, scale 0–18 | ScaledDecimal128 (kind 10; a server `Decimal(p > 18, s)`) |
+| `column.scaledDecimal128(name, unscaled, scale)` | `bigint[]` of unscaled values, each `v / 10^scale`, up to 38 digits, scale 0–18 | ScaledDecimal128 (kind 10; a server `Decimal(p > 18, s)`) |
 | `column.nulls(name, length)` | — | Null |
 
 A decimal value with more places than the scale, or of more than 38 digits, is a `RangeError` naming the column and the row, never rounded. A typed array is kept as it is, not copied: do not change it until the call that sends it has returned. A plain array may
@@ -1762,7 +1762,7 @@ job `i` is keyed `{key}.{i}`, so repeating the call replays the jobs that commit
 one at a time.
 `client.bulkLoadJobs(table, jobs, options)` is the same call.
 
-### A write's `shape` (**BL-1179, next train**) {#a-writes-shape-bl-1179-next-train}
+### A write's `shape` {#a-writes-shape-bl-1179-next-train}
 
 On a table whose `schemaEvolution` is `'inferred'` or `'open'`, an insert, an update, a write stream's frame or a bulk load adds the columns it names that the table lacks
 (nullable; earlier rows read null). Their types come from the values — a JSON integer is `Int64`, a fraction `Double`, text `String` — so a `Date` is text there and `1.0` is an integer.
@@ -1807,10 +1807,10 @@ ended.aborted;
 await client.table('users').update(fx.eq(fx.col('id'), fx.lit(123)), { active: false });
 ```
 
-(**Query-3, next train; breaking**) **A write names its rows with an expression.** `update(where, values, options?)` takes the rows as an
+(**breaking**) **A write names its rows with an expression.** `update(where, values, options?)` takes the rows as an
 expression of type Bool over the table's own columns (a column reference names no source) and acts on **every** row it selects. A
 `where` that is not an expression throws a `TypeError` naming the call, sending nothing; the server refuses the retired where-clause object
-`QUERY_FORM_RETIRED`. `values` are the columns to set; an operator object such as `{ $inc: 1 }` is an expression (**Query-3, next train**; on a decimal column `{ $inc: "0.25" }` adds exactly that decimal, as [the HTTP reference](../reference/http-api.md#expression-node-format) says of a literal in a write's arithmetic). The options are `returning`
+`QUERY_FORM_RETIRED`. `values` are the columns to set; an operator object such as `{ $inc: 1 }` is an expression (on a decimal column `{ $inc: "0.25" }` adds exactly that decimal, as [the HTTP reference](../reference/http-api.md#expression-node-format) says of a literal in a write's arithmetic). The options are `returning`
 and `shape`. A table handle has no fluent read, so there is no `limit` or `offset` to carry into an update: name the rows in the expression.
 
 What each call carries (the .NET client's rule is the same):
@@ -1878,7 +1878,7 @@ const db = await client.databases.get('events');
 db.options.durability; // 'os'
 ```
 
-(**BL-1179, next train**) `options.schemaEvolution` (`'declarative'`, `'inferred'` or `'open'`; the `SchemaEvolution` type) is the setting a table created in the database
+`options.schemaEvolution` (`'declarative'`, `'inferred'` or `'open'`; the `SchemaEvolution` type) is the setting a table created in the database
 without one takes; omitted, `'declarative'`. `DatabaseOptionsInfo.schemaEvolution` reads it back. See [Schema evolution](../guides/schema.md#schema-evolution).
 
 ```typescript
@@ -1894,7 +1894,7 @@ const all = await client.databases.list({ includeInternal: true });
 await client.databases.drop('events');
 ```
 
-#### Memory options after create (**StudioControl S03, next train**)
+#### Memory options after create
 
 `client.databases.update(name, { maxMemoryShareBytes?, memoryWeight? })` sends `PATCH /api/databases/{db}` with the members set and
 answers `{ database, effects, restartRequired }`. Per member, `effects` is `'live'` (the share split is in force now),
@@ -1945,7 +1945,7 @@ An unknown database is `404` `DATABASE_NOT_FOUND` on all three. The server's own
 [the HTTP API](../reference/http-api.md#post-apidatabasesdbquarantine); `inspect` is
 [`GET /api/databases/{db}/inspect`](../reference/http-api.md#get-apidatabasesdbinspect), whose answer is the `DatabaseInspectReport` type.
 
-**Checkpoint now** (**StudioControl S04, next train**): `databases.checkpoint(db, { timeoutSeconds? })` flushes every table and writes a
+**Checkpoint now**: `databases.checkpoint(db, { timeoutSeconds? })` flushes every table and writes a
 checkpoint (`DatabaseCheckpointResult`: `redoStartBefore`, `redoStartAfter`, `walHeadPosition`). It needs `manage` on the database. The
 log below the new redo start is deleted by the server's retention after the next flush, not by this call. See
 [the HTTP API](../reference/http-api.md#post-apidatabasesdbcheckpoint).
@@ -1990,7 +1990,7 @@ await client.tables.dropColumn('users', 'phoneNumber');
 await client.tables.deleteTable('users');
 ```
 
-**Schema evolution** (**BL-1179, next train**; [the setting](../guides/schema.md#schema-evolution)). `createTable({ …, schemaEvolution: 'inferred' })` names the new table's setting, and `tables.get()` /
+**Schema evolution** ([the setting](../guides/schema.md#schema-evolution)). `createTable({ …, schemaEvolution: 'inferred' })` names the new table's setting, and `tables.get()` /
 `TableSchema.schemaEvolution` reads it back. Without one the table takes its database's default, `'declarative'` unless the database names another — and a `declarative` table refuses every call
 above except a schema apply: `addColumn`, `renameColumn`, `dropColumn`, `deleteTable`, `renameTable`, `updatePolicy` and `updateTableOptions` reject with an `AoudaConflictError` coded
 `SCHEMA_EVOLUTION_FORBIDDEN` (409, never retried; the message names the table and what to do). The one call it takes is the setting itself:
@@ -2038,12 +2038,12 @@ mutation, or an access-policy statement names the table or reads the column (a s
 changed; it is not retried. Drop or redefine them, rename, then re-create them by the new name. See
 [the HTTP API](../reference/http-api.md) (`COLUMN_RENAME_REFERENCED`). Before, the same `409` was a plain `AoudaApiError`.
 
-**A refused drop of a column** (**Query-3, next train**): `dropColumn` rejects with an `AoudaConflictError` coded `COLUMN_DROP_REFERENCED` (409) when a materialized query uses
+**A refused drop of a column**: `dropColumn` rejects with an `AoudaConflictError` coded `COLUMN_DROP_REFERENCED` (409) when a materialized query uses
 the column: its key, a filter, a group key, an aggregate's input, an order or tie column, or a window column. The message names each query and nothing was changed; it is not
 retried, and the drop is refused again until the query is dropped or redefined. A column a result only carries is dropped from the result instead. Before, the same `409` was a
 plain `AoudaApiError` (its `code` was there already).
 
-**Residency and sealing** (**StudioControl S03, next train**): `updatePolicy` sends every member that is set — `hotOnlyBackstop`,
+**Residency and sealing**: `updatePolicy` sends every member that is set — `hotOnlyBackstop`,
 `memoryFilter`, `memoryRowCap`, `targetMemoryBytes` (before, the call dropped these four although the server took them) and the new
 `sealRows`, `sealBytes` and `memoryIntent` (`'Auto'`, `'Mutable'` or `'Immutable'`). A body that sets one of the last three may omit
 `storageTemperature`; **a body that changes only `memoryRowCap`, `targetMemoryBytes`, `memoryFilter` or `hotOnlyBackstop` must still name
@@ -2079,7 +2079,7 @@ policy.retention; // { keep: '30d' }
 policy.horizon;   // e.g. '2026-09-16T08:41:00Z'
 ```
 
-**Storage and memory** (**StudioControl S02, next train**): `tables.stats(name)` reads one table's `rowCount`, its `memory`
+**Storage and memory**: `tables.stats(name)` reads one table's `rowCount`, its `memory`
 (`hotBytes`, `writeBufferBytes`, `cacheBytes`, `totalBytes`), its `storage` by tier (`hotSegments`, `coldSegments`, `coldBytesOnDisk`,
 `coldSegmentsSized`, `lastDemotedUtc`) and its residency `policy` (`TableStats`); `tables.statsAll()` reads the same for every table the
 caller may read, in one call (`TableStatsListResponse`; `{ includeSystemTables: true }` adds materialized-query result tables). Both need
@@ -2096,7 +2096,7 @@ const { tables } = await client.tables.statsAll();
 const biggest = [...tables].sort((a, b) => b.memory.totalBytes - a.memory.totalBytes).slice(0, 10);
 ```
 
-**Maintenance now** (**StudioControl S04, next train**): `tables.flush(name)` flushes a table's write buffer into segments whatever its
+**Maintenance now**: `tables.flush(name)` flushes a table's write buffer into segments whatever its
 thresholds (`TableFlushResult`: `rowsBufferedBefore`, `rowsBufferedAfter`, `complete`); `tables.demote(name)` demotes its eligible hot
 segments to cold, oldest first, and answers each (`TableDemoteResult`: `eligible`, `demoted`, `notDemoted`, `bytesReleased`,
 `segments[].status`); `databases.checkpoint(db)` is under [Databases](#databases). All need `manage` on the database and are refused on a
@@ -2155,7 +2155,7 @@ its parent.
 
 #### Numbers in a schema document are exact
 
-(**Query-3, next train**) A schema document holds numbers a JavaScript `number` cannot: a named query's `where` literal, a named mutation's
+A schema document holds numbers a JavaScript `number` cannot: a named query's `where` literal, a named mutation's
 `set`, a materialized query's spec, a check's `value`, a parameter's `min` and `max`. `JSON.parse` rounds them (`9007199254740993` reads as
 `9007199254740992`), so a document exported and applied back with only its `version` changed was another schema. `schema.export()` and
 `parseSchemaDocument(text)` read every number exactly, and `schema.diff`, `apply` and `seed` write each back as it was read:
@@ -2198,7 +2198,7 @@ await client.schema.apply(exported);              // each number goes back as it
 
 #### Named queries, named mutations and materialized queries in a schema document
 
-(**Query-3, next train; breaking**) A schema document declares a named query, a named mutation or a materialized query on a **query spec**.
+(**breaking**) A schema document declares a named query, a named mutation or a materialized query on a **query spec**.
 `SchemaDocument.namedQueries.<name>` is a `NamedQueryDefinition`: `spec` (a `NamedSpec`: the members of a query with no `database`, no
 `params` values and no `after`), `params` (each parameter's `required`, `min`, `max`, `enum`, `maxLength`, `maxItems`), `count`,
 `orderByChoices` (lists of `OrderItem`), `freshness`, `version`, `deprecatedAt` and `sunsetAt`. The holes in a spec are `param` nodes and
@@ -2354,7 +2354,7 @@ interface SchemaChange {
 }
 ```
 
-Known `type` values (`SchemaChangeType`): `CreateTable`, `DropTable`, `AddColumn`, `DropColumn`, `UpdatePolicy`, `UpdateDurability`, `UpdateTableCulture`, `UpdateSettings`, `UpdateColumnAutoIncrement`, `UpdateColumnType`, `UpdateColumnNullable`, `RenameColumn`, `ReorderColumns`, `UpdateColumnReferences`, `UpdateColumnDefault`, `UpdateColumnDescription`, `UpdateColumnHolds` (**BL-2105, next train**), `UpdateTablePrimaryKey`, `UpdateColumnDerived`, `UpdateColumnUnique`, `UpdateTableChecks`, `UpdateTableTransforms`, `UpdatePartitionPromotionThresholds`, `UpdatePkUniqueness`, the named-query, named-mutation and materialized-query changes (`CreateNamedQuery`, `UpdateNamedQuery`, `UpdateNamedQueryFreshness`, `DeprecateNamedQuery`, `RemoveNamedQuery`, the same four for a named mutation, `CreateMaterializedQuery`, `ReplaceMaterializedQuery`, `DropMaterializedQuery`). `UpdatePartitionLevelSecurity` and `UpdateAuthorizationOptions` are gone with the access model of 0.16.0. The field is typed `SchemaChangeType | (string & {})`: a newer server may name a change this list does not.
+Known `type` values (`SchemaChangeType`): `CreateTable`, `DropTable`, `AddColumn`, `DropColumn`, `UpdatePolicy`, `UpdateDurability`, `UpdateTableCulture`, `UpdateSettings`, `UpdateColumnAutoIncrement`, `UpdateColumnType`, `UpdateColumnNullable`, `RenameColumn`, `ReorderColumns`, `UpdateColumnReferences`, `UpdateColumnDefault`, `UpdateColumnDescription`, `UpdateColumnHolds`, `UpdateTablePrimaryKey`, `UpdateColumnDerived`, `UpdateColumnUnique`, `UpdateTableChecks`, `UpdateTableTransforms`, `UpdatePartitionPromotionThresholds`, `UpdatePkUniqueness`, the named-query, named-mutation and materialized-query changes (`CreateNamedQuery`, `UpdateNamedQuery`, `UpdateNamedQueryFreshness`, `DeprecateNamedQuery`, `RemoveNamedQuery`, the same four for a named mutation, `CreateMaterializedQuery`, `ReplaceMaterializedQuery`, `DropMaterializedQuery`). `UpdatePartitionLevelSecurity` and `UpdateAuthorizationOptions` are gone with the access model of 0.16.0. The field is typed `SchemaChangeType | (string & {})`: a newer server may name a change this list does not.
 
 #### `SchemaChangeWarning` — unsupported modifications
 
@@ -2416,7 +2416,7 @@ npx @aouda/client generate --server http://localhost:5000 --database mydb --outp
 
 Generates TypeScript interfaces from Aouda table schemas.
 
-(**Query-3, next train**) An `Int64` / `UInt64` column is `number | bigint` in a generated row and in a generated argument: the client
+An `Int64` / `UInt64` column is `number | bigint` in a generated row and in a generated argument: the client
 reads a value past 2^53 − 1 as its exact `bigint` and writes a `bigint` argument exactly, so a row's key passes back as an argument. The
 file's old header warning ("Int64/UInt64 values exceeding 2^53 may lose precision") is gone. Code that read such a cell as a `number`
 must narrow it (`typeof v === "bigint"`).
@@ -2431,7 +2431,7 @@ npx @aouda/client schema seed --server http://localhost:5000 --database mydb --f
 `{ "tables": { "orders": { "columns": ["id", "status"], "data": [[1, 2], ["open", "paid"]] } } }`; a table given as `"rows"` is
 refused `400 ROW_OBJECTS_UNSUPPORTED` ([HTTP reference](../reference/http-api.md#schema-seed)).
 
-(**Query-3, next train**) The schema commands read a schema file, an environment overlay (`aouda.schema.<env>.json`) and a seed file with every
+The schema commands read a schema file, an environment overlay (`aouda.schema.<env>.json`) and a seed file with every
 number exact, as [`parseSchemaDocument`](#numbers-in-a-schema-document-are-exact) does, and send each as written: a number past a double's
 precision is not rounded on the way to the server. So the round trip `schema export --output f.json` → `schema apply --file f.json` (and
 `diff`, `validate`, `seed`) applies the numbers the server stored. A file that is not JSON is refused with the same message as before, and
@@ -2441,7 +2441,7 @@ so is a long number where an object belongs (a whole file, an overlay's `setting
 
 ## 9) Branches
 
-Branches are schema-level constructs managed via `client.branches`. `create` takes the parent as `from` (`main` when left out); `parentBranch`, a second name of it, is refused by name (**Operability S25b, next train**). Data operations always target the current database; `client.branches` has no data read: a branch's query route (`POST …/branches/{name}/query`, a query spec under the `Branch` restriction) is not wrapped by the client.
+Branches are schema-level constructs managed via `client.branches`. `create` takes the parent as `from` (`main` when left out); `parentBranch`, a second name of it, is refused by name. Data operations always target the current database; `client.branches` has no data read: a branch's query route (`POST …/branches/{name}/query`, a query spec under the `Branch` restriction) is not wrapped by the client.
 
 ```typescript
 // List branches (excludes implicit main)
@@ -2479,7 +2479,7 @@ await client.branches.delete('feature-x');
 
 `subscribe()` is synchronous (no `await`). It returns a `Subscription` that is also an `AsyncIterable`. Unsubscribe with `await subscription.unsubscribe()`.
 
-(**Query-3, next train; breaking**) A subscription is a **query spec under the `Live` restriction**, or a named query's name and arguments. It
+(**breaking**) A subscription is a **query spec under the `Live` restriction**, or a named query's name and arguments. It
 delivers a `snapshot` event, then `change` events, and the notices (`horizon`, `range_delete`, `truncated`, `loaded`; see
 [the notices](#subscription-notices)). The `onChange` callback receives the changes:
 
@@ -2492,7 +2492,7 @@ An `onSnapshot` callback receives the initial consistent snapshot of existing ro
 `onSnapshot(rows, version, totalMatches, snapshot)`. `snapshot` is the whole snapshot event — `horizon`, `horizonColumn`, `horizonColumnType` and `token`
 as the async iterator's snapshot event carries them; a callback of two or three parameters is unchanged.
 
-**Dates and timestamps in a subscription** (**Query-3, next train; breaking**). A subscription's rows have the forms of a query's
+**Dates and timestamps in a subscription** (**breaking**). A subscription's rows have the forms of a query's
 ([Values in an answer](#values-in-an-answer)), in the snapshot and in every change's `row`, `prev` and `key`: a `Timestamp` is its ISO 8601
 text in UTC (`"2026-11-30T15:30:00.1234567Z"`, up to seven places), a `Date` is `"yyyy-MM-dd"`, a decimal is a string at its scale, a
 non-finite float is `NaN` / `±Infinity`, and an `Int64` / `UInt64` past 2^53 − 1 is a `bigint`. **A subscription no longer hands a JavaScript `Date`,
@@ -2532,7 +2532,7 @@ for await (const event of subscription) {
 await subscription.unsubscribe();
 ```
 
-(**Query-3, next train; breaking**) A table subscription **is** its query spec: `client.query(...).subscribe(options)` sends
+(**breaking**) A table subscription **is** its query spec: `client.query(...).subscribe(options)` sends
 `{ type: "subscribe", id, spec }`, so the rows it delivers are selected by the spec's `where` and its source's `filter`:
 
 ```typescript
@@ -2570,7 +2570,7 @@ database opens its socket too. How it works: [Real-time Streaming](../guides/rea
 
 On a partitioned table that requires a partition filter, a subscription that names no partition is refused with
 `PARTITION_FILTER_REQUIRED`, as the read would be. A trusted backend that really wants every partition's events asks for the waiver on
-the **source** of the query (**BL-1227, 0.9.0**; **Query-3, next train**: the waiver is a member of the spec, `from.crossPartitionAccess`, the only
+the **source** of the query (**BL-1227, 0.9.0**; the waiver is a member of the spec, `from.crossPartitionAccess`, the only
 way to ask):
 
 ```typescript
@@ -2594,7 +2594,7 @@ later too; one whose `where` names the partition column, only the partitions it 
 
 A named query that binds no partition key on a partitioned table is refused `PARTITION_FILTER_REQUIRED` too, on `execute()`,
 `batch()` and `subscribe()`. Each takes the flag **per call**, as a sibling of the arguments (**BL-1227, 0.9.0**), and there is no batch-wide
-switch: each batch item carries its own. (**Query-3, next train**) The definition's author may set it on a source of the definition, as a
+switch: each batch item carries its own. The definition's author may set it on a source of the definition, as a
 standing waiver (`from.crossPartitionAccess`): it counts on both listeners, where the call's flag counts on the admin one only.
 
 ```typescript
@@ -2644,7 +2644,7 @@ The snapshot event (`SubscriptionSnapshotEvent`) of such a table carries `horizo
 holds only its stored rows, at or after the horizon. The `subscribe` options (and a named-query subscribe's) take `onHorizon(event)`
 and `onRangeDelete(event)`; the async iterator yields the same events. Two helpers, exported from `@aouda/client`, do the dropping:
 `applyNotice(rows, event)` returns the rows a notice (or a snapshot's horizon) keeps, and `noticeRemoves(row, event)` answers for one
-row. A notice's time has the form the rows have the column in (**Query-3, next train**): ISO 8601 text in UTC for a `Timestamp`, and for a
+row. A notice's time has the form the rows have the column in: ISO 8601 text in UTC for a `Timestamp`, and for a
 `Date` column the `yyyy-MM-dd` text of the first day at or after the cutoff, so a held row is dropped when its day is strictly below it; the notice
 says it is a `Date` (`columnType: "date"`, and `horizonColumnType: "date"` on the snapshot event). The helpers compare times exactly, in .NET ticks,
 and read what a row or a notice can hold: ISO text (any offset; none is UTC), `yyyy-MM-dd` text, a JavaScript `Date` (the [`dates`](#dates-option)
@@ -2674,7 +2674,7 @@ callback-only client dropped those rows at the next `horizon` event instead).
 A client older than this ignores both messages, so its rows include ones the server no longer returns until it subscribes again. The wire
 contract: [Real-time Streaming — Horizons and range deletes](../guides/real-time.md#horizons-and-range-deletes).
 
-#### `truncated`, `loaded` and the notices that end a subscription (**Query-3, next train**) {#subscription-notices}
+#### `truncated`, `loaded` and the notices that end a subscription {#subscription-notices}
 
 A TRUNCATE and a bulk load used to send no notice, so a subscriber kept showing rows that were gone and never saw the loaded ones. Two more events
 join `horizon` and `range_delete` in the `SubscriptionEvent` union (ADR 0020 `CS-3`, `CS-4`). Like them they name no row, are sequenced and
@@ -2920,7 +2920,7 @@ What a stream promises:
 - **`write()`** sends one frame and resolves when the frame was **sent**, so writes can be pipelined. Frames are sent one at a time, in call
   order, on the WebSocket and on the long-poll fallback alike (before, the fallback could deliver pipelined frames out of order, and rows were lost).
 - **`close()`** resolves only when the server acknowledged **every** frame. Calling it twice gives both callers the same outcome.
-- (**Replication-Build-1, next train**) **On a replica-set member a frame waits for its table's write concern** before it is acknowledged.
+- **On a replica-set member a frame waits for its table's write concern** before it is acknowledged.
   `stream.lastWriteConcernStatus` is the last acknowledged frame's (`WriteConcernStatus`: `requested`, `achieved`, `acksReceived`,
   `acksRequired`, `wasDegraded`) for a `majority` / `all` table, and `null` on a standalone, for `one` and before the first acknowledgement.
   A frame whose concern is not achieved in time under `onWriteConcernTimeout: Fail` ends the stream with `WRITE_CONCERN_TIMEOUT`.
@@ -2935,7 +2935,7 @@ What a stream promises:
 |---|---|
 | The server refused a frame, the open or the close (`error`) | The server's code, with its `rowErrors` and `remedy`. The refused frame was not acknowledged; none behind it was written. Some rows of the refused frame may have been written when it also held rows a write statement refuses |
 | The server refused **some rows** of a frame (a `stream_ack` with `errors`) | `STREAM_ROW_REJECTED`; `rowErrors` names the rows of frame `refusedSeq`, whose other rows were written |
-| A frame's write concern was not achieved on a replica-set member (`onWriteConcernTimeout: Fail`) (**Replication-Build-1, next train**) | `WRITE_CONCERN_TIMEOUT`: the first unacknowledged frame **was written** and is not acknowledged by its write concern; the frames behind it were not written |
+| A frame's write concern was not achieved on a replica-set member (`onWriteConcernTimeout: Fail`) | `WRITE_CONCERN_TIMEOUT`: the first unacknowledged frame **was written** and is not acknowledged by its write concern; the frames behind it were not written |
 | The connection was lost and came back with a frame unacknowledged; the server closed the stream, or `stream_closed` came with one unacknowledged; a send failed that may have reached the server; `client.disconnect()` | `STREAM_INTERRUPTED`: the rows of the unacknowledged frames may or may not have been written |
 | The credential was refused or ended, or a message could not be read | That code, e.g. `AUTH_CREDENTIAL_REVOKED`, `SERVER_MESSAGE_UNREADABLE`; `cause` is the connection's error |
 | The stream could not be opened again after a reconnect | The server's code, or `STREAM_RECONNECT_FAILED` when the request could not be sent |
@@ -2996,7 +2996,7 @@ is empty when `ready`. The single `reason` string is gone, so a caller that prin
 ```typescript
 const status = await client.admin.replication.status();
 const topology = await client.admin.replication.topology();
-// (Replication-Build-1, next train) Replication is per database: `coverage()` and the members' `subscriptions` are removed with the
+// Replication is per database: `coverage()` and the members' `subscriptions` are removed with the
 // server's `GET /admin/replication/coverage` — a replica receives every `Replicate` database whole, and no other.
 
 // Which secondary is behind, per database: ask the primary. The topology's members carry no lag.
@@ -3010,7 +3010,7 @@ for (const member of status.members) {
 `status().members` is the topology's member list with `nodeId`, `recovering` and `perDatabaseStatus`; it needs `manage`
 on the server. `lagBytes` is `null` when the server asked does not know the primary's position, and a member it has not heard from has an
 empty `perDatabaseStatus`: both are unknown, not "no lag". `topology().members` has none of these fields.
-(**Replication-Build-2, next train**) A member is named by its `nodeId` (32 lowercase hex; `null` when unknown); on the primary each
+A member is named by its `nodeId` (32 lowercase hex; `null` when unknown); on the primary each
 database's `acknowledgedPosition` is the end the member acknowledged on its stream. A member the server has heard nothing from since it
 started has `role: "Unknown"`, one silent past the election timeout `role: "Failed"`, and neither is a read candidate. The server's own
 `perDatabaseLag[db].primaryPosition` and `lagBytes`, and `status.lagBytes`, are `null` when it knows no position its term's primary named
@@ -3018,7 +3018,7 @@ started has `role: "Unknown"`, one silent past the election timeout `role: "Fail
 
 ### Cluster Management (P16)
 
-(**Replication-Build-2, next train**) Membership is static: a replica set is `Aouda:ReplicaSet`, identical on every member, so there is no
+Membership is static: a replica set is `Aouda:ReplicaSet`, identical on every member, so there is no
 join, leave, drain or config patch (the server's routes are gone, and so are `join`, `leave`, `drain` and `patchConfig` here). What is
 left is the operator's promote, the planned switchover and the configuration as the node runs it:
 
@@ -3131,7 +3131,7 @@ try {
 }
 ```
 
-- **`trigger({ async: true })`, `job`, `runs` and `testDestination`** (**StudioControl S05, next train**): an async trigger answers once the
+- **`trigger({ async: true })`, `job`, `runs` and `testDestination`**: an async trigger answers once the
   backup is admitted, with the running `BackupJob` (the refusals are the same, at once; it is sent once, never re-sent); `job(id)` is
   `404 BACKUP_JOB_NOT_FOUND` for an id the server process does not know (a restart forgets jobs; `runs()` keeps every finished run by the
   same id). `getSchedule` and `setSchedule` answer `BackupScheduleStatus` (`nextRunUtc`, `lastRun`). `testDestination` waits up to
@@ -3328,7 +3328,7 @@ Documentation: `aouda-client-ts/docs/dev/MCP-Cluster-Tools.md`.
 
 ## 13) Materialized Queries
 
-(**Query-3, next train; breaking**) A materialized query is created from a **query spec**: `create(name, spec, options?)` takes the spec
+(**breaking**) A materialized query is created from a **query spec**: `create(name, spec, options?)` takes the spec
 `client.query(...).build()` writes and, as options, the query's `window` and `currency`. The server derives the query's type (Filter,
 Aggregate, LatestPerKey, FirstPerKey or TopNPerGroup) from the spec's shape, and a spec it cannot keep current is refused
 `QUERY_SHAPE_NOT_MAINTAINABLE` with the `path` of the stage (the `Maintainable` restriction: no join, `having`, `distinct`, `orderBy`,
@@ -3452,7 +3452,7 @@ const finished = await client.materializedQueries.refreshAndWait('filter', {
 // Throws if the query reaches state 3 (Error), or if timeoutMs elapses.
 ```
 
-(**Query-3, next train; breaking**) **A result's rows are read by the body's `columnTypes`**, as a `/query` answer's are by its `types`: `results.rows` hold
+(**breaking**) **A result's rows are read by the body's `columnTypes`**, as a `/query` answer's are by its `types`: `results.rows` hold
 the forms of [Values in an answer](#values-in-an-answer) — a `Decimal(p,s)` its string at `s` places, a `Timestamp` and a `Date` their text, `"NaN"` and
 `"±Infinity"` as `NaN` and `±Infinity`, an `Int64` / `UInt64` past 2^53 − 1 an exact `bigint`, an array column a typed array, an `Expression` column a `Formula` — and
 `results.data` is the body as sent. A cell that is not its column's form (a tick-number `Timestamp`, a decimal at another scale, a decimal as a number) throws an
@@ -3604,12 +3604,12 @@ try {
 - **`Formula.from(node)` is the value of an Expression column** in an `insert` or `update` row; `null` makes the row an input again. It goes
   on the wire as its JSON object. A read gives the Expression column back as a `Formula` (`null` for an input row); the type
   `GET …/schema/typescript` generates for it is `Formula | null`. A live subscription's snapshot and change rows (`row`, `prev`) give the
-  Expression column as a `Formula` too, `null` for an input row (**Operability S25b, next train**; before it they carried the formula's JSON object);
+  Expression column as a `Formula` too, `null` for an input row (before it they carried the formula's JSON object);
   `Formula.fromValue(cell)` reads a JSON object, the formula's text or `null` to the same `Formula`. A change message does not name the
   column too (it used to keep the names its snapshot gave, so a subscription that `resumeFrom` resumed, with no
   snapshot, gave the JSON object): each message is read by its own names. An integer literal past 2^53 is exact in both. `formula.equals(other)` compares two by
   structure, property order aside (`1` and `1.0` are one number in JavaScript); `formula.toString()` is its JSON text.
-- **The driven column is an ordinary typed column** (**Query-3, next train; breaking**: a `Decimal(p,s)` is a **`string`** at its scale in a read, `"480.00"` for a `Decimal(18,2)`, never a
+- **The driven column is an ordinary typed column** (**breaking**: a `Decimal(p,s)` is a **`string`** at its scale in a read, `"480.00"` for a `Decimal(18,2)`, never a
   `number` — [Values in an answer](#values-in-an-answer) — and so is a decimal in an `explain` answer, handed on as the server sent it: `"0.00"`, `"-830.00"`). You still write a number or a decimal text. A formula whose value cannot be computed
   leaves the cell `null`, not `0`; `client.table(name).explain(key, column)` returns a `FormulaExplanation` — the row's `kind` and `formula`,
   each reference's resolved key and current value, the `value` computed now or the `reason` it has none, the `storedValue` and the cells
@@ -3625,15 +3625,15 @@ try {
 
 | Code (status) | Error |
 |---|---|
-| `FORMULA_COLUMN_INVALID`, `FORMULA_INVALID`, `FORMULA_REFERENCE_INVALID`, `FORMULA_REFERENCE_NOT_PRIMARY_KEY`, `FORMULA_CYCLE`, `FORMULA_DEPTH_EXCEEDED`, `FORMULA_LIMIT_EXCEEDED`, `FORMULA_OVERRIDE_INVALID`, `FORMULA_EVALUATE_TOO_LARGE`, `SCENARIO_TABLE_INVALID` (**BL-2063, next train**) (400) | `FormulaValidationError` (an `AoudaValidationError`); `kind` is `columnInvalid`, `invalid`, `referenceInvalid`, `referenceNotPrimaryKey`, `cycle`, `depthExceeded`, `limitExceeded`, `overrideInvalid`, `evaluateTooLarge` or `scenarioTableInvalid` (**BL-2063, next train**). Nothing was written. |
-| `FORMULA_VALUE_WRITE_REFUSED`, `FORMULA_TABLE_REFERENCED`, `SCENARIO_LIVE_LIMIT` (**BL-2063, next train**) (409) | `FormulaConflictError` (an `AoudaConflictError`); `kind` is `valueWriteRefused`, `tableReferenced` or `scenarioLiveLimit` (**BL-2063, next train**) |
+| `FORMULA_COLUMN_INVALID`, `FORMULA_INVALID`, `FORMULA_REFERENCE_INVALID`, `FORMULA_REFERENCE_NOT_PRIMARY_KEY`, `FORMULA_CYCLE`, `FORMULA_DEPTH_EXCEEDED`, `FORMULA_LIMIT_EXCEEDED`, `FORMULA_OVERRIDE_INVALID`, `FORMULA_EVALUATE_TOO_LARGE`, `SCENARIO_TABLE_INVALID` (400) | `FormulaValidationError` (an `AoudaValidationError`); `kind` is `columnInvalid`, `invalid`, `referenceInvalid`, `referenceNotPrimaryKey`, `cycle`, `depthExceeded`, `limitExceeded`, `overrideInvalid`, `evaluateTooLarge` or `scenarioTableInvalid`. Nothing was written. |
+| `FORMULA_VALUE_WRITE_REFUSED`, `FORMULA_TABLE_REFERENCED`, `SCENARIO_LIVE_LIMIT` (409) | `FormulaConflictError` (an `AoudaConflictError`); `kind` is `valueWriteRefused`, `tableReferenced` or `scenarioLiveLimit` |
 | `FORMULA_REFERENCE_NOT_READABLE` (403) | `FormulaReferenceNotReadableError`; `kind` is `referenceNotReadable` |
 | `FORMULA_TOKEN_REQUIRES_PRIMARY` (421) | `FormulaTokenRequiresPrimaryError` |
-| `FORMULA_NOT_MAINTAINED` (503) | `FormulaNotMaintainedError`: a node whose formula maintainer is not running; **never retried** and never counted toward the circuit breaker. (**BL-2063, next train**) Also what a replica answers to `evaluate` |
+| `FORMULA_NOT_MAINTAINED` (503) | `FormulaNotMaintainedError`: a node whose formula maintainer is not running; **never retried** and never counted toward the circuit breaker. Also what a replica answers to `evaluate` |
 
 `isFormulaError(e)` tests for all five, and `FORMULA_CODES` maps each server code to its status. Errors carry `code` and `statusCode`.
 
-### What-if evaluation (**BL-2063, next train**)
+### What-if evaluation {#what-if-evaluation-bl-2063-next-train}
 
 `client.evaluate(…)` answers *what would change if these cells held these values?* and **writes nothing** — no row, no event, no consistency
 token moves ([the guide](../guides/formulas.md#what-if-evaluate-without-writing); the route and every field:
@@ -3670,9 +3670,9 @@ const tax = both.sets[1].changed[0];          // Tax "88.00" -> "110.00", with t
   stored value is no longer that, `false` when it is, and **absent** when you gave none. `basedOn: null` says it was null; **`undefined` (or leaving
   it out) says nothing**. A set with no override, a table or column with no name and a missing `value` are refused before anything is sent.
 - **Values** go as the column holds them, never rounded: a `number` or the decimal's text for a `Decimal` column (`"1500.00"`, as an answer writes
-  it — **Query-3 S03o, next train**; a value with more decimals than the column's scale is refused — `0.1 + 0.2` has too many: `round` it), a `bigint` for an `Int64` past 2^53, a `Date` as its ISO text. **`NaN`
+  it; a value with more decimals than the column's scale is refused — `0.1 + 0.2` has too many: `round` it), a `bigint` for an `Int64` past 2^53, a `Date` as its ISO text. **`NaN`
   and `±Infinity` are refused with a `RangeError` before sending** — JSON has no form for them, and they would otherwise go as `null`. An answer's
-  `stored`, `value` and keys are written by the cell's type, as `explain` writes them (**Query-3 S03o, next train**): a decimal is a **string at the
+  `stored`, `value` and keys are written by the cell's type, as `explain` writes them: a decimal is a **string at the
   column's scale** (`"900.00"`, every digit of a `Decimal(38,4)`), so `basedOn: cell.stored` sends back exactly what you read; a scenario's `set`
   and `keep` answers write theirs the same way; `reason` is `null` unless the cell would have no value because something went wrong
   (`"division by zero."`).
@@ -3684,7 +3684,7 @@ const tax = both.sets[1].changed[0];          // Tax "88.00" -> "110.00", with t
   `"overrideInvalid"`, exactly as a missing row is; an override naming a **table** the caller may not read is that table's policy refusal (`403`,
   `AUTH_POLICY_DENIED`), as a read of it is.
 
-### Stored scenarios (**BL-2063, next train**)
+### Stored scenarios {#stored-scenarios-bl-2063-next-train}
 
 `client.scenario(table, name)` is a draft the database keeps — the rows of a **scenario table** that carry one scenario's name — with four
 methods that map one to one onto the routes ([the guide](../guides/formulas.md#scenarios-a-draft-the-database-keeps); every field:
@@ -3744,7 +3744,7 @@ await client.scenario("drafts", "low").discard();   // deletes that scenario's r
   `overrides` (`outcome` `"kept"`, `"stale"` or `"refused"`; `stored`, `written`, `formulaRemoved`, `unconditional`, `code`, `reason`) and
   `invalid`. A `"stale"` or `"refused"` override **stays in the scenario**; others may read figures computed from a partly kept scenario; a Keep that
   fails midway leaves the overrides it kept kept. **Keep again continues** and never writes a value twice. Check the answer: a Keep that resolves
-  has not necessarily kept everything. A Keep that **fails after some of its writes landed** is `500 WRITE_APPLIED_RESPONSE_FAILED` (an `AoudaServerError`; **BL-2063, next train**):
+  has not necessarily kept everything. A Keep that **fails after some of its writes landed** is `500 WRITE_APPLIED_RESPONSE_FAILED` (an `AoudaServerError`):
   the earlier writes are applied, it is **not** re-sent for you — call `keep()` again. One that fails before any write is a capacity refusal the SDK re-sends.
 - **Writes are never re-sent after an outcome that proves nothing** (a timeout, a connection lost after the request went out, a plain 503): the
   call rejects, and you call it again. That is safe for `keep` and `discard`, by the design above; **not blindly for `set`**: a set that
@@ -3756,7 +3756,7 @@ await client.scenario("drafts", "low").discard();   // deletes that scenario's r
   (name private drafts apart); a table that is not a scenario table is `FormulaValidationError` with `kind` `"scenarioTableInvalid"` from
   `set`, `discard` and `keep`, and `"overrideInvalid"` from `evaluate` (the evaluation's refusal of a set).
 
-### Live scenarios (**BL-2063, next train**)
+### Live scenarios {#live-scenarios-bl-2063-next-train}
 
 A **live** scenario table is one whose scenarios the formula maintainer keeps **computed**, in a values table you read and subscribe to like any table
 ([the guide](../guides/formulas.md#live-scenarios-the-values-table); every wire fact is in the [HTTP reference](../reference/http-api.md#live-scenario-tables)). The handle above is
@@ -3797,8 +3797,7 @@ for (const row of result.rows as unknown as ScenarioValueRow[]) // only the cell
 - **`scenarios`** is `ScenariosDeclaration` — `true` (a stored scenario table) or `{ live: true, values }` — on `createTable` and on a table's schema, which reads the object back. A malformed object
   (`live` not `true`, an empty or missing `values`, another member) is a `TypeError` before anything is sent. **`ScenarioValueRow`** is the values table's row: `scenario`, `key` (the cell's key text,
   **opaque**), `table`, `column`, `value` (the cell's value as canonical JSON text, `null` when the value is null in the scenario) and `reason`; `scenarioValueOf(row)` parses `value` with no number changing value
-  (a whole number past 2^53 is a `bigint`, a decimal a double rounds — a `Decimal(38,4)` cell — an `ExactJsonNumber` whose `text` has every digit;
-  **Query-3 S03o, next train**). Subscribe with the table's `subscribe` (a grid on `scenario = "low"`).
+  (a whole number past 2^53 is a `bigint`, a decimal a double rounds — a `Decimal(38,4)` cell — an `ExactJsonNumber` whose `text` has every digit). Subscribe with the table's `subscribe` (a grid on `scenario = "low"`).
 - **Only the maintainer writes the values table.** Any other write is `FormulaConflictError` with `kind` `"valueWriteRefused"` (409).
 - **A live value is eventual**, as a formula's is: the maintainer computes it after the write. A read that carries the client's token waits (`409 TOKEN_UNSATISFIED` if the wait runs out: read again);
   a replica refuses the token (`FormulaTokenRequiresPrimaryError`); a read without one may be a step behind.
@@ -3824,7 +3823,7 @@ const columnar = await client.query('events')
 ```
 
 `columnar.types` contains the server-declared Aouda type names (`'Int64'`, `'String'`, `'Timestamp'`, `'Double'`, `'Decimal(18,2)'`, etc.), and `columnar.data` the cells as the server wrote them
-(**Query-3, next train; breaking**): a `Timestamp` as its ISO 8601 text in UTC, a `Date` as `yyyy-MM-dd`, a decimal as a string at its scale, a non-finite float as `"NaN"`, `"Infinity"` or `"-Infinity"`, and a 64-bit
+(**breaking**): a `Timestamp` as its ISO 8601 text in UTC, a `Date` as `yyyy-MM-dd`, a decimal as a string at its scale, a non-finite float as `"NaN"`, `"Infinity"` or `"-Infinity"`, and a 64-bit
 integer past 2^53 − 1 as a `bigint`. The ticks of a `Timestamp` are no longer in it. `coerceColumnarValue(value, typeName)` (exported from `@aouda/client`) is the reader a row's
 cell goes through: it gives the value of [Values in an answer](#values-in-an-answer) and throws an `AoudaError` for a cell that is not its type's form. `columnarToRows` does it for a whole answer.
 
@@ -3841,9 +3840,9 @@ included — or with a frame out of sequence throws `AoudaResponseError`, never 
 response started writes the error in the end frame; the client drops the frames before it and throws the `AoudaApiError` that
 error's code gets as a JSON body (an `INTERNAL_ERROR` is an `AoudaServerError`). `stats.rowsScanned` of a streamed read is the rows
 the server read. This client needs a server that speaks `ACB2`; an `ACB1` frame body (an older server) throws, naming the version. The values are the same either
-way (**Query-3, next train; breaking**): the rows hold the values of [Values in an answer](#values-in-an-answer), whichever body carried them — a decimal a string at its scale, a `Timestamp` the ISO text
+way (**breaking**): the rows hold the values of [Values in an answer](#values-in-an-answer), whichever body carried them — a decimal a string at its scale, a `Timestamp` the ISO text
 to the tick, a `Date` `yyyy-MM-dd`, a non-finite float `NaN` / `±Infinity`, a 64-bit integer past 2^53 − 1 a `bigint`, `Guid` a string. (**LoadSpeed S13, 0.4.0**) A
-decimal column of precision 18 or less arrives as the `ScaledDecimal` kind (8) at the column's scale; (**Query-3, next train**) a `Decimal(p > 18, s)` column and every computed decimal (a `sum`,
+decimal column of precision 18 or less arrives as the `ScaledDecimal` kind (8) at the column's scale; a `Decimal(p > 18, s)` column and every computed decimal (a `sum`,
 an arithmetic result: `Decimal(38,s)`) arrive as `ScaledDecimal128` (kind 10: `scale:u8`, then 16 bytes a row, little-endian two's complement), read to the same text. A frame
 carrying the retired 128-bit `Decimal` kind (6) or a kind this client does not know throws, naming the number.
 
@@ -3852,7 +3851,7 @@ rather than one object per row. Property access, `Object.keys`, spread, `JSON.st
 as on a plain object. A view cannot be structured-cloned: pass `{ ...row }` to `structuredClone`, `postMessage` or
 IndexedDB.
 
-**An `Int64` past 2^53** (**Lead S15, 0.6.0**; **Query-3, next train**). A JavaScript number holds integers exactly up to 9,007,199,254,740,991 (2^53 − 1); a value past it (or below its
+**An `Int64` past 2^53** (**Lead S15, 0.6.0**). A JavaScript number holds integers exactly up to 9,007,199,254,740,991 (2^53 − 1); a value past it (or below its
 negative) rounded as `JSON.parse` rounds it, and a filter on the rounded value names a different key. Now an `Int64` / `UInt64` cell outside that range is an exact **`bigint`**, from a
 frame (`get(r)`, `exact(r)`, the row) and from a JSON body alike: the client reads the integer from the body's source text, never through a `double`, so a JSON `rows`, `raw`, `get` and
 `toColumnar().data` give the `bigint` too (only a frame's `values` array holds the rounded numbers: read a cell with `get` or `exact`). A subscription names such a column `Int64` /
@@ -3880,7 +3879,7 @@ exactly. A result read as JSON has no `typedColumns`, so no `exact()`; its text 
 | P5 | Core client, query builder, CRUD, schema, type generation CLI | Foundation |
 | P6 | Multi-database support | `new AoudaClient({ database: 'db2' })` |
 | P10 | WebSocket transport, streaming API | Real-time subscriptions |
-| P14 | Server-side count, nested predicates | `agg.count()`, `fx.and` / `fx.or` (**Query-3, next train**) |
+| P14 | Server-side count, nested predicates | `agg.count()`, `fx.and` / `fx.or` |
 | P15 | All join types (inner/left/right/full/cross, and semi/anti from Query-3), chained joins, multi-column keys | `innerJoin()`, `leftJoin()`, `rightJoin()`, `fullJoin()`, `semiJoin()`, `antiJoin()`, `crossJoin()` |
 | P16 H.1 | Aggregate query builder | `agg.sum()`, `agg.min()`, `agg.max()`, `groupBy()`, `aggregate()` |
 | P16 H.2 | Extended filter operators | `fx.in()`, `fx.nin()`, `fx.like()`, `fx.isNull()`, `fx.isNotNull()` |
@@ -3890,5 +3889,5 @@ exactly. A result read as JSON has no `typedColumns`, so no `exact()`; its text 
 | P16 H.6 | Admin API coverage (cluster, backup, config, node) | `client.admin.cluster.*`, `client.admin.backup.*`, etc. |
 | P16 G.1–G.4 | MCP cluster tools + docs | `createAoudaClusterMcpToolSet()` |
 | BL-126b (0.1.6) | `DiffSummary.columnsAltered` field; `UpdateColumnAutoIncrement` schema change type surfaced in diffs | `diff.summary.columnsAltered` |
-| Query-3 (next train) | One composable query spec: `client.query(...)`, `fx`, `agg`, `source`, `on`, paging by cursor, expression writes, `materializedQueries.create(name, spec)` | `build()`, `execute()`, `pages()`, `subscribe()` |
-| Query-3 values and notices (next train) | An answer's values exactly as the server writes them on every transport (decimals as strings, `Timestamp` / `Date` as text, `bigint` past 2^53, non-finite floats), `Decimal(38)` frames (kind 10), the `dates` option, and the `truncated`, `loaded` and `ended` notices | `ResultColumn.exact()`, `column.scaledDecimal128`, `onTruncated`, `onLoaded`, `AoudaSubscriptionServerError.path` |
+| Query-3 | One composable query spec: `client.query(...)`, `fx`, `agg`, `source`, `on`, paging by cursor, expression writes, `materializedQueries.create(name, spec)` | `build()`, `execute()`, `pages()`, `subscribe()` |
+| Query-3 values and notices | An answer's values exactly as the server writes them on every transport (decimals as strings, `Timestamp` / `Date` as text, `bigint` past 2^53, non-finite floats), `Decimal(38)` frames (kind 10), the `dates` option, and the `truncated`, `loaded` and `ended` notices | `ResultColumn.exact()`, `column.scaledDecimal128`, `onTruncated`, `onLoaded`, `AoudaSubscriptionServerError.path` |

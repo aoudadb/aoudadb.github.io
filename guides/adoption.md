@@ -120,7 +120,7 @@ The wire protocol and the client SDKs are not at the same level of coverage. Pla
 | Named-query batch (cap 32) | ✅ | ✅ `client.namedQueries.batch([{ name, args }])` | ✅ `client.NamedQueries.BatchAsync([…])` |
 | Named-mutation execute by name | ✅ | ✅ `client.namedMutations.execute(name, args)` | ✅ `client.NamedMutations.ExecuteAsync(name, args)` |
 | Optional Args/Row types | ✅ `GET …/schema/typescript` | ✅ `npx @aouda/client generate` | ✅ `aouda generate csharp` |
-| Table subscribe (admin listener) | ✅ a `subscribe` with a `spec` (**Query-3, next train**) | ✅ `client.query(t)…subscribe({…})` | ✅ `SubscribeAsync(spec)` |
+| Table subscribe (admin listener) | ✅ a `subscribe` with a `spec` | ✅ `client.query(t)…subscribe({…})` | ✅ `SubscribeAsync(spec)` |
 | Snapshot paging + `snapshot_complete` | ✅ | ✅ handled in the transport | ✅ |
 | `gap` → automatic `resume_from` | ✅ | ✅ handled in the transport | ✅ |
 | `re_auth` on token refresh | ✅ | ✅ handled in the transport | ✅ |
@@ -137,7 +137,7 @@ Two caveats that still shape a plan:
 
 ### Subscribing on the data-plane
 
-`subscribe` on the data-plane **requires** a `name`; sending a query `spec` instead of one returns `NAMED_QUERY_SUBSCRIBE_REQUIRED` (**Query-3, next train**; it was a `target` and a `filter`, which are now `QUERY_FORM_RETIRED`). Both SDKs expose this directly, returning the same subscription object as table subscribe — so snapshot paging, `gap` → `resume_from`, reconnect, `re_auth`, and `SLOW_CONSUMER` recovery are the transport paths you already have, and every resend carries the same `name` + `args`.
+`subscribe` on the data-plane **requires** a `name`; sending a query `spec` instead of one returns `NAMED_QUERY_SUBSCRIBE_REQUIRED` (it was a `target` and a `filter`, which are now `QUERY_FORM_RETIRED`). Both SDKs expose this directly, returning the same subscription object as table subscribe — so snapshot paging, `gap` → `resume_from`, reconnect, `re_auth`, and `SLOW_CONSUMER` recovery are the transport paths you already have, and every resend carries the same `name` + `args`.
 
 ```typescript
 // Watchlist — table emits value updates (upsert), conflate works:
@@ -245,7 +245,7 @@ Hand this to whoever (or whatever) is writing the plan.
 | Symptom | Cause | Action |
 |---|---|---|
 | `NAMED_QUERY_SUBSCRIBE_REQUIRED` on the data-plane | You sent a query `spec` (a table subscribe, `client.query(t)…subscribe()`); the data-plane takes a `name` | Use `client.namedQueries.subscribe(name, args)` — [subscribing](#subscribing-on-the-data-plane) |
-| `QUERY_STAGE_NOT_SUBSCRIBABLE` at `/name` (**Query-3, next train**) | The definition's `spec` has `joins`, a `group` or `having`, `distinct`, a non-zero offset or `now()`: the stages a standing result cannot keep | Only the live path is restricted; HTTP execute still works. Split the view or poll it |
+| `QUERY_STAGE_NOT_SUBSCRIBABLE` at `/name` | The definition's `spec` has `joins`, a `group` or `having`, `distinct`, a non-zero offset or `now()`: the stages a standing result cannot keep | Only the live path is restricted; HTTP execute still works. Split the view or poll it |
 | Every MQ disappeared after a `schema apply` | `materializedQueries` present but incomplete — the map is desired state | `schema export` first; omit the map entirely to leave MQs unmanaged |
 | `SCHEMA_EXPR_UNKNOWN_FUNCTION` on apply | Unknown `call` `fn`, wrong arity, or non-literal `cast` type | Names are lowercase and the list is closed — [`call` functions](insert-transforms.md#call--string-and-rounding-functions) |
 | `SUBSCRIPTION_LIMIT_EXCEEDED` after deleting a relay | Item-shaped subscriptions × N browsers | Make the named query take a list parameter; one subscription per view, not one per row |

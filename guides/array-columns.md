@@ -341,7 +341,7 @@ A subscription's `snapshot` and `change` messages carry a **`column_types`** obj
 ```
 
 **The rule for a client: a column named in `column_types` with an array type holds an array of that type; a column not named holds a scalar.**
-(**Query-3, next train**) `column_types` also names every other type that a value's form does not make clear, in a `snapshot` and in a `change` alike,
+`column_types` also names every other type that a value's form does not make clear, in a `snapshot` and in a `change` alike,
 and the values themselves are the [answer forms](../reference/http-api.md#data-types), never ticks or day numbers:
 
 | `column_types` entry | The column's values in that message |
@@ -380,19 +380,19 @@ ARRAY_COLUMN_UNSUPPORTED: column 'Samples.D' is Double[]; an array column cannot
 | primary key, `unique`, cluster column, `autoIncrement`, `default`, `derived`, partition key, `references` (either side), checks, transform predicates, the permission column (**BL-035, 0.9.0**) | the **schema document** is refused whole | `400 ARRAY_COLUMN_UNSUPPORTED`, nothing applied |
 | the same, in `POST …/tables`; `autoIncrement` or `references` in `PATCH …/columns/{name}` (**BL-035, 0.9.0**) | the request | `400 ARRAY_COLUMN_UNSUPPORTED` |
 | a table policy's `memoryFilter`, in `POST …/tables` or `PUT …/tables/{name}/policy` (**BL-035, 0.9.0**) | the request | `400 ARRAY_COLUMN_UNSUPPORTED` |
-| a named query's `spec` `where` (a source `filter` too), `group.by` (and `group.pick`'s key), an aggregate's `arg` (`count(col)` included), a `distinct` output, a computed `select` expression (**BL-035, 0.9.0**; the members are the query spec's, **Query-3, next train**) | `schema apply` | that entry is `Failed`, its reason starts `ARRAY_COLUMN_UNSUPPORTED:` and names the clause; the rest of the document applies |
-| a named query's `orderBy`, an `orderByChoices` list, `group.pick`'s `orderBy`; a join key (**Query-3, next train**) | `schema apply` | that entry is `Failed`, its reason starts `QUERY_EXPR_TYPE:` (an array has no order) or `JOIN_KEY_TYPE_MISMATCH:` (the pair's types differ), with the path `/namedQueries/<q>/spec/…` |
+| a named query's `spec` `where` (a source `filter` too), `group.by` (and `group.pick`'s key), an aggregate's `arg` (`count(col)` included), a `distinct` output, a computed `select` expression (**BL-035, 0.9.0**; the members are the query spec's) | `schema apply` | that entry is `Failed`, its reason starts `ARRAY_COLUMN_UNSUPPORTED:` and names the clause; the rest of the document applies |
+| a named query's `orderBy`, an `orderByChoices` list, `group.pick`'s `orderBy`; a join key | `schema apply` | that entry is `Failed`, its reason starts `QUERY_EXPR_TYPE:` (an array has no order) or `JOIN_KEY_TYPE_MISMATCH:` (the pair's types differ), with the path `/namedQueries/<q>/spec/…` |
 | a materialized query's filter, group, order or aggregate on an array column (**BL-035, 0.9.0**) | `schema apply`, or `POST …/materialized-queries` | that entry is `Failed`; the endpoint answers `400 ARRAY_COLUMN_UNSUPPORTED` |
 | a named mutation's `where`, a `setExpr` that targets or reads one, its `orderBy`, a `min` / `max` / `maxLength` / `enum` on a parameter bound to one (**BL-035, 0.9.0**) | `schema apply` | that entry is `Failed` |
-| `/query`: `where` (**`isNull` included**), `group.by` (and `group.pick`'s key), an aggregate's `arg`, a `distinct` output, a computed `select` expression (**BL-035, 0.9.0**; **Query-3, next train**) | the request | `400 ARRAY_COLUMN_UNSUPPORTED`, with `path` at the `colRef` (`/where/args/0`, `/group/by/0/expr`, `/group/aggregates/0/arg`, `/select/1`) |
-| `/query`: an `orderBy` key; a join key (**Query-3, next train**) | the request | `400 QUERY_EXPR_TYPE` at `/orderBy/0/expr`; `400 JOIN_KEY_TYPE_MISMATCH` at `/joins/0/on/0` |
+| `/query`: `where` (**`isNull` included**), `group.by` (and `group.pick`'s key), an aggregate's `arg`, a `distinct` output, a computed `select` expression (**BL-035, 0.9.0**) | the request | `400 ARRAY_COLUMN_UNSUPPORTED`, with `path` at the `colRef` (`/where/args/0`, `/group/by/0/expr`, `/group/aggregates/0/arg`, `/select/1`) |
+| `/query`: an `orderBy` key; a join key | the request | `400 QUERY_EXPR_TYPE` at `/orderBy/0/expr`; `400 JOIN_KEY_TYPE_MISMATCH` at `/joins/0/on/0` |
 | an ad-hoc `PATCH …/rows` with a `setExpr` on one; a `DELETE …/rows` or a `POST …/rows/batch` delete with an `orderBy` on one (**BL-035, 0.9.0**) | the request | `400 ARRAY_COLUMN_UNSUPPORTED`, nothing deleted |
-| a subscription's `spec` `where` or `from.filter` (it was the `filter`; **Query-3, next train**), or a `conflate.key` (**BL-035, 0.9.0**) | `subscribe` | an `error` message with code `ARRAY_COLUMN_UNSUPPORTED`, at the column's `/spec/…` path for the spec |
+| a subscription's `spec` `where` or `from.filter` (it was the `filter`), or a `conflate.key` (**BL-035, 0.9.0**) | `subscribe` | an `error` message with code `ARRAY_COLUMN_UNSUPPORTED`, at the column's `/spec/…` path for the spec |
 | a route or tee under `applyTransforms` that copies an array column into a column of another type, or a scalar into an array column (**BL-035, 0.9.0**) | bulk-load `:begin` | `400 ARRAY_COLUMN_UNSUPPORTED` |
 | an edge table's **source, destination or label** column (from 0.9.0 to 0.16.0, every column of an edge table) | the engine's `CreateEdgeTableAsync`, and adding a column of that name | `400 ARRAY_COLUMN_UNSUPPORTED`, nothing created or added |
 | a `filter` materialized query over a table **without a primary key**, selecting an array column (**BL-035, 0.9.0**) | `schema apply` | that entry is `Failed` |
 
-A query over the `profiles` table of golden `refuse-array-column`, whose `scores` column is `Int32[]`, shows the refusal of a `where` (**Query-3, next train**):
+A query over the `profiles` table of golden `refuse-array-column`, whose `scores` column is `Int32[]`, shows the refusal of a `where`:
 
 <!-- golden: refuse-array-column -->
 ```json
@@ -439,7 +439,7 @@ full size; the whole table took 0.46 ×.
 
 (**BL-035, 0.9.0**) Not supported; there is no date.
 
-- **Element selection and element predicates.** No `Rates[10]`, no `any element > x`, no `array_length`. The array is a value. (**Query-3, next train**) The spec reserves the function names `arrayContains`, `arrayLength` and `element`: a `call` of one is `400 QUERY_FEATURE_RESERVED`.
+- **Element selection and element predicates.** No `Rates[10]`, no `any element > x`, no `array_length`. The array is a value. The spec reserves the function names `arrayContains`, `arrayLength` and `element`: a `call` of one is `400 QUERY_FEATURE_RESERVED`.
 - **Sorting, grouping, aggregating, joining or keying on an array column.** See the table above.
 - **An array column on an edge table** is a property like any other: the bulk load and `POST …/rows`
   write it, and `POST …/edges` gives a nullable one its null cell (a `NOT NULL` one makes `POST …/edges` refuse the call). It was

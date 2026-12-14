@@ -45,7 +45,7 @@ const result = await client.query("events")
 console.log(result.rows);
 ```
 
-(**Query-3, next train**) The query builder replaces the fluent read of `client.table(name)`; see [TypeScript client](../clients/typescript.md#4-query-builder).
+The query builder replaces the fluent read of `client.table(name)`; see [TypeScript client](../clients/typescript.md#4-query-builder).
 
 Connect with .NET:
 
@@ -64,7 +64,7 @@ await client.GetTable("events").InsertAsync(new Dictionary<string, object?>
 var rows = await client.GetTable("events").ToListAsync();
 ```
 
-A filtered read is a query spec (**Query-3, next train**): `Query.From("events").Where(Eq(Col("name"), Literal("startup"))).Build()` with
+A filtered read is a query spec: `Query.From("events").Where(Eq(Col("name"), Literal("startup"))).Build()` with
 `using Aouda.Abstractions.Query; using static Aouda.Abstractions.Query.Ex;`, run with `client.QueryAsync(spec)`. See [.NET client](../clients/dotnet.md).
 
 Data already held as columns inserts and bulk-loads as a `ColumnBatch` (`ColumnBatch.Of(ColumnBatchColumn.FromInt64s(...), ...)`,

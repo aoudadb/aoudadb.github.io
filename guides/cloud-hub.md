@@ -52,7 +52,7 @@ The Aouda server binary is a single executable supporting subcommand dispatch.
 
 | Command | Purpose | Key Options |
 |---------|---------|-------------|
-| `aouda start` | Production server with persistent storage | `--data-dir <path>`, `--bind <ip:port>`, `--port <port>` ((**Replication-Build-2, next train**) `--join` and `--role` are removed: a set is configured, `SETTING_REMOVED`) |
+| `aouda start` | Production server with persistent storage | `--data-dir <path>`, `--bind <ip:port>`, `--port <port>` (`--join` and `--role` are removed: a set is configured, `SETTING_REMOVED`) |
 | `aouda stop` | Gracefully stop a locally-running server | `--server <url>`, `--force` |
 | `aouda reload` | (**BL-1427, 0.14.0**) Re-read a running server's declaration (databases, schema, roles and principals) and converge it without a restart; exit `0` nothing to change, `2` applied changes, `1` refused or partial | `--server <url>`, `--key-file <path>` / `--key-env <name>` (a server key; `--key` is refused), `--json` |
 | `aouda version` | Print version and exit | — |
@@ -91,12 +91,12 @@ This gives fast startup with persistent-across-restarts behavior. For a fully ep
 | `--data-dir` | `Aouda:DataPath` | `AOUDA_DATAPATH`, `AOUDA_DATA_PATH` (alias) |
 | `--bind` | `Aouda:Bind` | `AOUDA_BIND` |
 | `--port` | `Aouda:Port` | `AOUDA_PORT` |
-| `--role` | `Aouda:Role` | `AOUDA_ROLE` — (**Replication-Build-2, next train**) removed, refused at start (`SETTING_REMOVED`) |
-| `--join` | `Aouda:Join` | `AOUDA_JOIN` — (**Replication-Build-2, next train**) removed, refused at start (`SETTING_REMOVED`) |
+| `--role` | `Aouda:Role` | `AOUDA_ROLE` — removed, refused at start (`SETTING_REMOVED`) |
+| `--join` | `Aouda:Join` | `AOUDA_JOIN` — removed, refused at start (`SETTING_REMOVED`) |
 
 ### Cluster bootstrap
 
-(**Replication-Build-2, next train**) **Membership is static**: `--join` and `--role` are removed and refuse the start (`SETTING_REMOVED`).
+**Membership is static**: `--join` and `--role` are removed and refuse the start (`SETTING_REMOVED`).
 A set is configured, identically on every member, in `Aouda:ReplicaSet` — `Name`, `Members`, and `TieBreaker:Arbiter` when one member is the
 set's arbiter — plus each node's own `ThisNode:Address`, `Tls` and `ListenAddress`; the [replication guide](replication.md) has the settings.
 A set is changed by changing that configuration on every member and restarting them. Two data members and an arbiter, as environment
@@ -120,7 +120,7 @@ aouda start --data-dir /var/lib/aouda --bind 0.0.0.0:5000
 ```
 
 The arbiter is an `aouda` server like the others: it votes and sends heartbeats, keeps its election state in its data directory, holds no data
-and never becomes primary. Run exactly one, on a host of its own (**Replication-Build-2, next train**; the
+and never becomes primary. Run exactly one, on a host of its own (the
 [replication guide](replication.md#the-tie-breaker) says what each shape survives).
 
 ### 3.1 Aouda.Setup Installer
@@ -191,7 +191,7 @@ The compose file takes one declaration: an operator in a declaration file, `aoud
 
 ### Docker Compose — Cluster
 
-`docker-compose.cluster.yml` is an example of the topology the code supports, not a deployment to run: replication is not supported, so run one node. It lays out two data members, their arbiter (the witness) and Studio (**Replication-Build-2, next train**; before, three data members and a witness that was no member):
+`docker-compose.cluster.yml` is an example of the topology the code supports, not a deployment to run: replication is not supported, so run one node. It lays out two data members, their arbiter (the witness) and Studio (before, three data members and a witness that was no member):
 
 ```bash
 docker compose -f docker-compose.cluster.yml up
@@ -253,7 +253,7 @@ witness:
   enabled: true
 ```
 
-(**Replication-Build-2, next train**) The witness is the set's arbiter: a one-replica **StatefulSet** with a small persistent volume
+The witness is the set's arbiter: a one-replica **StatefulSet** with a small persistent volume
 (`witness.persistence.size`, default `1Gi`) for its election state, and a dedicated ClusterIP Service whose name is its member address. Every
 data pod names it as a member and as `AOUDA_REPLICASET__TIEBREAKER__ARBITER`. It is never a Deployment: a Deployment's rolling update starts the
 new pod before the old one is gone, and two arbiters answering as one member can grant two candidates the same term. The chart refuses
@@ -289,7 +289,7 @@ Creates Studio Deployment + Service. Auto-configured `AOUDA_STUDIO_DEFAULT_SERVE
 | `persistence.size` | `10Gi` | PVC size per node |
 | `resources.limits.memory` | `2Gi` | Memory limit |
 | `witness.enabled` | `false` | Enable the witness (the set's arbiter; with an even `replicaCount`) |
-| `witness.persistence.size` | `1Gi` | The witness's PVC (**Replication-Build-2, next train**) |
+| `witness.persistence.size` | `1Gi` | The witness's PVC |
 | `studio.enabled` | `false` | Enable Studio deployment |
 | `probes.readiness.failureThreshold` | `3` | Readiness probe tolerance |
 
@@ -686,7 +686,7 @@ All management APIs are under the `/admin/` prefix, separated from data APIs und
 
 | Area | Prefix | Endpoints |
 |------|--------|-----------|
-| Cluster | `/admin/cluster/` | `POST promote`, `POST failover`, `GET config` (**Replication-Build-2, next train**: `POST join`, `DELETE leave` and `POST drain/{nodeAddress}` answer `404`, `PATCH config` `405` — membership is static) |
+| Cluster | `/admin/cluster/` | `POST promote`, `POST failover`, `GET config` (`POST join`, `DELETE leave` and `POST drain/{nodeAddress}` answer `404`, `PATCH config` `405` — membership is static) |
 | Backup | `/admin/backup/` | `POST trigger`, `GET list`, `POST restore/{id}`, `GET schedule`, `PUT schedule` |
 | Config | `/admin/config` | get, patch, schema |
 | Capabilities | `/admin/capabilities` | server capabilities discovery |
@@ -698,7 +698,7 @@ Every `/admin/*` route needs the permission its row of [Route actions](../refere
 
 ### Cluster API Examples
 
-(**Replication-Build-2, next train**) Membership is static: a replica set is `Aouda:ReplicaSet`, identical on every member, so there is no
+Membership is static: a replica set is `Aouda:ReplicaSet`, identical on every member, so there is no
 join, leave or drain, and the configuration is read only (`POST join`, `DELETE leave` and `POST drain/{nodeAddress}` answer `404`,
 `PATCH config` `405`). A membership change is a configuration change and a restart of every member ([Replication](replication.md)).
 
