@@ -160,6 +160,18 @@ write is logged, even past the account's room — they are part of a write that 
 only a pool or cgroup with no page left refuses them, and then the write is refused before anything is logged (a `503` to retry), never
 half applied after it.
 
+**The write buffer is on pages** (**MemExact, next train**): a table's buffered rows of every fixed-width column — the integers, floats,
+`Bool`, `Date`, `Timestamp`, `Guid` and both decimals — are pool pages, one page per chunk of 4,096 rows (4 KiB for a `Bool` or `Byte`,
+32 KiB for an 8-byte value, 64 KiB for a `Guid` or a `Decimal(p > 18, s)`), on the database's account `write-buffer.<class>` of the
+class that wrote them (`Ingest`, `Interactive`, `Bulk`, …; `GET /api/server/memory/accounts`: `basis: pages`, `category: HraAppend`).
+The ledger's `HraAppend` charge for those columns is those pages, exact — the estimate it replaced (a value's size times the rows)
+is gone for them; a text or array column's buffered values are still counted by their estimate until they move too. A read shares the
+pages instead of copying them, and a write to a page a read is using copies that page first, so a read sees the rows it started with;
+the page it replaced goes back when the last read that could still see it ends. A write is admitted where it always was — its
+request, before anything is logged — and its pages are then taken even past the account's room, as its charge always was; only a pool
+or cgroup with no page left refuses them, before anything is logged. A flush gives the pages of the rows it wrote back (the flush's
+own flat copy of the rows it writes is charged at its exact bytes while it runs), and a buffer the flush emptied holds no page.
+
 **A batch build's workers are on pages** (**MemExact, next train**): a worker of a materialized query's batch build folds into group
 tables made of pool pages on its account `fold.worker.<i>`, a child of its grant's account, limited to the worker's share (4 MiB at
 most) less what it holds beside them; the account's number is its pages, and they count inside the grant, not beside it. A worker that

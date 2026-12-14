@@ -6617,7 +6617,7 @@ charges of the parts not yet on pages are accounts too, each saying what its num
 | `timestamp` | string | When the tree was read. |
 
 An **account**: `name`, `path` (`pool/<database>/<name>`), `kind` (`pool`, `database`, `owner`, `operator`), `basis` (`pool` and
-`database`: sums; `pages`: an owner's pages, exact — the page cache's `page-cache` account under each database, whose `consumer` is `PageCache` (**MemExact, next train**), and the hot tier's `hot-tier` account, whose `consumer` is `HotSegments` (**MemExact, next train**: no `consumer.HotSegments` sampled account any more); `grant`: a running unit's granted memory — its minimum and its limit; `lease`: a
+`database`: sums; `pages`: an owner's pages, exact — the page cache's `page-cache` account under each database, whose `consumer` is `PageCache` (**MemExact, next train**), and the hot tier's `hot-tier` account, whose `consumer` is `HotSegments` (**MemExact, next train**: no `consumer.HotSegments` sampled account any more), and the write buffer's `write-buffer.<class>` accounts, whose `category` is `HraAppend` and `workClass` the class that wrote the rows (**MemExact, next train**: the buffer's fixed-width columns, exact); `grant`: a running unit's granted memory — its minimum and its limit; `lease`: a
 reservation by category and class; `consumer`: a sampled charge of a part not yet on pages), `usedBytes`, `creditBytes`, `heldBytes`,
 `chargedBytes`, `minimumBytes`, `limitBytes` (null when unbounded), `peakBytes`, `spillBytes`, `subtreeSpillBytes`, `spillPeakBytes`,
 `spillLimitBytes` (null when unbounded), `category` and `workClass` (a lease's or a grant's), `consumer` (a consumer's kind), and
