@@ -1094,7 +1094,8 @@ next step does not fit the grant depends on the stage:
 |---|---|---|
 | a **join's build side** (and the key set of a `semi` / `anti` join) | the build input's projected key and payload columns, and the hash index over the keys. Held until the probe ends | **it spills to disk and still answers.** A join is never refused for its memory grant (only past `MaxSpillBytes`, below) |
 | a `cross` join's held side | that side's columns | spills block by block; refused `400 QUERY_CROSS_JOIN_TOO_LARGE` past 10 000 000 emitted row pairs (a count of the rows the caller may read) |
-| `group`, `distinct` | the groups or the distinct rows seen | refused (below); no spill |
+| `group` | the groups seen | (**MemExact, next train**) **it spills to disk and still answers** when every aggregate is `count`, `sum`, `avg`, `min`, `max`, `first` or `last` (below). A group with `countDistinct`, `median`, `percentile`, `percentileDisc`, `stddev`, `stddevPop` or a `pick` has no spill path yet: refused (below) |
+| `distinct` | the distinct rows seen | refused (below); no spill |
 | `orderBy` with a page | `offset + limit` rows | refused (below) |
 | the result | the page's rows | refused (below) |
 
@@ -1105,18 +1106,29 @@ levels) and one key's rows that do not fit are joined block by block, the other 
 under a small grant**; the cost is disk I/O, not an error, and the answer is the one a join that never spilled gives (every join
 type, `inner` to `anti`).
 
-- **The files** are under the database's `tmp/query/<query id>/` directory, are not synced, and are deleted when the query ends
-  (an answer, a refusal or a cancellation) and when the engine opens.
-- **`stats.spilledBytes`** in the answer is the bytes the query's joins wrote to those files; it is absent when nothing spilled.
+- **The files** (**MemExact, next train**) are in the database's spill directory — `tmp/spill` under the database, or each directory of
+  `Aouda:Spill:Directories` in turn — under a directory of the open database's own, are not synced, and are deleted when the query ends
+  (an answer, a refusal or a cancellation); what a killed process left is deleted when the engine opens. Their disk is reserved 2 MiB at a
+  time before it is written, so a full disk refuses the query `507 DISK_FULL` (with `Retry-After`) at a reservation, never part-way
+  through a write, and a spill leaves `Aouda:Spill:FloorBytes` (default the larger of 1 GiB and 5 % of the volume) free on a directory
+  that shares the database's volume, for the database's own writes. Only that query is refused; the server goes on.
+- **`stats.spilledBytes`** in the answer is the bytes the query wrote to those files (whole pages); it is absent when nothing spilled.
   A query that reports it is paying I/O for a grant too small for its build side: narrow the build side (a `filter` on the joined
   source, a `where`, fewer `select` columns), or give the server more memory.
-- **`Aouda:Query:MaxSpillBytes`** (default 16 GiB) bounds what **one query** writes. Past it the query is refused
-  `400 QUERY_SPILL_LIMIT_EXCEEDED`, naming the join and the setting; the same data spills as much again, so a retry does not help.
+- **`Aouda:Query:MaxSpillBytes`** (default 16 GiB) bounds what **one query** holds on disk — its joins' and its group's files
+  together, counted by the space they reserve (**MemExact, next train**: 2 MiB at a time, so a bound below 2 MiB allows no spill). Past it
+  the query is refused `400 QUERY_SPILL_LIMIT_EXCEEDED`, naming the setting; the same data spills as much again, so a retry does not help.
   Plan the disk for the bound times the number of queries you let spill at once: the bound is per query, not shared.
   See the [defaults reference](defaults-reference.md#query-limits).
 - **A batch is bounded** in rows and in bytes of variable-width values (`Aouda:Query:MaxBatchBytes`, default 4 MiB, at least 64 KiB).
   The plan lowers it, and then the degree of parallelism, until the batches in flight are at most a quarter of what the request
   may hold, so a small grant makes a join slower, not larger.
+
+**A group spills while it reads, too** (**MemExact, next train**). When its groups would pass their share of the grant (half of what the
+request's ceiling leaves, divided among the scan's workers) — or a step is refused — a worker writes the groups it holds, keys and each
+aggregate's running state, to 64 partitions by the hash of the key, and goes on with an empty table. After the scan each partition is read
+back and merged alone, and a partition that still does not fit is split on the next bits of the hash (at most three levels). The answer is
+the one a group that never spilled gives; the cost is disk I/O. A `distinct` does not spill yet.
 
 **A stage that cannot spill is refused with one of two codes**, by why: `400 STATEMENT_TOO_LARGE` (no `Retry-After`) when the stage's
 state alone passes the most one request may hold on an idle server, so the same query is refused the same way on any retry;
