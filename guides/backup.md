@@ -172,6 +172,12 @@ instant** (`targetTime`).
   target is not committed after the restore.
 - **Bulk loads.** A `strict` load committed before the target is restored from the bulk-load store or from the archive; if its
   files are not there the restore is refused, naming the job (`PITR_BULK_LOAD_UNAVAILABLE`, HTTP 409).
+  The archive ships a load's files with the WAL segment that commits it while the node archiving it still holds them. A node that no
+  longer does — an archive enabled after the bulk-load store released the load, a replica that archives, a promoted node with a new
+  destination — ships the segment without them and records the load in the archive; a point-in-time restore through it that would
+  replay the load is refused before anything changes (`PITR_WINDOW_UNAVAILABLE`, HTTP 409), naming the job and its commit time.
+  Restore to a target before that time, or from a backup taken after the load (**MqConverge, next train**). Before this train the
+  restore staged the archive and was refused at the open.
   An `os` load made after the backup is **not** restored (BL-1717).
 - **A table without a primary key** restores exactly to every target (**Replication-Build-2, next train**): each of its rows keeps an
   identity wherever a flush, a merge or a bulk load puts it, and a delete or an update names its rows by it, so the restore applies it past
@@ -448,7 +454,7 @@ refused key (401 / 403) has the authentication envelope instead, and a `507 DISK
 | Restore of a set one database failed | `BACKUP_SET_INCOMPLETE` 409 | Restore another set; a prune removes it |
 | A set record of another version | `BACKUP_SET_REFUSED` 400 | Restore with the build that took it |
 | A target at or before the backup, or in the future; or a PITR of an exact-restore-only set | `BACKUP_TARGET_TIME_INVALID` 400 | Pick a target after the set's last cut, or restore the set exactly |
-| The archive does not cover the window, or an archived segment of it is not the whole segment its entry spans (the message names the segment's seq and what was found) | `PITR_WINDOW_UNAVAILABLE` 409 | Pick a target before the segment, restore exactly, or point `--archive` at the archive's destination. Nothing was changed — unless the message ends *The database '…' refuses to open (RESTORE_INCOMPLETE) until a restore of it completes*: the staging found the segment after the database's backup files were restored. Restore it again (to an earlier target, exactly, or once the archive is whole) |
+| The archive does not cover the window, or an archived segment of it is not the whole segment its entry spans (the message names the segment's seq and what was found), or the window replays a bulk load the archive holds no files for (the message names the job and its commit time; **MqConverge, next train**) | `PITR_WINDOW_UNAVAILABLE` 409 | Pick a target before the segment (or the load's commit), restore exactly, or point `--archive` at the archive's destination. Nothing was changed — unless the message ends *The database '…' refuses to open (RESTORE_INCOMPLETE) until a restore of it completes*: the staging found the segment after the database's backup files were restored. Restore it again (to an earlier target, exactly, or once the archive is whole) |
 | A point-in-time restore that cannot be resumed (a keyless table whose rows an interrupted open flushed before their deletes were read) | (**Replication-Build-2, next train**: no longer refused — such a delete names its rows by identity, which the flushed rows keep, and the next open resumes the restore) | Nothing: the next open resumes it |
 | A schema change that cannot fit in one WAL segment | no code of its own: the route's error, a table create `500`, with *A catalog change of N bytes (F frames) cannot fit in a B-byte segment: a change is logged in one, which holds M bytes of it. Nothing was changed.* | Nothing was changed: the table, column or rule was not saved and nothing was logged. No route can reach this limit with the default 64 MB segment |
 | A bulk load committed before the target is not in the store | `PITR_BULK_LOAD_UNAVAILABLE` 409 | Restore before the load's commit (the message names the job) or from a later backup |
