@@ -2007,10 +2007,16 @@ waits for the log to fall back under `T26` and asks for no memory; a refusal by 
 transient budget) waits until reads hold less of that ceiling. A later refusal of the same query moves the wait to the newer
 resource. Each time the same rebuild is refused again, what it waits for doubles — room under the heap's line, room under the
 read path's ceiling, or the grant — and once that is more than the resource could ever give (the largest grant, or the whole
-`T15`, or the heap's room — below), the query is left stale and readable, counted as abandoned, until a `:refresh` or the next
-change rebuilds it. A heap refusal that itself asked more than the heap's room could ever be — the broker's line (80 % of the heap
-limit, or the limit less the measured GC overhead once there is one) with nothing else live — is **`Error`** at once with the reason;
-it waited for ever before (**MqConverge, next train**). A batch build that ran out of heap asks what it held — its workers'
+`T15`, or the heap's room — below), the query is left stale and readable, counted as abandoned, until a `:refresh` rebuilds it (an
+insert into its source does not: a stale query takes no batches). The largest grant is read at the budget's ceiling with no measured GC overhead, not as the overhead holds the
+budget down for a moment (**MqConverge `GB1`, next train**; before, a heap ask over the lowered budget was abandoned while the
+overhead was high, and nothing asked for the query again). A heap refusal that itself asked more than the heap's room could ever be on this server — the broker's line at the
+heap limit the server bound (80 % of it live, 90 % committed or the GC's working room below the limit), with nothing live — is
+**`Error`** at once with the reason; it waited for ever before (**MqConverge, next train**). A moment when the room is smaller — the
+limit as the native reserve lowered it, or the limit less the GC overhead measured at the last compacting collections — is a **wait**,
+never `Error`: the requeue says what it waits for and is served when the limit or the overhead moves back. Until `GB1` that moving
+reading was the bound, and at a 768 MiB ceiling four queries went to `Error` when it dipped under their 64 MiB for a moment
+(**MqConverge `GB1`, next train**). A batch build that ran out of heap asks what it held — its workers'
 grants, or, when more, what its workers' state and its finished rows held, measured from their arrays — never what the whole heap
 grew by while it ran (other work's allocations are not its own: a load beside it no longer makes it ask more and give up sooner), and
 never more than the heap's room, since its next attempt runs on at most half the workers (**MqConverge, next train**). A rebuild that **can never fit** — its memory floor is larger than any grant the database's (or the server's) budget
