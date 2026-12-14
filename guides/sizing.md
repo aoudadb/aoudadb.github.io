@@ -682,9 +682,18 @@ the only readers of the files:
   at `MaxSlotWalKeepBytes`. The slot pins only the newest backup: a point-in-time restore from an **older** backup, to a time after a
   load the store has since released, reads the WAL archive (which shipped the load's files with its log segment), or is refused up
   front by the window rule when the archive does not hold that span. It never restores part of the way and then refuses the load.
-- **Each replica's slot**, held until the replica has applied the load.
+- **Each replica's slot**, held until the replica has applied the load. A replica that joins from an image catches up from the
+  image's redo start, which is always past every load the store has released. A cut that would start below one is abandoned and a new
+  one taken, never sent (**MqConverge, next train**).
 - **The archive's slot**, held until the archive has shipped the WAL segment and the files with it. An archive that has shipped
   nothing yet has no slot, and its first segment's loads wait for it.
+
+A branch never reads the store or its database's log: it is cut from the database as it is now, so it holds a released load's rows
+in the segments it shares with the database.
+
+Each retention pass reads only the jobs it releases. The store keeps a count of what every job names in memory (about 60 bytes a
+stored file: some 16 MiB for 280,000 files), so a pass that releases one job of a thousand no longer reads the other jobs' indexes or lists every file. The first
+pass after a restart reads them all once (**MqConverge, next train**).
 
 So the store's own disk is what was merged, dropped or rebuilt within a backup's point-in-time window, a replica's lag or the archive's
 lag. With none of those, it is what was replaced since the hot tier last flushed.
@@ -1124,7 +1133,12 @@ more than the database's transient budget (`T15`) even with nothing else running
 `Retry-After` looped. The `503` is now only the refusal a retry can satisfy: other work held the memory. And `POST …/materialized-queries/{name}/query` is held to `MaxResultRows` and the read budget like every other
 read; page a large result through `/query` with a filter and a limit. Embedded hosting (`Advisory`) records both and refuses
 neither. The cold-metadata figure in `/server/memory` now also counts the read path's segment handles (each cold segment's footer,
-page indexes and deletion mask), which its eviction rung releases under pressure (**BL-816, 0.3.0**).
+page indexes and deletion mask), which its eviction rung releases under pressure (**BL-816, 0.3.0**). Until the next train an
+evicted footer was not always freed: once a read had decided segments from their footers' statistics, the table's version kept every
+footer it had read them from — about 0.3 bytes a source row (some 60 MB at 200 million rows), outside the figure — and a read that
+plans all its segments before reading them (fewer than 64 segments, a top-N, or one worker) kept each one's footer and page indexes
+until its last segment was read. A version now keeps none, and such a read lets go of a segment once it has read it; the segments it
+has planned and not yet read are still held while it runs (**MqConverge, next train**).
 
 ## Which rungs are actually running
 
