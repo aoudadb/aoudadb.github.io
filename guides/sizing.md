@@ -957,7 +957,8 @@ held, ordinary work still has the 480 MB, and once that frees, small writes are 
 were taken off ordinary work's room twice, so up to 32 MB of the budget sat unused and a small write could be refused below it.
 (**MqConverge, next train**) A small write's own memory while it runs (its key-index entry, for one) is served from the slice of the
 reserve its admission holds, not from a second slice, so the reserve admits as many small writes at once as its size says: 512
-writes of 64 KiB in 32 MB. Before, a write in flight could hold two slices, and the reserve admitted about half that many.
+writes of 64 KiB in 32 MB. Before, a write in flight could hold two slices, so the reserve admitted fewer, by the share of a
+write's own memory in its admission: half as many when the two were the same size.
 
 **A database is no longer held to its share.** Each database's ceiling is the server's budget unless you capped it (a
 database budget, or `MaxMemoryShare`); its weighted share (`MemoryWeight`) decides who gives memory back first when the server
