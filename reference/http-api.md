@@ -6514,7 +6514,7 @@ the floored budget.
 | `heapFit.floorBytes` | top level | integer | Half the configured governed budget: the floor the foreground's ceiling keeps. |
 | `heapFit.floorBindingSeconds` | top level | number | How long, in total since the server started, the floor has held the ceiling above the measured line. |
 | `heapFit.maintenanceUntrackedBytes` | top level | integer | What background and maintenance work's room deducts now: `untrackedAtLastGen2Bytes` while a hard limit is bound, else `0`. |
-| `heapFit.maintenanceRoomBytes` | top level | integer | The room a maintenance grant is tested against now, before what the ledger already holds: the smaller of the ceiling and the line, less the held reserve, the apply reserve, the maintenance reserve (**MqConverge B2, next train**) and `heapFit.maintenanceUntrackedBytes`. (**MqConverge, next train**) Of the apply and maintenance reserves only the part their pots do not hold is subtracted: a grant a pot serves is already on the ledger, so the room rises by what the pots hold and the free room (this less the ledger) counts each held byte once. |
+| `heapFit.maintenanceRoomBytes` | top level | integer | The room a maintenance grant is tested against now, before what the ledger already holds: the smaller of the ceiling and the line, less the held reserve, the apply reserve, the maintenance reserve (**MqConverge B2, next train**) and `heapFit.maintenanceUntrackedBytes`. (**MqConverge, next train**) Of the apply and maintenance reserves only the part their pots do not hold is subtracted, and of the held reserve only the part no small write on the ledger holds: a grant a pot serves and a small write the reserve admitted are already on the ledger, so the room rises by what they hold and the free room (this less the ledger) counts each held byte once. |
 | `heapOutOfMemoryByComponent` | top level | object | Heap out-of-memory errors since the server started, each counted once, by the engine component that was allocating when it was thrown (not again where an `await` or a catch passed it on) (`other` past 64 names, `unattributed` with none). An out-of-memory error lands on whoever allocates next: this says where the heap ran out, not what filled it. |
 | `minimumCeiling.minimumBytes` | top level | integer | (**MqConverge, next train**) The smallest explicit ceiling at which a heavy materialized-query load ran without the process dying, for this server's GC shape (the [sizing guide](../guides/sizing.md)'s minimum: 1.5 GiB on 16 cores, carried to other core counts by the GC's working room). |
 | `minimumCeiling.ceilingBytes` | top level | integer | The ceiling it is judged against: the one in force (`serverMaxBytes`, after a live resize). |
@@ -6537,7 +6537,12 @@ constant 1 s any more. A write that runs under a lock (an update, a write inside
 The top `max(32 MB, 3 %)` of each database's and the server's budget (at most an eighth of it) is a **held reserve**: small
 (≤ 64 KiB, `Aouda:Memory:SmallRequestBytes`) `Interactive` and `Ingest` writes, and any small request on the auth database,
 are admitted from it when everything else is full. Nothing else draws on it, so the write and the token refresh that let a
-client recover are admitted while the rest waits.
+client recover are admitted while the rest waits. (**MqConverge, next train**) A small write the reserve admitted is on the ledger and counted
+there once: the room ordinary work is tested against rises by what such writes hold of the reserve, so the work outside the reserve
+still has the ceiling less the reserve, and once the rest of memory frees, small writes are admitted up to the ceiling itself.
+Before, those bytes were counted against the room and taken off it as reserve at the same time: while they were held, the top of
+the ceiling was unusable and a small write could be refused with the reserve's worth of memory free. The largest request that can
+ever be admitted is still the ceiling less the whole reserve.
 
 | Field | Where | Type | Meaning |
 |---|---|---|---|

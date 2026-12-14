@@ -952,7 +952,9 @@ rate has been measured or when the refusal carries no estimate. (**BL-956, 0.4.0
 
 The top **`max(32 MB, 3 %)` of the budget** (at most an eighth of it) is **held** for small writes (≤ 64 KiB) and sign-ins.
 Everything else is admitted against the budget less that reserve, so a budget of 512 MB gives ordinary work 480 MB. Size for
-it: on a 256 MB budget the reserve is 32 MB.
+it: on a 256 MB budget the reserve is 32 MB. (**MqConverge, next train**) A small write that the reserve admitted is counted once: while it is
+held, ordinary work still has the 480 MB, and once that frees, small writes are admitted up to the whole budget. Before, its bytes
+were taken off ordinary work's room twice, so up to 32 MB of the budget sat unused and a small write could be refused below it.
 
 **A database is no longer held to its share.** Each database's ceiling is the server's budget unless you capped it (a
 database budget, or `MaxMemoryShare`); its weighted share (`MemoryWeight`) decides who gives memory back first when the server
