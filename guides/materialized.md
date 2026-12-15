@@ -880,7 +880,13 @@ while it runs; a commit to a group under repair waits and is applied once, after
 arrives whose groups cannot be worked out, or once the repair is holding more than 4,096 groups). The query stays stale (`isStale: true`,
 `current: false`, its frontier at the hole) until the repair and the commits it held have landed. A repair that cannot be
 done exactly — a whole hole, a `filter` query over a source without a primary key or whose key does not name one row, a source with retention, a `topNPerGroup`
-query that keeps its groups resident — is healed by a whole-query rebuild; so is a repair that fails. A query whose rebuild is
+query that keeps its groups resident — is healed by a whole-query rebuild; so is a repair that fails. So is a repair too large to hold
+(**MqConverge, next train**): a repair holds at most 65,536 result rows of a query — its groups, or for a `topNPerGroup` query every
+source row of the groups it ranks — and is healed whole when its result already holds more than that in the groups or partitions it
+repairs (it does not read the source at all), or when its read passes that (it stops there). A query whose repair shared a read with
+other queries' and passed the limit on their rows is repaired again on a read of its own, not rebuilt. Until then a repair held
+everything its read selected, charged nowhere, and found out only once it had read it all. What a repair holds — the groups it
+accumulates, the rows it will write — is charged to the memory budget while it holds it. A query whose rebuild is
 already running is left to that rebuild (if a hole lands after its snapshot, it finishes stale and the hole is healed after it — by a
 repair of that hole's groups when it is one, not a second whole rebuild: the rebuild heals every hole recorded before its snapshot,
 **MqConverge, next train**), and a
