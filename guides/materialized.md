@@ -885,7 +885,11 @@ already running is left to that rebuild (if a hole lands after its snapshot, it 
 repair of that hole's groups when it is one, not a second whole rebuild: the rebuild heals every hole recorded before its snapshot,
 **MqConverge, next train**), and a
 query a `skip` load left stale waits for your `:refresh` even when an apply to it fails: the refresh heals every hole at once. A repair
-that is waiting for memory waits (it is not turned into a whole rebuild). The status's `repairs` counts them
+that is waiting for memory waits (it is not turned into a whole rebuild). A holed query a bulk load is bringing current — a load at
+its commit point, or a load its table's [deferred pass](#deferred-loads) still owes it — is left to the load: the pass folds the load
+into the result like any other batch (a holed query keeps taking them), and the hole's groups are repaired after the pass, with the
+load's rows in (**MqConverge, next train**; until then such a query was rebuilt whole, the load's rows with it, for a hole of a few
+groups). The status's `repairs` counts them
 (`started`, `groupsRepaired`, `rowsRead`; [Status response](../reference/http-api.md)) beside the whole rebuilds.
 
 **One rule, and the status says its answer** (**WorkloadCore, 0.3.0**). Routing, a consistency token on a read of the
@@ -1955,11 +1959,16 @@ tables of one source at once). Each query is still counted under its own cause i
 Cancelling a `:refresh` stops its wait, not the scan, which other callers share. **What a group's scan publishes, and when:** one scan
 feeds every query of the group, and each query is published once its own result is written, one after another; each is current at the
 scan's snapshot, plus the commits that landed while it ran, which were held and are applied to the new result once, at its publish. A
-commit during the scan does not restart it.
+commit during the scan does not restart it. (**MqConverge, next train**) A load's deferred pass that finds its queries in a scan already
+running waits for that scan rather than queuing another behind it, and a load the scan did not read — one that committed after its
+snapshot — is folded into the published result by the table's next pass, not read by a second scan of the source (until then the
+pass queued a second whole scan of the source, and a load that committed during a scan sent its queries to one).
 
 **Three whole rebuilds of one query in thirty minutes is a loop.** It writes a `Warning` line (below, 2.13) and the
 `materializedQueries` component of `GET /health/detailed` reads `degraded`, naming the query, until the thirty minutes pass with
-fewer. A `create` counts. The numbers are fixed (no setting): a query rebuilt that often is reading its whole source again and
+fewer. A `create` counts. A rebuild that resumes from its resume point (a build refused for capacity and retried,
+[§2.3.1](#where-a-materialized-querys-result-lives)) does not, and is not in `rebuilds.inLast30Minutes`: it reads only what it had not
+read, not the source again (**MqConverge, next train**; it is still counted under its cause in `rebuilds.byCause`). One whose resume point turns out not to hold when the build begins (`restartsFromRowZero`) reads its source from the first row, and counts. The numbers are fixed (no setting): a query rebuilt that often is reading its whole source again and
 again, and `rebuilds.byCause` says what keeps causing it.
 
 ## 2.11c When a query lands in `Error`
