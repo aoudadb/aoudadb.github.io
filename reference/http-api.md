@@ -5128,7 +5128,9 @@ Two declarations are not a released tier's, and take fewer members:
 | Declaration | Members | What it does |
 |---|---|---|
 | `writeBuffer` | `pin` (bytes), `ceiling` (bytes or `"<n>%"`) | The rows not yet flushed. **`pin`**: room reserved for them, admitted or refused at the declaration like any pin; a write to the table is admitted into that room first, so it is not refused or kept waiting for memory while its rows fit there, even when the database is otherwise full. **`ceiling`**: where the table's flush starts, on the buffer's exact bytes — whatever its seal thresholds and `memoryIntent` say (a `Mutable` table's too), one flush batch a maintenance cycle until the buffer is back under it. It refuses no write: a write past it is paced by the flush debt as every write is. The write buffer is emptied by its flush, which is what makes its rows durable in segments, never released by the broker, so `pin: "all"`, `floor` and `priority` are `400`. |
-| `table` | `pin` (bytes) | The whole table: the table's account's minimum, kept across all its tiers — the broker's release of its hot tier, key map or key cache never takes the table's held bytes below it, its write buffer's bytes counted in. Admitted or refused (`409 RESIDENCY_PIN_REFUSED`) like any pin; a tier's own pin sits inside it. `pin: "all"`, a percentage, `floor`, `ceiling` and `priority` are `400`: declare them on the tiers. | A [materialized query](../guides/materialized.md)'s residency is its result table's: declare it here, on the result's
+| `table` | `pin` (bytes) | The whole table: the table's account's minimum, kept across all its tiers — the broker's release of its hot tier, key map or key cache never takes the table's pages below it, its write buffer's pages counted in. Admitted or refused (`409 RESIDENCY_PIN_REFUSED`) like any pin; a tier's own pin sits inside it. `pin: "all"`, a percentage, `floor`, `ceiling` and `priority` are `400`: declare them on the tiers. |
+
+A [materialized query](../guides/materialized.md)'s residency is its result table's: declare it here, on the result's
 name; a rebuild carries it (the build table reserves nothing of its own: the result's pin is held by the generation readers see, and by the new one once the old has gone). [`GET /api/server/memory/accounts`](#get-apiservermemoryaccounts-memexact-next-train) explains each table's tiers.
 
 ⚠️ **`memoryRowCap` and `memoryFilter` are enforced on `Auto` tables only.** On
@@ -6650,7 +6652,7 @@ the sum of its tiers'; every table with an account has one), `declared` (the dec
 `heldBytes`, `minimumBytes` (the pin held), `limitBytes` (the ceiling; null when none) and `peakBytes` — the tier account's, exact —
 `floorBytes` and `ceilingBytes` (resolved: a percentage in bytes), `state` — why it is or is not resident: `default` (nothing declared:
 the temperature decides), `pinned` (it holds no more than its pin), `pinnedAll`, `withinFloor` (released only after every tier above its
-floor), `aboveFloor` (its bytes above the floor or pin go first, by priority then age), `atCeiling` (its next page is refused),
+floor), `aboveFloor` (its bytes above the floor or pin go first, by priority then age), `atCeiling` (its next page is refused; the write buffer's: its flush has started),
 `refused` (its pin did not fit when last applied, at an open or on a replica: not held) — `lastRelease` (`cost`: `free`, `reload`,
 `recompute`; `needBytes`, the need it served; `freedBytes`; `at`), `lastRefusal` (the last pin refused, at its declaration or an apply:
 `requestedBytes`, `bindingAccount`, `chargedBytes`, `limitBytes`, `at`), `releasedBytes` and `releasedTimes` since the server opened the
