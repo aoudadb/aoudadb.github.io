@@ -904,6 +904,12 @@ its key cache (`residency.hot`, `.keyMap`, `.keyCache` on `PUT …/policy` or a 
   before any below one, the lower priority first, then the oldest; the bytes between a floor and a pin go only after that; a pin's never.
 - **A ceiling caps a tier**: its account's limit. Past it a hot flush seals the segment cold (an `Auto` table) and a key-map partition is
   not loaded; on the hot tier it is also the maintenance sweep's demotion target (what `targetMemoryBytes` was).
+- **A whole table, and its write buffer.** `residency.table: { "pin": <bytes> }` keeps that many bytes of the table across all its tiers
+  (a tier's own pin sits inside it): the broker's release never takes the table below it. `residency.writeBuffer: { "pin": <bytes>,
+  "ceiling": <bytes or "<n>%"> }` reserves room for the table's rows not yet flushed — its writes are admitted into that room first, so
+  ingest into that table is not refused or kept waiting for memory while its rows fit there — and starts the table's flush when the
+  buffer's exact bytes reach the ceiling (a `Mutable` table's too); a ceiling refuses no write. The write buffer is emptied by its flush,
+  not released, so it takes no `"all"`, floor or priority.
 - **What would keeping it cost?** `GET /api/server/memory/accounts`' `residency` shows each table's tiers with their exact bytes, the
   pin held, the state (`pinned`, `aboveFloor`, `atCeiling`, `refused`, …), the last release and what releases have taken since the
   database opened — read it before declaring a pin.
