@@ -427,8 +427,12 @@ flushing as above).
 **An `aggregate`, `latestPerKey`, `firstPerKey`, `topNPerGroup` or `filter` rebuild is a batch build** (**MqConverge, next train**): a create, a
 `:refresh`, a pooled refresh, a requeued or a restart's rebuild reads the source in its one scan, and a few workers fold it, each
 holding a fixed few MB whatever the result's size — no accumulator of every group and nothing written to `_build_runs/`; groups
-that do not fit a worker go to partition files under the database's `tmp/batchfold/`, removed when the build ends (and at the next
-open after a crash that left no resume point, below). A `filter` folds nothing: its workers hand the rows the scan selects (its predicate is the scan's) to its
+that do not fit a worker go to partition files, removed when the build ends (and at the next open after a crash that left no resume
+point, below). (**MemExact, next train**) They are written where every query spills — the database's `tmp/spill`, or
+`Aouda:Spill:Directories` — through the same spill facility: their disk reserved 2 MiB at a time before it is written, the floor
+`Aouda:Spill:FloorBytes` kept free for the database's own writes, a full directory failing the build with `DISK_FULL` by name, at
+the reservation of the extent it could not have (not part-way through a write), and the bytes counted on the memory accounts. Before, they were
+files of the build's own under `tmp/batchfold/`, pre-sized to 256 KiB only. A `filter` folds nothing: its workers hand the rows the scan selects (its predicate is the scan's) to its
 writer, projected to its `selectColumns` and the source's key, as its build always wrote them. A `topNPerGroup` keeps each group's best
 `n` rows in its workers (ranked as it is maintained: the order value, then the source's key) and writes them once each. The rows a worker has finished and
 not yet written are held inside its fixed share too (a quarter of it), plus the memory the budget grants at once for the rows that keep a
@@ -438,7 +442,11 @@ few segments of their own. A build holds no more than its workers' shares and wh
 The finished groups and rows are written into segments as above. A result without a window has **each segment in its key order**, whichever worker or partition finished them (**MqConverge, next train**; until then a build on more than one worker wrote its workers' groups mixed, and its segments carried no key order for a read to use). The build reads the source's segments in the order of their keys (**MqConverge, next train**), so when their key ranges do not overlap each worker's result segments continue one another: a few segments a worker. **Rows still in the source's write buffer** — a trickle of commits landing during the build — are read first and their groups noted, and the segments are still folded in order: a group the buffer also holds is finished together with the buffer's rows (**MqConverge, next train**; until then one buffered row made every group fold by its key's hash, and a daily candle of two million groups was written in about a thousand segments). A buffer of more rows than a worker holds groups is not read first, and the build folds by hash. A build that folds by hash (overlapping segments, a grouping that skips the sort's first column, a large buffer) writes each of its partitions in key order as one run of segments — a few segments a partition, not one for each table of groups it merged (**MqConverge, next train**). A windowed result, whose segments are cut by time, is still written a segment a time slice in no key order, and so is a `topNPerGroup`'s, which is keyed by its source's key. Every query of these types over one source shares the scan.
 **A batch build resumes** (**MqConverge, next train**). It reads its source a few million rows at a time, and after each such
 chunk it checkpoints: the groups its workers hold go to their partition files, the result rows written so far are committed, and
-a resume point naming both and the source segments read is written under `tmp/batchfold/cursors/`. A build stopped for capacity
+a resume point naming both and the source segments read is written under `tmp/batchfold/cursors/`. (**MemExact, next train**) The
+partition files a resume point names are sealed at the checkpoint — each file's pages listed in it, checked by checksum, synced to disk —
+and are kept in the spill directory (a directory `durable-…` of the build's own) across a close or a crash while a resume point names
+them; a file whose list does not check makes the resume point unusable, and the build reads from the first row. A resume point of the
+format before this one is not used. A build stopped for capacity
 (refused memory, out of managed heap, the log full), by a close or by a crash keeps them, and its next attempt — the requeue, a
 `:refresh`, or the rebuild after a restart — reads only the segments it had not read. After a memory failure that attempt runs on
 at most half the workers. The resume point is not used, and the build reads its source from the first row (counted in
@@ -1865,7 +1873,8 @@ source table**, not just rows added since the last build.
 
 (**MqConverge, next train**) **Every rebuild is a batch build** ([§2.3.1](#where-a-materialized-querys-result-lives)), and its
 memory does not grow with the result: each of its workers holds a fixed share (4 MB at most, less under a small budget), and the
-groups that do not fit a worker go to partition files under the database's `tmp/batchfold/`, removed when the build ends. The
+groups that do not fit a worker go to partition files in the database's spill directory (**MemExact, next train**: `tmp/spill` or
+`Aouda:Spill:Directories`, as a query's; before, `tmp/batchfold/`), removed when the build ends. The
 first one or two workers may be drawn from the maintenance reserve, which holds two workers from a 128 MB share and one from 64 MB;
 with no room for the first, the rebuild is refused before it starts and requeued, as any rebuild is, and without room for a second
 it runs on one. A rebuild whose first worker can never fit the database's budget is not retried: the query goes to `Error` with
