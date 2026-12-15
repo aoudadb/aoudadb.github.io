@@ -1005,9 +1005,10 @@ finds no room is served its minimum from that reserve and gives it back when it 
 other classes' grants) is admitted against the full room, as before. On a 512 MB budget the reserve is 8 MiB, on 4 GB about
 20 MiB, from about 13 GB up 64 MiB. Size for it: a background grant can take at most the budget less both reserves.
 
-(**MqConverge, next train**) **A rebuild's growth is charged, not refused.** A materialized query's rebuild that has its grant
-no longer reserves its scan's growth outside it: a step that does not fit yields to waiting work of a higher class and is then
-charged on the budget and counted, so a rebuild finishes instead of failing and starting over.
+(**MqConverge, next train**) **A rebuild runs in its workers' fixed grants.** A materialized query's rebuild is a batch build: its
+memory is its workers' grants (each a fixed minimum, served first from the maintenance reserve), and room beyond them is taken only
+when it is free. A draw that is refused cuts the worker's run short and spills it to a partition file; it never fails the build or
+grows past the budget, so a rebuild finishes in a small fixed memory instead of failing and starting over.
 
 **The budget is the deployment's.** It is never lowered in-process any more: a host running short of memory, RSS above the
 budget or a full heap do not shrink it (the 512 MB host-availability floor and "tightening" are gone). Give the server a
