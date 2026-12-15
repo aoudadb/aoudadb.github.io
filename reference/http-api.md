@@ -1076,7 +1076,7 @@ table", since 0.9.0). The `error` names the column, its type and the clause: `AR
 | `TABLE_NOT_FOUND` | **404** | binding | `table` | A table that does not exist, a joined one included |
 | `PARTITION_FILTER_REQUIRED` | 400 | binding | the source | A partitioned source with no partition filter and no `crossPartitionAccess` |
 | `QUERY_AGGREGATE_OVERFLOW` | 400 | run | the aggregate | An exact `sum` outside its type |
-| `QUERY_SPILL_LIMIT_EXCEEDED` | 400 | run | the join being built or probed when it was reached | A query's spill files passed `Aouda:Query:MaxSpillBytes` — its joins' and (**MemExact, next train**) its group's or distinct's together, counted by the disk they reserve (2 MiB at a time) |
+| `QUERY_SPILL_LIMIT_EXCEEDED` | 400 | run | the join whose spill file met the bound; (**MemExact, next train**) none when it was the group's or distinct's | A query's spill files passed `Aouda:Query:MaxSpillBytes` — its joins' and (**MemExact, next train**) its group's or distinct's together, counted by the disk they reserve (2 MiB at a time) |
 | `RESULT_TOO_LARGE` | 400 | run | — | Only a frame export that is held and a principal-list page with `role` over the setting (**BL-2124, next train**) can reach it now; no query spec does ((**MemExact, next train**) the whole-result read of a materialized query that did is retired) |
 | `STATEMENT_TOO_LARGE` | 400 | run | `/group`, `/distinct` or `/orderBy`; none for another stage | A stage that alone exceeds what one request may hold. No `Retry-After` |
 | `MEMORY_BUDGET_EXCEEDED` | **503** + `Retry-After` | run | as `STATEMENT_TOO_LARGE` | Other work holds the memory; retry after `Retry-After` |
@@ -2520,7 +2520,7 @@ A whole table too large for pages — an export of every row — is not a query:
 
 A denied read — the caller's statements admit no row of a source — is an answer too: the `columns` and `types` of the spec, no `data` rows, `rowCount` 0 and zeroed `stats`.
 
-`stats.spilledBytes` is the bytes the query's joins (and, **MemExact, next train**, its group) wrote to temporary files when memory was short; it is omitted when nothing spilled.
+`stats.spilledBytes` is the bytes the query's joins (and, **MemExact, next train**, its group or distinct) wrote to temporary files when memory was short; it is omitted when nothing spilled.
 
 (**BL-035, 0.9.0**) **An [array column](../guides/array-columns.md)** is named in `types` by its array type (`"Double[]"`), and
 its cell in `data` is a JSON array, `null` for a null cell and `[]` for an empty one (a `Byte[]` cell is a base64 string, `""` when
