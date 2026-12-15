@@ -430,8 +430,8 @@ holding a fixed few MB whatever the result's size — no accumulator of every gr
 that do not fit a worker go to partition files, removed when the build ends (and at the next open after a crash that left no resume
 point, below). (**MemExact, next train**) They are written where every query spills — the database's `tmp/spill`, or
 `Aouda:Spill:Directories` — through the same spill facility: their disk reserved 2 MiB at a time before it is written, the floor
-`Aouda:Spill:FloorBytes` kept free for the database's own writes, a full directory refusing the build `507 DISK_FULL` by name (requeued,
-as a memory refusal is) rather than failing part-way through a write, and the bytes counted on the memory accounts. Before, they were
+`Aouda:Spill:FloorBytes` kept free for the database's own writes, a full directory failing the build with `DISK_FULL` by name, at
+the reservation of the extent it could not have (not part-way through a write), and the bytes counted on the memory accounts. Before, they were
 files of the build's own under `tmp/batchfold/`, pre-sized to 256 KiB only. A `filter` folds nothing: its workers hand the rows the scan selects (its predicate is the scan's) to its
 writer, projected to its `selectColumns` and the source's key, as its build always wrote them. A `topNPerGroup` keeps each group's best
 `n` rows in its workers (ranked as it is maintained: the order value, then the source's key) and writes them once each. The rows a worker has finished and
