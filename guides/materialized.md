@@ -890,7 +890,10 @@ its commit point, or a load its table's [deferred pass](#deferred-loads) still o
 into the result like any other batch (a holed query keeps taking them), and the hole's groups are repaired after the pass, with the
 load's rows in (**MqConverge, next train**; until then such a query was rebuilt whole, the load's rows with it, for a hole of a few
 groups). The status's `repairs` counts them
-(`started`, `groupsRepaired`, `rowsRead`; [Status response](../reference/http-api.md)) beside the whole rebuilds.
+(`started`, `groupsRepaired`, `rowsRead`; [Status response](../reference/http-api.md)) beside the whole rebuilds, and how each
+started repair ended (**MqConverge, next train**): `published`, `gaveBack` (it gave its memory grant back to an apply waiting for
+room, and is asked again), `deferred` (a load owns the query; asked again after the load's pass) or `abandoned` (healed by a whole
+rebuild). `started` is their sum, plus one while a repair runs.
 
 **One rule, and the status says its answer** (**WorkloadCore, 0.3.0**). Routing, a consistency token on a read of the
 query (`at_least`), and the status's `current` field all ask the same question: is the result current for a reader at this
@@ -2624,7 +2627,10 @@ Monitor first:
   build's resume point did not hold — the segment that changed or moved, the segment folded in key order that another now reaches into,
   a write buffer that was not probed, a resume point of another version — one line for each query counted in `restartsFromRowZero`),
   `ApplyWaited` (an apply's memory grant waited more than one sampling tick), `RequeueWaiting` (a rebuild refused memory, waiting on
-  its pool) — and at `Warning` `RebuildLoop` (three whole rebuilds in thirty minutes) and `GaveUp` (a rebuild refused for good, a
+  its pool), `RepairStarted` (the groups or partitions a repair reads, and its holes' causes) and one of its four ends —
+  `RepairPublished`, `RepairGaveBack` (its grant given back to an apply waiting for room; asked again), `RepairDeferred` (a load owns
+  the query; asked again after the load) or `RepairAbandoned` (why it did not publish; healed by a whole rebuild), so a repair's start
+  is never its last line (**MqConverge, next train**; the three ends that do not publish wrote nothing before) — and at `Warning` `RebuildLoop` (three whole rebuilds in thirty minutes) and `GaveUp` (a rebuild refused for good, a
   requeue abandoned). Each names the database, the query and its fields as a message template. At most one line per query and kind
   every 10 seconds; the next says how many it held back. Before, these were trace lines under `Aouda.EngineTrace`, held at `Warning`
   by the defaults: a query rebuilding in a loop wrote nothing. An embedded engine with no logger narrates them through `Trace`.
