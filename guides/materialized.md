@@ -2296,7 +2296,10 @@ What it costs is the caller's question, and visible:
   of the source, each scanned into the read's result and let go before the next — so a long history holds one piece at a
   time, as a stored read holds one segment. A single bucket that alone outgrows the read's ceiling is refused
   `400 STATEMENT_TOO_LARGE` with no `Retry-After`, as a stored read of that size is; one refused only because other work holds the
-  memory is `503` + `Retry-After` ([sizing](sizing.md#windowed-results)).
+  memory is `503` + `Retry-After` ([sizing](sizing.md#windowed-results)). (**MqConverge, next train**) The rows the read gathers
+  from the pieces are charged as they are gathered, beside the piece it holds: a read of the whole history that cannot fit its
+  ceiling is refused the same way part-way through its pieces, where it used to gather them uncharged and, at 200 million rows on a
+  1.5 GiB server, run the server out of heap. Page such a read with `orderBy` on the window column and a `limit`.
 - **A read ordered by the window column with a `LIMIT`** (a keyset page) computes only the pieces it needs, in its own
   direction. An unordered `LIMIT` that the stored part satisfies computes nothing.
 - A windowed query over another windowed result computes its part below `H` from its upstream's answer, which is complete by
