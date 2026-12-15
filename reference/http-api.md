@@ -6105,6 +6105,11 @@ Every edge must satisfy the `where` of the caller's `write` statements, checked 
 Breadth-first traversal: every node reachable from `startNodeId` within `hops` hops (default `1`), each once, the start node not
 included. Only the edges the `where` of the caller's `read` statements admits are followed. (**BL-1279, 0.9.0; BL-1464, 0.16.0**)
 
+(**MemExact, next train**) A traversal counts what it holds — the nodes it visited, each hop's frontier and the edges it read (a shortest
+path also each node's parent) — against the request's memory as it grows. Past it the request is refused `503 MEMORY_BUDGET_EXCEEDED`
+with `Retry-After`, or `400 STATEMENT_TOO_LARGE` when the traversal alone passes what one request may hold on an idle server, the message
+naming its `traverse` stage; the server goes on.
+
 ```json
 { "startNodeId": 1, "hops": 2 }
 ```
@@ -6118,7 +6123,8 @@ included. Only the edges the `where` of the caller's `read` statements admits ar
 The k-hop neighbourhood: every node reachable from `startNodeId` within `k` hops (`k` > 0), with its smallest hop distance
 (from 1; the start node not included), ordered by distance and then node id. The answer is column arrays: `nodeIds[i]` is at
 `hops[i]` hops (**Lead S12, 0.6.0; breaking**: it was `"nodes": [{"nodeId", "hops"}]`, one object per node). Only the edges the `where`
-of the caller's `read` statements admits are followed. (**BL-1279, 0.9.0; BL-1464, 0.16.0**)
+of the caller's `read` statements admits are followed. (**BL-1279, 0.9.0; BL-1464, 0.16.0**) Its memory is counted and refused as a
+traversal's (above; **MemExact, next train**).
 
 ```json
 { "startNodeId": 1, "k": 2 }
@@ -6132,7 +6138,8 @@ of the caller's `read` statements admits are followed. (**BL-1279, 0.9.0; BL-146
 
 The shortest path from node `a` to node `b`: the node ids along it, both ends included, or `[]` when there is none. A table
 created with `storeCsc: true` is searched from both ends. Only the edges the `where` of the caller's `read` statements admits are
-followed. (**BL-1279, 0.9.0; BL-1464, 0.16.0**)
+followed. (**BL-1279, 0.9.0; BL-1464, 0.16.0**) Its memory is counted and refused as a traversal's (above; **MemExact, next train**): a
+search with no path to find reads every node it can reach, so on a large graph it can be refused where it found nothing.
 
 ```json
 { "a": 1, "b": 4 }
