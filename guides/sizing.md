@@ -184,9 +184,15 @@ the page it replaced goes back when the last read that could still see it ends. 
 value beside the old one, and a chunk whose replaced values outweigh its live ones is rewritten, at the next write that touches it. A
 write is admitted where it always was — its request, before anything is logged — and its pages, for the bytes of the values it writes,
 are then taken even past the account's room, as its charge always was; only a pool or cgroup with no page left refuses them, before
-anything is logged. A flush gives the pages of the rows it wrote back (the flush's own copy of the rows it writes is charged at its
-exact bytes while it runs: its values and, for text and arrays, each value's object), and a buffer the flush emptied holds no page —
-also when a read was running during the flush: its pages go back within the governor's next sample, once the read has ended. A buffer
+anything is logged. A flush does not copy the rows it writes (**MemExact, next train**): it moves them, with their pages, out of the
+buffer into the flush — still on the write buffer's own accounts, still read by every query until the flush publishes them —
+and builds the segment from those pages a row group (8,192 rows) at a time, straight onto the table's hot-tier pages; a sort by the
+cluster columns reads those columns whole, the rest a group at a time. So while a flush runs, its rows are counted once in the buffer's
+pages and, as the segment is built, once more in the hot tier's — never on the process's managed heap (the copy it used to make, charged
+beside the pages, is gone). A flush that seals cold builds its segment on the write buffer's account instead and gives those pages back
+as soon as the cold segment is written. A flush that fails puts its rows back in front of the buffer, with their pages. When a flush
+completes it gives the pages of the rows it wrote back, and a buffer the flush emptied holds no page — also when a read was running
+during the flush: its pages go back within the governor's next sample, once the read has ended. A buffer
 restored at a restart from its shutdown snapshot is charged its pages, every column (it used to be charged nothing until its flush).
 
 **A batch build's workers are on pages** (**MemExact, next train**): a worker of a materialized query's batch build folds into group
