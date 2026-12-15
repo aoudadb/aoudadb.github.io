@@ -407,6 +407,7 @@ Aouda logs to the console, structured as JSON. Under systemd that is `journalctl
 | Live subscriptions on one WebSocket connection | `32` | `Aouda:WebSocket:MaxSubscriptionsPerConnection` |
 | Live subscriptions for one identity, across every connection | `128` | `Aouda:WebSocket:MaxSubscriptionsPerIdentity` |
 | Live connections (WebSocket and long-poll) for one identity (**BL-1383, 0.11.0**) | `16` | `Aouda:WebSocket:MaxConnectionsPerIdentity` |
+| Bytes one connection holds for a client that has not taken them — a WebSocket's pending sends; long-poll's queued changes, acks and errors (**MemExact, next train**; a snapshot's pages apart) — before it ends with `SLOW_CONSUMER` | `1048576` (1 MiB) | `Aouda:WebSocket:SlowConsumerMaxBufferedBytes` |
 | Subscribe attempts: bucket size per identity (**BL-1383, 0.11.0**) | `512` | `Aouda:WebSocket:SubscribeRate:Burst` |
 | Subscribe attempts: refill per second (**BL-1383, 0.11.0**) | `32` | `Aouda:WebSocket:SubscribeRate:RefillPerSecond` |
 | Data-plane permits per identity per window | `60` | `Aouda:IdentityQuota:PermitLimit` |
