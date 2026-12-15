@@ -84,9 +84,12 @@ Aouda treats `MaxTotalRamBytes` as a **process RSS ceiling**, not an advisory su
 >
 > **More rows need more when the results grow with them** (**MqConverge, next train**). The same load at 100 and 200 million rows
 > still converged at 1.5 GiB, but what it keeps resident grew: mostly the results' key maps (about 90 bytes per result row while
-> resident; here about 380 MiB at 50 million rows and 610 MiB at 200 million, as the minute and hour candles gained rows). At 200
-> million rows one refresh ran out of heap while writing its result beside those key maps; the server turned it into a deferral and
-> retried it. Leave room above the minimum for your results' rows, not only for the source's.
+> resident; here about 380 MiB at 50 million rows and 610–705 MiB at 200 million, as the minute and hour candles gained rows). The
+> 1.5 GiB minimum also holds at 200 million rows (**MqConverge, next train**): run alone on a 16-core host, the load, all twelve
+> builds at once (each source read once, every query current 144 s after the refresh) and six minutes of steady trickle ran with
+> no heap out-of-memory error and no write refused for memory, while the native reserve lowered the heap's limit to 1,216 MiB and
+> the key maps held up to 705 MiB of it. Leave room above the minimum for your results' rows, not only for the source's: at this
+> load and ceiling the key maps held more than half of the heap's limit.
 >
 > **Only an explicit ceiling is held this way (BL-983, 0.4.0).** The heap's limit is lowered at runtime only when
 > `MaxTotalRamBytes` is set — in configuration, with `--max-memory`, or by a live resize. A budget the server derives from the host
