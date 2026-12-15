@@ -171,17 +171,23 @@ on top, uncounted) the old estimate held. The ledger's `UnitWorkingMemory` charg
 pool or the cgroup full) is written without its key sidecars: the segment is then probed by reading it,
 correctly and more slowly. Sealing a hot segment to cold also no longer copies each of its columns whole before writing it.
 
-**The write buffer is on pages** (**MemExact, next train**): a table's buffered rows of every fixed-width column — the integers, floats,
-`Bool`, `Date`, `Timestamp`, `Guid` and both decimals — are pool pages, one page per chunk of 4,096 rows (4 KiB for a `Bool` or `Byte`,
-32 KiB for an 8-byte value, 64 KiB for a `Guid` or a `Decimal(p > 18, s)`), on the database's account `write-buffer.<class>` of the
-class that wrote them (`Ingest`, `Interactive`, `Bulk`, …; `GET /api/server/memory/accounts`: `basis: pages`, `category: HraAppend`).
-The ledger's `HraAppend` charge for those columns is those pages, exact — the estimate it replaced (a value's size times the rows)
-is gone for them; a text or array column's buffered values are still counted by their estimate until they move too. A read shares the
-pages instead of copying them, and a write to a page a read is using copies that page first, so a read sees the rows it started with;
-the page it replaced goes back when the last read that could still see it ends. A write is admitted where it always was — its
-request, before anything is logged — and its pages are then taken even past the account's room, as its charge always was; only a pool
-or cgroup with no page left refuses them, before anything is logged. A flush gives the pages of the rows it wrote back (the flush's
-own flat copy of the rows it writes is charged at its exact bytes while it runs), and a buffer the flush emptied holds no page.
+**The write buffer is on pages** (**MemExact, next train**): a table's buffered rows of every column are pool pages, in chunks of 4,096
+rows. A fixed-width column — the integers, floats, `Bool`, `Date`, `Timestamp`, `Guid` and both decimals — is one page per chunk (4 KiB
+for a `Bool` or `Byte`, 32 KiB for an 8-byte value, 64 KiB for a `Guid` or a `Decimal(p > 18, s)`). A text column holds each string as
+its UTF-8 bytes and an array column each cell as its encoded elements, in 4 KiB pages a chunk, beside one 16 KiB page of the rows'
+offsets (a short string costs its bytes and one or two more; a null costs nothing beyond its offset). The pages are on the database's
+account `write-buffer.<class>` of the class that wrote them (`Ingest`, `Interactive`, `Bulk`, …; `GET /api/server/memory/accounts`:
+`basis: pages`, `category: HraAppend`), and the ledger's `HraAppend` charge is those pages, exact: the estimates it replaced (a value's
+size times the rows; a string at 24 bytes plus two a character) are gone. A read shares the pages instead of copying them, and a write to
+rows a read is using copies their page (for text and arrays, only the page of offsets) first, so a read sees the rows it started with;
+the page it replaced goes back when the last read that could still see it ends. An update of a buffered string or array writes the new
+value beside the old one, and a chunk whose replaced values outweigh its live ones is rewritten, at the next write that touches it. A
+write is admitted where it always was — its request, before anything is logged — and its pages, for the bytes of the values it writes,
+are then taken even past the account's room, as its charge always was; only a pool or cgroup with no page left refuses them, before
+anything is logged. A flush gives the pages of the rows it wrote back (the flush's own copy of the rows it writes is charged at its
+exact bytes while it runs: its values and, for text and arrays, each value's object), and a buffer the flush emptied holds no page —
+also when a read was running during the flush: its pages go back within the governor's next sample, once the read has ended. A buffer
+restored at a restart from its shutdown snapshot is charged its pages, every column (it used to be charged nothing until its flush).
 
 **A batch build's workers are on pages** (**MemExact, next train**): a worker of a materialized query's batch build folds into group
 tables made of pool pages on its account `fold.worker.<i>`, a child of its grant's account, limited to the worker's share (4 MiB at
