@@ -1456,6 +1456,15 @@ fewer rows in one request, or have the operator raise the database's memory shar
 statement. Before, a write this large waited and was refused `503 MEMORY_BUDGET_EXCEEDED` with a `Retry-After`, every time, and a
 `retryPolicy` re-sent it to its bound. See the [error codes](../reference/http-api.md#request-validation-errors-4xx).
 
+**A read's spill refusals are not re-sent** (**MemExact, next train**). A query whose GROUP BY, DISTINCT or join spilled past the
+server's `Aouda:Query:MaxSpillBytes` is `400 QUERY_SPILL_LIMIT_EXCEEDED`, and one whose result passed `Aouda:Query:MaxResultRows`
+`400 RESULT_TOO_LARGE`: both are thrown as `AoudaValidationError` (they were a plain `AoudaApiError`) and never re-sent — narrow the
+query, or have the operator raise the bound. A query whose spill filled the server's spill directory is `507 DISK_FULL`, an
+`AoudaServerError` with `retryAfterSeconds` (30): a `retryPolicy` no longer re-sends it on its backoff, ignoring the `Retry-After`
+and filling the directory again at each attempt, and it does not count toward the circuit breaker. No `507` is re-sent, a read's or a
+write's; try again yourself once an operator has freed space. The C# client never re-sent a `507`. A `409 RESIDENCY_PIN_REFUSED` is
+an `AoudaConflictError` (it was a plain `AoudaApiError`).
+
 **A read whose materialized query's result was replaced while it was starting is `409 MQ_RESULT_REPLACED`**, thrown as
 `AoudaConflictError` and re-sent under a `retryPolicy`: nothing was read, and the next read is bound to the
 query's current result. The server answers it when the query was dropped and re-created with other columns during the read (or its
@@ -3139,7 +3148,8 @@ try {
   default is none) the client re-sends `trigger`, `restore` and `prune` only after a refusal that proves "not applied" — `503`
   `MEMORY_BUDGET_EXCEEDED`, `WAL_CAPACITY_EXCEEDED`, `SERVER_STARTING`, `SETUP_REQUIRED`, `429 SERVER_AT_CAPACITY` — or a connection that
   never opened, so these two reach your code: retry after `Retry-After` yourself. `setSchedule` and `setRetention` replace the whole value,
-  so a repeat changes nothing, and they are re-sent after any transient failure, these two included.
+  so a repeat changes nothing, and they are re-sent after any transient failure, `WAL_FAILED` included — (**MemExact, next train**) not
+  `DISK_FULL`: no `507` is re-sent.
 - **A restore that succeeded clears the consistency tokens of the client that ran it**, for every database. A restore
   rewinds the node; a token from before it is ahead of the node, and every read carrying it answers `409 TOKEN_UNSATISFIED` — again and
   again — until it is discarded. A refused restore changes nothing; nor does one whose answer never came (a timeout, a lost connection):

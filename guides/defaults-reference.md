@@ -130,6 +130,21 @@ ignores a key nothing reads, so a deployment still carrying a removed key — `H
 naming its full path (`Aouda:Memory:HotDrainAccelerationEnabled is not a known setting and is ignored: nothing reads it. …`).
 The server starts as before; remove the key.
 
+### A table's residency (**MemExact, next train**) {#residency}
+
+What a table's tiers do when its policy declares no `residency.<tier>` — the default for every table. A declaration is per table, in
+its policy (`PUT …/tables/{name}/policy`, or a create's `policy`), not server configuration; see
+[Residency per tier](../reference/http-api.md#residency-per-tier) for what each member does.
+
+| Declaration | Default | Notes |
+|---|---|---|
+| `pin` (every tier, and `table`) | none | Nothing is reserved: the tier's bytes take no room ahead of other work, and the broker may release all of them. |
+| `floor` | none | No tier is kept back from the broker's first pass. |
+| `priority` | `0` | Inside a release cost class, equal priorities are released oldest first. |
+| `hot.ceiling` | none: an `Auto` table's demotion target is the per-table hot budget `T18` ([Memory](#memory-maxtotalrambytes-and-what-it-splits-into), above); a `HotOnly` table's own write budget is the database's hot ceiling `T10` | With no ceiling the tier account has no limit of its own; the database's hot ceiling still admits each flush. |
+| `keyMap.ceiling`, `keyCache.ceiling` | none | No limit of the tier's own; a key cache is still bounded by the database's `T13` aggregate. |
+| `writeBuffer.ceiling` | none | The table's flush starts at its seal thresholds and `memoryIntent`, as before. |
+
 ---
 
 ## Durability (**Lead S26, 0.6.0**)
