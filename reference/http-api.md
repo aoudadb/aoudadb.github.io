@@ -5085,7 +5085,7 @@ schema file owns both. Restate them and change only the residency fields, or cha
 | `storageTemperature` | string? | `Auto`, `HotOnly` or `ColdPreferred`. Omitted = unchanged when the body sets any other policy member (see below). |
 | `retention` | object? | (**Horizon, 0.5.0**) `{ "keep": "30d" }`: declares or changes the table's [retention](../guides/retention.md). Omitted = unchanged. A body that sets only `retention` may leave `storageTemperature` out (the temperature is kept). Once declared, retention **cannot be removed**: an omitted or `null` `retention` leaves it as it is (only the embedded `SetTablePolicyAsync` refuses a policy without it); a longer `keep` leaves the horizon where it is. Refused (`400`) on a table whose first cluster column is not a `Timestamp` or `Date`, on a table a windowed query completes from, and on a table a query reads that does not group by the retention column (BL-1060). |
 | `memoryRowCap` | integer? | Cap on resident (hot) rows for this table. |
-| `residency` | object? | (**MemExact, next train**) The table's residency declared per tier — `hot` (its hot segments), `keyMap` (its cold key map), `keyCache` (its write path's key cache) — each `{ "pin", "floor", "ceiling", "priority" }`; see [Residency per tier](#residency-per-tier) below. A tier given replaces that tier's declaration, `{}` clears it, a tier not given is unchanged. |
+| `residency` | object? | (**MemExact, next train**) The table's residency declared per tier — `hot` (its hot segments), `keyMap` (its cold key map), `keyCache` (its write path's key cache), `writeBuffer` (its rows not yet flushed: `pin`, `ceiling`) — each `{ "pin", "floor", "ceiling", "priority" }`, and `table` (the whole table: `pin`); see [Residency per tier](#residency-per-tier) below. A tier given replaces that tier's declaration, `{}` clears it, a tier not given is unchanged. |
 | `memoryFilter` | string? | JSON predicate naming which rows are preferred-hot. Operators: `eq`, `ne`, `lt`, `lte`, `gt`, `gte`. Affects demotion *ordering* only: a segment whose statistics rule out every row for the filter is demoted first. (**ColumnarRead S14, 0.3.0**: the server now applies it; before, the preference only ever took effect in the engine's tests.) |
 | `hotOnlyBackstop` | string? | What happens when honouring a `HotOnly` pin would breach the ceiling: `RefuseWrites` (default) or `DemoteAnyway`. |
 | `memoryIntent` | string? | (**StudioControl S03, next train**) The in-memory representation intent: `Auto` (default — the engine keeps a mutation-heavy table's write buffer mutable and seals an append-mostly one), `Mutable` (never sealed to immutable hot segments) or `Immutable` (sealed eagerly), any case. |
@@ -5108,9 +5108,9 @@ unchanged*. `0` **clears** a `memoryRowCap`; `""` clears a `memoryFilter`; `{}` 
 sentinel.
 
 <a id="residency-per-tier"></a>
-**Residency per tier** (**MemExact, next train**; ADR 0083 `D-5`). Each of a table's tiers is an account of its own in the server's
-memory tree (`pool/<database>/hot-tier/table.<id>`, `…/key-maps/table.<id>`, `…/key-cache/table.<id>`), so its bytes are exact, and a
-declaration acts on that account:
+**Residency per tier** (**MemExact, next train**; ADR 0083 `D-2`, `D-5`). Each table is an account of its own in the server's memory
+tree, and each of its tiers an account under it (`pool/<database>/table.<id>`, and `…/table.<id>/hot`, `…/key-map`, `…/key-cache`,
+`…/write-buffer`), so the table's bytes and each tier's are exact, and a declaration acts on that account:
 
 | Member | Form | What it does |
 |---|---|---|
@@ -5121,8 +5121,14 @@ declaration acts on that account:
 
 A percentage is of the database's memory budget, resolved when declared, at open and when the budget moves. A `pin` is not a percentage;
 `floor` and `ceiling` are not `"all"`; a floor above its ceiling, a pin above its ceiling, and `pin: "all"` with a ceiling are `400`; a
-`ColdPreferred` table declares no `hot` tier (`400`). The write buffer is not yet a tier you declare (its text and array columns are not yet
-counted exactly). A [materialized query](../guides/materialized.md)'s residency is its result table's: declare it here, on the result's
+`ColdPreferred` table declares no `hot` tier (`400`).
+
+Two declarations are not a released tier's, and take fewer members:
+
+| Declaration | Members | What it does |
+|---|---|---|
+| `writeBuffer` | `pin` (bytes), `ceiling` (bytes or `"<n>%"`) | The rows not yet flushed. **`pin`**: room reserved for them, admitted or refused at the declaration like any pin; a write to the table is admitted into that room first, so it is not refused or kept waiting for memory while its rows fit there, even when the database is otherwise full. **`ceiling`**: where the table's flush starts, on the buffer's exact bytes — whatever its seal thresholds and `memoryIntent` say (a `Mutable` table's too), one flush batch a maintenance cycle until the buffer is back under it. It refuses no write: a write past it is paced by the flush debt as every write is. The write buffer is emptied by its flush, which is what makes its rows durable in segments, never released by the broker, so `pin: "all"`, `floor` and `priority` are `400`. |
+| `table` | `pin` (bytes) | The whole table: the table's account's minimum, kept across all its tiers — the broker's release of its hot tier, key map or key cache never takes the table's held bytes below it, its write buffer's bytes counted in. Admitted or refused (`409 RESIDENCY_PIN_REFUSED`) like any pin; a tier's own pin sits inside it. `pin: "all"`, a percentage, `floor`, `ceiling` and `priority` are `400`: declare them on the tiers. | A [materialized query](../guides/materialized.md)'s residency is its result table's: declare it here, on the result's
 name; a rebuild carries it (the build table reserves nothing of its own: the result's pin is held by the generation readers see, and by the new one once the old has gone). [`GET /api/server/memory/accounts`](#get-apiservermemoryaccounts-memexact-next-train) explains each table's tiers.
 
 ⚠️ **`memoryRowCap` and `memoryFilter` are enforced on `Auto` tables only.** On
@@ -6639,7 +6645,8 @@ charges of the parts not yet on pages are accounts too, each saying what its num
 | `timestamp` | string | When the tree was read. |
 | `residency` | object | (**MemExact, next train**; ADR 0083 `D-5`) Per database, every table with a [residency declaration](#residency-per-tier) or bytes on a tier: `table`, `tableId`, `tiers` (below). |
 
-A **tier** of `residency`: `tier` (`hot`, `keyMap`, `keyCache`), `declared` (the declaration, as on the policy; null when none),
+A **tier** of `residency`: `tier` (`hot`, `keyMap`, `keyCache`, `writeBuffer`, or `table` — the whole table's account, its `heldBytes`
+the sum of its tiers'; every table with an account has one), `declared` (the declaration, as on the policy; null when none),
 `heldBytes`, `minimumBytes` (the pin held), `limitBytes` (the ceiling; null when none) and `peakBytes` — the tier account's, exact —
 `floorBytes` and `ceilingBytes` (resolved: a percentage in bytes), `state` — why it is or is not resident: `default` (nothing declared:
 the temperature decides), `pinned` (it holds no more than its pin), `pinnedAll`, `withinFloor` (released only after every tier above its

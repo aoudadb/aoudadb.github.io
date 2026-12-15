@@ -2022,14 +2022,16 @@ that sets any of them may omit `storageTemperature` (the temperature is kept). S
 [the HTTP API](../reference/http-api.md#put-apidatabasesdbtablesnamepolicy). Omitted is unchanged; `0` clears a cap and returns a seal
 threshold to its default; `''` clears the filter. The returned `TablePolicy` carries `memoryIntent`, `sealRows` and `sealBytes`.
 
-**Residency per tier** (**MemExact, next train**; aouda ADR 0083 `D-5`): `residency` is `{ hot?, keyMap?, keyCache? }`, each a
+**Residency per tier** (**MemExact, next train**; aouda ADR 0083 `D-5`): `residency` is `{ hot?, keyMap?, keyCache?, writeBuffer?, table? }`, each a
 `ResidencyDeclaration` — `pin` (`'all'` or a number of bytes: a reservation in the server's memory tree), `floor` and `ceiling` (bytes, or
 `` `${n}%` `` of the database's memory budget) and `priority` (higher is released later). A tier given replaces its declaration, `{}` clears
 it, a tier not given is unchanged; `TablePolicy.residency.hot` (`.keyMap`, `.keyCache`) reads them back. A pin that does not fit is an
 `AoudaApiError` coded `RESIDENCY_PIN_REFUSED` (409), with the numbers in its message, and nothing was written. **`targetMemoryBytes` is
 removed**, with no alias: it is `residency.hot.ceiling`. `client.admin.server.memoryAccounts()` returns `residency`: per database, each
 table's tiers (`MemoryTierResidency`) with their exact bytes, the pin held (`minimumBytes`), a `state` (`pinned`, `pinnedAll`,
-`withinFloor`, `aboveFloor`, `atCeiling`, `refused`, `default`), the last release and the last refused pin.
+`withinFloor`, `aboveFloor`, `atCeiling`, `refused`, `default`), the last release and the last refused pin. `writeBuffer` takes a `pin`
+(room its writes are admitted into) and a `ceiling` (where its flush starts); `table` takes a `pin` kept across all the table's tiers; a
+tier's `tier` is then `'writeBuffer'` or `'table'` in the explanation.
 
 ```typescript
 await client.tables.updatePolicy('quotes', { residency: { hot: { pin: 256 * 1024 * 1024, floor: '10%', priority: 10 }, keyMap: { pin: 'all' } } });
