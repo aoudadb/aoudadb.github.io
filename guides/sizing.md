@@ -1141,7 +1141,7 @@ next step does not fit the grant depends on the stage:
 |---|---|---|
 | a **join's build side** (and the key set of a `semi` / `anti` join) | the build input's projected key and payload columns, and the hash index over the keys. Held until the probe ends | **it spills to disk and still answers.** A join is never refused for its memory grant (only past `MaxSpillBytes`, below) |
 | a `cross` join's held side | that side's columns | spills block by block; refused `400 QUERY_CROSS_JOIN_TOO_LARGE` past 10 000 000 emitted row pairs (a count of the rows the caller may read) |
-| `group` | the groups seen | (**MemExact, next train**) **it spills to disk and still answers** when every aggregate is `count`, `sum`, `avg`, `min`, `max`, `first` or `last` (below). A group with `countDistinct`, `median`, `percentile`, `percentileDisc`, `stddev`, `stddevPop` or a `pick` has no spill path yet: refused (below) |
+| `group` | the groups seen | (**MemExact, next train**) **it spills to disk and still answers**, whatever its aggregates (below): `count`, `sum`, `avg`, `min`, `max`, `first`, `last`, `stddev`, `stddevPop`, `countDistinct`, `median`, `percentile`, `percentileDisc`, and a `pick`'s chosen rows. A single group whose `countDistinct` values or percentile values do not fit the grant on their own is refused (below): a group is not split by its key |
 | `distinct` | the distinct rows seen | (**MemExact, next train**) **it spills to disk and still answers** (below) |
 | `orderBy` with a page | `offset + limit` rows | refused (below) |
 | the result | the page's rows | refused (below) |
@@ -1171,13 +1171,20 @@ type, `inner` to `anti`).
   The plan lowers it, and then the degree of parallelism, until the batches in flight are at most a quarter of what the request
   may hold, so a small grant makes a join slower, not larger.
 
-**A group spills while it reads, too** (**MemExact, next train**). When its groups would pass their share of the grant (half of what the
+**A group spills while it reads, too** (**MemExact, next train**). When its groups would pass their share of the grant (a quarter of what the
 request's ceiling leaves, divided among the scan's workers) — or a step is refused — a worker writes the groups it holds, keys and each
 aggregate's running state, to 64 partitions by the hash of the key, and goes on with an empty table. After the scan each partition is read
 back and merged alone, and a partition that still does not fit is split on the next bits of the hash (at most three levels). The answer is
-the one a group that never spilled gives; the cost is disk I/O. A `distinct` spills the same way, each row with the place it was first
+the one a group that never spilled gives; the cost is disk I/O. (**MemExact, next train**) A `countDistinct` writes each group's distinct
+values with it, a `median` / `percentile` / `percentileDisc` each group's kept values, and a `pick` each group's chosen rows (up to its
+`n`): they come back with their group and are combined as two workers' partial groups are. A `distinct` spills the same way, each row with the place it was first
 read: an ordered `distinct` ranks every partition's first rows by its order, an unordered one keeps the rows first read — the same rows
 in the same order as a `distinct` that never spilled.
+
+**A graph traversal is charged, and refused by name** (**MemExact, next train**). `edges:traverse`, `edges:khop` and `edges:shortest-path`
+count what they hold — the nodes visited, each hop's frontier, the parent of each node a shortest path keeps, and the edges each hop read —
+against the request's memory as they grow; a traversal past it is refused like a stage that cannot spill (below), naming its `traverse`
+stage, and nothing else on the server is affected. Before, a traversal over a large graph held all of it with no limit.
 
 **A stage that cannot spill is refused with one of two codes**, by why: `400 STATEMENT_TOO_LARGE` (no `Retry-After`) when the stage's
 state alone passes the most one request may hold on an idle server, so the same query is refused the same way on any retry;
