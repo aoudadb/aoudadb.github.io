@@ -892,7 +892,9 @@ load's rows in (**MqConverge, next train**; until then such a query was rebuilt 
 groups). The status's `repairs` counts them
 (`started`, `groupsRepaired`, `rowsRead`; [Status response](../reference/http-api.md)) beside the whole rebuilds, and how each
 started repair ended (**MqConverge, next train**): `published`, `gaveBack` (it gave its memory grant back to an apply waiting for
-room, and is asked again), `deferred` (a load owns the query; asked again after the load's pass) or `abandoned` (healed by a whole
+room, and is asked again once that apply's wait for memory has ended; or the log refused its publish above its line, and it is asked
+again once the log is below it — it never waits for either holding its grant, and never reads the source again while the apply
+waits), `deferred` (a load owns the query; asked again after the load's pass) or `abandoned` (healed by a whole
 rebuild). `started` is their sum, plus one while a repair runs.
 
 **One rule, and the status says its answer** (**WorkloadCore, 0.3.0**). Routing, a consistency token on a read of the
@@ -2628,7 +2630,8 @@ Monitor first:
   a write buffer that was not probed, a resume point of another version — one line for each query counted in `restartsFromRowZero`),
   `ApplyWaited` (an apply's memory grant waited more than one sampling tick), `RequeueWaiting` (a rebuild refused memory, waiting on
   its pool), `RepairStarted` (the groups or partitions a repair reads, and its holes' causes) and one of its four ends —
-  `RepairPublished`, `RepairGaveBack` (its grant given back to an apply waiting for room; asked again), `RepairDeferred` (a load owns
+  `RepairPublished`, `RepairGaveBack` (its grant given back to an apply waiting for room, asked again once that apply's wait has
+  ended; or to the log, which refused its publish, asked again once the log is below its line), `RepairDeferred` (a load owns
   the query; asked again after the load) or `RepairAbandoned` (why it did not publish; healed by a whole rebuild), so a repair's start
   is never its last line (**MqConverge, next train**; the three ends that do not publish wrote nothing before) — and at `Warning` `RebuildLoop` (three whole rebuilds in thirty minutes) and `GaveUp` (a rebuild refused for good, a
   requeue abandoned). Each names the database, the query and its fields as a message template. At most one line per query and kind
