@@ -182,12 +182,12 @@ If you do nothing beyond default server config:
   - Server-level coordination via `ServerMemoryBudgetManager` and `/api/server/memory`.
 - Public policy APIs:
   - REST/Protocol + TypeScript client support table create/update for `storageTemperature`.
-  - REST/Protocol support for `memoryFilter`, `memoryRowCap` and `targetMemoryBytes` — all readable and settable via the existing table create and update-policy endpoints (BL-091).
-  - A residency request takes `memoryFilter`, `memoryRowCap`, `targetMemoryBytes` and `hotOnlyBackstop`; to keep a table resident, set `storageTemperature: HotOnly`. A member the body does not have is `400 REQUEST_MEMBER_UNKNOWN`, naming it. On-disk catalogs and replicated DDL frames carry no other residency member.
+  - REST/Protocol support for `memoryFilter`, `memoryRowCap` and `residency.hot.ceiling` — all readable and settable via the existing table create and update-policy endpoints (BL-091).
+  - A residency request takes `memoryFilter`, `memoryRowCap`, `residency.hot.ceiling` and `hotOnlyBackstop`; to keep a table resident, set `storageTemperature: HotOnly`. A member the body does not have is `400 REQUEST_MEMBER_UNKNOWN`, naming it. On-disk catalogs and replicated DDL frames carry no other residency member.
 - Filter-based partial residency (BL-091):
   - `ResidencyPolicy.MemoryFilter` — JSON predicate grammar (segment-granularity). Validated at catalog write time; enforced during maintenance sweeps by preferring to demote segments provably unable to match the filter. (**ColumnarRead, 0.3.0**) A segment is "provably unable to match" when every row group of it is ruled out by its footer statistics — the same classifier the query scan prunes with; a segment without statistics for a filter column is kept. Before this, the server's maintenance worker was built without the page store the old check needed, so the preference never applied outside tests; it now does.
   - `ResidencyPolicy.MemoryRowCap` — per-table cap on resident (hot) row count. Enforced in the periodic maintenance sweep independently of the byte budget.
-  - `ResidencyPolicy.TargetMemoryBytes` — per-table hot-byte budget wired to the existing `MemoryBudgetManager` per-table limit mechanism, overriding the global `AutoHotByteBudgetBytes` for that table.
+  - `ResidencyPolicy.Hot.Ceiling` — per-table hot-byte budget wired to the existing `MemoryBudgetManager` per-table limit mechanism, overriding the global `AutoHotByteBudgetBytes` for that table.
   - ~~`HotColdInspector.GetSegmentResidencyExplanation`~~ — removed (**ColumnarRead, 0.3.0**): an in-process diagnostics class with no caller in the server or either SDK.
   - `Perf` counters: `MemoryFilterDemotionsPrioritized`, `RowCapDemotions`.
 
@@ -206,8 +206,8 @@ From ADR intent and follow-up planning, not shipped as end-to-end behavior:
   - Row/page-granularity temperature (segment remains the enforcement unit; BL-125 for promotion-side filter awareness).
   - `LIKE`, `IN`, `IS NULL` operators in `MemoryFilter` (v1 supports `eq`/`ne`/`lt`/`lte`/`gt`/`gte` only).
   - Cross-table or database-wide row/byte caps.
-  - `MemoryFilter`/`MemoryRowCap`/`TargetMemoryBytes` enforcement on `HotOnly`/`ColdPreferred` tables (fields are silently ignored on those policies today — BL-126 for a future validation/warning).
-  - Reactive `MemoryBudgetManager` pressure path wired to `TargetMemoryBytes`/`MemoryRowCap` (BL-124 — today only the periodic maintenance sweep enforces these).
+  - `MemoryFilter`/`MemoryRowCap`/`Hot.Ceiling` enforcement on `HotOnly`/`ColdPreferred` tables (fields are silently ignored on those policies today — BL-126 for a future validation/warning).
+  - Reactive `MemoryBudgetManager` pressure path wired to `Hot.Ceiling`/`MemoryRowCap` (BL-124 — today only the periodic maintenance sweep enforces these).
   - Studio UI for filter-based residency controls.
 
 ## 2.5 Phase coverage matrix
@@ -289,12 +289,12 @@ From ADR intent and follow-up planning, not shipped as end-to-end behavior:
 
 - **`MemoryRowCap`** (`long? > 0`) — per-table cap on hot resident row count. The maintenance sweep sums `HotSegmentInfo.RowCount` per table; when the sum exceeds the cap, segments are demoted until the row count settles at or below the cap. ⚠️ **Ordering is coldest-first, not oldest-first:** segments rank by `(couldMatchFilter, lastAccessUtc, createdUtc)` — the `MemoryFilter` partition first, then **least recently read**, with age only as a tie-break. Any expectation that demotion is age-ordered is now wrong.
 
-- **`TargetMemoryBytes`** (`long? > 0`) — per-table hot-byte budget, overriding the global `AutoHotByteBudgetBytes` for that table. Wired to the existing `MemoryBudgetManager.SetTableHotLimit` mechanism.
+- **`Hot.Ceiling`** (bytes or a percentage of the database budget; **MemExact, next train** — it was `targetMemoryBytes`, removed with no alias) — per-table hot-byte budget, overriding the global `AutoHotByteBudgetBytes` for that table, and the limit of the table's hot account (a flush past it seals cold). With it, `Residency.Hot` declares a `pin` (a reservation, refused `409 RESIDENCY_PIN_REFUSED` when it does not fit), a `floor` and a `priority` that order the broker's release, and the key map and key cache tiers take the same declaration: see [Residency per tier](../reference/http-api.md#residency-per-tier).
 
 **Key behavioral rules (BL-091):**
 
 - "Ordering not eligibility": `MemoryFilter` never prevents a segment from being demoted if the table is genuinely over budget or row-cap. It only influences *which* segment gets picked first.
-- OR semantics for dual caps: if both `MemoryRowCap` and `TargetMemoryBytes` are set, exceeding *either* triggers demotion; demotion continues until *both* are satisfied.
+- OR semantics for dual caps: if both `MemoryRowCap` and `Hot.Ceiling` are set, exceeding *either* triggers demotion; demotion continues until *both* are satisfied.
 - Pinned segments (`storageTemperature: HotOnly`) are never demoted by filter/cap logic.
 
 ### When a pin cannot be honoured
@@ -310,9 +310,9 @@ From ADR intent and follow-up planning, not shipped as end-to-end behavior:
 
 ### What per-table residency actually enforces
 
-Per-table residency is a **convergence target reached by a periodic sweep**, not an instantaneous ceiling. `TargetMemoryBytes`, `MemoryRowCap` and `MemoryFilter` are read by the maintenance sweep, which demotes the table's coldest segments until the table is back under target — so a burst can exceed the target between sweeps. The **process** ceiling is the hard one.
+Per-table residency is a **convergence target reached by a periodic sweep**, not an instantaneous ceiling. `Hot.Ceiling`, `MemoryRowCap` and `MemoryFilter` are read by the maintenance sweep, which demotes the table's coldest segments until the table is back under target — so a burst can exceed the target between sweeps. The **process** ceiling is the hard one.
 - `HotOnly` and `ColdPreferred` tables ignore these fields in v1; the fields persist in the catalog and are validated at write time, but enforcement only applies to `Auto`-policy tables.
-- The periodic maintenance sweep is the only enforcement path. The reactive `MemoryBudgetManager` pressure path is not yet wired to per-table `TargetMemoryBytes`/`MemoryRowCap` (BL-124).
+- The periodic maintenance sweep is the only enforcement path. The reactive `MemoryBudgetManager` pressure path is not yet wired to per-table `Hot.Ceiling`/`MemoryRowCap` (BL-124).
 - A `MemoryFilter` parse failure at runtime (e.g. future grammar migration) is handled gracefully: the sweep falls back to `CreatedUtc`-only ordering for that table, never throws out of the sweep.
 
 **Invariants:**
@@ -321,7 +321,7 @@ Per-table residency is a **convergence target reached by a periodic sweep**, not
 - Demotion/promotion are explicit transitions, not implicit process-lifecycle side effects.
 - `memory` tables (`MemoryOnly` before Lead S26) produce zero disk writes. No `.hot`, `.col`, `.hra`, or WAL records.
 - WAL records contain only concrete resolved values — never unevaluated expression ASTs.
-- All three residency fields (`MemoryFilter`, `MemoryRowCap`, `TargetMemoryBytes`) are validated at catalog write time; unsupported operators or column names are rejected with a descriptive error before any mutation.
+- All three residency fields (`MemoryFilter`, `MemoryRowCap`, `Hot.Ceiling`) are validated at catalog write time; unsupported operators or column names are rejected with a descriptive error before any mutation.
 
 ### Materialized query result tables are subject to all of this {#mq-result-tables}
 
@@ -338,9 +338,9 @@ choose something else.
 ⚠️ **Declaring `HotOnly` on a result table costs what any pin costs**, and two of those costs are
 easy to miss on a table you did not create by hand:
 
-- **`TargetMemoryBytes` / `MemoryRowCap` / `MemoryFilter` are ignored on it.** Per the bullet above,
-  enforcement is `Auto`-only — so a row cap on a pinned result table validates, persists and does
-  nothing.
+- **`MemoryRowCap` / `MemoryFilter` are ignored on it.** Per the bullet above, their enforcement is
+  `Auto`-only — so a row cap on a pinned result table validates, persists and does nothing. Its hot ceiling
+  (`residency.hot.ceiling`) is its own budget and its account's limit (**MemExact, next train**).
 - **It is skipped for demotion, and its cold segments are re-promoted**, so the sweep cannot reclaim
   there under pressure. Its bytes also come off the ceiling the rest of the database is admitted
   against — `pinnedHotBytes` on `GET /api/server/memory` is how much.
@@ -481,7 +481,7 @@ Primary proving tests:
 
 1. `HotColdMaintenanceWorker.RunOnceAsync()` builds both `hotBytesByTable` and `hotRowsByTable` (summing `HotSegmentInfo.ApproximateBytes` and `.RowCount` per table respectively).
 2. For each `Auto`-policy table:
-   a. Per-table byte budget = `tableEntry.Policy.Residency.TargetMemoryBytes ?? globalAutoByteBudget`.
+   a. Per-table byte budget = `the hot tier's declared ceiling (resolved; a percentage of the database budget) ?? globalAutoByteBudget`.
    b. Per-table row cap = `tableEntry.Policy.Residency.MemoryRowCap` (null = no row-cap enforcement).
    c. If `MemoryFilter` is non-null: parse once via `MemoryFilterGrammar.TryParse`. On failure, log and fall back to `CreatedUtc`-only ordering.
    d. For each sealed, unpinned, non-cooldown candidate segment: call `FilterDrivenDemotion.CouldMatch(...)`, which classifies every row group of the segment's footer statistics with the scan's `RowGroupClassifier` (**ColumnarRead, 0.3.0**); it used `MemoryFilterSegmentEvaluator` and `PagePruner.CanSkipEntireSegment`. Segments where `couldMatch = false` (provably non-matching) are sorted first; within each group, oldest `CreatedUtc` first.
@@ -501,15 +501,15 @@ Primary proving tests:
 
 ### Walk-through F: Policy create/update with partial residency fields (BL-091)
 
-1. Client sends `POST /api/databases/{db}/tables` (create) or `PUT /api/databases/{db}/tables/{name}/policy` (update) with a JSON body that may include any of `memoryFilter`, `memoryRowCap`, `targetMemoryBytes`, `hotOnlyBackstop`.
+1. Client sends `POST /api/databases/{db}/tables` (create) or `PUT /api/databases/{db}/tables/{name}/policy` (update) with a JSON body that may include any of `memoryFilter`, `memoryRowCap`, `residency.hot.ceiling`, `hotOnlyBackstop`.
 2. `TablesController` reads the new fields from `CreatePolicyRequest` or `UpdatePolicyRequest`.
-   - For update-policy: sentinel convention distinguishes "omitted" (leave unchanged) from "explicit clear": `""` clears `memoryFilter`; `0` clears `memoryRowCap` or `targetMemoryBytes`. A positive value sets the field; null/omitted leaves the current value.
+   - For update-policy: sentinel convention distinguishes "omitted" (leave unchanged) from "explicit clear": `""` clears `memoryFilter`; `0` clears `memoryRowCap`; `{}` clears a residency tier (`"residency": { "hot": {} }`). A positive value sets the field; null/omitted leaves the current value.
 3. Controller calls `engine.Catalog.CreateTableAsync` or `SetTablePolicyAsync` with the constructed `TablePolicy` (including the updated `Residency`).
 4. Inside `CatalogApi`, `ValidateResidencyPolicy(residency, columns)` runs before any snapshot mutation:
    - Parses `MemoryFilter` (if non-null) via `MemoryFilterGrammar.Parse(json, columnsByName)`. On failure, throws `MemoryFilterParseException`; the controller catches this (as `ArgumentException`, since `MemoryFilterParseException` derives from it) and returns `400 BadRequest` with `ErrorCodes.InvalidRequest` and the exception message.
    - Validates `MemoryRowCap > 0` and `TargetMemoryBytes > 0` (zero or negative → `ArgumentOutOfRangeException` → controller catches → `400`).
 5. On success, the policy (including the three new fields) persists through `CatalogStore` like any other `TablePolicy` field. Round-trips across restart (serialised as part of `TableEntry`).
-6. `MapToPolicyDetailResponse` includes the three new fields in `ResidencyDetailResponse` (`memoryFilter`, `memoryRowCap`, `targetMemoryBytes`) on all policy read paths.
+6. `MapToPolicyDetailResponse` includes the three new fields in `ResidencyDetailResponse` (`memoryFilter`, `memoryRowCap`, `residency.hot.ceiling`) on all policy read paths.
 
 Primary code anchors:
 
@@ -547,7 +547,8 @@ Primary proving tests:
 | `UpdatePolicyRequest.storageTemperature` | string | none (required) | `Auto`, `HotOnly`, `ColdPreferred` | HTTP update-policy body | Per-table policy update |
 | `ResidencyPolicy.MemoryFilter` | string? | `null` | JSON predicate or `null` | HTTP create-table body, HTTP update-policy body, Catalog/.NET | v1 grammar: `{"and":[…]}` or `{"or":[…]}`; operators: `eq`/`ne`/`lt`/`lte`/`gt`/`gte`. Validated at write time; unsupported operators or columns rejected. On update-policy: `""` = explicit clear. Null = no filter active. Affects demotion ordering only. |
 | `ResidencyPolicy.MemoryRowCap` | long? | `null` | `> 0` or `null` | HTTP create-table body, HTTP update-policy body, Catalog/.NET | 0 or negative rejected at write time. On update-policy: `0` = explicit clear. Null = no row cap. Enforced in periodic maintenance sweep for `Auto`-policy tables. |
-| `ResidencyPolicy.TargetMemoryBytes` | long? | `null` | `> 0` or `null` | HTTP create-table body, HTTP update-policy body, Catalog/.NET | 0 or negative rejected at write time. On update-policy: `0` = explicit clear. Null = use global `AutoHotByteBudgetBytes`. Enforced in periodic maintenance sweep for `Auto`-policy tables. |
+| `ResidencyPolicy.Hot.Ceiling` (`residency.hot.ceiling`) | bytes or `"<n>%"` | `null` | `> 0` bytes, a percentage above 0 and at most 100, or `null` | HTTP create-table body, HTTP update-policy body, Catalog/.NET | (**MemExact, next train**; it was `targetMemoryBytes`) Anything else is rejected at write time. On update-policy: `"hot": {}` = explicit clear. Null = use global `AutoHotByteBudgetBytes`. The demotion target of the periodic maintenance sweep for `Auto` tables, a `HotOnly` table's own budget, and the limit of the table's hot account. |
+| `ResidencyPolicy.Hot.Pin` / `.Floor` / `.Priority`, and `KeyMap` / `KeyCache` (`residency.<tier>.<member>`) | see [Residency per tier](../reference/http-api.md#residency-per-tier) | `null` / `0` | as there | HTTP create-table body, HTTP update-policy body, Catalog/.NET | (**MemExact, next train**) A pin is its tier account's minimum, admitted or refused `409 RESIDENCY_PIN_REFUSED` at the declaration; a floor and a priority order the broker's release; a pin is never released. |
 | `MemoryBudgetOptions.TargetRamBytes` | long | `0` | `>= 0` | Embedded/.NET engine construction | `0` => 90% effective target |
 | `MemoryBudgetOptions.EnableEmergencyDemotion` | bool | `false` | `true/false` | Embedded/.NET engine construction | Not exposed via server config keys |
 | `MemoryBudgetOptions.StrictMode` | bool | `false` | `true/false` | Embedded/.NET engine construction | Not exposed via server config keys |
@@ -567,7 +568,7 @@ Configuration precedence and operational notes:
   - Table policy via API is dynamic at runtime.
 - Safety-gated:
   - Validator rejects invalid ranges and incompatible totals.
-- `MemoryFilter`/`MemoryRowCap`/`TargetMemoryBytes`:
+- `MemoryFilter`/`MemoryRowCap`/`Hot.Ceiling`:
   - All three are now active (BL-091). Validated at table create/policy update time. Enforced in the periodic maintenance sweep for `Auto`-policy tables.
 
 ## 2.11 API and CLI coverage reference (complete + gap-aware)
@@ -611,7 +612,7 @@ console.log(mem.serverTotalBytes, mem.perDatabaseUsage["appdb"]?.pressure);
 
 Expected result: table policy updates and server memory snapshot is returned.
 
-Common mistake: omitting the sentinel convention for explicit clear on update-policy — `""` for `memoryFilter`, `0` for `memoryRowCap`/`targetMemoryBytes` (null/omitted means "leave unchanged", not "clear").
+Common mistake: omitting the sentinel convention for explicit clear on update-policy — `""` for `memoryFilter`, `0` for `memoryRowCap`, `{}` for a residency tier (null/omitted means "leave unchanged", not "clear").
 
 ### HTTP/protocol examples
 
@@ -651,7 +652,7 @@ Content-Type: application/json
     "storageTemperature": "Auto",
     "memoryFilter": "{\"and\":[{\"column\":\"status\",\"op\":\"eq\",\"value\":\"active\"}]}",
     "memoryRowCap": 500000,
-    "targetMemoryBytes": 1073741824
+    "residency": { "hot": { "ceiling": 1073741824 } }
   }
 }
 ```
@@ -660,7 +661,7 @@ Expected result: table created; filter validated against schema at create time; 
 
 Common mistakes:
 - Referencing a column not in the table's schema — returns `400` naming the unknown column.
-- Using `0` or a negative value for `memoryRowCap`/`targetMemoryBytes` — returns `400`.
+- Using `0` or a negative value for `memoryRowCap` or a residency amount — returns `400`.
 - Using an unsupported operator (`like`, `in`, `is null`) — returns `400`.
 
 #### HTTP example — update-policy: change filter + clear row cap (BL-091)
@@ -676,7 +677,7 @@ Content-Type: application/json
 }
 ```
 
-Expected result: `memoryFilter` updated to the new value; `memoryRowCap` explicitly cleared (sentinel `0` = "remove cap"); `storageTemperature` and `targetMemoryBytes` are unchanged (omitted = leave as-is).
+Expected result: `memoryFilter` updated to the new value; `memoryRowCap` explicitly cleared (sentinel `0` = "remove cap"); `storageTemperature` and `residency.hot.ceiling` are unchanged (omitted = leave as-is).
 
 ### A) API coverage matrix
 
@@ -687,7 +688,7 @@ Expected result: `memoryFilter` updated to the new value; `memoryRowCap` explici
 | Observe hot/cold state and bulk ops | ~~`HotColdInspector.*`~~ removed (**ColumnarRead, 0.3.0**) | No direct wrapper | No dedicated endpoint | Partial | Available in engine/.NET only |
 | Read server + per-db memory budget usage | `ServerMemoryBudgetManager.GetServerUsage()` | `client.admin.server.memory()` | `GET /api/server/memory` | Implemented | Good operator surface |
 | Configure advanced `MemoryBudgetOptions` fields | `new MemoryBudgetOptions(...)` in embedded/open APIs | No direct surface | Server config exposes only 3 core memory keys | Partial | Advanced fields are .NET-only currently |
-| Configure filter-based partial residency (`memoryFilter`, `memoryRowCap`, `targetMemoryBytes`, `hotOnlyBackstop`) | `Catalog.SetTablePolicyAsync(...)` via engine/catalog | No direct TS SDK wrapper yet | `POST /api/databases/{db}/tables` + `PUT /api/databases/{db}/tables/{name}/policy` | Implemented (BL-091) | v1 operators: `eq`/`ne`/`lt`/`lte`/`gt`/`gte`. Sentinel clear convention on update-policy. `HotOnly`/`ColdPreferred` tables persist the fields but enforcement is `Auto`-only in v1. |
+| Configure filter-based partial residency (`memoryFilter`, `memoryRowCap`, `residency.hot.ceiling`, `hotOnlyBackstop`) | `Catalog.SetTablePolicyAsync(...)` via engine/catalog | No direct TS SDK wrapper yet | `POST /api/databases/{db}/tables` + `PUT /api/databases/{db}/tables/{name}/policy` | Implemented (BL-091) | v1 operators: `eq`/`ne`/`lt`/`lte`/`gt`/`gte`. Sentinel clear convention on update-policy. `HotOnly`/`ColdPreferred` tables persist the fields but enforcement is `Auto`-only in v1. |
 | Explain segment residency (why hot or cold) | ~~`HotColdInspector.GetSegmentResidencyExplanation(...)`~~ removed (**ColumnarRead, 0.3.0**) | Not available | No dedicated HTTP endpoint | Missing | HTTP endpoint deferred (BL-091 Non-Scope). |
 
 ### B) Missing API matrix
@@ -777,7 +778,7 @@ Common mistakes:
 - Expecting the filter to prevent demotions entirely — it only changes ordering within the demotion sweep.
 - Using `LIKE`/`IN` operators — these are not supported in v1; use `eq`/`ne`/`lt`/`lte`/`gt`/`gte`.
 
-### Scenario 5: Cap table hot footprint with MemoryRowCap + TargetMemoryBytes
+### Scenario 5: Cap table hot footprint with MemoryRowCap + the hot ceiling
 
 When to use:
 - A table should not consume more than a fixed fraction of server hot memory, regardless of insertion rate.
@@ -791,7 +792,7 @@ Steps:
    {
      "database": "appdb",
      "memoryRowCap": 1000000,
-     "targetMemoryBytes": 536870912
+     "residency": { "hot": { "ceiling": 536870912 } }
    }
    ```
 2. Ingest rows past both limits (ingest > 1 M rows and / or > 512 MiB of hot data).
@@ -802,7 +803,7 @@ Steps:
 
 Expected result checks:
 - Hot row count ≤ `memoryRowCap` after the sweep.
-- Hot byte total ≤ `targetMemoryBytes` after the sweep.
+- Hot byte total ≤ `residency.hot.ceiling` after the sweep.
 - Total row count across hot + cold equals the number of ingested rows (no data loss).
 - Whichever cap is hit first triggers demotion; both must be satisfied before demotion stops.
 
@@ -834,13 +835,13 @@ Per-segment residency explain (BL-091):
   - `CouldMatchFilter` — `bool?`: `null` = no filter configured; `true` = segment might match; `false` = segment provably cannot match (safe to demote first).
   - `RowCapExceeded` / `ByteTargetExceeded` — point-in-time flags from the registry snapshot.
   - `Summary` — human-readable string, e.g. `"Hot: matches MemoryFilter; table row count 4,200 / cap 5,000; byte target not set."`.
-- ~~`GetTablePolicyReport()`~~ (removed with it) gave a tabular view across all tables showing `MemoryRowCapUsed`/`TargetMemoryBytes`/`HasMemoryFilter` alongside the existing hot/cold byte columns.
+- ~~`GetTablePolicyReport()`~~ (removed with it) gave a tabular view across all tables showing `MemoryRowCapUsed`/`Hot.Ceiling`/`HasMemoryFilter` alongside the existing hot/cold byte columns.
 
 Recovery/restart expectations:
 
 - Temperature metadata is persisted; restart should reload consistent state.
 - Memory snapshots are runtime state and should be re-established by ongoing activity.
-- `MemoryFilter`/`MemoryRowCap`/`TargetMemoryBytes` round-trip through `CatalogStore` across restart; enforcement resumes on the first maintenance sweep after restart.
+- `MemoryFilter`/`MemoryRowCap`/`Hot.Ceiling` round-trip through `CatalogStore` across restart; enforcement resumes on the first maintenance sweep after restart.
 
 Suggested tuning sequence:
 1. Keep table policy at `Auto` and validate workload profile.
@@ -863,7 +864,7 @@ For BL-058 troubleshooting, read `CompactionFloorSuppressed` together with adapt
 | Memory appears unbounded for one database | Missing per-db cap (`MaxMemoryShareBytes` unset) | Add per-db memory cap in config and restart |
 | `MemoryFilter` is configured but demotion order is unchanged | Table may not be under byte/row-cap pressure (no demotions occur when under budget regardless of filter); or `FilePageStore` was not supplied to the maintenance worker in embedded mode (falls back to `CreatedUtc` ordering); or column zone-map ranges don't allow ruling out any segment (all segments "might match") | Verify table has enough hot data to exceed its budget; check `MemoryFilterDemotionsPrioritized` counter; inspect `GetSegmentResidencyExplanation` for each candidate segment |
 | Policy update with `memoryFilter` returns `400` | Filter JSON is invalid; column name does not exist in table schema; operator is not in the v1 supported set (`eq`/`ne`/`lt`/`lte`/`gt`/`gte`); `DataType` not supported in v1 (`Int16`, `Timestamp`, `Date`, `Vector`, `MdVector`) | Read the error message — it names the bad column/operator; check table schema and use a supported operator |
-| `memoryRowCap` or `targetMemoryBytes` set to `0` or negative returns `400` | Validation at catalog write time rejects non-positive values | Use a value `> 0`; send `0` on update-policy only if you want to **clear** an existing cap (sentinel convention) |
+| `memoryRowCap` or a residency amount set to `0` or negative returns `400` | Validation at catalog write time rejects non-positive values | Use a value `> 0`; send `0` on update-policy only if you want to **clear** an existing cap (sentinel convention) |
 | Caps set on `HotOnly` or `ColdPreferred` table appear to do nothing | Fields persist and validate correctly, but enforcement in v1 applies only to `Auto`-policy tables | Switch to `Auto` policy to activate enforcement; file a new BL item if enforcement on other policies is needed (BL-126 tracks this) |
 | Base table `rowCount: 0` after partitioned historical bulk into `ColdPreferred`, while MQs have data | Pre-0.1.5 orphaned `_delta` (BL-146) | Fixed in **0.1.5**. On a pre-fix database run `AoudaEngine.SealOrphanedDeltaSegmentsAsync` **on a build that still has it, before upgrading** — the method is removed and `_delta` is no longer read (**ColumnarRead, 0.3.0**). Do not change table temperature. See [BL-146](#bl-146--coldpreferred-rowcount-0-after-partitioned-bulk) |
 | Promotions happen but later demotions do not | Policy/budget combination does not force demotion path yet | Verify table policy, budget pressure, and counters; inspect maintenance state |
@@ -912,7 +913,7 @@ Last verification date (UTC): `2026-03-31`.
 | Filter grammar parser | `tests/Aouda.Engine.Core.Tests/MemoryFilterGrammarTests.cs` (30 tests) | Pass | Strong | AC1-AC5, AC11 from BL-091-S1: all six ops, and/or composition, unknown column, type mismatch, malformed JSON, `CollectColumnIds` |
 | Residency policy validation at catalog write | `tests/Aouda.Engine.Catalog.Tests/MemoryFilterPolicyValidationTests.cs` (17 tests) | Pass | Strong | AC6-AC9 from BL-091-S1: `SetTablePolicyAsync`/`CreateTableAsync` accept/reject; fail-closed ordering; table-id allocator not consumed on rejection |
 | `MemoryFilterSegmentEvaluator` zone-map matching (deleted with the evaluator (**ColumnarRead, 0.3.0**); `FilterDrivenDemotion` asks the scan's `RowGroupClassifier`) | `tests/Aouda.Engine.Storage.Tests/MemoryFilterSegmentEvaluatorTests.cs` (7 tests, deleted) | Historical | Strong | AC8 from BL-091-S2: outside range, overlapping, boundary, zero pages, multi-column And, unknown column, constant predicate |
-| Filter/cap enforcement in maintenance sweep | `tests/Aouda.Engine.Storage.Tests/HotColdMaintenanceWorkerTests.cs` (18 tests) | Pass | Strong | AC1-AC10 from BL-091-S2: no-op regression, `TargetMemoryBytes` override, `MemoryRowCap`, dual-cap OR semantics, filter ordering, graceful degradation without `FilePageStore`, `DemotionReason` correctness |
+| Filter/cap enforcement in maintenance sweep | `tests/Aouda.Engine.Storage.Tests/HotColdMaintenanceWorkerTests.cs` (18 tests) | Pass | Strong | AC1-AC10 from BL-091-S2: no-op regression, `Hot.Ceiling` override, `MemoryRowCap`, dual-cap OR semantics, filter ordering, graceful degradation without `FilePageStore`, `DemotionReason` correctness |
 | Observability: `TablePolicyInfo`, `GetSegmentResidencyExplanation`, perf counters | `tests/Aouda.Engine.Storage.Tests/HotColdObservabilityTests.cs` (21 tests) | Pass | Strong | AC1-AC7 from BL-091-S3: policy info fields, explain `bool?` semantics, CSV column order, counter increments gated on `Perf.Enable` |
 | Residency fields on HTTP create/update-policy endpoints | `tests/Aouda.Server.Tests/TablesIntegrationTests.cs` (13 new tests) | Pass | Strong | AC1-AC8 from BL-091-S4: create/update round-trips, omit-preserves, explicit-clear sentinels, invalid filter/caps → 400, backward compatibility |
 
@@ -929,12 +930,12 @@ Last verification date (UTC): `2026-03-31`.
 ## 2.18 Known gaps and undone work
 
 - BL-091 (closed — filter-based partial residency fully implemented):
-  - `MemoryFilter`/`MemoryRowCap`/`TargetMemoryBytes` are validated, enforced, and exposed via HTTP (BL-091-S1 through S5).
+  - `MemoryFilter`/`MemoryRowCap`/`Hot.Ceiling` are validated, enforced, and exposed via HTTP (BL-091-S1 through S5).
   - **Known v1 limitations filed as follow-up backlog items:**
     - BL-123 — `ValidateResidencyPolicy` not wired into `CreateTableFromEntriesAsync`'s auth-mode overload or `CreateEdgeTableAsync` (fix is mechanical; spelled out in the card).
-    - BL-124 — `TargetMemoryBytes`/`MemoryRowCap` not wired into the reactive `MemoryBudgetManager` pressure path (only periodic sweep).
+    - BL-124 — `Hot.Ceiling`/`MemoryRowCap` not wired into the reactive `MemoryBudgetManager` pressure path (only periodic sweep).
     - BL-125 — Promotion-side filter awareness deferred (v1 only affects demotion ordering; cold segments are not eagerly promoted because they match `MemoryFilter`).
-    - BL-126 — No validation/warning when `MemoryFilter`/`MemoryRowCap`/`TargetMemoryBytes` are set on `HotOnly`/`ColdPreferred` tables (fields silently ignored at enforcement time in v1).
+    - BL-126 — No validation/warning when `MemoryFilter`/`MemoryRowCap`/`Hot.Ceiling` are set on `HotOnly`/`ColdPreferred` tables (fields silently ignored at enforcement time in v1).
   - **Grammar limitations that are deliberate v1 scope cuts (not bugs):**
     - Operators not supported: `LIKE`, `IN`, `IS NULL`.
     - Column types not supported: `Int16`, `Timestamp`, `Date`, `Vector`, `MdVector`.
@@ -1015,7 +1016,7 @@ Last verification date (UTC): `2026-03-31`.
 - Filter-based partial residency (BL-091) is now documented. If any of the following ship, the noted sections must be updated:
   - HTTP endpoint for `GetSegmentResidencyExplanation` → update §2.11 API coverage matrix, §2.12 scenario playbooks, §2.13 ops.
   - `LIKE`/`IN`/`IS NULL` operators in `MemoryFilter` grammar → update §2.7 grammar subsection, §2.10 config reference.
-  - `TargetMemoryBytes`/`MemoryRowCap` wired into the reactive pressure path (BL-124) → update §2.7 behavioral rules, §2.8.1 Walk-through E, §2.10.
+  - `Hot.Ceiling`/`MemoryRowCap` wired into the reactive pressure path (BL-124) → update §2.7 behavioral rules, §2.8.1 Walk-through E, §2.10.
   - Enforcement on `HotOnly`/`ColdPreferred` tables (BL-126) → update §2.7, §2.14 troubleshooting.
   - `@aouda/client` TypeScript wrapper for the new residency fields → update §2.11 TypeScript example and coverage matrix.
 - If new public endpoints for explicit promote/demote are added, §2.10 and §2.11 must be updated with new API matrix rows and scenario examples.

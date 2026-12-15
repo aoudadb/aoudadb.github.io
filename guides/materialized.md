@@ -531,7 +531,7 @@ with `Invalid storageTemperature '…' on materialized query '…'`, not at quer
 | Your result is… | Declare | What you get |
 |---|---|---|
 | **Large, historical, append-shaped** — candles, rollups, daily aggregates, anything keyed by a time bucket | **`ColdPreferred`** | No hot segment is ever created, at any ceiling. The bytes are on disk; the page cache serves the recent end. This is the right default for most analytical results. |
-| **Genuinely small and read on every request** — a few thousand keys at most, a dashboard header, a per-user summary | **`HotOnly`** + `residency.targetMemoryBytes` | A *stated* reservation, caught at declaration time if your pins together over-subscribe. A result's maintenance is **never refused** for its pin (**WorkloadCore S14, 0.3.0**; a refusal used to leave the query stale until a rebuild): past its budget it keeps being maintained, and under heap pressure its segments are demoted last, as `hotOnlyBackstop: DemoteAnyway` would. |
+| **Genuinely small and read on every request** — a few thousand keys at most, a dashboard header, a per-user summary | **`HotOnly`**, bounded by `residency.hot.ceiling`, or a **`residency.hot.pin`** (**MemExact, next train**) | A pin of bytes is a reservation, admitted or refused `409 RESIDENCY_PIN_REFUSED` with the numbers when you declare it on the result table ([sizing](sizing.md#declaring-residency-in-bytes-memexact-next-train)). A result's maintenance is **never refused** for its pin (**WorkloadCore S14, 0.3.0**; a refusal used to leave the query stale until a rebuild): past its budget it keeps being maintained, and under heap pressure its segments are demoted last, as `hotOnlyBackstop: DemoteAnyway` would. |
 | **Recent hot, historical cold** — a live feed whose tail is queried constantly and whose history is queried rarely | **`Auto`** + `residency.memoryRowCap` | The maintenance sweep demotes least-recently-accessed segments first, so the cap self-scales without your knowing the arrival rate. |
 | **You genuinely do not know** | **`Auto`** (or declare nothing) | Hot while the tier has room, cold when it does not. The engine decides per flush. |
 
@@ -542,8 +542,8 @@ sweep.
 #### Residency is not declarable in the schema file — only temperature is
 
 ⚠️ The `storage` block on a `materializedQueries` entry accepts **`storageTemperature` only**. There
-is no `residency` key there, so `memoryRowCap`, `targetMemoryBytes`, `memoryFilter` and
-`hotOnlyBackstop` cannot be declared alongside the query.
+is no `residency` key there, so `memoryRowCap`, `memoryFilter`, `hotOnlyBackstop` and the tiers' declarations (`residency.hot`,
+`.keyMap`, `.keyCache` — **MemExact, next train**) cannot be declared alongside the query.
 
 Set them on the **result table** afterwards, through the ordinary table-policy endpoint — the result
 table's name is the query's name:
@@ -559,7 +559,8 @@ Content-Type: application/json
 ```
 
 Sentinel convention applies as it does on any table: omitted means *leave unchanged*, `0` **clears**
-a `memoryRowCap` or `targetMemoryBytes`, `""` clears a `memoryFilter`. See
+a `memoryRowCap`, `""` clears a `memoryFilter`, `{}` clears a residency tier. A declaration on the result table is the query's: a
+rebuild or a refresh builds the result again and carries it (**MemExact, next train**). See
 [Hot/Cold Storage](hot-cold.md#211-api-and-cli-coverage-reference-complete--gap-aware).
 
 ⚠️ **A destructive schema replace recreates the result table**, and the policy you set by hand does
@@ -1169,7 +1170,7 @@ created**; the export writes that list as the spec's `select`, and a declaration
 **`storage.storageTemperature`** is the one residency field declarable here — `Auto`, `HotOnly` or
 `ColdPreferred`. Omitting it means the engine picks, and *which* default it picks changed between
 server versions, so declaring it is the portable choice. `residency` sub-fields (`memoryRowCap`,
-`targetMemoryBytes`, `memoryFilter`, `hotOnlyBackstop`) are **not** accepted here — set them on the
+`memoryFilter`, `hotOnlyBackstop`, the tiers' declarations) are **not** accepted here — set them on the
 result table through the table-policy endpoint, and re-apply them after any destructive replace. Full
 treatment in [2.3.1](#where-a-materialized-querys-result-lives).
 

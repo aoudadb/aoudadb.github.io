@@ -1275,6 +1275,7 @@ Auth errors use the shape of [the auth error envelope](#auth-error-envelope), wh
 | `MEMORY_BUDGET_EXCEEDED` | 503 | The server could not fit the request in memory now: the memory budget's queue refused it (`Retry-After` is the queue's estimate), or the managed heap hit its hard limit while serving it (`Retry-After: 10`, one sampling tick). The request was not applied; retry after `Retry-After`. (**WorkloadCore S17, 0.3.0**) Never a constant `Retry-After: 1`: every memory refusal carries the governor's estimate for its bytes at the queue's measured service rate, or `10` (the memory broker's next look, `T6`) before any rate is measured or when it has no estimate. (**BL-956, 0.4.0**) The estimate is at most **30 s** (it was 300 s): ask again then, and the next answer carries a fresh estimate. (**WorkloadCore S07, 0.3.0**: a heap exhaustion inside any request, and a query the read path refused, answered `500 INTERNAL_ERROR` before.) A bulk load's `:commit` whose failure came **after** the load's commit point is never this code: see the bulk-load `:commit` errors. (**BL-921, 0.3.0**) **Every endpoint answers a capacity refusal this way** — this code, or `WAL_CAPACITY_EXCEEDED` for the WAL's — never as the client's mistake or a server failure: inserting edges or vectors, reordering a table's columns or seeding a schema while the WAL was full answered `400 INVALID_REQUEST`, and other endpoints' catch-alls `500`. A statement that alone exceeds the read path's ceiling — one no retry can satisfy — is `400 STATEMENT_TOO_LARGE` instead, with no `Retry-After`; this code is the transient refusal, which a retry can satisfy once other work releases its memory. So is any request larger than the memory room itself (a write, a body, a bulk load's frame or opening grant): `STATEMENT_TOO_LARGE` at once, never this code. A request body that carries rows — `POST`, `PATCH` and `DELETE …/rows`, `rows/batch`, a named mutation, a branch insert, `schema/seed`, `…/edges`, `…/vectors/{column}` — is read under the memory budget **before it is parsed** (its buffer, and a JSON body's parse by its tokens, as an `:append` body is): with too little memory now it is this `503` + `Retry-After` before the body is decoded, nothing applied; a body of at most 64 KiB is asked for nothing, so a one-row write is still admitted from the reserve. It was parsed whole first, whatever its size. |
 | `WAL_CAPACITY_EXCEEDED` | 503 | The WAL is at its refusal line (`T27`): writes to source tables are refused until retention brings it back under `T26`; a materialized result's maintenance is still admitted up to `MaxWalBytes`, so a result that is behind catches up and releases its WAL. Nothing was applied; `Retry-After` is the server's estimate from the measured reclaim rate. Retry after it. (**BL-956, 0.4.0**) It is at most **30 s**, and `10` before any reclaim is measured (it was up to 300 s). (**BL-921, 0.3.0**) Answered as this on every endpoint, where some answered `400` or `500` before. |
 | `DISK_FULL` | 507 | The disk the request had to write to is full — the WAL, a bulk load's files, the backup target, (**MemExact, next train**) a `/query`'s spill directory (no room past `Aouda:Spill:FloorBytes`; only that query is refused). The request was **not applied** (a WAL write is cut back to where it started; a bulk load stops before its commit point; a backup publishes nothing). `Retry-After: 30`; there is no estimate of when an operator frees space. Answered by every write endpoint, a bulk load's `:commit` and `:append` (an `:append` once the job has failed with it), `POST /admin/backup/trigger`, and `POST /admin/backup/restore` before it changes anything, naming the bytes it needs and the bytes free, with no database name in the message. Retry after freeing space; no restart is needed — except when the full disk failed a WAL `fsync` (or the cut-back itself): the log then stops and answers `WAL_FAILED` until a restart. A **schema change** (a create, an added or altered column, a policy) refused by a full disk at its WAL append is the other exception: the catalog already holds it, so the log stops (`WAL_FAILED` for every later write) and the restart logs the change before the database serves — the change is there after the restart; read the schema before applying it again. The SDKs do not re-send a write refused with a `507` (a write is re-sent only after a refusal that proves it was not applied — the memory, WAL-capacity, server-at-capacity and start-up refusals — or a connection that never opened): it surfaces as the error; retry after `Retry-After`. |
+| `RESIDENCY_PIN_REFUSED` | 409 | (**MemExact, next train**) A residency `pin` declared on a table's policy (a create's or a change's, `residency.<tier>.pin`) does not fit beside every other pin and reserve in the database's memory budget. `error` names the table, the tier, the bytes asked, the binding account, its charge and its limit. **Nothing was written** (a create: no table). Not retryable as it is: lower the pin, release another, or raise the database's budget. See [Residency per tier](#residency-per-tier). |
 | `WAL_FAILED` | 503 | A write or an `fsync` of the database's WAL failed earlier, and the log refuses every write until the database is reopened — a later sync cannot prove the failed range reached the disk. The request was **not applied**. `Retry-After: 60`. Clears only at a restart of the server (or of the database); read the log for the first failure. The SDKs do not re-send a write refused with it (it is not among the refusals that prove "not applied" to them, above); retry after `Retry-After`. |
 | `PROMOTION_INCOMPLETE` | 409 | `POST /api/databases/{db}/tables/{name}/promote-all-cold-for-update`: some of the table's cold segments were not promoted for update (a segment whose rows could not be loaded, or that a coalesce replaced meanwhile). The message gives the counts and `details` each segment's status; the segments that were promoted **stay promoted**, and a second call is idempotent. Before, such a call answered `200 { "promoted": n }` counting every attempt. A capacity refusal part-way keeps its own status and code and says how many were promoted before it |
 | `DEMOTION_INCOMPLETE` | 409 | (**StudioControl S04, next train**) `POST /api/databases/{db}/tables/{name}:demote`: at least one of the table's eligible hot segments could not be demoted (its cold copy or its catalog change failed). The message gives the counts and `details` each segment's status and a failed one's reason; the segments that were demoted **stay demoted**, and a second call asks what is still hot |
@@ -4319,10 +4320,10 @@ The schema file's `materializedQueries` entries accept an optional `storage` obj
 An unrecognised value fails **at schema apply**, not at query time:
 `Invalid storageTemperature '…' on materialized query '…'`.
 
-⚠️ **`storage` carries temperature only.** `residency` sub-fields (`memoryRowCap`,
-`targetMemoryBytes`, `memoryFilter`, `hotOnlyBackstop`) are not accepted here — set them on the
-result table via `PUT /api/databases/{db}/tables/{name}/policy` (the result table's name is the
-query's name). They do not survive a destructive schema replace.
+⚠️ **`storage` carries temperature only.** `residency` sub-fields (`memoryRowCap`, `memoryFilter`,
+`hotOnlyBackstop`, and the [tiers' declarations](#residency-per-tier) — **MemExact, next train**) are not accepted here — set them on
+the result table via `PUT /api/databases/{db}/tables/{name}/policy` (the result table's name is the query's name); a rebuild carries
+them. They do not survive a destructive schema replace.
 
 ⚠️ **`storage` is a schema-file field, not an HTTP create field** (**BL-625, 0.1.37**).
 This page previously said `POST /api/databases/{db}/materialized-queries` accepted it too. It does
@@ -4384,7 +4385,7 @@ not stamp identity, so a stamp column is not filled before that check. A refusal
 `schemaEvolution` — `declarative` (the default), `inferred` or `open` — and the engine, not the route, enforces it. On a `declarative` table `DELETE` and `PATCH` of the table, `PUT …/options`
 (except the setting alone, below), add, alter, reorder or drop of a column, and a `PUT …/policy` that changes `storageTemperature` or `retention` answer
 `409 SCHEMA_EVOLUTION_FORBIDDEN`; so does a write that names a column the table lacks. A `PUT …/policy` that restates the current temperature and changes only `memoryRowCap`,
-`targetMemoryBytes`, `memoryFilter` or `hotOnlyBackstop` is served, because the schema file declares no residency. A database whose declaration file names a `schema` answers
+`residency`, `memoryFilter` or `hotOnlyBackstop` is served, because the schema file declares no residency. A database whose declaration file names a `schema` answers
 `409 DECLARED_IN_CONFIGURATION` first. See [Schema evolution](../guides/schema.md#schema-evolution). `Aouda:Schema:InferenceMode` decides only what an insert into a
 missing table does: `Off` (the default) answers `404 TABLE_NOT_FOUND`, `Inferred` and `Open` create the table with that setting (`On` and `Extend` are refused at start). Creating the table needs an unconditional `write` on it: a `write` with a `where` is `403 AUTH_POLICY_DENIED` and nothing is created.
 
@@ -5069,9 +5070,12 @@ schema file owns both. Restate them and change only the residency fields, or cha
   "database": "mydb",
   "storageTemperature": "Auto",
   "memoryRowCap": 50000,
-  "targetMemoryBytes": 536870912,
   "memoryFilter": "{\"and\":[{\"column\":\"status\",\"op\":\"eq\",\"value\":\"open\"}]}",
-  "hotOnlyBackstop": "RefuseWrites"
+  "hotOnlyBackstop": "RefuseWrites",
+  "residency": {
+    "hot": { "pin": 67108864, "floor": "5%", "ceiling": 536870912, "priority": 10 },
+    "keyMap": { "pin": "all" }
+  }
 }
 ```
 
@@ -5081,16 +5085,16 @@ schema file owns both. Restate them and change only the residency fields, or cha
 | `storageTemperature` | string? | `Auto`, `HotOnly` or `ColdPreferred`. Omitted = unchanged when the body sets any other policy member (see below). |
 | `retention` | object? | (**Horizon, 0.5.0**) `{ "keep": "30d" }`: declares or changes the table's [retention](../guides/retention.md). Omitted = unchanged. A body that sets only `retention` may leave `storageTemperature` out (the temperature is kept). Once declared, retention **cannot be removed**: an omitted or `null` `retention` leaves it as it is (only the embedded `SetTablePolicyAsync` refuses a policy without it); a longer `keep` leaves the horizon where it is. Refused (`400`) on a table whose first cluster column is not a `Timestamp` or `Date`, on a table a windowed query completes from, and on a table a query reads that does not group by the retention column (BL-1060). |
 | `memoryRowCap` | integer? | Cap on resident (hot) rows for this table. |
-| `targetMemoryBytes` | integer? | Per-table hot-byte budget. On a `HotOnly` table this is the **pin's reservation size**; on an `Auto` table it is a demotion target. |
+| `residency` | object? | (**MemExact, next train**) The table's residency declared per tier — `hot` (its hot segments), `keyMap` (its cold key map), `keyCache` (its write path's key cache) — each `{ "pin", "floor", "ceiling", "priority" }`; see [Residency per tier](#residency-per-tier) below. A tier given replaces that tier's declaration, `{}` clears it, a tier not given is unchanged. |
 | `memoryFilter` | string? | JSON predicate naming which rows are preferred-hot. Operators: `eq`, `ne`, `lt`, `lte`, `gt`, `gte`. Affects demotion *ordering* only: a segment whose statistics rule out every row for the filter is demoted first. (**ColumnarRead S14, 0.3.0**: the server now applies it; before, the preference only ever took effect in the engine's tests.) |
 | `hotOnlyBackstop` | string? | What happens when honouring a `HotOnly` pin would breach the ceiling: `RefuseWrites` (default) or `DemoteAnyway`. |
 | `memoryIntent` | string? | (**StudioControl S03, next train**) The in-memory representation intent: `Auto` (default — the engine keeps a mutation-heavy table's write buffer mutable and seals an append-mostly one), `Mutable` (never sealed to immutable hot segments) or `Immutable` (sealed eagerly), any case. |
 | `sealRows` | integer? | (**StudioControl S03, next train**) The write-buffer row count at which an append-mostly table is sealed to an immutable hot segment (default `2000`). `0` returns it to the default. |
 | `sealBytes` | integer? | (**StudioControl S03, next train**) The write-buffer size in bytes at which it is sealed, checked before `sealRows` (default `1048576`). `0` returns it to the default. |
 
-A member the body does not have is `400 REQUEST_MEMBER_UNKNOWN`, naming it; to keep a table resident, set `storageTemperature: "HotOnly"`.
+A member the body does not have is `400 REQUEST_MEMBER_UNKNOWN`, naming it — **`targetMemoryBytes` among them** (**MemExact, next train**: the per-table hot-byte target is removed, with no alias; its two meanings, an `Auto` table's demotion target and a `HotOnly` table's own budget, are `residency.hot.ceiling`). To keep every row of a table resident, set `storageTemperature: "HotOnly"`; to guarantee a number of bytes, declare a pin.
 
-**A request that changes only a residency member may leave `storageTemperature` out** (**StudioControl IR, next train**; it was `400 INVALID_REQUEST`, S08's finding). A body that sets `memoryRowCap`, `targetMemoryBytes`, `memoryFilter` or `hotOnlyBackstop` without `storageTemperature` keeps the table's temperature, as a body that sets `retention`, `sealRows`, `sealBytes` or `memoryIntent` does; on a table schema apply created it is served, since the temperature the file owns is not changed. A body that sets no member at all still needs `storageTemperature` (`400 INVALID_REQUEST`, `Invalid storageTemperature ''. Valid values: Auto, HotOnly, ColdPreferred.`).
+**A request that changes only a residency member may leave `storageTemperature` out** (**StudioControl IR, next train**; it was `400 INVALID_REQUEST`, S08's finding). A body that sets `memoryRowCap`, `residency`, `memoryFilter` or `hotOnlyBackstop` without `storageTemperature` keeps the table's temperature, as a body that sets `retention`, `sealRows`, `sealBytes` or `memoryIntent` does; on a table schema apply created it is served, since the temperature the file owns is not changed. A body that sets no member at all still needs `storageTemperature` (`400 INVALID_REQUEST`, `Invalid storageTemperature ''. Valid values: Auto, HotOnly, ColdPreferred.`).
 
 (**StudioControl S03, next train**) A body that sets `sealRows`, `sealBytes` or `memoryIntent` may leave `storageTemperature` out, as
 one that sets only `retention` may. The three take effect at once — the running server seals by the new thresholds from the next
@@ -5099,11 +5103,29 @@ stream feeds stays mutable while it does, whatever the thresholds; an explicit `
 intent that is not one of the three names is `400 INVALID_REQUEST`.
 
 ⚠️ **Sentinel convention — omitted is not the same as cleared.** `null` / omitted means *leave
-unchanged*. `0` **clears** a `memoryRowCap` or `targetMemoryBytes`; `""` clears a `memoryFilter`. A
+unchanged*. `0` **clears** a `memoryRowCap`; `""` clears a `memoryFilter`; `{}` clears a `residency` tier. A
 `0` or negative value is rejected as a *setting* (`400`) precisely so it can be a safe clear
 sentinel.
 
-⚠️ **`memoryRowCap`, `targetMemoryBytes` and `memoryFilter` are enforced on `Auto` tables only.** On
+<a id="residency-per-tier"></a>
+**Residency per tier** (**MemExact, next train**; ADR 0083 `D-5`). Each of a table's tiers is an account of its own in the server's
+memory tree (`pool/<database>/hot-tier/table.<id>`, `…/key-maps/table.<id>`, `…/key-cache/table.<id>`), so its bytes are exact, and a
+declaration acts on that account:
+
+| Member | Form | What it does |
+|---|---|---|
+| `pin` | `"all"` or a number of bytes | **Bytes**: a reservation — the tier account's minimum, charged against the database at once, which nothing else may take; the broker's release never takes the tier below it. **Admitted or refused at the declaration**: a pin that does not fit beside every other pin and reserve is `409 RESIDENCY_PIN_REFUSED`, naming the table, the tier, the bytes asked, the binding account, its charge and its limit, and nothing is written (a create: the table is not created). **`"all"`**: nothing the tier holds is released or demoted (a hot tier's segments are pinned as a `HotOnly` table's are; unlike `HotOnly`, it does not load what is on disk), not even under the `HotOnly` backstop. At the next open, on a replica with less memory, or when a change is replayed from the log (a point-in-time restore), a pin that no longer fits is not held and shows `refused` on the accounts endpoint — never forced over the room, and never a failed replay; it is asked again whenever room comes back (a table dropped, a pin lowered, the budget raised). |
+| `floor` | a number of bytes or `"<n>%"` of the database's budget | The broker releases this tier below its floor only after **every** tier's bytes above its floor in the same cost class are gone. A floor is not a pin: the second pass reaches it. |
+| `ceiling` | a number of bytes or `"<n>%"` | The tier account's **limit**: its next page past it is refused where the tier already handles a refusal — a hot flush seals the segment cold (`Auto`; on a `HotOnly` table it is not a limit but the table's own write budget: its writes meet its `hotOnlyBackstop` when its hot bytes reach it), a key-map partition is a miss the segment probe answers, a key cache does not cache (a committed row's entry is still taken). On the hot tier it is also the maintenance sweep's demotion target. |
+| `priority` | an integer (default `0`) | The order inside a release cost class: lower first, then the oldest. |
+
+A percentage is of the database's memory budget, resolved when declared, at open and when the budget moves. A `pin` is not a percentage;
+`floor` and `ceiling` are not `"all"`; a floor above its ceiling, a pin above its ceiling, and `pin: "all"` with a ceiling are `400`; a
+`ColdPreferred` table declares no `hot` tier (`400`). The write buffer is not yet a tier you declare (its text and array columns are not yet
+counted exactly). A [materialized query](../guides/materialized.md)'s residency is its result table's: declare it here, on the result's
+name; a rebuild carries it (the build table reserves nothing of its own: the result's pin is held by the generation readers see, and by the new one once the old has gone). [`GET /api/server/memory/accounts`](#get-apiservermemoryaccounts-memexact-next-train) explains each table's tiers.
+
+⚠️ **`memoryRowCap` and `memoryFilter` are enforced on `Auto` tables only.** On
 a `HotOnly` or `ColdPreferred` table they validate and persist, and the maintenance sweep ignores
 them — so a row cap set on a pinned table does nothing and reports no error. This catches people most
 often on materialized query result tables, where the temperature was declared on the query rather
@@ -6615,6 +6637,17 @@ charges of the parts not yet on pages are accounts too, each saying what its num
 | `admission.counters` | array | Per class since start: `waits`, `waitMilliseconds`, `refusals` (waits that ended `503 MEMORY_BUDGET_EXCEEDED`), `waiting`. |
 | `reconciliation`, `budget` | object | As on `GET /api/server/memory` (above). |
 | `timestamp` | string | When the tree was read. |
+| `residency` | object | (**MemExact, next train**; ADR 0083 `D-5`) Per database, every table with a [residency declaration](#residency-per-tier) or bytes on a tier: `table`, `tableId`, `tiers` (below). |
+
+A **tier** of `residency`: `tier` (`hot`, `keyMap`, `keyCache`), `declared` (the declaration, as on the policy; null when none),
+`heldBytes`, `minimumBytes` (the pin held), `limitBytes` (the ceiling; null when none) and `peakBytes` — the tier account's, exact —
+`floorBytes` and `ceilingBytes` (resolved: a percentage in bytes), `state` — why it is or is not resident: `default` (nothing declared:
+the temperature decides), `pinned` (it holds no more than its pin), `pinnedAll`, `withinFloor` (released only after every tier above its
+floor), `aboveFloor` (its bytes above the floor or pin go first, by priority then age), `atCeiling` (its next page is refused),
+`refused` (its pin did not fit when last applied, at an open or on a replica: not held) — `lastRelease` (`cost`: `free`, `reload`,
+`recompute`; `needBytes`, the need it served; `freedBytes`; `at`), `lastRefusal` (the last pin refused, at its declaration or an apply:
+`requestedBytes`, `bindingAccount`, `chargedBytes`, `limitBytes`, `at`), `releasedBytes` and `releasedTimes` since the server opened the
+database — what keeping the tier resident would have cost — and `account` (its path).
 
 An **account**: `name`, `path` (`pool/<database>/<name>`), `kind` (`pool`, `database`, `owner`, `operator`), `basis` (`pool` and
 `database`: sums; `pages`: an owner's pages, exact — the page cache's `page-cache` account under each database, whose `consumer` is `PageCache` (**MemExact, next train**), and the hot tier's `hot-tier` account, whose `consumer` is `HotSegments` (**MemExact, next train**: no `consumer.HotSegments` sampled account any more), and the write buffer's `write-buffer.<class>` accounts, whose `category` is `HraAppend` and `workClass` the class that wrote the rows (**MemExact, next train**: every column of the buffer, exact), and the key read-back's `key-build` account, whose `consumer` is `UnitWorkingMemory` (**MemExact, next train**: the keys of a segment whose key sidecars are being written or rebuilt, or whose key map is being decoded, exact, empty between builds); `grant`: a running unit's granted memory — its minimum and its limit; `lease`: a

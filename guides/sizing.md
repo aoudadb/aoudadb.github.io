@@ -858,28 +858,52 @@ reservation rather than a preference**, and three things follow.
 **It shrinks the elastic tier.** The hot bytes your pin holds come off the ceiling everything else
 is admitted against. `pinnedHotBytes` on `GET /api/server/memory` is how much, per database.
 
-**It is refused on its own budget.** A pinned table's writes are refused when *its own* reservation
-is exhausted — never because another database filled the process. Declare the size with
-`residency.targetMemoryBytes`:
+**It is refused on its own budget.** A pinned table's writes are refused when *its own* budget is exhausted — never because another
+database filled the process. Declare that budget as the hot tier's ceiling (**MemExact, next train**: it was `targetMemoryBytes`,
+removed with no alias):
 
 ```json
 {
   "storageTemperature": "HotOnly",
-  "residency": { "targetMemoryBytes": 268435456, "hotOnlyBackstop": "RefuseWrites" }
+  "hotOnlyBackstop": "RefuseWrites",
+  "residency": { "hot": { "ceiling": 268435456 } }
 }
 ```
 
-⚠️ **Until this release that field was rejected on a `HotOnly` table.** It is the pin's reservation
-size; on an ordinary `Auto` table the same field remains a demotion target.
+A `HotOnly` table with no ceiling still works: it declares intent without a number and is bounded by the hot tier it lives in.
+`hotOnlyBackstop: "DemoteAnyway"` is unchanged — such a table yields its segments under pressure instead of refusing writes.
 
-**Over-subscription is caught when you declare it.** If your declared pins together exceed what the
-process can hold hot, the policy write fails immediately and names both figures — rather than
-succeeding and surfacing hours later as a refusal on an unrelated table.
+### Declaring residency in bytes (**MemExact, next train**)
 
-A `HotOnly` table with no `targetMemoryBytes` still works: it declares intent without a number, does
-not participate in the over-subscription check, and is bounded by the hot tier it lives in.
-`hotOnlyBackstop: "DemoteAnyway"` is unchanged — such a table yields its segments under pressure
-instead of refusing writes.
+`HotOnly` says "keep it all, if it fits". To **guarantee** bytes, declare a **pin** on a table's tier — the hot tier, its cold key map,
+its key cache (`residency.hot`, `.keyMap`, `.keyCache` on `PUT …/policy` or a create's `policy`; the
+[HTTP reference](../reference/http-api.md#residency-per-tier) has every member):
+
+```json
+{
+  "database": "sales",
+  "residency": {
+    "hot":    { "pin": 268435456, "floor": "10%", "ceiling": 1073741824, "priority": 10 },
+    "keyMap": { "pin": "all" }
+  }
+}
+```
+
+- **A pin is a reservation, admitted or refused when you declare it.** Each table's tier is an account of its own in the server's memory
+  tree, and a pin of bytes is that account's minimum: charged against the database at once, whatever the tier holds yet, and never taken
+  by anything else. A pin that does not fit beside every other pin and reserve is refused `409 RESIDENCY_PIN_REFUSED` with the numbers
+  (the binding account, its charge, its limit), and nothing is written. The pinned bytes come off the room every other write, query and
+  cache is admitted against — the price, stated up front. `"all"` keeps everything the tier holds; it reserves nothing ahead.
+- **A floor and a priority order what the broker releases** under pressure, inside a cost class: every tier's bytes above its floor go
+  before any below one, the lower priority first, then the oldest; the bytes between a floor and a pin go only after that; a pin's never.
+- **A ceiling caps a tier**: its account's limit. Past it a hot flush seals the segment cold (an `Auto` table) and a key-map partition is
+  not loaded; on the hot tier it is also the maintenance sweep's demotion target (what `targetMemoryBytes` was).
+- **What would keeping it cost?** `GET /api/server/memory/accounts`' `residency` shows each table's tiers with their exact bytes, the
+  pin held, the state (`pinned`, `aboveFloor`, `atCeiling`, `refused`, …), the last release and what releases have taken since the
+  database opened — read it before declaring a pin.
+
+The old over-subscription check against the aggregate hot ceiling, which summed the `targetMemoryBytes` of `HotOnly` tables, is gone: the
+pin's own admission is exact. A materialized query's residency is its result table's (declare it on the result's name).
 
 ## Auth databases are resident, and you size for them (**BL-614, 0.1.35**)
 
@@ -972,7 +996,7 @@ database's budget as before.
 | Your result is… | Declare | Why |
 |---|---|---|
 | Large, historical, append-shaped — candles, rollups, anything keyed by a time bucket | **`ColdPreferred`** | It never creates a hot segment at all, at any ceiling. The bytes stay on disk and the page cache serves the recent end. |
-| Genuinely small and read on every request — a few thousand keys at most | **`HotOnly` + `residency.targetMemoryBytes`** | A stated reservation, refused on its own budget, and caught at declaration time if your pins over-subscribe. |
+| Genuinely small and read on every request — a few thousand keys at most | **`HotOnly`**, or a **`residency.hot.pin`** (**MemExact, next train**) | `HotOnly` keeps it hot, bounded by `residency.hot.ceiling` (its own budget); a pin of bytes is a reservation admitted or refused `409 RESIDENCY_PIN_REFUSED` when you declare it. |
 | Somewhere in between, or you want *recent hot, historical cold* | **`Auto` + `residency.memoryRowCap`** | The sweep demotes least-recently-accessed segments first, so a row cap self-scales without your knowing the arrival rate. |
 
 🔎 **What makes the third row work is the ordering underneath.** A time-bucketed `aggregate` result
@@ -987,7 +1011,7 @@ window.** A *duration* cannot be honoured without knowing the arrival rate — a
 self-scales across a 1 ms feed and a 1-minute candle alike.
 
 ⚠️ **`residency` is not declarable next to the query** — `storage` carries `storageTemperature` only.
-Set `memoryRowCap` / `targetMemoryBytes` on the result table via
+Set `memoryRowCap` / `residency` (**MemExact, next train**: the tiers' pins, floors, ceilings and priorities) on the result table via
 `PUT /api/databases/{db}/tables/{name}/policy`, and re-apply after a destructive schema replace.
 
 Full treatment, including the amplification counters that say what a query costs:
