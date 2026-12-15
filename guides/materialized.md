@@ -1968,7 +1968,7 @@ pass queued a second whole scan of the source, and a load that committed during 
 `materializedQueries` component of `GET /health/detailed` reads `degraded`, naming the query, until the thirty minutes pass with
 fewer. A `create` counts. A rebuild that resumes from its resume point (a build refused for capacity and retried,
 [§2.3.1](#where-a-materialized-querys-result-lives)) does not, and is not in `rebuilds.inLast30Minutes`: it reads only what it had not
-read, not the source again (**MqConverge, next train**; it is still counted under its cause in `rebuilds.byCause`). The numbers are fixed (no setting): a query rebuilt that often is reading its whole source again and
+read, not the source again (**MqConverge, next train**; it is still counted under its cause in `rebuilds.byCause`). One whose resume point turns out not to hold when the build begins (`restartsFromRowZero`) reads its source from the first row, and counts. The numbers are fixed (no setting): a query rebuilt that often is reading its whole source again and
 again, and `rebuilds.byCause` says what keeps causing it.
 
 ## 2.11c When a query lands in `Error`
