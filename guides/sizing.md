@@ -185,7 +185,7 @@ value beside the old one, and a chunk whose replaced values outweigh its live on
 write is admitted where it always was — its request, before anything is logged — and its pages, for the bytes of the values it writes,
 are then taken even past the account's room, as its charge always was; only a pool or cgroup with no page left refuses them, before
 anything is logged. A flush does not copy the rows it writes (**MemExact, next train**): it moves them, with their pages, out of the
-buffer into the flush — still on the same `write-buffer.<class>` accounts, still read by every query until the flush publishes them —
+buffer into the flush — still on the write buffer's own accounts, still read by every query until the flush publishes them —
 and builds the segment from those pages a row group (8,192 rows) at a time, straight onto the table's hot-tier pages; a sort by the
 cluster columns reads those columns whole, the rest a group at a time. So while a flush runs, its rows are counted once in the buffer's
 pages and, as the segment is built, once more in the hot tier's — never on the process's managed heap (the copy it used to make, charged
