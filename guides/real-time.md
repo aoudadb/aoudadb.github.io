@@ -237,7 +237,9 @@ With no `limit` the snapshot is every member row, up to `Aouda:WebSocket:MaxSnap
 message naming `limit` and `orderBy`. A `limit` above `MaxSnapshotRows` is `SNAPSHOT_TOO_LARGE` before anything is read. A snapshot is paged
 (`Aouda:WebSocket:SnapshotPageSize` rows a `snapshot` message), and `snapshot_complete.row_count` is the total. (**MemExact, next train**) The server
 reads it a page at a time from one snapshot of the table, each next page only once the one before was sent, so it holds a page of it, not the
-whole snapshot; the rows are those one read gives (a write between two pages follows as a `change`). Both SDKs hand the snapshot to you
+whole snapshot; the rows are those one read gives (a write between two pages follows as a `change`). Over long-poll a page is sent when
+a poll takes it: each next page is made only once a poll has taken the one before, and the subscribe's `/send` is answered `202` as soon as
+the snapshot waits, the rest following through polls (it used to read the whole snapshot inside the `/send`). Both SDKs hand the snapshot to you
 whole, as one event, and hold it to a byte bound: past `MaxResultBytes` (`Aouda.Client`) or `maxResultBytes` (`@aouda/client`), 64 MiB by
 default, the subscription ends with `RESULT_TOO_LARGE` instead of buffering without end. Narrow it with `where` or `limit`.
 
@@ -956,7 +958,8 @@ subscribes again fresh ([Notices](#ended-the-server-ended-the-subscription)).
 
 1. The client's fallback transport calls `POST /api/databases/{db}/stream/longpoll/connect`.
 2. The server authenticates as it does for a WebSocket handshake and creates a long-poll session.
-3. The client sends streaming messages to `/send`; the server routes them as it routes a socket's.
+3. The client sends streaming messages to `/send`; the server routes them as it routes a socket's. (**MemExact, next train**) A `subscribe`'s
+   `/send` is answered once its snapshot waits for a poll to take a page; the rest of the snapshot comes through polls, a page at a time.
 4. The client polls `/poll` to receive batched server messages or a heartbeat.
 5. On disconnect or expiry the session is removed, and the client's reconnect logic establishes the transport again.
 

@@ -189,8 +189,11 @@ buffer into the flush — still on the write buffer's own accounts, still read b
 and builds the segment from those pages a row group (8,192 rows) at a time, straight onto the table's hot-tier pages; a sort by the
 cluster columns reads those columns whole, the rest a group at a time. So while a flush runs, its rows are counted once in the buffer's
 pages and, as the segment is built, once more in the hot tier's — never on the process's managed heap (the copy it used to make, charged
-beside the pages, is gone). A flush that seals cold builds its segment on the write buffer's account instead and gives those pages back
-as soon as the cold segment is written. A flush that fails puts its rows back in front of the buffer, with their pages. When a flush
+beside the pages, is gone). A flush that seals cold builds its segment on the table's own `flush` account instead (`table.<id>/flush`,
+`basis: pages`, `category: Transient`, `workClass: Maintenance`; **MemExact, next train**: it was the write buffer's account) — under the
+table and its pin, outside the write buffer's ceiling and pin — and gives those pages back as soon as the cold segment is written. That
+holds in a restart's log replay too, which flushes in portions: each portion's build goes back before the next (it used to wait for the replay's
+end, so the whole log's builds piled up). A flush that fails puts its rows back in front of the buffer, with their pages. When a flush
 completes it gives the pages of the rows it wrote back, and a buffer the flush emptied holds no page — also when a read was running
 during the flush: its pages go back within the governor's next sample, once the read has ended. A buffer
 restored at a restart from its shutdown snapshot is charged its pages, every column (it used to be charged nothing until its flush).
@@ -905,7 +908,10 @@ its key cache (`residency.hot`, `.keyMap`, `.keyCache` on `PUT …/policy` or a 
 - **A ceiling caps a tier**: its account's limit. Past it a hot flush seals the segment cold (an `Auto` table) and a key-map partition is
   not loaded; on the hot tier it is also the maintenance sweep's demotion target (what `targetMemoryBytes` was).
 - **A whole table, and its write buffer.** `residency.table: { "pin": <bytes> }` keeps that many bytes of the table across all its tiers
-  (a tier's own pin sits inside it): the broker's release never takes the table below it. `residency.writeBuffer: { "pin": <bytes>,
+  (a tier's own pin sits inside it): neither the broker's release nor the maintenance sweep's demotions take the table below it
+  (**MemExact, next train**: the sweep used to keep only the hot tier's own pin). Pages a release already let go but a read still open
+  holds (a demoted segment a long scan still sees) count as on their way out: the broker does not release for them again, and they do not
+  count toward the table's pin. `residency.writeBuffer: { "pin": <bytes>,
   "ceiling": <bytes or "<n>%"> }` reserves room for the table's rows not yet flushed — its writes are admitted into that room first, so
   ingest into that table is not refused or kept waiting for memory while its rows fit there — and starts the table's flush when the
   buffer's exact bytes reach the ceiling (a `Mutable` table's too); a ceiling refuses no write. The write buffer is emptied by its flush,
