@@ -1619,10 +1619,14 @@ three times.
 
 **Both `:refresh` forms return a `token`** — the database's position when the server accepted the refresh — and a query is
 **covered** for it once its result holds every change up to that position (its status's `coveredThrough` is at or past it, it is
-`Ready` and has no hole). Covered **stays** covered while no hole opens: a commit that arrives after the refresh does not undo it.
+`Ready` — or being rebuilt after it was `Ready` — and has no hole). Covered **stays** covered while no hole opens: a commit that
+arrives after the refresh does not undo it, and neither does another `:refresh` of the query while it runs — the result the query
+published stays the one read until the rebuild swaps in the new one, so a token it covered is still covered, and a read with it is
+served, for the length of the rebuild (a token newer than its `coveredThrough` waits for the rebuild to publish).
 Two things make a query covered for **no** token until they settle: a hole, and a bulk load into one of its sources (or into the
 source of a query it is built on) that has committed and whose rows are not yet in the result. A hole leaves `coveredThrough` where
-it is; a load's commit lowers it below the load's position, so the load's own token waits for the load's rows.
+it is; a load's commit lowers it below the load's position, so the load's own token waits for the load's rows. A query being built,
+in `Error`, or rebuilt out of either is covered for no token.
 A query over another query's result is covered only for what its upstream has applied: while the upstream rebuilds (a `:refresh`
 of it, say) or holds a hole, the query above it keeps its `coveredThrough` and is covered for no newer token until the upstream
 publishes and the query applies what the publish wrote.
@@ -1641,6 +1645,11 @@ GET /api/databases/{db}/materialized-queries?atLeast=01a1…     (poll every sec
 until every query you refreshed says `covered: true`. With `"await": true` the server does that wait for you, up to its window
 (`200` when all are covered, `202` with the token otherwise). The C# client's `WaitUntilCoveredAsync(names, token)` and the
 TypeScript client's `waitUntilCovered(names, token)` are the same loop.
+
+**The exception is a query whose `currency` is `"rebuild"`.** It is never maintained incrementally, so every commit to its sources
+records a hole: while they take writes it is covered for **no** token, and a refresh's token is covered only once its rebuild has
+published and no commit has arrived since. Under a live feed, `"await": true` answers `200` only if its poll lands in such a gap, and
+`RefreshAndWaitAsync` / `waitUntilCovered` wait until the writers pause — give them a deadline, or wait for the sources to go quiet.
 
 ⚠️ **Do not wait for every query to read `current: true` in the same poll.** `current` is "current for a reader starting *now*":
 under a live trickle a commit is in flight a share of the time, a poll that lands then sees that query not current, and with
