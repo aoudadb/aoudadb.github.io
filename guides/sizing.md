@@ -89,7 +89,7 @@ Aouda treats `MaxTotalRamBytes` as a **process RSS ceiling**, not an advisory su
 > builds at once (each source read once, every query current 144 s after the refresh) and six minutes of steady trickle ran with
 > no heap out-of-memory error and no write refused for memory, while the native reserve lowered the heap's limit to 1,216 MiB and
 > the key maps held up to 705 MiB of it. Leave room above the minimum for your results' rows, not only for the source's: at this
-> load and ceiling the key maps are about half of the heap.
+> load and ceiling the key maps held more than half of the heap's limit.
 >
 > **Only an explicit ceiling is held this way (BL-983, 0.4.0).** The heap's limit is lowered at runtime only when
 > `MaxTotalRamBytes` is set — in configuration, with `--max-memory`, or by a live resize. A budget the server derives from the host
