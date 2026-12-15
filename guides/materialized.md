@@ -1616,6 +1616,9 @@ three times.
 Two things make a query covered for **no** token until they settle: a hole, and a bulk load into one of its sources (or into the
 source of a query it is built on) that has committed and whose rows are not yet in the result. A hole leaves `coveredThrough` where
 it is; a load's commit lowers it below the load's position, so the load's own token waits for the load's rows.
+A query over another query's result is covered only for what its upstream has applied: while the upstream rebuilds (a `:refresh`
+of it, say) or holds a hole, the query above it keeps its `coveredThrough` and is covered for no newer token until the upstream
+publishes and the query applies what the publish wrote.
 So a client that refreshes while writers keep committing waits like this:
 
 ```http
