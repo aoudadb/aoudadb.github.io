@@ -3424,7 +3424,8 @@ await client.materializedQueries.waitUntilCovered(['filter'], answer.token!, { t
 const listed = await client.materializedQueries.list({ atLeast: answer.token });   // each status carries `covered`, and `coveredThrough`
 
 // refreshAndWait() (BL-419, 0.1.22) is the answer to "after a 202, how do I know it's done?"
-// — it issues the refresh and, on "scheduled", waits until the query is covered for the refresh's token.
+// — it issues the refresh and, on "scheduled", waits until the query is covered for the refresh's token
+// and (MqConverge, next train) Ready: a query that covered the token before the refresh stays covered while it runs.
 const finished = await client.materializedQueries.refreshAndWait('filter', {
   timeoutMs: 5 * 60_000,   // optional caller deadline; default: none
   pollIntervalMs: 2000,    // optional; default 2000, floor 250

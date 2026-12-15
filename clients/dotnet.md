@@ -466,7 +466,9 @@ rebuilt after it was `Ready`), no hole, its `CoveredThrough` at or past it — w
 committed bulk load into its sources is still on its way into the result, a `:refresh` of the query included. A query whose currency is
 `Rebuild` holes at every commit to its sources, so under live writes it is covered only once they pause: give the wait a deadline.
 `CoveredThrough` is null on a replica. Under live writes wait for the token, not for every
-query to read `Current` at once. `ListAsync(atLeast: token)` gives each `MaterializedQueryInfo` its `Covered`.
+query to read `Current` at once. `ListAsync(atLeast: token)` gives each `MaterializedQueryInfo` its `Covered`. Covered is not "the
+rebuild finished": a query that covered the token before the refresh stays covered while its rebuild runs, so `RefreshAndWaitAsync(name)`
+waits for the refresh's token **and** for `Ready`.
 
 ```csharp
 var refreshed = await client.MaterializedQueries.RefreshTableAsync("FraQuote", staleOnly: true);

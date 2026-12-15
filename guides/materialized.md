@@ -1643,8 +1643,14 @@ GET /api/databases/{db}/materialized-queries?atLeast=01a1…     (poll every sec
 ```
 
 until every query you refreshed says `covered: true`. With `"await": true` the server does that wait for you, up to its window
-(`200` when all are covered, `202` with the token otherwise). The C# client's `WaitUntilCoveredAsync(names, token)` and the
-TypeScript client's `waitUntilCovered(names, token)` are the same loop.
+(`200` once the rebuilds have returned and all are covered, `202` with the token otherwise). The C# client's
+`WaitUntilCoveredAsync(names, token)` and the TypeScript client's `waitUntilCovered(names, token)` are the same loop.
+
+**Covered is not "the rebuild finished".** Covered says the result holds every change up to the token, and a query that already
+covered the token when you refreshed it stays covered while its rebuild runs (above), so the list says `covered: true` — and a `202`
+can come with every query covered — before that rebuild has published. To know the rebuild itself is done, wait for `state` `1`
+(`Ready`) as well as `covered: true`, or send `"await": true` and take its `200`. `RefreshAndWaitAsync` (C#) and
+`refreshAndWait` (TypeScript) wait for both (**MqConverge, next train**).
 
 **The exception is a query whose `currency` is `"rebuild"`.** It is never maintained incrementally, so every commit to its sources
 records a hole: while they take writes it is covered for **no** token, and a refresh's token is covered only once its rebuild has
