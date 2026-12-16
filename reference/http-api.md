@@ -6828,7 +6828,7 @@ What a reader can rely on:
 | ~~`aouda.materialized.spill_bytes`~~, ~~`aouda.materialized.spill_ceiling_bytes`~~ | — | — | **Removed (MqConverge, next train)** with the in-memory build whose spill they measured: every rebuild is a batch build ([Materialized queries §2.11b](../guides/materialized.md#211b-what-a-rebuild-costs-and-what-bounds-it)) |
 | `aouda.materialized.updates_dropped_total` | counter | — | updates lost (the query is marked stale) |
 | `aouda.materialized.update_errors_total` | counter | — | updates that failed |
-| `aouda.materialized.rebuilds_total` | counter | `result` | builds and rebuilds that ended: `completed` or `failed` |
+| `aouda.materialized.rebuilds_total` | counter | `result` | builds and rebuilds that ended: `completed` or `failed`. (**MqConverge, next train**) A rebuild its caller cancels, which leaves its query as it was, is neither. |
 | `aouda.replication.role_state` | gauge | `role` | `1` for this node's role, `0` for the others |
 | `aouda.replication.lag_bytes` | gauge | `database` | how far this node is behind the primary it hears; only on a node that is not `primary` or `standalone`; **no point when the primary's position is not known** (`S22`'s rule: unknown is not zero) |
 | `aouda.replication.connected_secondaries_count` | gauge | — | streams open; only on a primary |
