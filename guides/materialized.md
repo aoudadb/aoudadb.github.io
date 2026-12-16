@@ -1667,6 +1667,21 @@ until every query you refreshed says `covered: true`. With `"await": true` the s
 (`200` when all are covered, `202` with the token otherwise). The C# client's `WaitUntilCoveredAsync(names, token)` and the
 TypeScript client's `waitUntilCovered(names, token)` are the same loop.
 
+**Covered is not "the rebuild finished".** Covered says the result holds every change up to the token, and a query that already
+covered the token when you refreshed it stays covered while its rebuild runs (above), so the list says `covered: true` — and a `202`
+can come with every query covered — before that rebuild has published. To know the rebuild itself is done, wait for `state` `1`
+(`Ready`) as well as `covered: true`, or send `"await": true` and take its `200`. `RefreshAndWaitAsync` (C#) and
+`refreshAndWait` (TypeScript) wait for both (**MqConverge, next train**).
+
+**A query you refresh out of `Error` reads `Error` until its rebuild starts** (**MqConverge, next train**). `:refresh` is the way out
+of `Error`, but its rebuild can wait — behind a rebuild of the same source table, or behind a pooled refresh's earlier source tables —
+and until it starts the status still says `state` `3` with the old `errorMessage`. Beside it the status says `refreshPending: true`:
+that `Error` is not the refresh's outcome, so keep waiting. Once the refresh's work has ended `refreshPending` is gone, and an `Error`
+then is the refresh's failure. `refreshPending` counts every refresh of the query, not only yours: while refreshes of it keep
+overlapping it stays set, so give such a wait a deadline. A `{name}:refresh` with `"await": true` whose rebuild fails answers `200` with the query in `Error`
+(it answered `500` before). `RefreshAndWaitAsync` / `WaitUntilCoveredAsync` (C#) and `refreshAndWait` / `waitUntilCovered`
+(TypeScript) read both.
+
 ⚠️ **Do not wait for every query to read `current: true` in the same poll.** `current` is "current for a reader starting *now*":
 under a live trickle a commit is in flight a share of the time, a poll that lands then sees that query not current, and with
 several queries the chance that all of them are current in one poll falls with every query and every writer. A client that gates
@@ -1693,8 +1708,10 @@ Most of `auto`'s extra cost is memory pressure: while results do not fit in memo
 again. A table you keep loading into stays on `auto`, since each refresh reads the whole source table. Below about 2 000 rows per
 call, write with `InsertMany` rather than bulk load; from about 10 000 rows per job, bulk load. The numbers and the reasoning are in
 [Bulk load — loading a lot of data into tables with queries](bulk-load.md#loading-a-lot-of-data-into-tables-with-queries).
-A refresh, single or pooled, runs under the memory governor (since 0.3.0): it takes its workers' grants before it starts, spills
-the groups that do not fit them to partition files (**MqConverge, next train**: a batch build's), and is refused `503` with `Retry-After` — its queries left readable and behind — when memory is short.
+A refresh, single or pooled, runs under the memory governor (since 0.3.0): it takes its workers' grants before it starts
+(**MqConverge, next train**: each holds its worker's fold and its scan's decode buffers, and the text the scan decodes is charged
+beside them while the scan runs), spills the groups that do not fit them to partition files (**MqConverge, next train**: a batch
+build's), and is refused `503` with `Retry-After` — its queries left readable and behind — when memory is short.
 
 ### What a `Skip` load leaves behind
 
@@ -1899,7 +1916,9 @@ aouda mq refresh EquityTradeOhlc1M,EquityTradeOhlc1H --await
 aouda mq refresh EquityTradeOhlc1M --await     # one name: the single-query route, as before
 ```
 
-`--json` prints per-name outcomes. The command exits non-zero if any query ended in `Error`.
+`--json` prints per-name outcomes. The command exits non-zero if any query ended in `Error` — (**MqConverge, next train**) the
+one-name form too: its `complete` is checked against the query's status, and a refresh that ended in `Error` is a failure (`--json`
+adds `state` and `error`).
 
 ---
 
@@ -2347,8 +2366,9 @@ What it costs is the caller's question, and visible:
   computation read; it is absent when nothing was computed.
 - **A read with no time bound computes the whole history below `H`** — it asked for everything.
 - **The computed groups are charged to the read's memory budget.** (**MqConverge, next train**) The read is charged for everything a
-  piece holds at once: the fold's fixed working memory (a few MB at most, and no more than a quarter of the piece's share unless the
-  query's plan needs more; past it the fold spills to temporary files), the piece's groups as they are written, and the copy the read scans. Before, the fold's state
+  piece holds at once: the fold's fixed working memory (a few MB at most, its scan's decode buffers among them, and no more than a
+  quarter of the piece's share unless the query's plan needs more; past it the fold spills to temporary files), the text the piece's
+  scan decodes beyond those buffers, as it decodes it, the piece's groups as they are written, and the copy the read scans. Before, the fold's state
   was charged but its groups were then written a second time into an uncharged copy, and at 100 million rows that copy ran the
   server out of heap. A part whose groups and their copy fit beside the fold's working memory in half of what the read may still grow to is folded at once; a larger one is folded **in pieces** — bucket-aligned ranges of the source's time, all from one pinned view
   of the source, each scanned into the read's result and let go before the next — so a long history holds one piece at a
