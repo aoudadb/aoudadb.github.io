@@ -2098,7 +2098,7 @@ could hold, the `STATEMENT_TOO_LARGE` case — is no longer retried and then lef
 reason, and a `:refresh` once the budget or the rebuild's settings change clears it. An apply that ran out of heap has the
 groups it was writing repaired at once, by reading them: the repair asks for its own memory, which waits while the heap has no
 room, so nothing is rebuilt from row 0 into the same heap. Only a hole that has to be rebuilt whole (a query whose groups cannot
-be repaired) waits for the heap to recover first, and that wait asks for the same one compacting collection as a requeued rebuild
+be repaired, or whose repair ran out of heap too) waits for the heap to recover first, and that wait asks for the same one compacting collection as a requeued rebuild
 does, so it ends on an idle heap; while it waits, any hole of the query that can be repaired is repaired (**MqConverge `HD1`, next
 train**).
 
