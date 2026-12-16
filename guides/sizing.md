@@ -1171,7 +1171,10 @@ subscription's filter. Now a run of 16 or more equalities of one column (an `in`
 — one lookup a row, however long the list — and a list of other conditions on columns (comparisons with constants or with each
 other, null tests) holds the same few kilobytes whatever its length, the conditions still tested in their order. What a filter holds
 beyond that grows with its terms — each expression's working arrays, each `like`'s memory of the dictionary codes it has tested — and
-is charged with the scan's own buffers, so a filter too large for the budget is refused with the same typed errors.
+is charged with the scan's own buffers, so a filter too large for the budget is refused with the same typed errors. The same holds for an
+expression a `select` item, an order key or a join key computes for each row: its working arrays (one for each step of the
+expression) are charged with the stage that computes it, where only one array of the result was charged before, whatever the
+expression's size.
 
 Two more join them in 0.3.0 (**BL-817, BL-776, 0.3.0**). A `DELETE` or `UPDATE` whose matched rows do not fit the read
 budget is refused with the same `503` / `MEMORY_BUDGET_EXCEEDED` and changes nothing — it used to hold every matched row, charged to
