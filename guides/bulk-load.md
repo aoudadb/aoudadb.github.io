@@ -237,7 +237,9 @@ a warning for the first failed retry and every tenth after it, naming the job.
 > `handle.waitForMaterializedQueries()` (both **BL-419, 0.1.22**) do this polling for you; both
 > return (rather than spin) on the terminal `"unknown"` value a job with no live session (e.g. after
 > a server restart) reports, since the WAL alone cannot say more. Some queries are rebuilt rather
-> than folded or applied (a query the fold cannot plan, or one already behind for another reason) —
+> than folded or applied (a query the fold cannot plan, or one already behind for a reason only a whole rebuild heals; a query
+> whose own rebuild was already running when the load committed is left to that rebuild, which reads the load or leaves it to be
+> folded after it, **MqConverge, next train**) —
 > (**WorkloadCore S17, 0.3.0**) by a background rebuild job the pass starts once it has finished,
 > and `MqRebuildCompleted` waits for it; that rebuild is still the load's own, not a reason to call `:refresh`.
 >

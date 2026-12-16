@@ -657,7 +657,10 @@ the source answers it.
     visible after it is applied once, in order, before the refresh returns. A maintenance-feed failure during the scan
     still leaves the query stale. The frontier is that snapshot's position and the commits the new result actually
     applies, not the database log head. A bulk-load job the snapshot did not read stays owed, and the refresh does not claim
-    current over it.
+    current over it. (**MqConverge, next train**) It still heals every hole recorded before its snapshot, and the table's pass
+    folds that load into the new result afterwards, so the source is not read a second time (a frameless load, which a scan cannot
+    be shown to have missed, is still rebuilt). Until then such a refresh healed nothing, and the query was rebuilt from the whole
+    table again.
   - **Memory budget**: a rebuild's workers hold a fixed share each, and groups that do not fit go to partition files
     (**MqConverge, next train**: every rebuild is a batch build; until then a build that outgrew its grant partitioned and
     spilled through its build table, **WorkloadCore S12, 0.3.0**), so it is never retired for its size; a rebuild
@@ -883,7 +886,10 @@ done exactly — a whole hole, a `filter` query over a source without a primary 
 query that keeps its groups resident — is healed by a whole-query rebuild; so is a repair that fails. A query whose rebuild is
 already running is left to that rebuild (if a hole lands after its snapshot, it finishes stale and the hole is healed after it — by a
 repair of that hole's groups when it is one, not a second whole rebuild: the rebuild heals every hole recorded before its snapshot,
-**MqConverge, next train**), and a
+**MqConverge, next train**). A bulk load that commits while that rebuild runs, after its snapshot, is no reason for a second one either:
+the rebuild still heals the holes it read, and the table's pass folds the load into the result once the rebuild has published
+(**MqConverge, next train**; until then the rebuild healed nothing when such a load was owed, and the query was rebuilt whole a
+second time, for the load or for the hole). A
 query a `skip` load left stale waits for your `:refresh` even when an apply to it fails: the refresh heals every hole at once. A repair
 that is waiting for memory waits (it is not turned into a whole rebuild). A holed query a bulk load is bringing current — a load at
 its commit point, or a load its table's [deferred pass](#deferred-loads) still owes it — is left to the load: the pass folds the load
@@ -1750,9 +1756,12 @@ write. A filter, or a top-N directly over the table, takes the jobs' rows as the
 maintenance (**ColumnarMerge S09, 0.2.0** — it used to be refreshed, a scan of the whole table on every pass);
 a query neither path handles (an extreme or ordering over a string column), or one the replay cannot serve
 exactly, is rebuilt from the table. So is a query that was already behind for another reason when the load committed — a
-`Skip` load, an update dropped under back-pressure, a refused rebuild, a query in `Error` or mid-rebuild — because folding the
-load's rows cannot bring back what it is missing (**WorkloadCore, 0.3.0**: the pass used to fold such a query and report
-it current without those rows). Every write a pass makes to a result is one batch in the log
+`Skip` load, a refused rebuild, a query in `Error` — because folding the load's rows cannot bring back what it is missing
+(**WorkloadCore, 0.3.0**: the pass used to fold such a query and report it current without those rows). (**MqConverge, next
+train**) Two such cases are no longer rebuilt from the table. A query whose hole is a few groups (an update dropped under
+back-pressure, a failed apply) has the load folded and the groups repaired after it. A query mid-rebuild is left to that rebuild:
+the rebuild heals what its scan read, and a load committed after its snapshot is folded once it has published. A frameless load,
+or one the scan may have read, is still rebuilt. Every write a pass makes to a result is one batch in the log
 (**ColumnarMerge S09**), not a user write per row. The pass runs on its own once bulk loading into the table has been
 quiet for 2 seconds — no load in flight, and none committed in that time (**ColumnarMerge S01,
 0.2.0**: a load still streaming used to count as quiet once 2 seconds had passed since the last commit, so
@@ -1965,7 +1974,8 @@ scan's snapshot, plus the commits that landed while it ran, which were held and 
 commit during the scan does not restart it. (**MqConverge, next train**) A load's deferred pass that finds its queries in a scan already
 running waits for that scan rather than queuing another behind it, and a load the scan did not read — one that committed after its
 snapshot — is folded into the published result by the table's next pass, not read by a second scan of the source (until then the
-pass queued a second whole scan of the source, and a load that committed during a scan sent its queries to one).
+pass queued a second whole scan of the source, and a load that committed during a scan sent its queries to one). That holds when the
+scan is healing a hole too: it heals every hole recorded before its snapshot, and the load is folded after it.
 
 **Three whole rebuilds of one query in thirty minutes is a loop.** It writes a `Warning` line (below, 2.13) and the
 `materializedQueries` component of `GET /health/detailed` reads `degraded`, naming the query, until the thirty minutes pass with
