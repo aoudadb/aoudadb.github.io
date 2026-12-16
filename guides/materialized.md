@@ -1664,6 +1664,21 @@ until every query you refreshed says `covered: true`. With `"await": true` the s
 (`200` when all are covered, `202` with the token otherwise). The C# client's `WaitUntilCoveredAsync(names, token)` and the
 TypeScript client's `waitUntilCovered(names, token)` are the same loop.
 
+**Covered is not "the rebuild finished".** Covered says the result holds every change up to the token, and a query that already
+covered the token when you refreshed it stays covered while its rebuild runs (above), so the list says `covered: true` — and a `202`
+can come with every query covered — before that rebuild has published. To know the rebuild itself is done, wait for `state` `1`
+(`Ready`) as well as `covered: true`, or send `"await": true` and take its `200`. `RefreshAndWaitAsync` (C#) and
+`refreshAndWait` (TypeScript) wait for both (**MqConverge, next train**).
+
+**A query you refresh out of `Error` reads `Error` until its rebuild starts** (**MqConverge, next train**). `:refresh` is the way out
+of `Error`, but its rebuild can wait — behind a rebuild of the same source table, or behind a pooled refresh's earlier source tables —
+and until it starts the status still says `state` `3` with the old `errorMessage`. Beside it the status says `refreshPending: true`:
+that `Error` is not the refresh's outcome, so keep waiting. Once the refresh's work has ended `refreshPending` is gone, and an `Error`
+then is the refresh's failure. `refreshPending` counts every refresh of the query, not only yours: while refreshes of it keep
+overlapping it stays set, so give such a wait a deadline. A `{name}:refresh` with `"await": true` whose rebuild fails answers `200` with the query in `Error`
+(it answered `500` before). `RefreshAndWaitAsync` / `WaitUntilCoveredAsync` (C#) and `refreshAndWait` / `waitUntilCovered`
+(TypeScript) read both.
+
 ⚠️ **Do not wait for every query to read `current: true` in the same poll.** `current` is "current for a reader starting *now*":
 under a live trickle a commit is in flight a share of the time, a poll that lands then sees that query not current, and with
 several queries the chance that all of them are current in one poll falls with every query and every writer. A client that gates
@@ -1896,7 +1911,9 @@ aouda mq refresh EquityTradeOhlc1M,EquityTradeOhlc1H --await
 aouda mq refresh EquityTradeOhlc1M --await     # one name: the single-query route, as before
 ```
 
-`--json` prints per-name outcomes. The command exits non-zero if any query ended in `Error`.
+`--json` prints per-name outcomes. The command exits non-zero if any query ended in `Error` — (**MqConverge, next train**) the
+one-name form too: its `complete` is checked against the query's status, and a refresh that ended in `Error` is a failure (`--json`
+adds `state` and `error`).
 
 ---
 
