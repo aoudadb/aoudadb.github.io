@@ -1200,12 +1200,15 @@ values with it, a `median` / `percentile` / `percentileDisc` each group's kept v
 read: an ordered `distinct` ranks every partition's first rows by its order, an unordered one keeps the rows first read — the same rows
 in the same order as a `distinct` that never spilled.
 
-**A group's tables are memory pages of its query** (**MemExact, next train**). A `group`'s keys' values and hash tables, each aggregate's
-running state, its workers' merge maps and the order of its answer are pages of the query's own account — `query-state.<n>`, an `operator`
-account under the read's `Transient.<class>` account in [`GET /api/server/memory/accounts`](../reference/http-api.md#get-apiservermemoryaccounts-memexact-next-train) —
-counted exactly as they grow (what the stage says it holds is those pages) and given back to the pool when the group spills or the query
-ends, never kept on the managed heap after it. A `distinct`'s set and a join build's rows are still managed memory charged to the read
-budget as they grow, as before.
+**A group's tables, a `distinct`'s set and a join's build are memory pages of their query** (**MemExact, next train**). A `group`'s keys'
+values and hash tables, each aggregate's running state, its workers' merge maps and the order of its answer; a `distinct`'s distinct rows
+(each value, a string's characters, a row of several columns as one key) and where each was first read; and a join's build side — its
+rows' keys (a string key's bytes), its columns' values and null bits, and the index the probe looks rows up in — are pages of the query's
+own account — `query-state.<n>`, an `operator` account under the read's `Transient.<class>` account in
+[`GET /api/server/memory/accounts`](../reference/http-api.md#get-apiservermemoryaccounts-memexact-next-train) — counted exactly as they grow
+(what the stage says it holds is those pages) and given back to the pool when the stage spills, when it is done, or when the query ends,
+never kept on the managed heap after it. A join build's string columns are the one part still on the managed heap, charged to the read
+budget by their real size as they arrive. An embedded `Distinct(...)` read holds its set the same way, on an account of its own read's.
 
 **A graph traversal is charged, and refused by name** (**MemExact, next train**). `edges:traverse`, `edges:khop` and `edges:shortest-path`
 count what they hold — the nodes visited, each hop's frontier, the parent of each node a shortest path keeps, and the edges each hop read —
