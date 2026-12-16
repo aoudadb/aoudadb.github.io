@@ -6517,7 +6517,7 @@ page cache's, which is not sampled (**MemExact, next train**): it is the pool pa
 Each consumer also reports what it could **release** on request — the page cache, bloom indexes, segment handles, cold segment
 metadata, catalog shards and cold sparse-PK entries by dropping them (they are re-read from disk on next use), hot segments by
 demoting them — and the broker frees those bytes, cheapest first, when a database's ledger passes its target, when the
-process's does, or when the live heap passes 80 % of the GC hard limit. **A reservation is refused when
+process's does, or when the live heap passes 80 % of the managed heap's limit `T4'` (`heapHardLimitBytes`). **A reservation is refused when
 `reservedBytes + chargedBytes − releasableBytes` would pass the ceiling**: a full cache makes room instead of refusing work; a
 full queue, which nothing can release, refuses it. Ordinary work meets the ceiling **less the held reserve** (below)
 (**WorkloadCore S06, 0.3.0**: the budget is no longer tightened under host pressure, and `tighteningActive` is removed).
