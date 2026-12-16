@@ -1005,7 +1005,8 @@ rebuilt.
 (**MqConverge, next train**) **An apply counts its own batch, not the other lanes'.** A queued apply's batch is already on the budget,
 so its grant may count that batch as room. It no longer counts the other update lanes' backlogs, which only their own applies free:
 one apply could be admitted past the budget by all of them. When the lanes' backlogs together fill the budget and no apply is
-running, one apply at a time may still count them, so the lanes never wait for each other.
+running, one apply at a time may still count them, so the lanes never wait for each other; while such an apply waits for the running
+ones to end, the applies queued after it wait behind it, so it is not passed over for as long as other lanes have work.
 
 (**MqConverge, next train**) **Applies have a reserve of their own.** Below the small-write reserve, the next
 **`min(max(8 MiB, 0.5 %), 64 MiB, 1/16)` of the budget** is kept from `Background` and `Maintenance` grants and steps — a
