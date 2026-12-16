@@ -2656,8 +2656,10 @@ Monitor first:
   `RepairPublished`, `RepairGaveBack` (its grant given back to an apply waiting for room; asked again), `RepairDeferred` (a load owns
   the query; asked again after the load) or `RepairAbandoned` (why it did not publish; healed by a whole rebuild), so a repair's start
   is never its last line (**MqConverge, next train**; the three ends that do not publish wrote nothing before) — and at `Warning` `RebuildLoop` (three whole rebuilds in thirty minutes) and `GaveUp` (a rebuild refused for good, a
-  requeue abandoned). Each names the database, the query and its fields as a message template. At most one line per query and kind
-  every 10 seconds; the next says how many it held back. Before, these were trace lines under `Aouda.EngineTrace`, held at `Warning`
+  requeue abandoned). Each names the database, the query and its fields as a message template; a cause, a hole's or a rebuild's, is
+  spelled as the status spells causes: `failedApply`, `lostResult`, `skipLoad`. At most one line per query and kind every 10 seconds,
+  except that a repair's end goes with its start: it is written whenever its `RepairStarted` was, and held back with it, so a written
+  start always has its end. The next line of a kind says how many it held back. Before, these were trace lines under `Aouda.EngineTrace`, held at `Warning`
   by the defaults: a query rebuilding in a loop wrote nothing. An embedded engine with no logger narrates them through `Trace`.
 - What the results are holding in RAM — `pinnedHotBytes` on `GET /api/server/memory` is the
   per-database total of declared residency pins, including any result table you declared `HotOnly`.
