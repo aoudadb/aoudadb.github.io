@@ -766,7 +766,9 @@ Note: TypeScript and HTTP management surfaces for MQ lifecycle (create/drop/list
     Equity trade results cost 59.1 CPU-s per million rows at `rebuild` against 36.4 at `current`, because a rebuild reads the
     source row by row and writes the whole result through the insert path (BL-1148).
   - A `:commit` that waits for its queries (`mqWaitMs`) does not wait for a `rebuild` query: its rebuild runs after the commit,
-    when the source is quiet. A read that presents a token (`?at_least=`) to a `rebuild` query waits until the query is current,
+    when the source is quiet. (**MqConverge CT1, next train**) For the same reason a `rebuild` query is not covered for a token once
+    a newer commit has landed, until a rebuild publishes with no commit during it ([waiting for a refresh](#waiting-for-a-refresh)).
+    A read that presents a token (`?at_least=`) to a `rebuild` query waits until the query is current,
     which takes the quiet period (2 s) plus the rebuild: with the default `waitMs` (250 ms) such a read right after a write answers
     `409 TOKEN_UNSATISFIED`, so give it a `waitMs` above that. `POST …/materialized-queries/{name}/query` still answers from the
     result while it is behind, with the token of what the result holds — honest, and between a change and its rebuild that is the
@@ -1619,13 +1621,22 @@ three times.
 
 **Both `:refresh` forms return a `token`** — the database's position when the server accepted the refresh — and a query is
 **covered** for it once its result holds every change up to that position (its status's `coveredThrough` is at or past it, it is
-`Ready` and has no hole). Covered **stays** covered while no hole opens: a commit that arrives after the refresh does not undo it.
+`Ready` and has no hole). Covered **stays** covered while no hole opens: a commit that arrives after the refresh does not undo it,
+and neither does a rebuild — a `:refresh` of a query that was already covered for a token leaves it covered for that token while the
+rebuild runs, since the result it had published stays the one that is read until the new one replaces it (**MqConverge CT1, next
+train**; before, a rebuild made the query covered for no token until it published). A first build, or the rebuild of a query in
+`Error`, has no published result and covers no token until it is `Ready`.
 Two things make a query covered for **no** token until they settle: a hole, and a bulk load into one of its sources (or into the
 source of a query it is built on) that has committed and whose rows are not yet in the result. A hole leaves `coveredThrough` where
 it is; a load's commit lowers it below the load's position, so the load's own token waits for the load's rows.
 A query over another query's result is covered only for what its upstream has applied: while the upstream rebuilds (a `:refresh`
 of it, say) or holds a hole, the query above it keeps its `coveredThrough` and is covered for no newer token until the upstream
 publishes and the query applies what the publish wrote.
+**A `currency: "rebuild"` query is the exception to "stays covered"** (**MqConverge CT1, next train**): every commit to its source opens
+a hole (it is never maintained from the commit), so it is covered for no token from that commit until a rebuild that no commit
+interrupted publishes. Under steady writes that is never, or only for the moment between a publish and the next commit: waiting for its
+refresh's token (`?atLeast=`, `"await": true`, `WaitUntilCoveredAsync` / `waitUntilCovered`) ends only once its writers pause. Wait for a
+`rebuild` query only across a burst you know ends, or choose `current`.
 So a client that refreshes while writers keep committing waits like this:
 
 ```http

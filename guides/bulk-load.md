@@ -983,7 +983,9 @@ re-reads the whole table each time.
 (**MqConverge, next train**) **If writers keep committing while the refresh runs** (a live feed you do not stop for the migration), wait for the refresh's
 `token`, not for every query to be current at once: poll `GET …/materialized-queries?atLeast=<token>` until each query you refreshed
 says `covered: true` (or send `"await": true`). "Every query `current` in one poll" is a race a live writer can make you lose for
-ever; covered for the token, once true, stays true under commits. A further bulk load into the same tables does make the queries
+ever; covered for the token, once true, stays true under commits and through a later `:refresh` of the query (**MqConverge CT1, next
+train**). A query with `currency: "rebuild"` is the exception: each commit to its source makes it covered for no token until a rebuild
+publishes with no commit during it, so under a live feed its wait ends only once the feed pauses. A further bulk load into the same tables does make the queries
 covered for no token from its commit until its rows are in the results, so finish the loads before you wait. See
 [waiting for a refresh](materialized.md#waiting-for-a-refresh).
 
