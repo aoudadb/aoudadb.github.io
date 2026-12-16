@@ -92,7 +92,7 @@ If you do nothing:
 | Server `Aouda:WebSocket:LongPollWaitTimeout` | `25s` | Default long-poll wait horizon |
 | Server `Aouda:WebSocket:LongPollSessionIdleTimeout` | `2m` | Long-poll session expiry window: a session no request has touched for this long is removed, with its connection slot, its identity's slot and its subscriptions, within a quarter of the window more (at most 30 s); a poll in flight holds it. Its next request is `404` |
 | Server `Aouda:WebSocket:LongPollMaxQueuedMessages` | `1000` | Queue bound per long-poll session. A message that finds it full is not queued: the session ends with `SLOW_CONSUMER` after everything already queued, and the poll after it is `404`; the client reconnects and subscribes fresh. Up to 0.17 the oldest queued message was dropped without a word. A snapshot's pages and its `snapshot_complete` are counted apart, against `MaxSubscriptionsPerConnection` × (`MaxSnapshotRows` / `SnapshotPageSize`, rounded up, + 1) messages, so resubscribing every subscription after a reconnect does not fill it. (**MemExact, next train**) The rest is held to `SlowConsumerMaxBufferedBytes` too, below |
-| Server `Aouda:WebSocket:SlowConsumerMaxBufferedBytes` | `1048576` (1 MiB) | The bytes a session may hold for a client that has not taken them: on a WebSocket the bytes pending behind a send, on long-poll (**MemExact, next train**) the queued changes, acks and errors (a snapshot's pages are counted apart). On a WebSocket a message that would take them past it ends the session with `SLOW_CONSUMER`. On long-poll it waits for a poll to take messages — a client that polls is not cut by one large commit — and the session ends with `SLOW_CONSUMER`, as when `LongPollMaxQueuedMessages` is full, only when no poll takes anything for `LongPollWaitTimeout`. With nothing pending a message of any size is sent. `0` turns the byte check off. Before, long-poll was bounded by the count alone, whatever each change's row weighed |
+| Server `Aouda:WebSocket:SlowConsumerMaxBufferedBytes` | `1048576` (1 MiB) | The bytes a session may hold for a client that has not taken them: on a WebSocket the bytes pending behind a send, on long-poll (**MemExact, next train**) the queued changes, acks and errors (a snapshot's pages are counted apart). On a WebSocket a message that would take them past it ends the session with `SLOW_CONSUMER`. On long-poll it waits for a poll to take messages — a client that polls is not cut by one large commit — and the session ends with `SLOW_CONSUMER`, as when `LongPollMaxQueuedMessages` is full, only when no poll takes anything for `LongPollWaitTimeout`. (**MemExact, next train**) The messages waiting for room count with the queued ones against `LongPollMaxQueuedMessages`: a client that keeps sending without polling ends `SLOW_CONSUMER` once queued and waiting reach it. With nothing pending a message of any size is sent. `0` turns the byte check off. Before, long-poll was bounded by the count alone, whatever each change's row weighed |
 | Server `Aouda:WebSocket:LongPollMaxBatchSize` | `128` | Max messages returned per long-poll poll response |
 | Server `Aouda:WebSocket:StreamingWrites:AckInterval` | `500ms` | Periodic write-stream ack cadence |
 | Server `Aouda:WebSocket:StreamingWrites:SoftPendingRows` | `5000` | Above this threshold, rows can be rejected as `STREAM_PAUSED` |
@@ -240,7 +240,8 @@ message naming `limit` and `orderBy`. A `limit` above `MaxSnapshotRows` is `SNAP
 reads it a page at a time from one snapshot of the table, each next page only once the one before was sent, so it holds a page of it, not the
 whole snapshot; the rows are those one read gives (a write between two pages follows as a `change`). Over long-poll a page is sent when
 a poll takes it: each next page is made only once a poll has taken the one before, and the subscribe's `/send` is answered `202` as soon as
-the snapshot waits, the rest following through polls (it used to read the whole snapshot inside the `/send`). Both SDKs hand the snapshot to you
+the snapshot waits, the rest following through polls (it used to read the whole snapshot inside the `/send`); any other `/send` is answered
+the same way once what it sends waits for a poll, a resume's missed changes past the byte bound among them. Both SDKs hand the snapshot to you
 whole, as one event, and hold it to a byte bound: past `MaxResultBytes` (`Aouda.Client`) or `maxResultBytes` (`@aouda/client`), 64 MiB by
 default, the subscription ends with `RESULT_TOO_LARGE` instead of buffering without end. Narrow it with `where` or `limit`.
 
@@ -961,6 +962,9 @@ subscribes again fresh ([Notices](#ended-the-server-ended-the-subscription)).
 2. The server authenticates as it does for a WebSocket handshake and creates a long-poll session.
 3. The client sends streaming messages to `/send`; the server routes them as it routes a socket's. (**MemExact, next train**) A `subscribe`'s
    `/send` is answered once its snapshot waits for a poll to take a page; the rest of the snapshot comes through polls, a page at a time.
+   Every `/send` is answered once a message it makes waits for a poll (a resume's missed changes past `SlowConsumerMaxBufferedBytes`, an
+   ack): a client that awaits a `/send` before it polls again is not cut `SLOW_CONSUMER`. An `unsubscribe` sent while its subscription's
+   snapshot or resume is still being sent ends it and is answered `unsubscribed` at once.
 4. The client polls `/poll` to receive batched server messages or a heartbeat.
 5. On disconnect or expiry the session is removed, and the client's reconnect logic establishes the transport again.
 
