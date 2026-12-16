@@ -1785,7 +1785,7 @@ The wave's reservation is made **before** it folds, from what the earlier waves 
 (**WorkloadCore S09, 0.3.0**) **Maintenance asks for its memory before it takes a lock** (BL-859). Each maintenance unit — a queued
 apply, an ingest-fed drain (gone in **WorkloadCore S10**), a deferred pass — asks the memory budget for a grant (a queued apply in the `Streaming` class,
 ahead of waiting loads whose memory its backlog holds; a load's drain or pass in `Background`) before it takes its
-queries' locks, and waits in the queue; it is never refused part-way through an apply. An apply's own queued changes count toward its minimum grant, so a backlog that fills the budget still drains. A load's maintenance that cannot
+queries' locks, and waits in the queue; it is never refused part-way through an apply. An apply's own queued changes count toward its minimum grant, and the other queued changes do too for one apply at a time per database (**MqConverge FBS10, next train**; they counted for every apply at once), so a backlog that fills the budget still drains, one apply after another, past the budget by at most that apply's grant. A load's maintenance that cannot
 get memory within 30 s is refused before it starts, and its queries are left behind and rebuilt.
 
 If a pass fails while writing a query, that query is left behind and owes nothing further (it is not
@@ -2619,7 +2619,7 @@ Monitor first:
 - Why a query rebuilds, and whether it loops — `rebuilds`, `lastRebuild` and `rebuildProgress` on the status route; the
   `materializedQueries` health component is `degraded` while a query has three whole rebuilds in thirty minutes (**MqConverge,
   next train**). See [2.11b](#rebuild-loop).
-- What its applies' memory did — `applies` on the status route (waits for a memory grant, the overdraw past it), and the database's
+- What its applies' memory did — `applies` on the status route (waits for a memory grant, the overdraw past its read share), and the database's
   maintenance counters in `/health/detailed`'s `materializedQueries` details, `maintenance` (**MqConverge, next train**).
 - **The log category `Aouda.MaterializedQueries`** (**MqConverge, next train**) — one line per transition of a query, held at
   `Information` by the shipped defaults (beside startup and the `:commit` line; every other category is at `Warning`):

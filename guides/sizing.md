@@ -994,8 +994,10 @@ the budget as memory already held.
 (**MqConverge, next train**) **An apply's reads are in its grant.** A queued apply's grant now covers what the apply will read, not
 only its batch: the prior result rows its query reads back for the commit (one window of a result segment where a key has to be
 found by a scan), and, for a top-N over another query's result, the one-off read of that result it keeps in memory. Everything the
-apply reads is charged to that grant and is never refused, whatever the rest of the server holds; a read that goes past it is charged
-on the budget and counted, not refused. Applies always run in the `Streaming` class. Under a full budget an apply waits for its grant
+apply reads is charged to that grant and is never refused, whatever the rest of the server holds; a read that goes past the grant's
+read share — the grant less the apply's batch and the result rows it writes back, which it holds beside what it reads — is charged
+on the budget and counted (`applies.overdrawBytes` on the query's status), not refused (**MqConverge FBS10, next train**: the share was
+the whole grant, so an estimate short by less than the batch and the write counted nothing). Applies always run in the `Streaming` class. Under a full budget an apply waits for its grant
 in the queue — before it takes its query's lock, so a rebuild's publication is never stuck behind it — and is applied once there is
 room, in commit order. It used to be refused when rebuilds held the read budget, which marked the query stale and started a rebuild
 whose scans refused the next apply. Only a commit whose apply would need more than any grant here can hold is still marked stale and
@@ -1007,6 +1009,11 @@ materialized query's rebuild, a deferred pass — so rebuilds holding the room n
 finds no room is served its minimum from that reserve and gives it back when it is done. Everything else (reads, writes, the
 other classes' grants) is admitted against the full room, as before. On a 512 MB budget the reserve is 8 MiB, on 4 GB about
 20 MiB, from about 13 GB up 64 MiB. Size for it: a background grant can take at most the budget less both reserves.
+(**MqConverge FBS10, next train**) When the queued changes themselves fill the budget (they are memory already held, never refused),
+an apply counts its own queued changes as room — they move onto its grant — and an apply that neither they nor the reserve can hold
+is admitted on the other queued changes, which only applies free, **one apply at a time per database**: the budget is then past by
+at most that one apply's grant until it is done, and the backlog drains one apply after another. Before, every update lane's apply
+could be admitted that way at once, past the budget by up to the whole backlog.
 
 (**MqConverge, next train**) **A rebuild runs in its workers' fixed grants.** A materialized query's rebuild is a batch build: its
 memory is its workers' grants (each a fixed minimum, served first from the maintenance reserve), and room beyond them is taken only
