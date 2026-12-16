@@ -184,8 +184,17 @@ them into managed arrays.
 vector flush buffer each fixed-width column's page — the one being built and, for a bulk load's writer, up to sixteen more queued for a
 parallel write — on the database's account `segment-write` (`GET /api/server/memory/accounts`: `basis: pages`, `consumer:
 UnitWorkingMemory`): the values' bytes (up to 8,192 rows a page, 1 to 16 bytes a value) a column a page, exact, given back as each set of
-pages is written, and empty between writes. A text, array or vector column's page buffer is still an array of references (8 bytes a row
-of the page, its characters counted where the rows come from), and a bulk load's merge pass and bucket write still budget for it.
+pages is written, and empty between writes. A text column's page buffer is its values' UTF-8 on the same account (**MemExact, next
+train**: the bytes of the page's strings, at most a few bytes more a row for its slot, no longer a reference to each string kept alive
+while the page waits); what each page is encoded into before it is written to its file, a page copied whole from a source segment, the
+decoded sort key of a copied page and, when a column added since the rows were written is computed for them, the page's values the
+expression reads are pages there too (**MemExact, next train**), so a writer's account counts every byte it encodes, exact, and still
+holds nothing between writes. Only an array or vector column's page buffer is still an array of references (8 bytes a row of the page),
+and a bulk load's merge pass and bucket write budget for it.
+
+**A backup's file hashes read through a page** (**MemExact, next train**): each file a backup hashes is read 1 MiB at a time into a page
+of the database's account `backup-read` (`GET /api/server/memory/accounts`: `basis: pages`, `consumer: UnitWorkingMemory`), held while
+that file is hashed and given back after it.
 
 **The write buffer is on pages** (**MemExact, next train**): a table's buffered rows of every column are pool pages, in chunks of 4,096
 rows. A fixed-width column — the integers, floats, `Bool`, `Date`, `Timestamp`, `Guid` and both decimals — is one page per chunk (4 KiB
