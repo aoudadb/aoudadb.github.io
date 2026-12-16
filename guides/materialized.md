@@ -2048,9 +2048,10 @@ lowest work class (`Maintenance`) for a grant of the room its refusal lacked, an
 Refused again, it asks for twice as much; once the ask exceeds the governed budget it stops, and the query stays behind (stale,
 readable) for a `:refresh` or a larger budget, with the reason in the log. So it is retried only when the room exists, at most
 log₂(budget ÷ floor) times, never from row 0 on a schedule. A requeued rebuild that waits past a sampling tick logs why once a minute (no room, higher-priority work ahead, the WAL, or no rebuild slot).
-(**MqConverge, next train**) Once the retried rebuild has published, the retry ends: a hole that opened after its snapshot (an apply of the
-commits held during it that failed, or that could not be applied exactly) is healed as any other hole, a group's hole by a repair of its
-groups, not by the retry rebuilding the whole query again.
+(**MqConverge, next train**) Once a whole rebuild of the query has published since the refusal (the retry's own, or one that published
+while it waited, such as a `:refresh`), the retry ends: a hole that opened after that rebuild's snapshot (an apply of the commits held
+during it that failed, or that could not be applied exactly) is healed as any other hole, a group's hole by a repair of its groups, not by
+the retry rebuilding the whole query again.
 
 (**MqConverge, next train**) **A refused rebuild waits for what refused it.** The retry above waited for a grant of governed room
 whatever had refused the rebuild, so a rebuild refused by something a grant cannot fix was served at once and refused again. Now
