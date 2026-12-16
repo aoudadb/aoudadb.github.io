@@ -218,6 +218,13 @@ restored at a restart from its shutdown snapshot is charged its pages, every col
 tables made of pool pages on its account `fold.worker.<i>`, a child of its grant's account, limited to the worker's share (4 MiB at
 most) less what it holds beside them; the account's number is its pages, and they count inside the grant, not beside it. A worker that
 runs out of pages writes its groups to its spill files and goes on ([Materialized queries §2.11b](materialized.md#211b-what-a-rebuild-costs-and-what-bounds-it)).
+The build's **finished rows** waiting for the writer are pages too (**MemExact, next train**): each worker's on `fold.worker.<i>.output`,
+beside its fold account under the same grant and limited to the output's share of it (a quarter of the worker's share), so they count
+inside the grant as well; room the governor grants the output beyond those shares is an account under that grant
+(`fold.output.extra`); the batches on their way to the result's writer are on `fold.output.queue`, beside the workers' grants; and the
+groups of the rows still in the source's write buffer, which a build reads first, are on `fold.probe` under a grant of their own, sized
+before they are read. None of them is held as objects on the heap; each account's number is its pages, and every page goes back when the
+build ends, whether it published or failed.
 
 ## Small hosts (under 1 GB)
 
