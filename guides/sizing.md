@@ -39,6 +39,13 @@ Aouda treats `MaxTotalRamBytes` as a **process RSS ceiling**, not an advisory su
 > reserve, at least 5 % of it, the heap watchdog's headroom), and it no longer forces a collection with less than that room free.
 > A live shrink is held to the same line.
 >
+> (**MemExact, next train**) **The runtime's limit is a backstop above the server's line.** The heap's limit `T4'` above is where the
+> server sheds memory; the .NET runtime itself is bound to `T4'` plus the GC's working room, so a heap the server keeps at its line
+> never collects against the runtime's limit. Inside a container the backstop takes at most the room the container's limit leaves
+> above the configured total, so the process stays inside the container; on a host with no container limit, anonymous RSS can exceed
+> the configured total by at most the working room while the server sheds. `GET /api/server/memory` reports both
+> (`heapHardLimitBytes` is `T4'`, `runtimeHeapLimitBytes` the backstop), and the heap watchdog measures exhaustion against the backstop.
+>
 > What the heap's limit keeps free, as a part of the limit when the heap fills it (the room, and the bookkeeping's 1/64):
 >
 > | GC shape | Room | At a 448 MiB ceiling | At 1 GiB | At 16 GiB | At 100 GiB |
