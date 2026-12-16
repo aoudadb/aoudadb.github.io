@@ -631,7 +631,7 @@ the source answers it.
   `window: { keep }`. Its result keeps only the groups at or after its horizon, maintenance builds nothing below it, a read below it
   is computed from the source, and expiry drops whole segments without writing. See [2.11e](#windows).
 - Planner integration:
-  - Auto-routing from a read of the source table (a spec read, `POST …/query`) to a matching MQ in `Ready` state — and, since **ColumnarRead S18**, only when it is current ([routing](#routing-a-read-to-a-maintained-result)). The answer says where it came from: `stats.routedTo`.
+  - Auto-routing from a read of the source table (a spec read, `POST …/query`) to a matching MQ in `Ready` state — and, since **ColumnarRead S18**, only when it is current ([routing](#routing-a-read-to-a-maintained-result)). (**MqConverge CT1, next train**) A query `Rebuilding` over a result it had published counts as `Ready` here, by the same rule as a token's. The answer says where it came from: `stats.routedTo`.
   - Routing decision visibility: the engine's `ExplainRoutingAsync`. (**Query-3, next train**) A read has no per-read routing switch, because a routed answer is the table's answer.
 - Streaming behavior:
   - Subscribe to MQ results through normal table subscription path.
@@ -817,7 +817,7 @@ Invariants:
 - Name collisions are checked in both directions:
   - table create cannot reuse existing MQ name,
   - MQ create cannot reuse existing table name.
-- Auto-routing only applies when a matching MQ is found, `Ready` and current; otherwise the query reads its table. A routed
+- Auto-routing only applies when a matching MQ is found, `Ready` (**MqConverge CT1, next train**: or `Rebuilding` over a result it had published) and current; otherwise the query reads its table. A routed
   answer is the table's answer, to the last cell ([routing](#routing-a-read-to-a-maintained-result)).
 
 ### Routing a read to a maintained result
@@ -848,7 +848,10 @@ retention is not routed at all (**Known limitation (BL-1061)**, [2.11e](#queries
 commit (**WorkloadCore S09, 0.3.0**; an insert used to write some inside its own commit) — and after a bulk load's
 publish later still. A query is routed to a result only when
 the result is `Ready`, not stale, has nothing queued, and has incorporated every WAL record that can change a table's rows up
-to the moment the read starts. A result that is behind is not read — **the table is** — so a routed read never misses a commit
+to the moment the read starts. (**MqConverge CT1, next train**) A result `Rebuilding` over one it had published is read by the same rule
+(the published result is the one read until the rebuild publishes), but no proof runs while it rebuilds, so it is current only until
+something is written to the log — any write to the database, or the rebuild's own: it commits the rows it builds into a private table
+before it publishes. A read that starts after that goes to the table until the rebuild publishes. A result that is behind is not read — **the table is** — so a routed read never misses a commit
 another read could see. On a database without a WAL nothing is routed (there is no position to prove a result current by).
 Under a continuous write load a result is often a few milliseconds behind and the read goes to the table: routing then costs a
 check, not an answer.
