@@ -4286,8 +4286,9 @@ See [Materialized queries §2.11d](../guides/materialized.md#amplification).
 
 #### Why a query was rebuilt: the causes (**MqConverge, next train**)
 
-`rebuilds.byCause` and `lastRebuild.cause` name one cause per rebuild. An explicit ask names itself; otherwise the rebuild is named for
-the oldest hole it heals (`repair`), and only with no hole for who asked:
+`rebuilds.byCause` and `lastRebuild.cause` name one cause per rebuild. Only a `create` and a `requeue` name themselves; any other
+rebuild is named for the oldest hole it heals (`repair`) — a `:refresh` of a query that owes one too, so a `:refresh` after a `"skip"`
+load counts `skipLoad` — and only with no hole for who asked:
 
 | Cause | The rebuild |
 |---|---|
