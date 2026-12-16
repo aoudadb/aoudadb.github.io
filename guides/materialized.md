@@ -1785,7 +1785,7 @@ The wave's reservation is made **before** it folds, from what the earlier waves 
 (**WorkloadCore S09, 0.3.0**) **Maintenance asks for its memory before it takes a lock** (BL-859). Each maintenance unit — a queued
 apply, an ingest-fed drain (gone in **WorkloadCore S10**), a deferred pass — asks the memory budget for a grant (a queued apply in the `Streaming` class,
 ahead of waiting loads whose memory its backlog holds; a load's drain or pass in `Background`) before it takes its
-queries' locks, and waits in the queue; it is never refused part-way through an apply. An apply's own queued changes count toward its minimum grant, and the other queued changes do too for one apply at a time per database (**MqConverge FBS10, next train**; they counted for every apply at once), so a backlog that fills the budget still drains, one apply after another, past the budget by at most that apply's grant. A load's maintenance that cannot
+queries' locks, and waits in the queue; it is never refused part-way through an apply. An apply's own queued changes count toward its minimum grant, and the other queued changes do too for one apply at a time per database (**MqConverge FBS10, next train**; they counted for every apply at once), so a backlog that fills the budget still drains, one apply after another, each adding at most its own grant to what the queued changes already hold. A load's maintenance that cannot
 get memory within 30 s is refused before it starts, and its queries are left behind and rebuilt.
 
 If a pass fails while writing a query, that query is left behind and owes nothing further (it is not

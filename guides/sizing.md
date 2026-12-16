@@ -1011,9 +1011,10 @@ other classes' grants) is admitted against the full room, as before. On a 512 MB
 20 MiB, from about 13 GB up 64 MiB. Size for it: a background grant can take at most the budget less both reserves.
 (**MqConverge FBS10, next train**) When the queued changes themselves fill the budget (they are memory already held, never refused),
 an apply counts its own queued changes as room — they move onto its grant — and an apply that neither they nor the reserve can hold
-is admitted on the other queued changes, which only applies free, **one apply at a time per database**: the budget is then past by
-at most that one apply's grant until it is done, and the backlog drains one apply after another. Before, every update lane's apply
-could be admitted that way at once, past the budget by up to the whole backlog.
+is admitted on the other queued changes, which only applies free, **one apply at a time per database**: while the backlog keeps the
+budget full, the applies add at most that one apply's grant to what the queued changes already hold (they may be past the budget on
+their own), until it is done, and the backlog drains one apply after another. Before, every update lane's apply could be admitted
+that way at once: their grants together up to the whole budget, on top of the backlog.
 
 (**MqConverge, next train**) **A rebuild runs in its workers' fixed grants.** A materialized query's rebuild is a batch build: its
 memory is its workers' grants (each a fixed minimum, served first from the maintenance reserve), and room beyond them is taken only
