@@ -1960,7 +1960,6 @@ registered. What went with it:
 | `Aouda:MaterializedQueries:Rebuild:ReservationFloorBytes`, `…:Rebuild:MaxPartitions`, `…:Rebuild:MaxOutstandingSpillBytes` | The in-memory build's first grant, its partition count and its spill-ceiling report. A configuration that still sets them starts, and the server logs `Aouda:MaterializedQueries:Rebuild` as an unknown key at boot. (`ReservationCeilingBytes`, `SpillEnabled` and `PartitioningEnabled` went in **WorkloadCore S12, 0.3.0**.) |
 | `<data>/materialized/<query>/_build_runs/<buildId>.mqspill` | Its spill file; an engine open no longer looks for the directory. |
 | `aouda.materialized.spill_bytes`, `aouda.materialized.spill_ceiling_bytes` on `GET /api/admin/metrics` | The spill on disk and its ceiling. `aouda.materialized.pending_jobs_count` (the bulk loads a pass owes) stays. |
-| `mqScanStepsCharged` in the health check's `maintenance` details | The rebuild scan's charged steps; a batch build's scan holds no growing budget. |
 | `MqRebuildBytesReserved`, `MqAccumulatorGrowthsRefused`, `MqAccumulatorExcessCharged`, `MqBuildPartitioningAdopted`, `MqBuildPartitionsEvicted`, `MqBuildRunsWritten`, `MqBuildRunsFolded`, `MqBuildRunBytesWritten`, `MqBuildSpillGenerations`, `MqBuildSpillFilesCreated`, `MqBuildSpillCeilingExceeded`, `MqBuildsCompletedByPartitioning`, `MqRebuildScanBudgetGrowths`, `MqRebuildScanBudgetHighWaterBytes`, `MqAccumulatorSlackReleasedBytes` | Its counters. |
 
 ### Counters
@@ -1989,8 +1988,9 @@ Each query's status says what its whole rebuilds were for and where the one runn
 - **`lastRebuild`** — the last one's `cause`, `startedUtc` and `publishedUtc`.
 - **`rebuildProgress`** — the rows read over the rows the rebuild estimated it would read, before it began, from the source's statistics
   (its window or filter applied, so a windowed query's 100 % is its window, not the table; the estimate reads no row, so a row group the
-  statistics cannot decide counts whole, and a `filter` query's progress may end below 100 %). It never moves back. It was `0` from start
-  to end before.
+  statistics cannot decide counts whole, and a `filter` query's progress may end below 100 %). It never moves back while one attempt
+  runs; every attempt starts again from 0 — a rebuild retried after a refusal, or read again from the first row, rises from 0 again, and
+  one resumed from its resume point counts only the rows it reads this time, so it ends below 100 %. It was `0` from start to end before.
 - **`amplification.rebuildSourceRowsInWindow`** beside `rebuildSourceRowsScanned` — what a windowed query kept of a scan it shared
   with an unwindowed one (see [2.11d](#amplification)). A windowed query rebuilt alone reads its window: a 35-day query over 120 days
   of source reads about 35 days of rows.
@@ -2073,8 +2073,10 @@ without a rebuild; only a rebuild still waits.
 when an apply is about to write, the apply waits, without holding its query's lock, until the log is back under `T26`, then
 applies; the query is not marked stale. An apply's memory is one grant that covers its batch and the result rows it reads back,
 asked before it takes the query's lock; it waits for that grant rather than being refused (see
-[Sizing](sizing.md)). So a failed apply's follow-up no longer requeues a rebuild "for capacity": an apply that still fails is marked
-stale and its query is rebuilt at once, as for any other failure. A `topNPerGroup` over another query's result loads that result once
+[Sizing](sizing.md)). So a failed apply's follow-up no longer requeues a rebuild "for capacity": an apply that still fails leaves a
+hole of the groups its batch touched, and its source's heal repairs those groups by reading them — or rebuilds the query whole when a
+repair cannot serve them — as it heals any hole (see "a hole of groups is repaired by reading those groups" under
+[routing](#routing-a-read-to-a-maintained-result)). A `topNPerGroup` over another query's result loads that result once
 into memory; if that load is larger than any grant could hold, the query is rebuilt once and is maintained without the in-memory
 copy from then on (until the server restarts): correct, and slower.
 
@@ -2101,7 +2103,7 @@ transient budget) waits until reads hold less of that ceiling. A later refusal o
 resource. Each time the same rebuild is refused again, what it waits for doubles — room under the heap's line, room under the
 read path's ceiling, or the grant — and once that is more than the resource could ever give (the largest grant, or the whole
 `T15`, or the heap's room — below), the query is left stale and readable, counted as abandoned, until a `:refresh` rebuilds it (an
-insert into its source does not: a stale query takes no batches). The largest grant is read at the budget's ceiling with no measured GC overhead, not as the overhead holds the
+insert into its source does not: a stale query applies every update as a current one does, and an applied update asks for no rebuild). The largest grant is read at the budget's ceiling with no measured GC overhead, not as the overhead holds the
 budget down for a moment (**MqConverge `GB1`, next train**; before, a heap ask over the lowered budget was abandoned while the
 overhead was high, and nothing asked for the query again). A heap refusal that itself asked more than the heap's room could ever be on this server — the broker's line at the
 heap limit the server bound (80 % of it live, 90 % committed or the GC's working room below the limit), with nothing live — is
@@ -2153,10 +2155,11 @@ memory, a `Skip` load, a maintenance apply that failed part-way. A later bulk lo
 adds exactly its own rows and does not repair that. It therefore **no longer clears the mark**.
 Before this release it did, and the query then read as current while missing whole loads. Only a
 rebuild that scans the source table clears it: `:refresh`, a fallback rebuild, or the automatic retry
-of a deferred query (**WorkloadCore S10, 0.3.0**: the requeued rebuild, served when the memory budget has room). If a query stays stale after a load, that is the reason, and `:refresh` (pooled
+of a deferred query (**WorkloadCore S10, 0.3.0**: the requeued rebuild, served when the memory budget has room) — or, for a hole of some
+groups such as a failed apply's, a repair that reads those groups from the source (**MqConverge, next train**). If a query stays stale after a load, that is the reason, and `:refresh` (pooled
 with `staleOnly`) is the remedy.
 
-A query whose maintenance **failed to apply** a change is rebuilt by the engine, not left for `:refresh`: a memory or WAL refusal waits for room as a refused rebuild does, and any other failure is rebuilt at once, a bounded number of times. A rebuild that publishes but cannot clear a mark recorded under it is followed by a bounded rebuild; a query still stale after it logs "still stale after N rebuild attempt(s)" and needs a `:refresh`.
+A query whose maintenance **failed to apply** a change is healed by the engine, not left for `:refresh`. (**MqConverge, next train**) The groups its batch touched are repaired by reading them, or the query is rebuilt whole when a repair cannot serve them; an apply is not refused for memory or the log (it waits for them), and one the managed heap gave out in has its groups repaired at once, behind a grant the heap is held to — only a hole that a whole rebuild must heal waits for the heap to recover. Before, a memory or WAL refusal waited for room as a refused rebuild does, and any other failure was rebuilt whole at once. A whole rebuild that publishes but cannot clear a hole recorded under it is followed by that hole's heal — a repair of its groups when it is one, else another whole rebuild, a bounded number of times; a query still stale after them logs "still stale after N rebuild attempt(s)" and needs a `:refresh`.
 
 ## 2.11d What a query costs to maintain: the `amplification` object {#amplification}
 
@@ -2704,8 +2707,11 @@ Monitor first:
   scan of its own), `RepairDeferred` (a load owns
   the query; asked again after the load) or `RepairAbandoned` (why it did not publish; healed by a whole rebuild), so a repair's start
   is never its last line (**MqConverge, next train**; the three ends that do not publish wrote nothing before) — and at `Warning` `RebuildLoop` (three whole rebuilds in thirty minutes) and `GaveUp` (a rebuild refused for good, a
-  requeue abandoned, or a heal that stopped after three of its rounds failed in a row, for each query it left stale — **MqConverge, next train**; before, those queries were dropped with no line). Each names the database, the query and its fields as a message template. At most one line per query and kind
-  every 10 seconds; the next says how many it held back. Before, these were trace lines under `Aouda.EngineTrace`, held at `Warning`
+  requeue abandoned, or a heal that stopped after three of its rounds failed in a row, for each query it left stale — **MqConverge, next train**; before, those queries were dropped with no line). Each names the database, the query and its fields as a message template; a cause, a hole's or a rebuild's, is
+  spelled as the status spells causes: `failedApply`, `lostResult`, `skipLoad`. At most one line per query and kind every 10 seconds,
+  except that a repair's end goes with its start: it is written whenever its `RepairStarted` was, and held back with it, so a written
+  start always has its end (until the engine closes: a repair the close cuts short writes no end). The next line of a kind says how
+  many it held back. Before, these were trace lines under `Aouda.EngineTrace`, held at `Warning`
   by the defaults: a query rebuilding in a loop wrote nothing. An embedded engine with no logger narrates them through `Trace`.
 - What the results are holding in RAM — `pinnedHotBytes` on `GET /api/server/memory` is the
   per-database total of declared residency pins, including any result table you declared `HotOnly`.
