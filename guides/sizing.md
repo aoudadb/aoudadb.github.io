@@ -176,7 +176,16 @@ row while the keys of an unordered segment are sorted), held on the database's a
 decode — so budget **about 20 bytes per row of the largest segment being built**, not the 56 to 72 bytes a row (and a text key's strings
 on top, uncounted) the old estimate held. The ledger's `UnitWorkingMemory` charge is those pages, exact. A seal that cannot get them (the
 pool or the cgroup full) is written without its key sidecars: the segment is then probed by reading it,
-correctly and more slowly. Sealing a hot segment to cold also no longer copies each of its columns whole before writing it.
+correctly and more slowly. Sealing a hot segment to cold also no longer copies each of its columns whole before writing it. A key-map
+load and a merge's key lookup keep a segment's decoded keys on those pages until they have added or looked them up, instead of copying
+them into managed arrays.
+
+**A segment writer's page buffers are on pages** (**MemExact, next train**): a cold merge, a bulk load's segment writes and an edge or
+vector flush buffer each fixed-width column's page — the one being built and, for a bulk load's writer, up to sixteen more queued for a
+parallel write — on the database's account `segment-write` (`GET /api/server/memory/accounts`: `basis: pages`, `consumer:
+UnitWorkingMemory`): the values' bytes (up to 8,192 rows a page, 1 to 16 bytes a value) a column a page, exact, given back as each set of
+pages is written, and empty between writes. A text, array or vector column's page buffer is still an array of references (8 bytes a row
+of the page, its characters counted where the rows come from), and a bulk load's merge pass and bucket write still budget for it.
 
 **The write buffer is on pages** (**MemExact, next train**): a table's buffered rows of every column are pool pages, in chunks of 4,096
 rows. A fixed-width column — the integers, floats, `Bool`, `Date`, `Timestamp`, `Guid` and both decimals — is one page per chunk (4 KiB
