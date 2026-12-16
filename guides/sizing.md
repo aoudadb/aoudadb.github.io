@@ -1051,6 +1051,12 @@ type, `inner` to `anti`).
   The plan lowers it, and then the degree of parallelism, until the batches in flight are at most a quarter of what the request
   may hold, so a small grant makes a join slower, not larger.
 
+(**MqConverge, next train**) **Every read sizes its workers to what it may hold**, a plain `where` read of a table or of a
+materialized query's result included. Each worker holds a page of every column it reads (about 64 KiB a column, and 32 KiB more for a
+string column), and a read runs no more workers than three quarters of the most it may hold on an idle server can carry. A read of a
+few rows at a small share is then answered on fewer workers. Before, it ran a worker a core and could be refused
+`400 STATEMENT_TOO_LARGE` for those pages alone: at a 64 MiB share, an hour of one ticker (30 rows) of a minute-candle result was refused.
+
 **A stage that cannot spill is refused with one of two codes**, by why: `400 STATEMENT_TOO_LARGE` (no `Retry-After`) when the stage's
 state alone passes the most one request may hold on an idle server, so the same query is refused the same way on any retry;
 `503 MEMORY_BUDGET_EXCEEDED` with `Retry-After` when other work holds the memory and a retry can succeed. A client that honours
