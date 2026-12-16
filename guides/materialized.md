@@ -1988,8 +1988,9 @@ Each query's status says what its whole rebuilds were for and where the one runn
 - **`lastRebuild`** — the last one's `cause`, `startedUtc` and `publishedUtc`.
 - **`rebuildProgress`** — the rows read over the rows the rebuild estimated it would read, before it began, from the source's statistics
   (its window or filter applied, so a windowed query's 100 % is its window, not the table; the estimate reads no row, so a row group the
-  statistics cannot decide counts whole, and a `filter` query's progress may end below 100 %). It never moves back. It was `0` from start
-  to end before.
+  statistics cannot decide counts whole, and a `filter` query's progress may end below 100 %). It never moves back while one attempt
+  runs; every attempt starts again from 0 — a rebuild retried after a refusal, or read again from the first row, rises from 0 again, and
+  one resumed from its resume point counts only the rows it reads this time, so it ends below 100 %. It was `0` from start to end before.
 - **`amplification.rebuildSourceRowsInWindow`** beside `rebuildSourceRowsScanned` — what a windowed query kept of a scan it shared
   with an unwindowed one (see [2.11d](#amplification)). A windowed query rebuilt alone reads its window: a 35-day query over 120 days
   of source reads about 35 days of rows.
