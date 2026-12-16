@@ -1770,6 +1770,13 @@ materialized-query memory while it streams.
 
 The wave's reservation is made **before** it folds, from what the earlier waves measured; a refusal shrinks that wave before it folds (down to a sixteenth, which still runs), and what the fold holds beyond its reservation is charged after it. A result whose key map the budget refuses is still written at full speed: the pass reads the result's cold segments once per wave, and a refused key-map load is retried only after the memory ledger is resampled (about every 10 s).
 
+(**MemExact, next train**) A wave's fold is on pages the memory budget admitted, and is counted as the wave's own — its pages
+and its strings — while its queries are written, whatever else holds memory of the same kind. The smallest wave (one segment)
+waits for a grant instead of folding past its room: at most 30 s, then the pass's queries are deferred by name and rebuilt.
+Until a wave has measured what its rows fold into, the grant it waits for may be as small as the grant floor — the first
+wave's estimate is the worst case, a group a row, which a small database's budget could never grant whole — and a wave that
+needs more than it was granted is folded again with what it measured; only that measured need is refused.
+
 (**WorkloadCore S09, 0.3.0**) **Maintenance asks for its memory before it takes a lock** (BL-859). Each maintenance unit — a queued
 apply, an ingest-fed drain (gone in **WorkloadCore S10**), a deferred pass — asks the memory budget for a grant (a queued apply in the `Streaming` class,
 ahead of waiting loads whose memory its backlog holds; a load's drain or pass in `Background`) before it takes its
