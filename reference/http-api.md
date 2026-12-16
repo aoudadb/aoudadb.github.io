@@ -1629,7 +1629,7 @@ The endpoint performs a fast foreground switch, then returns `204`. All cleanup 
    - Returns `204 No Content`.
 
 2. **Background (asynchronous, via `PendingOpsWorker` + `DropDatabaseJobHandler`):**
-   - Phase 1: Engine `DropDisposeAsync` — drains WAL, disposes engine and branch engines; skips HRA snapshot (data is discarded, not persisted).
+   - Phase 1: Engine `DropDisposeAsync` — the database's branch opens still in flight end first, then its branch engines, then its engine (a branch's bulk load past the close's bounds is retried before the database goes; every step of a drop dispose runs even when one fails, the first failure reported after the last; **MemExact, next train**); skips HRA snapshot (data is discarded, not persisted).
    - Phase 2: Directory delete — `Directory.Delete(path, recursive)` with exponential-backoff retry (1 s → 2 s → … → 30 s cap).
    - Phase 3: Registry completion — removes the database from `databases.json` entirely.
 
@@ -5114,11 +5114,17 @@ tree, and each of its tiers an account under it (`pool/<database>/table.<id>`, a
 builds its segment on `…/table.<id>/flush`, which is no tier and takes no declaration: under the table and its pin, outside the write
 buffer's ceiling and pin.)
 
+A branch's own accounts are under `pool/<database>/branch.<name>`: every table's `hot` tier (its copy of the database's hot segments and its
+own flushes), and every tier of a table the branch created, or inherited and the database has since dropped. No residency declaration applies
+there, and the database's budget bounds them: a branch flush the database has no room for seals cold, and nothing releases a branch's hot
+segments before its close, its drop or its table's drop. A branch's inherited tables' write buffer, key map and key cache share the database's
+`table.<id>` (**MemExact, next train**).
+
 | Member | Form | What it does |
 |---|---|---|
 | `pin` | `"all"` or a number of bytes | **Bytes**: a reservation — the tier account's minimum, charged against the database at once, which nothing else may take; the broker's release never takes the tier below it. **Admitted or refused at the declaration**: a pin that does not fit beside every other pin and reserve is `409 RESIDENCY_PIN_REFUSED`, naming the table, the tier, the bytes asked, the binding account, its charge and its limit, and nothing is written (a create: the table is not created). **`"all"`**: nothing the tier holds is released or demoted (a hot tier's segments are pinned as a `HotOnly` table's are; unlike `HotOnly`, it does not load what is on disk), not even under the `HotOnly` backstop. At the next open, on a replica with less memory, or when a change is replayed from the log (a point-in-time restore), a pin that no longer fits is not held and shows `refused` on the accounts endpoint — never forced over the room, and never a failed replay; it is asked again whenever room comes back (a table dropped, a pin lowered, the budget raised). |
 | `floor` | a number of bytes or `"<n>%"` of the database's budget | The broker releases this tier below its floor only after **every** tier's bytes above its floor in the same cost class are gone. A floor is not a pin: the second pass reaches it. |
-| `ceiling` | a number of bytes or `"<n>%"` | The tier account's **limit**: its next page past it is refused where the tier already handles a refusal — a hot flush seals the segment cold (`Auto`; on a `HotOnly` table it is not a limit but the table's own write budget: its writes meet its `hotOnlyBackstop` when its hot bytes reach it), a key-map partition is a miss the segment probe answers, a key cache does not cache (a committed row's entry is still taken). On the hot tier it is also the maintenance sweep's demotion target. |
+| `ceiling` | a number of bytes or `"<n>%"` | The tier account's **limit**: its next page past it is refused where the tier already handles a refusal — a hot flush seals the segment cold (`Auto`; on a `HotOnly` table it is not a limit but the table's own write budget: its writes meet its `hotOnlyBackstop` when its hot bytes reach it), a key-map partition is a miss the segment probe answers, a key cache does not cache (a committed row's entry is still taken — at its write, and when an open, a point-in-time restore or a replica puts the row back, so a table buffered past its ceiling still opens). On the hot tier it is also the maintenance sweep's demotion target. |
 | `priority` | an integer (default `0`) | The order inside a release cost class: lower first, then the oldest. |
 
 A percentage is of the database's memory budget, resolved when declared, at open and when the budget moves. A `pin` is not a percentage;
