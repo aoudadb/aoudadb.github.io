@@ -1960,7 +1960,6 @@ registered. What went with it:
 | `Aouda:MaterializedQueries:Rebuild:ReservationFloorBytes`, `…:Rebuild:MaxPartitions`, `…:Rebuild:MaxOutstandingSpillBytes` | The in-memory build's first grant, its partition count and its spill-ceiling report. A configuration that still sets them starts, and the server logs `Aouda:MaterializedQueries:Rebuild` as an unknown key at boot. (`ReservationCeilingBytes`, `SpillEnabled` and `PartitioningEnabled` went in **WorkloadCore S12, 0.3.0**.) |
 | `<data>/materialized/<query>/_build_runs/<buildId>.mqspill` | Its spill file; an engine open no longer looks for the directory. |
 | `aouda.materialized.spill_bytes`, `aouda.materialized.spill_ceiling_bytes` on `GET /api/admin/metrics` | The spill on disk and its ceiling. `aouda.materialized.pending_jobs_count` (the bulk loads a pass owes) stays. |
-| `mqScanStepsCharged` in the health check's `maintenance` details | The rebuild scan's charged steps; a batch build's scan holds no growing budget. |
 | `MqRebuildBytesReserved`, `MqAccumulatorGrowthsRefused`, `MqAccumulatorExcessCharged`, `MqBuildPartitioningAdopted`, `MqBuildPartitionsEvicted`, `MqBuildRunsWritten`, `MqBuildRunsFolded`, `MqBuildRunBytesWritten`, `MqBuildSpillGenerations`, `MqBuildSpillFilesCreated`, `MqBuildSpillCeilingExceeded`, `MqBuildsCompletedByPartitioning`, `MqRebuildScanBudgetGrowths`, `MqRebuildScanBudgetHighWaterBytes`, `MqAccumulatorSlackReleasedBytes` | Its counters. |
 
 ### Counters
