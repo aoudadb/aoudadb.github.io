@@ -2045,8 +2045,10 @@ without a rebuild; only a rebuild still waits.
 when an apply is about to write, the apply waits, without holding its query's lock, until the log is back under `T26`, then
 applies; the query is not marked stale. An apply's memory is one grant that covers its batch and the result rows it reads back,
 asked before it takes the query's lock; it waits for that grant rather than being refused (see
-[Sizing](sizing.md)). So a failed apply's follow-up no longer requeues a rebuild "for capacity": an apply that still fails is marked
-stale and its query is rebuilt at once, as for any other failure. A `topNPerGroup` over another query's result loads that result once
+[Sizing](sizing.md)). So a failed apply's follow-up no longer requeues a rebuild "for capacity": an apply that still fails leaves a
+hole of the groups its batch touched, and its source's heal repairs those groups by reading them — or rebuilds the query whole when a
+repair cannot serve them — as it heals any hole (see "a hole of groups is repaired by reading those groups" under
+[routing](#routing-a-read-to-a-maintained-result)). A `topNPerGroup` over another query's result loads that result once
 into memory; if that load is larger than any grant could hold, the query is rebuilt once and is maintained without the in-memory
 copy from then on (until the server restarts): correct, and slower.
 
@@ -2069,7 +2071,7 @@ transient budget) waits until reads hold less of that ceiling. A later refusal o
 resource. Each time the same rebuild is refused again, what it waits for doubles — room under the heap's line, room under the
 read path's ceiling, or the grant — and once that is more than the resource could ever give (the largest grant, or the whole
 `T15`, or the heap's room — below), the query is left stale and readable, counted as abandoned, until a `:refresh` rebuilds it (an
-insert into its source does not: a stale query takes no batches). The largest grant is read at the budget's ceiling with no measured GC overhead, not as the overhead holds the
+insert into its source does not: a stale query applies every update as a current one does, and an applied update asks for no rebuild). The largest grant is read at the budget's ceiling with no measured GC overhead, not as the overhead holds the
 budget down for a moment (**MqConverge `GB1`, next train**; before, a heap ask over the lowered budget was abandoned while the
 overhead was high, and nothing asked for the query again). A heap refusal that itself asked more than the heap's room could ever be on this server — the broker's line at the
 heap limit the server bound (80 % of it live, 90 % committed or the GC's working room below the limit), with nothing live — is
@@ -2120,7 +2122,7 @@ rebuild that scans the source table clears it: `:refresh`, a fallback rebuild, o
 of a deferred query (**WorkloadCore S10, 0.3.0**: the requeued rebuild, served when the memory budget has room). If a query stays stale after a load, that is the reason, and `:refresh` (pooled
 with `staleOnly`) is the remedy.
 
-A query whose maintenance **failed to apply** a change is rebuilt by the engine, not left for `:refresh`: a memory or WAL refusal waits for room as a refused rebuild does, and any other failure is rebuilt at once, a bounded number of times. A rebuild that publishes but cannot clear a mark recorded under it is followed by a bounded rebuild; a query still stale after it logs "still stale after N rebuild attempt(s)" and needs a `:refresh`.
+A query whose maintenance **failed to apply** a change is healed by the engine, not left for `:refresh`. (**MqConverge, next train**) The groups its batch touched are repaired by reading them, or the query is rebuilt whole when a repair cannot serve them; an apply is not refused for memory or the log (it waits for them), and one the managed heap gave out in is healed once the heap has recovered. Before, a memory or WAL refusal waited for room as a refused rebuild does, and any other failure was rebuilt whole at once. A whole rebuild that publishes but cannot clear a hole recorded under it is followed by that hole's heal — a repair of its groups when it is one, else another whole rebuild, a bounded number of times; a query still stale after them logs "still stale after N rebuild attempt(s)" and needs a `:refresh`.
 
 ## 2.11d What a query costs to maintain: the `amplification` object {#amplification}
 
