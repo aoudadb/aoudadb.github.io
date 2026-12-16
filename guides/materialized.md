@@ -887,7 +887,14 @@ already running is left to that rebuild (if a hole lands after its snapshot, it 
 repair of that hole's groups when it is one, not a second whole rebuild: the rebuild heals every hole recorded before its snapshot,
 **MqConverge, next train**), and a
 query a `skip` load left stale waits for your `:refresh` even when an apply to it fails: the refresh heals every hole at once. A repair
-that is waiting for memory waits (it is not turned into a whole rebuild). A holed query a bulk load is bringing current — a load at
+that is waiting for memory waits (it is not turned into a whole rebuild). A repair's memory is its grant (**MqConverge, next train**): the
+groups it reads and the rows it will write are charged to it as they grow, and one whose groups need more than its grant can grow to while
+other work waits for memory gives the grant back and is asked again for what it measured. A repair whose groups pass 65,536, or whose state
+passes 64 MiB — a hole that coarsened to partition values selects every group of those partitions, and a `topNPerGroup` repair holds every
+row of its groups while it ranks them — stops reading at once and is healed by a whole rebuild (a disk-first build); until then it read
+its whole scope first and found out only when it wrote. Repairs of several queries over one source share one scan, and each reads the
+others' groups too, so a repair stopped there is first asked again on a scan of its own: it is rebuilt whole only for its own groups, never
+for its neighbour's. A holed query a bulk load is bringing current — a load at
 its commit point, or a load its table's [deferred pass](#deferred-loads) still owes it — is left to the load: the pass folds the load
 into the result like any other batch (a holed query keeps taking them), and the hole's groups are repaired after the pass, with the
 load's rows in (**MqConverge, next train**; until then such a query was rebuilt whole, the load's rows with it, for a hole of a few
@@ -895,8 +902,10 @@ groups). The status's `repairs` counts them
 (`started`, `groupsRepaired`, `rowsRead`; [Status response](../reference/http-api.md)) beside the whole rebuilds, and how each
 started repair ended (**MqConverge, next train**): `published`, `gaveBack` (it gave its memory grant back to an apply waiting for
 room, and is asked again once that apply's wait for memory has ended; or the log refused its publish above its line, and it is asked
-again once the log is below it — it never waits for either holding its grant, and never reads the source again while the apply
-waits), `deferred` (a load owns the query; asked again after the load's pass) or `abandoned` (healed by a whole
+again once the log is below it; or the groups it read needed more memory than its grant could grow to, and it is asked again for that
+much; or the scan it shared with other queries' repairs passed a repair's bound, and it is asked again on a scan of its own,
+**MqConverge, next train** — it never waits for any of these holding its grant, and never reads the source again while the apply
+waits; a repair refused its grant at its start behind an apply of its own queue likewise asks again once that apply's wait has ended), `deferred` (a load owns the query; asked again after the load's pass) or `abandoned` (healed by a whole
 rebuild). `started` is their sum, plus one while a repair runs.
 
 **One rule, and the status says its answer** (**WorkloadCore, 0.3.0**). Routing, a consistency token on a read of the
@@ -2647,7 +2656,9 @@ Monitor first:
   `ApplyWaited` (an apply's memory grant waited more than one sampling tick), `RequeueWaiting` (a rebuild refused memory, waiting on
   its pool), `RepairStarted` (the groups or partitions a repair reads, and its holes' causes) and one of its four ends —
   `RepairPublished`, `RepairGaveBack` (its grant given back to an apply waiting for room, asked again once that apply's wait has
-  ended; or to the log, which refused its publish, asked again once the log is below its line), `RepairDeferred` (a load owns
+  ended; or to the log, which refused its publish, asked again once the log is below its line; or because the groups it read needed more
+  memory than its grant could grow to, asked again for that much; or because the scan it shared passed a repair's bound, asked again on a
+  scan of its own), `RepairDeferred` (a load owns
   the query; asked again after the load) or `RepairAbandoned` (why it did not publish; healed by a whole rebuild), so a repair's start
   is never its last line (**MqConverge, next train**; the three ends that do not publish wrote nothing before) — and at `Warning` `RebuildLoop` (three whole rebuilds in thirty minutes) and `GaveUp` (a rebuild refused for good, a
   requeue abandoned). Each names the database, the query and its fields as a message template. At most one line per query and kind
