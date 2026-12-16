@@ -468,7 +468,11 @@ committed bulk load into its sources is still on its way into the result, a `:re
 `CoveredThrough` is null on a replica. Under live writes wait for the token, not for every
 query to read `Current` at once. `ListAsync(atLeast: token)` gives each `MaterializedQueryInfo` its `Covered`. Covered is not "the
 rebuild finished": a query that covered the token before the refresh stays covered while its rebuild runs, so `RefreshAndWaitAsync(name)`
-waits for the refresh's token **and** for `Ready`.
+waits for the refresh's token **and** for `Ready`. (**MqConverge, next train**) Both waits throw
+`MaterializedQueryRefreshFailedException` on `Error` only when no refresh of the query is pending (`MaterializedQueryInfo.RefreshPending`):
+a query refreshed out of `Error` reads its old error until its rebuild starts, and that is waited through. `RefreshAndWaitAsync` judges
+the status of a `200` as well, so a refresh that ended in `Error` throws rather than returning, inside the server's await window or after
+it.
 
 ```csharp
 var refreshed = await client.MaterializedQueries.RefreshTableAsync("FraQuote", staleOnly: true);

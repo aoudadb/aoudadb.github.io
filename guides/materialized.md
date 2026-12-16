@@ -1652,6 +1652,14 @@ can come with every query covered — before that rebuild has published. To know
 (`Ready`) as well as `covered: true`, or send `"await": true` and take its `200`. `RefreshAndWaitAsync` (C#) and
 `refreshAndWait` (TypeScript) wait for both (**MqConverge, next train**).
 
+**A query you refresh out of `Error` reads `Error` until its rebuild starts** (**MqConverge, next train**). `:refresh` is the way out
+of `Error`, but its rebuild can wait — behind a rebuild of the same source table, or behind a pooled refresh's earlier source tables —
+and until it starts the status still says `state` `3` with the old `errorMessage`. Beside it the status says `refreshPending: true`:
+that `Error` is not the refresh's outcome, so keep waiting. Once the refresh's work has ended `refreshPending` is gone, and an `Error`
+then is the refresh's failure. A `{name}:refresh` with `"await": true` whose rebuild fails answers `200` with the query in `Error`
+(it answered `500` before). `RefreshAndWaitAsync` / `WaitUntilCoveredAsync` (C#) and `refreshAndWait` / `waitUntilCovered`
+(TypeScript) read both.
+
 **The exception is a query whose `currency` is `"rebuild"`.** It is never maintained incrementally, so every commit to its sources
 records a hole: while they take writes it is covered for **no** token, and a refresh's token is covered only once its rebuild has
 published and no commit has arrived since. Under a live feed, `"await": true` answers `200` only if its poll lands in such a gap, and
