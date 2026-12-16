@@ -1009,6 +1009,14 @@ one apply could be admitted past the budget by all of them. When the lanes' back
 running, one apply at a time may still count them, so the lanes never wait for each other; while such an apply waits for the running
 ones to end, the applies queued after it wait behind it, so it is not passed over for as long as other lanes have work.
 
+(**MqConverge, next train**) **A queued batch stays on the budget until its apply holds it, and databases do not wait on each other.**
+A batch past an update lane's queue (its backlog) used to leave the budget when the apply took it, before the apply's grant was
+served: while that apply waited for memory — under the very pressure that filled the queue — or a query's `maxCoalesceMs` window
+held the batch, it was held and counted nowhere. It is now charged until the apply's grant holds it, and it counts as that apply's
+own batch. On a server with several databases, the applies' last resort above also works across them: when the databases' queued
+batches together fill the server's budget and no apply is running on any of them, one apply at a time may count them all. Before,
+two databases whose backlogs together filled the server could each wait for the other's applies for good.
+
 (**MqConverge, next train**) **Applies have a reserve of their own.** Below the small-write reserve, the next
 **`min(max(8 MiB, 0.5 %), 64 MiB, 1/16)` of the budget** is kept from `Background` and `Maintenance` grants and steps — a
 materialized query's rebuild, a deferred pass — so rebuilds holding the room never keep an apply waiting: a queued apply that
