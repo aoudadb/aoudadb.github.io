@@ -1967,7 +1967,10 @@ scan's snapshot, plus the commits that landed while it ran, which were held and 
 commit during the scan does not restart it. (**MqConverge, next train**) A load's deferred pass that finds its queries in a scan already
 running waits for that scan rather than queuing another behind it, and a load the scan did not read — one that committed after its
 snapshot — is folded into the published result by the table's next pass, not read by a second scan of the source (until then the
-pass queued a second whole scan of the source, and a load that committed during a scan sent its queries to one).
+pass queued a second whole scan of the source, and a load that committed during a scan sent its queries to one). (**MqConverge, next
+train**) The same holds when the scan was a hole's heal: its publish waits for the load it did not read, but heals the holes it did,
+and a load recorded while it runs owes no second scan for the hole that scan heals (until then such a query was read whole again by the
+next pass, and a key hole the scan had read was repaired again after it).
 
 **Three whole rebuilds of one query in thirty minutes is a loop.** It writes a `Warning` line (below, 2.13) and the
 `materializedQueries` component of `GET /health/detailed` reads `degraded`, naming the query, until the thirty minutes pass with
@@ -2034,6 +2037,9 @@ lowest work class (`Maintenance`) for a grant of the room its refusal lacked, an
 Refused again, it asks for twice as much; once the ask exceeds the governed budget it stops, and the query stays behind (stale,
 readable) for a `:refresh` or a larger budget, with the reason in the log. So it is retried only when the room exists, at most
 log₂(budget ÷ floor) times, never from row 0 on a schedule. A requeued rebuild that waits past a sampling tick logs why once a minute (no room, higher-priority work ahead, the WAL, or no rebuild slot).
+(**MqConverge, next train**) Once the retried rebuild has published, the retry ends: a hole that opened after its snapshot (an apply of the
+commits held during it that failed, or that could not be applied exactly) is healed as any other hole, a group's hole by a repair of its
+groups, not by the retry rebuilding the whole query again.
 
 (**MqConverge, next train**) **A refused rebuild waits for what refused it.** The retry above waited for a grant of governed room
 whatever had refused the rebuild, so a rebuild refused by something a grant cannot fix was served at once and refused again. Now
