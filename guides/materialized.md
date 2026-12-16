@@ -1656,7 +1656,8 @@ can come with every query covered — before that rebuild has published. To know
 of `Error`, but its rebuild can wait — behind a rebuild of the same source table, or behind a pooled refresh's earlier source tables —
 and until it starts the status still says `state` `3` with the old `errorMessage`. Beside it the status says `refreshPending: true`:
 that `Error` is not the refresh's outcome, so keep waiting. Once the refresh's work has ended `refreshPending` is gone, and an `Error`
-then is the refresh's failure. A `{name}:refresh` with `"await": true` whose rebuild fails answers `200` with the query in `Error`
+then is the refresh's failure. `refreshPending` counts every refresh of the query, not only yours: while refreshes of it keep
+overlapping it stays set, so give such a wait a deadline. A `{name}:refresh` with `"await": true` whose rebuild fails answers `200` with the query in `Error`
 (it answered `500` before). `RefreshAndWaitAsync` / `WaitUntilCoveredAsync` (C#) and `refreshAndWait` / `waitUntilCovered`
 (TypeScript) read both.
 
