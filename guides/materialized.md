@@ -2119,7 +2119,8 @@ memory, a `Skip` load, a maintenance apply that failed part-way. A later bulk lo
 adds exactly its own rows and does not repair that. It therefore **no longer clears the mark**.
 Before this release it did, and the query then read as current while missing whole loads. Only a
 rebuild that scans the source table clears it: `:refresh`, a fallback rebuild, or the automatic retry
-of a deferred query (**WorkloadCore S10, 0.3.0**: the requeued rebuild, served when the memory budget has room). If a query stays stale after a load, that is the reason, and `:refresh` (pooled
+of a deferred query (**WorkloadCore S10, 0.3.0**: the requeued rebuild, served when the memory budget has room) — or, for a hole of some
+groups such as a failed apply's, a repair that reads those groups from the source (**MqConverge, next train**). If a query stays stale after a load, that is the reason, and `:refresh` (pooled
 with `staleOnly`) is the remedy.
 
 A query whose maintenance **failed to apply** a change is healed by the engine, not left for `:refresh`. (**MqConverge, next train**) The groups its batch touched are repaired by reading them, or the query is rebuilt whole when a repair cannot serve them; an apply is not refused for memory or the log (it waits for them), and one the managed heap gave out in is healed once the heap has recovered. Before, a memory or WAL refusal waited for room as a refused rebuild does, and any other failure was rebuilt whole at once. A whole rebuild that publishes but cannot clear a hole recorded under it is followed by that hole's heal — a repair of its groups when it is one, else another whole rebuild, a bounded number of times; a query still stale after them logs "still stale after N rebuild attempt(s)" and needs a `:refresh`.
