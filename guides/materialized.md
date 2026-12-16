@@ -849,8 +849,9 @@ commit (**WorkloadCore S09, 0.3.0**; an insert used to write some inside its own
 publish later still. A query is routed to a result only when
 the result is `Ready`, not stale, has nothing queued, and has incorporated every WAL record that can change a table's rows up
 to the moment the read starts. (**MqConverge CT1, next train**) A result `Rebuilding` over one it had published is read by the same rule
-(the published result is the one read until the rebuild publishes), but no proof runs while it rebuilds and the rebuild writes to the log
-as it starts (its private build table), so a read that starts after that goes to the table until the rebuild publishes. A result that is behind is not read — **the table is** — so a routed read never misses a commit
+(the published result is the one read until the rebuild publishes), but no proof runs while it rebuilds, so it is current only until
+something is written to the log — any write to the database, or the rebuild's own: it commits the rows it builds into a private table
+before it publishes. A read that starts after that goes to the table until the rebuild publishes. A result that is behind is not read — **the table is** — so a routed read never misses a commit
 another read could see. On a database without a WAL nothing is routed (there is no position to prove a result current by).
 Under a continuous write load a result is often a few milliseconds behind and the read goes to the table: routing then costs a
 check, not an answer.
