@@ -463,7 +463,9 @@ var rowsOfIt = await client.QueryAsync(Query.From("aggregate").OrderBy(Col("day"
 (`Outcome`, `Token`; it returned the bare outcome before), and `RefreshTableAsync` / `RefreshManyAsync`'s result carries `Token` and each
 entry's `Covered`. `WaitUntilCoveredAsync(names, token)` waits until every named query is covered for the token — `Ready`, no hole, its
 `CoveredThrough` at or past it — which, once true, stays true while no hole opens and no committed bulk load into its sources is still
-on its way into the result. Under live writes wait for the token, not for every
+on its way into the result, and through a later `:refresh` of the query (**MqConverge CT1, next train**). A `currency: "rebuild"` query
+is the exception: each commit to its source makes it covered for no token until a rebuild publishes with no commit during it, so under
+live writes the wait for it ends only once the writers pause (give the wait a timeout). Under live writes wait for the token, not for every
 query to read `Current` at once. `ListAsync(atLeast: token)` gives each `MaterializedQueryInfo` its `Covered`.
 
 ```csharp
