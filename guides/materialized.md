@@ -2637,7 +2637,7 @@ Monitor first:
 - Why a query rebuilds, and whether it loops — `rebuilds`, `lastRebuild` and `rebuildProgress` on the status route; the
   `materializedQueries` health component is `degraded` while a query has three whole rebuilds in thirty minutes (**MqConverge,
   next train**). See [2.11b](#rebuild-loop).
-- What its applies' memory did — `applies` on the status route (waits for a memory grant, the overdraw past it), and the database's
+- What its applies' memory did — `applies` on the status route (waits for a memory grant, the overdraw past its reads' share of it), and the database's
   maintenance counters in `/health/detailed`'s `materializedQueries` details, `maintenance` (**MqConverge, next train**).
 - **The log category `Aouda.MaterializedQueries`** (**MqConverge, next train**) — one line per transition of a query, held at
   `Information` by the shipped defaults (beside startup and the `:commit` line; every other category is at `Warning`):
