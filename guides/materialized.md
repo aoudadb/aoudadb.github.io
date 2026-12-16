@@ -2564,7 +2564,9 @@ Steps:
 1. Start `client.query(queryName).subscribe(...)` (.NET `client.GetTable(queryName).SubscribeAsync()`).
 2. Confirm initial snapshot arrives.
 3. Insert/update source-table rows.
-4. Ensure maintainer updates are flushed (`FlushSubscriptionsAsync` in .NET integration path).
+4. Ensure maintainer updates are flushed (`FlushSubscriptionsAsync` in .NET integration path). It returns only once the updates it
+   waited for are applied (or recorded stale); a cancelled token, or an engine that is closing, makes it throw instead of returning
+   with an update still in flight (**MqConverge, next train**).
 
 Expected checks:
 - Subscriber receives snapshot then incremental changes.
