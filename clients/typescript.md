@@ -3430,9 +3430,10 @@ const finished = await client.materializedQueries.refreshAndWait('filter', {
   timeoutMs: 5 * 60_000,   // optional caller deadline; default: none
   pollIntervalMs: 2000,    // optional; default 2000, floor 250
 });
-// Throws if the query ends in state 3 (Error) — (MqConverge, next train) a "complete" whose status reads it included, but not
-// while status.refreshPending says a refresh is still to move it: a query refreshed out of Error reads its old error until its
-// rebuild starts — or if timeoutMs elapses. waitUntilCovered() treats Error the same way.
+// Throws if the refresh fails — (MqConverge, next train) by its own record: the answer's refreshId, listed in the status's
+// `refreshes` (pending, then complete / failed with its own error / refused). A query refreshed out of Error reads its old error
+// beside the record's "pending" until its rebuild starts; that is waited through, and another refresh's record says nothing about
+// this one — or if timeoutMs elapses. waitUntilCovered() takes the refreshId and treats Error the same way.
 ```
 
 (**Query-3, next train; breaking**) **A result's rows are read by the body's `columnTypes`**, as a `/query` answer's are by its `types`: `results.rows` hold

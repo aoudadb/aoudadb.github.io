@@ -467,17 +467,23 @@ on its way into the result, and through a later `:refresh` of the query (**MqCon
 is the exception: each commit to its source makes it covered for no token until a rebuild publishes with no commit during it, so under
 live writes the wait for it ends only once the writers pause (give the wait a timeout). Under live writes wait for the token, not for every
 query to read `Current` at once. `ListAsync(atLeast: token)` gives each `MaterializedQueryInfo` its `Covered`.
-Covered is not "the rebuild finished": a query that covered the token before the refresh stays covered while its rebuild runs, so
-`RefreshAndWaitAsync(name)` waits for the refresh's token **and** for `Ready`. (**MqConverge, next train**) Both waits throw
-`MaterializedQueryRefreshFailedException` on `Error` only when no refresh of the query is pending (`MaterializedQueryInfo.RefreshPending`):
-a query refreshed out of `Error` reads its old error until its rebuild starts, and that is waited through. `RefreshAndWaitAsync` judges
-the status of a `200` as well, so a refresh that ended in `Error` throws rather than returning, inside the server's await window or after
-it. `RefreshPending` counts every refresh of the query, not only yours: while refreshes of it keep overlapping it stays set and an
-`Error` is waited through, so pass a `timeout`.
+Covered is not "the rebuild finished": a query that covered the token before the refresh stays covered while its rebuild runs.
+(**MqConverge, next train**) So a refresh carries its own id — `MaterializedQueryRefreshResult.RefreshId`,
+`MaterializedQueryBulkRefreshResult.RefreshId` — and each query's status lists its recent refreshes by id
+(`MaterializedQueryInfo.Refreshes`, `RefreshOf(id)`: `Pending`, then `Complete`, `Failed` with that refresh's own failure, or `Refused`).
+Pass the id to `WaitUntilCoveredAsync(names, token, refreshId: …)` and the wait follows **your** refresh: while its record is `Pending`
+it goes on (a query refreshed out of `Error` reads its old error until its rebuild starts; a query covered before the refresh is not
+finished), `Failed` throws `MaterializedQueryRefreshFailedException` with your refresh's failure at once — whatever other refreshes of the
+query are doing — `Refused` throws `AoudaCapacityException`, and once it is `Complete` the query covered for the token returns (an
+`Error` then throws: a later refresh failed, and nothing of yours will rebuild it). Without a `refreshId` (a write's token) any `Error`
+throws. `RefreshAndWaitAsync(name)` does this for you, on a `200` and a `202` alike: it returns once its own refresh is `Complete` and
+the query covered — possibly `Rebuilding` again for a later refresh — and throws its own failure, inside the server's await window or
+after it.
 
 ```csharp
 var refreshed = await client.MaterializedQueries.RefreshTableAsync("FraQuote", staleOnly: true);
-await client.MaterializedQueries.WaitUntilCoveredAsync(refreshed.Results.Select(r => r.Name).ToList(), refreshed.Token!);
+await client.MaterializedQueries.WaitUntilCoveredAsync(
+    refreshed.Results.Select(r => r.Name).ToList(), refreshed.Token!, refreshId: refreshed.RefreshId);
 ```
 
 A **named query** is declared in the schema (`namedQueries`), not created by a call; the client executes it by name. `ExecuteAsync(name, args, …,

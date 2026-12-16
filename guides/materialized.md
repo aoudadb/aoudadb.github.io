@@ -1669,18 +1669,20 @@ TypeScript client's `waitUntilCovered(names, token)` are the same loop.
 
 **Covered is not "the rebuild finished".** Covered says the result holds every change up to the token, and a query that already
 covered the token when you refreshed it stays covered while its rebuild runs (above), so the list says `covered: true` — and a `202`
-can come with every query covered — before that rebuild has published. To know the rebuild itself is done, wait for `state` `1`
-(`Ready`) as well as `covered: true`, or send `"await": true` and take its `200`. `RefreshAndWaitAsync` (C#) and
-`refreshAndWait` (TypeScript) wait for both (**MqConverge, next train**).
+can come with every query covered — before that rebuild has published. To know your refresh itself is done, follow its own id
+(**MqConverge, next train**): both `:refresh` forms answer a `refreshId`, and each query's status lists its recent refreshes by id
+(`refreshes`: `pending`, then `complete`, `failed` with that refresh's own failure, or `refused`). Wait until your record is `complete`
+and the query is `covered: true` — or send `"await": true` and take its `200`. `RefreshAndWaitAsync` (C#) waits so; `refreshAndWait`
+(TypeScript) must do the same by the train.
 
 **A query you refresh out of `Error` reads `Error` until its rebuild starts** (**MqConverge, next train**). `:refresh` is the way out
 of `Error`, but its rebuild can wait — behind a rebuild of the same source table, or behind a pooled refresh's earlier source tables —
-and until it starts the status still says `state` `3` with the old `errorMessage`. Beside it the status says `refreshPending: true`:
-that `Error` is not the refresh's outcome, so keep waiting. Once the refresh's work has ended `refreshPending` is gone, and an `Error`
-then is the refresh's failure. `refreshPending` counts every refresh of the query, not only yours: while refreshes of it keep
-overlapping it stays set, so give such a wait a deadline. A `{name}:refresh` with `"await": true` whose rebuild fails answers `200` with the query in `Error`
-(it answered `500` before). `RefreshAndWaitAsync` / `WaitUntilCoveredAsync` (C#) and `refreshAndWait` / `waitUntilCovered`
-(TypeScript) read both.
+and until it starts the status still says `state` `3` with the old `errorMessage`. Beside it your refresh's record says `pending`:
+that `Error` is not your refresh's outcome, so keep waiting. Once your record has ended it says what happened — `failed` with **your**
+refresh's failure, though another refresh of the query is still queued behind it, or `complete`. Another refresh's record says nothing
+about yours, so overlapping refreshes of a query that keeps failing do not keep a waiter waiting. A `{name}:refresh` with `"await": true` whose rebuild fails answers `200` with its record
+`failed` (it answered `500` before, also when another refresh of the query was queued behind it). `RefreshAndWaitAsync` /
+`WaitUntilCoveredAsync(…, refreshId)` (C#) read it; `refreshAndWait` / `waitUntilCovered` (TypeScript) must by the train.
 
 ⚠️ **Do not wait for every query to read `current: true` in the same poll.** `current` is "current for a reader starting *now*":
 under a live trickle a commit is in flight a share of the time, a poll that lands then sees that query not current, and with
