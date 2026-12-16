@@ -2317,6 +2317,11 @@ What it costs is the caller's question, and visible:
   from the pieces are charged as they are gathered, beside the piece it holds: a read of the whole history that cannot fit its
   ceiling is refused the same way part-way through its pieces, where it used to gather them uncharged and, at 200 million rows on a
   1.5 GiB server, run the server out of heap. Page such a read with `orderBy` on the window column and a `limit`.
+  (**MqConverge, next train**) What else the read keeps while a piece is folded — a `distinct` read's set of values, a group's or an
+  aggregate's running state, the rows of a `/query` page — is charged beside the piece, and a piece is cut to half of what is left
+  beside it, so the read is held to one ceiling for everything at once (embedded reads too, outside a request). A whole read of the
+  materialized-query endpoint whose rows pass `Aouda:Query:MaxResultRows` is refused `400 RESULT_TOO_LARGE` as soon as the rows it has
+  gathered pass the ceiling ("more than N rows"), not `503` part-way: a `Retry-After` would only repeat a read that can never be served.
 - **A read ordered by the window column with a `LIMIT`** (a keyset page) computes only the pieces it needs, in its own
   direction. An unordered `LIMIT` that the stored part satisfies computes nothing.
 - A windowed query over another windowed result computes its part below `H` from its upstream's answer, which is complete by
