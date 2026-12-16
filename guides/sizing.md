@@ -1020,11 +1020,15 @@ other classes' grants) is admitted against the full room, as before. On a 512 MB
 memory is its workers' grants (each a fixed minimum, served first from the maintenance reserve), and room beyond them is taken only
 when it is free. A draw that is refused cuts the worker's run there and hands it to its writer; it never fails the build or grows
 past the budget, so a rebuild finishes in a small fixed memory instead of failing and starting over. Each grant also holds its
-worker's scan's decode buffers (one row group of every column the build reads), so a build over very many columns asks a little
-more than 4 MiB a worker. The text its scan decodes, whose size no plan knows before it reads it, is charged as it is decoded, beside
-the grants, and given back when the scan ends. It is the one part of a build that is charged and never refused, since a refusal
-there could only fail the build part-way: for a row group a worker it can take the ledger past the budget, where the next admission
-sees it. Before, a build's scan charged neither its buffers (about a megabyte a worker over a wide source) nor its text.
+worker's scan's decode buffers (one row group of every column the build reads: about 64 KiB a column, 96 KiB a text column), taken
+out of the 4 MiB before its fold's tables. When the fold's smallest tables no longer fit beside them the worker asks more than
+4 MiB: a pooled build of many queries over a wide source a little more, a filter that keeps whole rows of a table of a hundred
+columns about twice as much. The maintenance reserve serves a worker only its whole grant, so it serves no such worker below a
+128 MiB budget and at most one from there up. The text its scan decodes, whose size no plan knows before it reads it, is charged
+as it is decoded, beside the grants, and given back when the scan ends; a value repeated on many rows is counted on each. It is
+charged and never refused, since a refusal there could only fail the build part-way: for a row group a worker it can take the
+ledger past the budget, where the next admission sees it. Before, a build's scan charged neither its buffers (about a megabyte a
+worker over a wide source) nor its text.
 
 **The budget is the deployment's.** It is never lowered in-process any more: a host running short of memory, RSS above the
 budget or a full heap do not shrink it (the 512 MB host-availability floor and "tightening" are gone). Give the server a
