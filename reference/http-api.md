@@ -6517,7 +6517,7 @@ page cache's, which is not sampled (**MemExact, next train**): it is the pool pa
 Each consumer also reports what it could **release** on request — the page cache, bloom indexes, segment handles, cold segment
 metadata, catalog shards and cold sparse-PK entries by dropping them (they are re-read from disk on next use), hot segments by
 demoting them — and the broker frees those bytes, cheapest first, when a database's ledger passes its target, when the
-process's does, or when the live heap passes 80 % of the GC hard limit. **A reservation is refused when
+process's does, or when the live heap passes 80 % of the managed heap's limit `T4'` (`heapHardLimitBytes`). **A reservation is refused when
 `reservedBytes + chargedBytes − releasableBytes` would pass the ceiling**: a full cache makes room instead of refusing work; a
 full queue, which nothing can release, refuses it. Ordinary work meets the ceiling **less the held reserve** (below)
 (**WorkloadCore S06, 0.3.0**: the budget is no longer tightened under host pressure, and `tighteningActive` is removed).
@@ -6599,6 +6599,11 @@ Two fields **changed meaning**:
   figure leaves that out (**WorkloadCore, 0.3.0**). For a blocking gen-2 the two are equal.
 - `untrackedHeadroomBytes` is `managedHeapBytes − ledgerBytes` (never negative): the live heap the ledger does not account
   for. It used to subtract `reservedBytes` only.
+- (**MemExact, next train**) `heapHardLimitBytes` is `T4'`, the managed heap's limit **the server sheds at** (its memory broker
+  keeps the heap under lines below it), and `heapPressureRatio` is measured against it. A new field, `runtimeHeapLimitBytes`, is
+  the limit the .NET runtime is bound to — where an allocation actually throws — a backstop above `T4'` by the GC's working room
+  (inside a container, at most the room the container leaves above the configured total). Before, the two were one number, and
+  the heap lived at the runtime's limit.
 
 🔎 **The completeness of the ledger** is `untrackedAtLastGen2Bytes / liveHeapAtLastGen2Bytes`, taken at the collections with
 the largest live heap. A large share is worth reporting: it is memory held outside anything the engine can release or refuse.
@@ -6648,6 +6653,7 @@ charges of the parts not yet on pages are accounts too, each saying what its num
 |---|---|---|
 | `configuredBytes` | integer | The configured (or derived) `MaxTotalRamBytes`. |
 | `process.rssAnonBytes` / `process.runtimeBytes` / `process.managedCommittedBytes` / `process.heapHardLimitBytes` | integer | The process's anonymous RSS, the runtime's native memory (its high-water), the GC's committed bytes and the heap's hard limit `T4'`. |
+| `process.runtimeHeapLimitBytes` (**MemExact, next train**) | integer | The limit the .NET runtime itself is bound to, where an allocation throws: a backstop above `T4'` by the GC's working room, kept inside the container's limit when one is read. `T4'` is where the server sheds memory; this is where the runtime would stop. Equal to `heapHardLimitBytes` when no limit is bound. |
 | `pool` | account | The pool's root and every account below it (below). |
 | `reserves` / `databaseReserves` | array / object | The server's reserves and each database's (`name`: `foreground`, `apply`, `maintenance`; `bytes`, `heldBytes`). |
 | `admission.waiters` | array | Every request waiting for memory now, in order: `workClass`, `database`, `kind` (`grant`, `admission`), `minimumBytes`, `desiredBytes`, `category`, `sinceUtc`, `waitedMilliseconds`, `place` (1 is the head of its class), `aheadBytes`, `blockedBy` (`root`: the process's room; `ownCap`: its database's cap), `pot` (`maintenance`, `apply` or null). |
