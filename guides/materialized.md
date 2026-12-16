@@ -1959,7 +1959,12 @@ together: a source is never read by two whole rebuilds at once, and however many
 Before, a `:refresh`, a retried rebuild and the restart's rebuild each scanned on their own, beside any other (a lab run had five build
 tables of one source at once). Each query is still counted under its own cause in `rebuilds.byCause` (a retried rebuild that joins a
 `:refresh` is a `requeue`), and a `:refresh` that joins a scan still answers its own query's capacity refusal (`503`), not another's.
-Cancelling a `:refresh` stops its wait, not the scan, which other callers share. **What a group's scan publishes, and when:** one scan
+Cancelling a `:refresh` stops its wait, not the scan, which other callers share — unless the refresh started that scan itself (its source
+idle) and runs it under its own cancellation, as an embedded caller of `RefreshMaterializedQueryAsync(name, ct)` and a create's rebuild
+do: then the cancellation stops the scan. (**MqConverge, next train**) A retried rebuild or a load's deferred pass that was waiting for
+that scan then asks again and rebuilds its query, where before the retry stopped with the query in `Error` and the load's
+`MqRebuildCompleted` (its `mqRebuildStatus`) failed for another caller's cancellation. The HTTP `:refresh` routes run with no
+cancellation. **What a group's scan publishes, and when:** one scan
 feeds every query of the group, and each query is published once its own result is written, one after another; each is current at the
 scan's snapshot, plus the commits that landed while it ran, which were held and are applied to the new result once, at its publish. A
 commit during the scan does not restart it. (**MqConverge, next train**) A load's deferred pass that finds its queries in a scan already
@@ -2032,6 +2037,10 @@ lowest work class (`Maintenance`) for a grant of the room its refusal lacked, an
 Refused again, it asks for twice as much; once the ask exceeds the governed budget it stops, and the query stays behind (stale,
 readable) for a `:refresh` or a larger budget, with the reason in the log. So it is retried only when the room exists, at most
 log₂(budget ÷ floor) times, never from row 0 on a schedule. A requeued rebuild that waits past a sampling tick logs why once a minute (no room, higher-priority work ahead, the WAL, or no rebuild slot).
+(**MqConverge, next train**) The retry owns its query only until a rebuild of it publishes — its own, or another one while it waited.
+Then it ends: a hole recorded while that rebuild ran (an inexact change among the commits its scan did not read, a mark its publish
+declined over) is healed as any hole is, its groups repaired when a repair can serve it. Before, the retry kept the query, and rebuilt
+it whole again after a pause for a hole a repair of a few groups heals.
 
 (**MqConverge, next train**) **A refused rebuild waits for what refused it.** The retry above waited for a grant of governed room
 whatever had refused the rebuild, so a rebuild refused by something a grant cannot fix was served at once and refused again. Now
@@ -2066,8 +2075,12 @@ grants, or, when more, what its workers' state and its finished rows held, measu
 grew by while it ran (other work's allocations are not its own: a load beside it no longer makes it ask more and give up sooner), and
 never more than the heap's room, since its next attempt runs on at most half the workers (**MqConverge, next train**). A rebuild that **can never fit** — its memory floor is larger than any grant the database's (or the server's) budget
 could hold, the `STATEMENT_TOO_LARGE` case — is no longer retried and then left stale: the query goes to **`Error`** with the
-reason, and a `:refresh` once the budget or the rebuild's settings change clears it. An apply that ran out of heap is likewise
-rebuilt only once the heap has recovered, not at once into the same heap.
+reason, and a `:refresh` once the budget or the rebuild's settings change clears it. An apply that ran out of heap is healed —
+its groups repaired, or the query rebuilt whole when a repair cannot serve it — only once the heap has recovered (both of the broker's
+lines), not at once into the same heap. (**MqConverge, next train**) That wait asks for one compacting collection after a minute
+spent only on the GC's committed figure, as a requeue's does (the same rule, the same guard and the same one-a-minute limit for the
+server), where before it could wait for good on an idle heap; and while it waits, a hole of another cause in the same query — an
+inexact change, a lost batch — is healed at once, the apply's groups with it, where before every hole of the query waited for the heap.
 
 (**MqConverge, next train**) **Maintenance does not meet the read path's ceiling.** A deferred pass reads the rows it folds
 into inside its own memory grant, as an apply does, so its reads are charged to the grant and never refused part-way. A
