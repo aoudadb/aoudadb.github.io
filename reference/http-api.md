@@ -1629,7 +1629,7 @@ The endpoint performs a fast foreground switch, then returns `204`. All cleanup 
    - Returns `204 No Content`.
 
 2. **Background (asynchronous, via `PendingOpsWorker` + `DropDatabaseJobHandler`):**
-   - Phase 1: Engine `DropDisposeAsync` — drains WAL, disposes engine and branch engines; skips HRA snapshot (data is discarded, not persisted).
+   - Phase 1: Engine `DropDisposeAsync` — the database's branch opens still in flight end first, then its branch engines, then its engine (a branch's bulk load past the close's bounds is retried before the database goes; every step of a drop dispose runs even when one fails, the first failure reported after the last; **MemExact, next train**); skips HRA snapshot (data is discarded, not persisted).
    - Phase 2: Directory delete — `Directory.Delete(path, recursive)` with exponential-backoff retry (1 s → 2 s → … → 30 s cap).
    - Phase 3: Registry completion — removes the database from `databases.json` entirely.
 
@@ -5113,6 +5113,12 @@ tree, and each of its tiers an account under it (`pool/<database>/table.<id>`, a
 `…/write-buffer`), so the table's bytes and each tier's are exact, and a declaration acts on that account. (A flush that seals cold
 builds its segment on `…/table.<id>/flush`, which is no tier and takes no declaration: under the table and its pin, outside the write
 buffer's ceiling and pin.)
+
+A branch's own accounts are under `pool/<database>/branch.<name>`: every table's `hot` tier (its copy of the database's hot segments and its
+own flushes), and every tier of a table the branch created, or inherited and the database has since dropped. No residency declaration applies
+there, and the database's budget bounds them: a branch flush the database has no room for seals cold, and nothing releases a branch's hot
+segments before its close, its drop or its table's drop. A branch's inherited tables' write buffer, key map and key cache share the database's
+`table.<id>` (**MemExact, next train**).
 
 | Member | Form | What it does |
 |---|---|---|
