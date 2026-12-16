@@ -1168,9 +1168,10 @@ retryable error while it grows, rather than after.
 scan thread compiles the filter for itself, and a compiled filter used to keep about 4 KB a condition for its life, charged to
 nothing: about 210 MB a thread for an `in` (or `nin`, or an `or` / `and` list) of 50,000 values, in a `where`, a row condition or a
 subscription's filter. Now a run of 16 or more equalities of one column (an `in`, or an `or` of `eq` on one column) is one set test
-— one lookup a row, however long the list — and any other list holds the same few kilobytes whatever its length, the conditions
-still tested in their order. What a filter does hold — an expression's working arrays, a `like`'s memory of the dictionary codes it
-has tested — is charged with the scan's own buffers, so a filter too large for the budget is refused with the same typed errors.
+— one lookup a row, however long the list — and a list of other conditions on columns (comparisons with constants or with each
+other, null tests) holds the same few kilobytes whatever its length, the conditions still tested in their order. What a filter holds
+beyond that grows with its terms — each expression's working arrays, each `like`'s memory of the dictionary codes it has tested — and
+is charged with the scan's own buffers, so a filter too large for the budget is refused with the same typed errors.
 
 Two more join them in 0.3.0 (**BL-817, BL-776, 0.3.0**). A `DELETE` or `UPDATE` whose matched rows do not fit the read
 budget is refused with the same `503` / `MEMORY_BUDGET_EXCEEDED` and changes nothing — it used to hold every matched row, charged to
