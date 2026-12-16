@@ -1902,7 +1902,7 @@ that cannot take one batch's groups even empty has the worker write out its othe
 cannot, the rebuild is refused for memory and requeued, resuming from its last checkpoint on fewer
 workers, as any rebuild refused for capacity is. String values and group keys and a carried array column's cells are still held
 outside the pages; a `topNPerGroup`'s kept rows are pages of the worker's account (**MemExact, next train**), taken as rows are offered
-(never refused: a kept row is never what makes a worker spill).
+and never refused — but they count on the account, so a worker whose kept rows fill its share writes its groups out sooner.
 
 ### Removed with the in-memory build (**MqConverge, next train**)
 
