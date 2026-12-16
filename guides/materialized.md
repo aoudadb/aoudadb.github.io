@@ -1897,7 +1897,9 @@ aouda mq refresh EquityTradeOhlc1M,EquityTradeOhlc1H --await
 aouda mq refresh EquityTradeOhlc1M --await     # one name: the single-query route, as before
 ```
 
-`--json` prints per-name outcomes. The command exits non-zero if any query ended in `Error`.
+`--json` prints per-name outcomes. The command exits non-zero if any query ended in `Error` — (**MqConverge, next train**) the
+one-name form too: its `complete` is checked against the query's status, and a refresh that ended in `Error` is a failure (`--json`
+adds `state` and `error`).
 
 ---
 
