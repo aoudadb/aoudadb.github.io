@@ -398,18 +398,18 @@ DELETE /api/databases/{db}
           → verify engine is in Active state  // → 404 if not found, 204 idempotent if already Dropping
           → remove engine from _engines[db]   // no more queries routed to this engine
           → unregister from _serverBudgetManager
-          → collect branch engines (snapshots, replicas)
+          → collect branch engines and branch opens in flight (snapshots, replicas)
           → DatabaseRegistry.MarkForDropAsync(db)  // persist Dropping state (atomic write)
           → _lifecycleLock.Release()          // ← lock released here; 204 about to return
           → PendingOpsWorker.EnqueueAsync(    // persisted to pending_jobs.json BEFORE return
               "DropDatabase",
               '{"name":"<db>"}',
-              inMemoryContext: (engine, branchEngines))
+              inMemoryContext: (engine, branchEngines, branchOpens))
       → return 204 No Content
   → background: PendingOpsWorker dequeues + dispatches to DropDatabaseJobHandler
-      Phase 1 (if inMemoryContext not null):  engine.DropDisposeAsync()
+      Phase 1 (if inMemoryContext not null):  branch opens awaited, branch engines' DropDisposeAsync(), then engine.DropDisposeAsync()
                                                // skips HRA snapshot; WAL/data discarded
-                                               // branch engines also disposed
+                                               // a branch's pages are on its database's accounts (MemExact, next train)
       Phase 2 (retry loop):  Directory.Delete(recursive) — 1s→2s→…→30s cap
       Phase 3 (retry loop):  DatabaseRegistry.CompleteDropAsync(db)
                                                // removes Dropping entry; atomic write
