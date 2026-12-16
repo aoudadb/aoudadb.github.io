@@ -916,8 +916,9 @@ that arrives in a bucket folds into that bucket's one group.
 - **A rebuild folds only the window** — it reads its source from the horizon — so its grant ([§ rebuilds](materialized.md#211b-what-a-rebuild-costs-and-what-bounds-it))
   is sized by the window's groups, not the history's.
 - **A read below the horizon is charged to the read's budget**, as its computed groups grow. (**MqConverge, next train**) That
-  charge is everything the piece holds: the fold's fixed working memory (the batch build's few MB, at most a quarter of the piece's
-  share unless the plan needs more; it spills to the database's temporary directory past that), the groups written, and the copy the read scans, which was
+  charge is everything the piece holds: the fold's fixed working memory (the batch build's few MB, its scan's decode buffers among
+  them, at most a quarter of the piece's share unless the plan needs more; it spills to the database's temporary directory past that),
+  the text its scan decodes beyond those buffers, as it decodes it, the groups written, and the copy the read scans, which was
   uncharged before. A part whose groups and their copy fit beside the fold's working memory in half of what the read may still grow to is folded at once; a larger one in bucket-aligned pieces, one held at a time, as a stored read holds one
   segment. A single bucket that alone outgrows the read-path ceiling is refused, as a stored read of that size is —
   `400 STATEMENT_TOO_LARGE` with no `Retry-After`; it was `503` + `Retry-After`, which no retry could satisfy. The rows the read
@@ -1018,7 +1019,12 @@ other classes' grants) is admitted against the full room, as before. On a 512 MB
 (**MqConverge, next train**) **A rebuild runs in its workers' fixed grants.** A materialized query's rebuild is a batch build: its
 memory is its workers' grants (each a fixed minimum, served first from the maintenance reserve), and room beyond them is taken only
 when it is free. A draw that is refused cuts the worker's run there and hands it to its writer; it never fails the build or grows
-past the budget, so a rebuild finishes in a small fixed memory instead of failing and starting over.
+past the budget, so a rebuild finishes in a small fixed memory instead of failing and starting over. Each grant also holds its
+worker's scan's decode buffers (one row group of every column the build reads), so a build over very many columns asks a little
+more than 4 MiB a worker. The text its scan decodes, whose size no plan knows before it reads it, is charged as it is decoded, beside
+the grants, and given back when the scan ends. It is the one part of a build that is charged and never refused, since a refusal
+there could only fail the build part-way: for a row group a worker it can take the ledger past the budget, where the next admission
+sees it. Before, a build's scan charged neither its buffers (about a megabyte a worker over a wide source) nor its text.
 
 **The budget is the deployment's.** It is never lowered in-process any more: a host running short of memory, RSS above the
 budget or a full heap do not shrink it (the 512 MB host-availability floor and "tightening" are gone). Give the server a

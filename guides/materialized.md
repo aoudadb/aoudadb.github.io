@@ -1690,8 +1690,10 @@ Most of `auto`'s extra cost is memory pressure: while results do not fit in memo
 again. A table you keep loading into stays on `auto`, since each refresh reads the whole source table. Below about 2 000 rows per
 call, write with `InsertMany` rather than bulk load; from about 10 000 rows per job, bulk load. The numbers and the reasoning are in
 [Bulk load — loading a lot of data into tables with queries](bulk-load.md#loading-a-lot-of-data-into-tables-with-queries).
-A refresh, single or pooled, runs under the memory governor (since 0.3.0): it takes its workers' grants before it starts, spills
-the groups that do not fit them to partition files (**MqConverge, next train**: a batch build's), and is refused `503` with `Retry-After` — its queries left readable and behind — when memory is short.
+A refresh, single or pooled, runs under the memory governor (since 0.3.0): it takes its workers' grants before it starts
+(**MqConverge, next train**: each holds its worker's fold and its scan's decode buffers, and the text the scan decodes is charged
+beside them while the scan runs), spills the groups that do not fit them to partition files (**MqConverge, next train**: a batch
+build's), and is refused `503` with `Retry-After` — its queries left readable and behind — when memory is short.
 
 ### What a `Skip` load leaves behind
 
@@ -2344,8 +2346,9 @@ What it costs is the caller's question, and visible:
   computation read; it is absent when nothing was computed.
 - **A read with no time bound computes the whole history below `H`** — it asked for everything.
 - **The computed groups are charged to the read's memory budget.** (**MqConverge, next train**) The read is charged for everything a
-  piece holds at once: the fold's fixed working memory (a few MB at most, and no more than a quarter of the piece's share unless the
-  query's plan needs more; past it the fold spills to temporary files), the piece's groups as they are written, and the copy the read scans. Before, the fold's state
+  piece holds at once: the fold's fixed working memory (a few MB at most, its scan's decode buffers among them, and no more than a
+  quarter of the piece's share unless the query's plan needs more; past it the fold spills to temporary files), the text the piece's
+  scan decodes beyond those buffers, as it decodes it, the piece's groups as they are written, and the copy the read scans. Before, the fold's state
   was charged but its groups were then written a second time into an uncharged copy, and at 100 million rows that copy ran the
   server out of heap. A part whose groups and their copy fit beside the fold's working memory in half of what the read may still grow to is folded at once; a larger one is folded **in pieces** — bucket-aligned ranges of the source's time, all from one pinned view
   of the source, each scanned into the read's result and let go before the next — so a long history holds one piece at a
