@@ -3320,7 +3320,9 @@ await client.materializedQueries.create('filter',
     .build());
 ```
 
-The request body this sends (golden `mq-filter`; the answer is `204`):
+The request body this sends (golden `mq-filter`; the answer is `204`, or (**MqConverge, next train**) `202 {"status":"building"}` when
+the first build outlasts the server's window, `Aouda:MaterializedQueries:CreateAwaitTimeout`: `create()` resolves `"created"` or
+`"building"`, and a building query reads `Building` until it publishes or fails):
 
 <!-- golden: mq-filter -->
 ```json
@@ -3415,13 +3417,16 @@ await client.materializedQueries.drop('filter');
 // throwing; a 200 with an empty body still throws — that's a real protocol violation.
 const answer = await client.materializedQueries.refresh('filter', { await: true });
 // answer.status: "complete" | "scheduled"; answer.token: the database's position when the refresh was accepted
-// (MqConverge, next train; breaking: refresh() resolved the bare string before).
+// (MqConverge, next train; breaking: refresh() resolved the bare string before); answer.refreshId: this refresh's own id
+// (MqConverge, next train), whose outcome is the status's `refreshes` record under it.
+// (MqConverge, next train) With await: true the call sends waitMs (default 120000, the server's default window; set it per call)
+// and its own deadline is that plus 30 s, so a refresh of 30–120 s answers "scheduled" with its token and id rather than timing out.
 
 // Wait for the token, not for every query to read `current` in one poll (MqConverge, next train): covered for a token
 // stays true while no hole opens and no committed bulk load is on its way into the result, however many writes arrive meanwhile,
 // and through a later :refresh (MqConverge CT1, next train). A `currency: "rebuild"` query is the exception: each commit to its
 // source uncovers it until a rebuild publishes with no commit during it, so give its wait a timeout.
-await client.materializedQueries.waitUntilCovered(['filter'], answer.token!, { timeoutMs: 5 * 60_000 });
+await client.materializedQueries.waitUntilCovered(['filter'], answer.token!, { timeoutMs: 5 * 60_000, refreshId: answer.refreshId });
 const listed = await client.materializedQueries.list({ atLeast: answer.token });   // each status carries `covered`, and `coveredThrough`
 
 // refreshAndWait() (BL-419, 0.1.22) is the answer to "after a 202, how do I know it's done?"
@@ -3433,7 +3438,8 @@ const finished = await client.materializedQueries.refreshAndWait('filter', {
 // Throws if the refresh fails — (MqConverge, next train) by its own record: the answer's refreshId, listed in the status's
 // `refreshes` (pending, then complete / failed with its own error / refused). A query refreshed out of Error reads its old error
 // beside the record's "pending" until its rebuild starts; that is waited through, and another refresh's record says nothing about
-// this one — or if timeoutMs elapses. waitUntilCovered() takes the refreshId and treats Error the same way.
+// this one — or if timeoutMs elapses. waitUntilCovered(names, token, { refreshId }) treats Error the same way; both throw
+// MaterializedQueryRefreshFailedError (its outcome "failed", "refused" or "error") — a refused refresh did not happen: refresh again.
 ```
 
 (**Query-3, next train; breaking**) **A result's rows are read by the body's `columnTypes`**, as a `/query` answer's are by its `types`: `results.rows` hold
@@ -3475,7 +3481,9 @@ list of names; both, neither and `staleOnly` without `sourceTable` throw before 
 const done = await client.materializedQueries.refreshMany({ sourceTable: 'EquityTrade', staleOnly: true }, { await: true });
 done.status;         // 'complete' (200: the wait finished) | 'scheduled' (202: still running; a 202 never cancels the rebuild)
 done.sourceGroups;   // source tables traversed: results.length / sourceGroups is what the pooled call saved
-done.token;          // (MqConverge, next train) wait for it: waitUntilCovered(done.results.map((r) => r.name), done.token)
+done.token;          // (MqConverge, next train) wait for it, following this refresh's own records:
+                     //   waitUntilCovered(done.results.map((r) => r.name), done.token!, { refreshId: done.refreshId })
+                     // with await: true the call sends waitMs (default 120000) and waits that plus 30 s for the answer
 for (const r of done.results) {
   // r.state is the raw MaterializedQueryState (0 Building, 1 Ready, 2 Rebuilding, 3 Error); r.error says why a query is not Ready
   if (r.error !== undefined) console.error(r.name, r.error);
