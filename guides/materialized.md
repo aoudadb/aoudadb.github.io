@@ -2392,7 +2392,8 @@ What it costs is the caller's question, and visible:
   scan decodes beyond those buffers, as it decodes it, the piece's groups as they are written, and the copy the read scans. Before, the fold's state
   was charged but its groups were then written a second time into an uncharged copy, and at 100 million rows that copy ran the
   server out of heap. (**MqConverge, next train**) The part is computed from **one** scan of a pinned view of the source, however
-  long its history, folded as a rebuild folds it (a series' rows in time order are grouped as they are read, nothing spilled), and
+  long its history, folded as a rebuild folds it (where a segment holds a series' rows in time order they are grouped as they are
+  read; other rows past the fold's working memory go to temporary files and are merged), and
   handed to the read **in pieces** as its groups are finished — each scanned into the read's result and let go before the next, a
   piece cut at half of what the read may still grow to beside the fold's working memory — so a long history holds one piece at a
   time, as a stored read holds one segment. Before, a part too large for one piece was cut into bucket-aligned ranges of the source's
