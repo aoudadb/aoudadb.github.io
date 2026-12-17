@@ -6652,8 +6652,10 @@ is also logged as a warning, at most one a second):
 **`admission`** — every request waiting for memory now and each class's counters since start: the same object as
 `GET /api/server/memory/accounts`' `admission` (below).
 
-A page the server's page pool cannot give (an account at its limit, the pool full, or the cgroup's headroom) is refused
-**503 `MEMORY_BUDGET_EXCEEDED`** with a `Retry-After`, as every memory refusal is.
+A page the server's page pool cannot give (an account at its limit, the pool full — its capacity held by pages in use (free pages
+of any size are returned to the operating system first, **MemExact, next train**) — the cgroup's headroom, or the operating system
+refusing to commit memory or to map the pool's reservation, as under `vm.overcommit_memory=2` (**MemExact, next train**)) is
+refused **503 `MEMORY_BUDGET_EXCEEDED`** with a `Retry-After`, as every memory refusal is.
 
 #### `GET /api/server/memory/accounts` (**MemExact, next train**)
 

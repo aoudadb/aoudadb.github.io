@@ -115,11 +115,19 @@ the server stays under the lower of the two **by its own count**, and reads them
 - The **effective total** is `MaxTotalRamBytes` (or the derived 70 % of the cgroup's limit) capped by the lowest `memory.max` /
   `memory.high` on the process's cgroup path less a headroom of `max(64 MiB, 5 %)` of the limit. The cgroup is re-read every 10 s
   and when its `memory.events` changes; a lowered limit shrinks the budget through the same drain a live resize uses (caches
-  released, running work spilling, new work waiting), and a raised one gives the room back. A shrink the GC refuses at first is
-  retried every tick until it lands — the cgroup's limit is the promise. Nothing of it is persisted: the configured value stays
-  what you set.
+  released, running work spilling, new work waiting), and a raised one gives the room back (up to the configured total the
+  server started with; a configured total raised past it takes effect at the next restart — **MemExact, next train**). A shrink
+  the GC refuses at first is retried every tick until it lands — the cgroup's limit is the promise. Nothing of it is persisted:
+  the configured value stays what you set.
 - The server's **page pool** commits memory only while the cgroup's limit less what the kernel cannot reclaim (`memory.current` less
   its page cache, which the kernel reclaims before it kills) keeps that headroom free.
+- **Strict overcommit** (`vm.overcommit_memory=2`): at its first page the page pool reserves address space of **twice the
+  configured total plus 20 MiB** (`MaxTotalRamBytes`, or the derived one, at least 64 MiB), and in this mode the kernel charges
+  all of it against `CommitLimit` at once (in the default mode 0 it charges nothing until a page is used). On a host whose
+  `CommitLimit` less `Committed_AS` cannot cover it, the first page is refused `503 MEMORY_BUDGET_EXCEEDED` — the message names
+  the reservation, its bytes and the kernel's error — every later request that needs a page tries again, and the server stays
+  up. Raise `vm.overcommit_ratio` (or `vm.overcommit_kbytes`), lower `MaxTotalRamBytes`, or use mode 0 (**MemExact, next
+  train**).
 - **PSI**: `memory.pressure`'s `some avg10` at 10 % or more wakes the memory broker to release caches early. It refuses nothing.
 
 `GET /api/server/memory`'s `budget` says which number is in force and why (`configured`, `derived`, `memory.max`, `memory.high`),
