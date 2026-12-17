@@ -1036,7 +1036,15 @@ columns about twice as much. The maintenance reserve serves a worker only its wh
 as it is decoded, beside the grants, and given back when the scan ends; a value repeated on many rows is counted on each. It is
 charged and never refused, since a refusal there could only fail the build part-way: for a row group a worker it can take the
 ledger past the budget, where the next admission sees it. Before, a build's scan charged neither its buffers (about a megabyte a
-worker over a wide source) nor its text.
+worker over a wide source) nor its text. (**MqConverge, next train**) The merge that follows a build's scan holds its partition
+tables in the room its workers' grants held: the workers' own tables are released before it begins, where before they stayed
+beside the merge's, up to about twice the grants. A build's result write is charged what its open segments' page buffers hold
+beyond its 8 MiB floor, measured as it writes, charged and never refused, and given back as the segments are sealed: a
+time-sliced result keeps a segment open for each slice it writes, about 64 KiB a column each, and all of them sat on the one 8 MiB
+charge before. A restart's rebuild waits for the room its build's first worker will ask, not for the 4 MiB minimum, so a wide
+build no longer starts and is refused a moment later. A first worker larger than the database may give any one request is not
+waited for: the rebuild is refused as one that can never fit (the query is in `Error`, still readable, until a `:refresh` on a
+larger budget succeeds), and the restart goes on to the next source's queries.
 
 **The budget is the deployment's.** It is never lowered in-process any more: a host running short of memory, RSS above the
 budget or a full heap do not shrink it (the 512 MB host-availability floor and "tightening" are gone). Give the server a
