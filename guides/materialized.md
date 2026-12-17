@@ -2026,9 +2026,12 @@ train**) The same holds when the scan was a hole's heal: its publish waits for t
 and a load recorded while it runs owes no second scan for the hole that scan heals (until then such a query was read whole again by the
 next pass, and a key hole the scan had read was repaired again after it).
 
-**Three whole rebuilds of one query in thirty minutes is a loop.** It writes a `Warning` line (below, 2.13) and the
-`materializedQueries` component of `GET /health/detailed` reads `degraded`, naming the query, until the thirty minutes pass with
-fewer. A `create` counts. A rebuild that resumes from its resume point (a build refused for capacity and retried,
+**Three whole rebuilds of one query in thirty minutes that the engine started on its own is a loop.** It writes a `Warning` line
+(below, 2.13) and the `materializedQueries` component of `GET /health/detailed` reads `degraded`, naming the query, until the thirty
+minutes pass with fewer. A rebuild a client asked for — a `create`, a `:refresh` of a query that owed nothing, the `:refresh` after a
+`Skip` load (causes `create`, `refresh`, `skipLoad`) — does not count (**MqConverge, next train**; before, every start counted, so a
+migration's create, `Skip` load refresh and check refresh read as a loop): it is still counted under its cause in `rebuilds.byCause`
+and in `rebuilds.inLast30Minutes`. A `:refresh` that heals a hole counts under the hole's cause, so it is the engine's own. A rebuild that resumes from its resume point (a build refused for capacity and retried,
 [§2.3.1](#where-a-materialized-querys-result-lives)) does not, and is not in `rebuilds.inLast30Minutes`: it reads only what it had not
 read, not the source again (**MqConverge, next train**; it is still counted under its cause in `rebuilds.byCause`). One whose resume point turns out not to hold when the build begins (`restartsFromRowZero`) reads its source from the first row, and counts. The numbers are fixed (no setting): a query rebuilt that often is reading its whole source again and
 again, and `rebuilds.byCause` says what keeps causing it.
@@ -2710,8 +2713,8 @@ Monitor first:
 - Per-query cost — `amplification` on the status route, not a counter. `writeAmplification` and
   `readAmplification`, plus the totals behind them. See [2.11d](#amplification).
 - Why a query rebuilds, and whether it loops — `rebuilds`, `lastRebuild` and `rebuildProgress` on the status route; the
-  `materializedQueries` health component is `degraded` while a query has three whole rebuilds in thirty minutes (**MqConverge,
-  next train**). See [2.11b](#rebuild-loop).
+  `materializedQueries` health component is `degraded` while a query has three whole rebuilds in thirty minutes that the engine started
+  on its own, not a `create` or a client's `:refresh` (**MqConverge, next train**). See [2.11b](#rebuild-loop).
 - What its applies' memory did — `applies` on the status route (waits for a memory grant, the overdraw past its reads' share of it), and the database's
   maintenance counters in `/health/detailed`'s `materializedQueries` details, `maintenance` (**MqConverge, next train**).
 - **The log category `Aouda.MaterializedQueries`** (**MqConverge, next train**) — one line per transition of a query, held at
@@ -2726,7 +2729,7 @@ Monitor first:
   memory than its grant could grow to, asked again for that much; or because the scan it shared passed a repair's bound, asked again on a
   scan of its own), `RepairDeferred` (a load owns
   the query; asked again after the load) or `RepairAbandoned` (why it did not publish; healed by a whole rebuild), so a repair's start
-  is never its last line (**MqConverge, next train**; the three ends that do not publish wrote nothing before) — and at `Warning` `RebuildLoop` (three whole rebuilds in thirty minutes) and `GaveUp` (a rebuild refused for good, a
+  is never its last line (**MqConverge, next train**; the three ends that do not publish wrote nothing before) — and at `Warning` `RebuildLoop` (three whole rebuilds in thirty minutes that the engine started on its own) and `GaveUp` (a rebuild refused for good, a
   requeue abandoned, or a heal that stopped after three of its rounds failed in a row, for each query it left stale — **MqConverge, next train**; before, those queries were dropped with no line). Each names the database, the query and its fields as a message template; a cause, a hole's or a rebuild's, is
   spelled as the status spells causes: `failedApply`, `lostResult`, `skipLoad`. At most one line per query and kind every 10 seconds,
   except that a repair's end goes with its start: it is written whenever its `RepairStarted` was, and held back with it, so a written
