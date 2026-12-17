@@ -314,7 +314,9 @@ next part of the job and the next job): the steady load about 1.9 → 1.1 CPU-s 
 5.0 → 4.3, and a plain bulk load's allocation about 320 → 170 bytes per row over HTTP (in process about 220 → 35).
 (**MemExact, next train**) A load's buffers are no longer kept between loads: each load's rows wait in pages of its own memory account,
 under its memory grant, counted exactly (the pages it holds, not an estimate per row) and given back when the load ends, whichever way
-it ends — nothing waits for the next job, and `bulkLoadAccrual` in the server's memory report stays at 0. A load that reaches its
+it ends — nothing waits for the next job, and the memory report has no `bulkLoadAccrual` consumer any more (nor
+`aouda.memory.charged_bytes` a `bulk_load_accrual` label). An edge table's and a vector-bearing table's loads buffer the same way: their
+rows are no longer held as the request's own objects and counted by an estimate. A load that reaches its
 grant writes its largest buffer to disk (a spill run, merged at the commit) and goes on; a row too large to fit in the grant on its own is
 refused by name (`503 MEMORY_BUDGET_EXCEEDED`, with `Retry-After`). With the write
 paths allocating about 0.2–2.4 KB per row (a plain bulk load ~0.2 KB), GC pauses stay under 5 % of wall time on bulk loads,
