@@ -1238,7 +1238,7 @@ var latest = await client.QueryAsync(
 // Stats.RoutedTo names that result, and is null when the table answered
 ```
 
-Expected result: the query is created (`204`) and eventually `Ready`. `CreateAsync(name, spec, window, currency)` takes the window and the
+Expected result: the query is created (`204`) and eventually `Ready`. (**MqConverge, next train**) A create whose first build outlasts the server's wait window (`Aouda:MaterializedQueries:CreateAwaitTimeout`, 20 s) answers `202` and builds on: `CreateAsync` returns `MaterializedQueryCreateOutcome.Building`, the query reads `Building` until it publishes, and `CreateAndWaitAsync(name, spec, …, timeout)` creates and waits for `Ready` (it throws `MaterializedQueryCreateFailedException` if the build ends in `Error`). The build runs on the server, so neither the request's timeout nor the client's cancellation stops it. `CreateAsync(name, spec, window, currency)` takes the window and the
 currency as members of the create body; a spec the `Maintainable` restriction refuses is an `AoudaException` with its code and its path
 (`/spec/…`). The embedded engine's `CreateMaterializedQueryAsync(name, spec, …)` takes the same spec. There is no switch that turns routing
 off for a read; a routed answer is the table's answer.
@@ -2010,7 +2010,7 @@ began — its previous result still served, its holes its heal's (a query that w
 `:refresh`'s) — and a commit that landed while it ran, which the scan held for the result it did not publish, is a hole that heal brings
 in; the query is not current for that commit meanwhile. Before, each was left in `Error`, and nothing rebuilt it. A create whose second
 build is cancelled returns — or whose wait for the source's next scan is, when the source was busy: its query exists, built and
-published, stale until that heal or that scan. The HTTP `:refresh` routes run with no cancellation. **What a group's scan publishes, and when:** one scan
+published, stale until that heal or that scan. (**MqConverge, next train**) An embedded create cancelled **before** its first build published leaves nothing: the query is dropped, its result table with it, and the same create again works — before, it was left in `Error` and the retry was refused "already exists". A create over HTTP runs its first build with no cancellation once the query is registered (it answers `202` if the build outlasts its window). The HTTP `:refresh` routes run with no cancellation. **What a group's scan publishes, and when:** one scan
 feeds every query of the group, and each query is published once its own result is written, one after another; each is current at the
 scan's snapshot, plus the commits that landed while it ran, which were held and are applied to the new result once, at its publish. A
 commit during the scan does not restart it. (**MqConverge, next train**) A load's deferred pass that finds its queries in a scan already
