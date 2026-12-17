@@ -17,7 +17,10 @@ Aouda treats `MaxTotalRamBytes` as a **process RSS ceiling**, not an advisory su
 > per-thread arenas). Measured: a bulk load OOM-killed at 1 GiB on the previous build completes with anonymous RSS at most 994 MiB;
 > at 2 GiB both builds hold. A container or cgroup limit equal to `MaxTotalRamBytes` is now safe — the earlier advice (a limit ~10 %
 > above the setting, `MALLOC_ARENA_MAX=2`) is no longer needed. The startup log states the reserve and the arena cap, and every
-> lowering of the heap's limit is logged with the reading behind it.
+> lowering of the heap's limit is logged with the reading behind it. (**MqConverge, next train**) With materialized-query rebuilds
+> that memory is larger than under a load alone: 319 MiB at a 1 GiB ceiling and 367 MiB at 2.3 GiB in the 50-million-row Rates load
+> (the GC's bookkeeping, malloc arenas, thread stacks and the JIT). The server measures it and lowers the heap's limit, so nothing
+> needs setting, but count it when you size the host or the container around a small ceiling.
 >
 > (**MqConverge, next train**) **The heap's limit is never lowered into the GC's working room.** On .NET 10.0.16 a Server GC
 > collecting at its heap hard limit can crash the process with a segfault inside the runtime (a runtime bug, not Aouda's): after a
@@ -60,7 +63,7 @@ Aouda treats `MaxTotalRamBytes` as a **process RSS ceiling**, not an advisory su
 > |---|---|---|---|
 > | 448 MiB | 4 | 4 (a segfault inside the .NET 10.0.16 GC) | — |
 > | 768 MiB | 2 | 0 | in none: queries gave up after hundreds of heap out-of-memory errors |
-> | 1 GiB | 4 | 0 | in 3 of 4: in one run a table's four queries gave up, their rebuild asking more heap than this ceiling can give |
+> | 1 GiB | 5 | 0 | in 4 of 5: in one run a table's four queries gave up, their rebuild asking more heap than this ceiling can give; in the last (on the final code) two builds ran the heap out, each became a refusal that waited and ran again, and every query was current 198 s after the refresh |
 > | **1.5 GiB** | **5** | **0** | **in 5 of 5** |
 > | 2 GiB | 1 | 0 | yes |
 >
@@ -70,6 +73,10 @@ Aouda treats `MaxTotalRamBytes` as a **process RSS ceiling**, not an advisory su
 > | Cores (GC heaps) | 1 or the Workstation GC | 2 | 4 | 8 | 16 | 32 | 64 |
 > |---|---|---|---|---|---|---|---|
 > | Minimum explicit ceiling | 1408 MiB | 1408 MiB | 1408 MiB | 1472 MiB | 1.5 GiB | 1792 MiB | 2176 MiB |
+>
+> A run that converges at 1 GiB does not move the minimum (**MqConverge, next train**): there the heap still runs out under the
+> builds — each time a refusal, never a crash or a lost write — and a build that runs out reads its table again (in the last 1 GiB
+> run a small table's queries read it 1.9 times), so below the minimum the time to current depends on where the heap runs out.
 >
 > It was measured on 16 cores only: on a host with more, treat it as a floor; and it is for a load like this one — a heavier one
 > (more queries, wider rows) needs more. **A server below it says so.** When an explicit `MaxTotalRamBytes` (or `--max-memory`) is
