@@ -190,7 +190,7 @@ read null) and is added before the write's rows are validated, in the same reque
   (`Int32` → `Int64`, an integer or `Float32` → `Double`, …) — the change `PATCH …/columns/{col}` makes, authorized and refused as an add is. A text value in a number column, a narrowing
   and a conversion that rewrites data are never inferred; on `inferred` the same write is the type mismatch it always was.
 - **A bulk load's columns are fixed at its `:begin`.** `:begin` takes a `shape` for a job of one table and adds those columns; a frame naming any other column its table lacks is refused whole.
-  A job whose pinned column changed type, or went away, before `:commit` is refused `409 BULK_LOAD_SCHEMA_CHANGED` (naming table, column and both types), nothing visible — begin it again.
+  A job whose pinned column changed type, or went away, or (**MemExact, next train**) the table's primary key changed (`details` is `table` alone; the message names both keys), or a column it pinned was made `unique`, given a `references`, a new `derived` expression or `autoIncrement`, before `:commit` is refused `409 BULK_LOAD_SCHEMA_CHANGED` (naming table, column and both types — for a rule, what it was and is now), nothing visible — begin it again.
   A column added meanwhile does not refuse it.
 
 **The C# client changes no table.** Its schema reconcile — `AutoReconcileSchema`, `ReconcilePolicy` and their `Safe` / `Unsafe` policies, which
@@ -857,6 +857,17 @@ Operations that still produce warnings (not changes) in v1:
 
 > **Note (P36):** Column `type`, `nullable`, `primaryKey`, `references`, rename, default, and description are first-class applyable changes. Imperative parity: `PATCH /api/databases/{db}/tables/{t}/columns/{c}` (type/nullable/autoIncrement/references/rename), `PUT …/columns:order`, and declarative apply for default/description/PK/culture. Non-integer `autoIncrement: true` still warns.
 
+(**MemExact, next train**) **A change a write checks or derives by waits for the writes in flight.** A change of a table's primary key, of
+a column's type, making a column `unique`, setting a `references` (the referenced table's writes too), setting or changing a `derived`
+expression, and turning `autoIncrement` on wait for the table's writes in flight (up to 60 s a table, then `409 WRITE_CONFLICT`, nothing
+changed), and a write that read the table before the change is refused `409 WRITE_CONFLICT` (nothing applied; retry it — the retry reads
+the table as it is). A primary-key change interrupted by a restart is resumed with the same checks; one the rows written since no longer
+allow is abandoned, the key unchanged; and the table's key indexes are rebuilt before the database serves again. Before, a write in
+flight could land a duplicate in a column made `unique`, a row without its parent under a new reference, a derived value of the old
+expression after the change had rewritten the rest, an id the new auto-increment counter gave out again, or — after a restart in the
+middle of a primary-key change — a second row of one key. A `default`, a `checks` entry, a transform and a `holds` marker do not wait: they
+apply to writes from the change on and to no stored row, so a write in flight is simply the last one under the old rule.
+
 (**Durability-1, next train**) **A Tier 2 type change converts every live value and keeps nulls.** A `String` column that holds nulls can change to a number, a date, a boolean or a GUID: each null becomes the new type's null — in the write buffer, in hot and cold segments, after a restart or a crash, on a replica, and through a point-in-time restore that replays the change. A change that cannot complete is **refused before anything changes** (the catalog, the log and the data are as they were): a live value that does not convert, or a null in a `NOT NULL` column. The refusal names the value and where it is — `Column 'w' on table 't' cannot change from String to Int32: the value 'xyz' (hot segment 3, row 2) does not convert. Every live value converts or the change is refused; nothing was changed.` Only **live** rows count: a row deleted, or repaired with `UPDATE`, keeps its old value stored until its segment is rewritten, and that value does not block the change (a cold segment holding one is rewritten without its deleted rows first). A change that cannot put such a value out of reach — a coalesce or a tier move of the table still running after 60 s — is refused with *"… Nothing was changed; retry the request."* (`409 WRITE_CONFLICT`); retry it. A segment that still stores the column at a type before an earlier change, which the new type cannot be read from (`Int32` to `String` to `Guid` over a cold segment), is refused too, naming the segment and the type it stores. Writes to the table wait while a column's type changes, for the moment between the catalog change and the write buffer's migration (a key column's, until its key indexes are rebuilt).
 
 Always inspect `SchemaDiffResult.Warnings` after a diff, especially before significant schema migrations. Warnings indicate intent/reality gaps that the apply pass will not carry out.
@@ -1378,7 +1389,7 @@ Expected result:
 | `409 SCHEMA_EVOLUTION_FORBIDDEN` on a table or column call, or on a write naming a column | The table is `declarative` (the default of a table created without a setting; every table a schema file declares): only schema apply changes its shape (**BL-1179, next train**) | Change the schema file and re-apply, or release the table: `PUT …/tables/{name}/options` with `{"schemaEvolution": "inferred"}` (`manage`) |
 | A typed insert is `409 SCHEMA_EVOLUTION_FORBIDDEN` for a property the table lacks | The table is `declarative` and the row type has a property it does not | Add the column in the schema file, or release the table as above |
 | An insert naming a new column is `403 AUTH_POLICY_DENIED` | The principal's `write` carries a `where`; adding or widening a column needs `write` without one | Grant `write` on the table without a condition, or add the column first |
-| `409 BULK_LOAD_SCHEMA_CHANGED` at `:commit` | A column the job pinned at `:begin` changed type or was dropped meanwhile; nothing of the job is visible | Begin the load again |
+| `409 BULK_LOAD_SCHEMA_CHANGED` at `:commit` | A column the job pinned at `:begin` changed type or was dropped meanwhile, or (**MemExact, next train**) the table's primary key changed (`details` is `table` alone; the message names both keys), or a column it pinned was made `unique`, given a `references`, a new `derived` expression or `autoIncrement`; nothing of the job is visible | Begin the load again |
 | A typed insert is `400` for an array property the table lacks | A write adds scalar columns only | Add the array column first: `POST …/columns` or schema apply |
 | `schema apply` reports skipped operations | Destructive changes present without opt-in | Re-run only after approval with `--allow-destructive` |
 | `schema validate` returns drift | Desired file and runtime catalog differ | Run `schema diff`, then apply or reconcile |
