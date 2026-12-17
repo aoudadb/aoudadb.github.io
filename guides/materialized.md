@@ -2069,7 +2069,10 @@ room — it used to answer `503` and leave the query in `Error`, so the retry wa
 (**MqConverge, next train**) **A rebuild refused memory to load its source's hot segments is behind and requeued, never
 `Error`.** The first access to a table since the server started loads its hot segments, under the memory budget. A rebuild
 refused that memory used to put the query in `Error`, with "hot segment(s) of table N could not be loaded". It is now a capacity
-refusal like any other: the query stays readable and behind, and its rebuild runs again once there is room. A rebuild also loads
+refusal like any other: the query stays readable and behind, and its rebuild runs again once there is room. A refusal by the
+hot tier's own ceiling (`T10`, or this database's share of `T41`) waits for that tier's headroom, not for the memory budget, and
+the query's `RequeueWaiting` line says so; a source hot segment larger than the hot ceiling could ever admit leaves the query behind at once,
+with a `GaveUp` line naming the segment's bytes and the ceiling. A rebuild also loads
 only the tables it reads. Before, every rebuild's result write made every table of the database resident and charged their hot
 segments, so a small server could refuse a query over one table for another table's memory.
 
