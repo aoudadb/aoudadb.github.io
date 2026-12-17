@@ -4073,6 +4073,7 @@ Supplying both `names` and `sourceTable`, or neither, is a `400` naming the conf
 {
   "status": "complete",
   "token": "01a1b2c3d4e5f60708090a0b0c0d0e0f10111213",
+  "refreshId": "9f0c2d4e5a6b4c7d8e9f0a1b2c3d4e5f",
   "sourceGroups": 1,
   "results": [
     { "name": "EquityTradeOhlc1H", "state": 1, "covered": true },
@@ -4150,6 +4151,7 @@ The list route returns an array of the same object.
     "resultRowsUpserted": 1000000,
     "resultRowsDeleted": 0,
     "rebuildSourceRowsScanned": 0,
+    "rebuildSourceRowsInWindow": 0,
     "rebuildResultRowsWritten": 0,
     "sourceColumnsDecoded": 12000000,
     "sourceColumnsDeclared": 3000000,
