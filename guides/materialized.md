@@ -110,7 +110,10 @@ What is different in Aouda vs many systems:
 shapes a result can maintain incrementally (the `Maintainable` restriction). You write the query you want kept; the server reads its shape
 and **derives the kind of result** from it. There is no `type` to choose.
 
-`POST /api/databases/{db}/materialized-queries` takes four members and answers `204`:
+`POST /api/databases/{db}/materialized-queries` takes four members and answers `204` once the first build has published, or
+(**MqConverge, next train**) `202 {"status":"building"}` when that build outlasts the server's window
+(`Aouda:MaterializedQueries:CreateAwaitTimeout`): the build goes on, and the query reads `Building` until it publishes (`Ready`) or
+fails (`Error`). The C# client's `CreateAsync` answers `Created` or `Building`, the TypeScript client's `create()` `"created"` or `"building"`:
 
 | Member | Meaning |
 |---|---|
@@ -1657,7 +1660,7 @@ So a client that refreshes while writers keep committing waits like this:
 POST /api/databases/{db}/materialized-queries:refresh
 { "sourceTable": "FraQuote", "staleOnly": true }
 
-→ 202 { "status": "scheduled", "token": "01a1…", "results": [ … ] }
+→ 202 { "status": "scheduled", "token": "01a1…", "refreshId": "…", "results": [ … ] }
 
 GET /api/databases/{db}/materialized-queries?atLeast=01a1…     (poll every second or two)
 → [ { "name": "FraQuoteCandle1M", "covered": true, … }, { "name": "FraQuoteCandle1D", "covered": false, … }, … ]
@@ -1673,7 +1676,7 @@ can come with every query covered — before that rebuild has published. To know
 (**MqConverge, next train**): both `:refresh` forms answer a `refreshId`, and each query's status lists its recent refreshes by id
 (`refreshes`: `pending`, then `complete`, `failed` with that refresh's own failure, or `refused`). Wait until your record is `complete`
 and the query is `covered: true` — or send `"await": true` and take its `200`. `RefreshAndWaitAsync` (C#) waits so; `refreshAndWait`
-(TypeScript) must do the same by the train.
+(TypeScript) waits so too (**MqConverge, next train**).
 
 **A query you refresh out of `Error` reads `Error` until its rebuild starts** (**MqConverge, next train**). `:refresh` is the way out
 of `Error`, but its rebuild can wait — behind a rebuild of the same source table, or behind a pooled refresh's earlier source tables —
@@ -1682,7 +1685,7 @@ that `Error` is not your refresh's outcome, so keep waiting. Once your record ha
 refresh's failure, though another refresh of the query is still queued behind it, or `complete`. Another refresh's record says nothing
 about yours, so overlapping refreshes of a query that keeps failing do not keep a waiter waiting. A `{name}:refresh` with `"await": true` whose rebuild fails answers `200` with its record
 `failed` (it answered `500` before, also when another refresh of the query was queued behind it). `RefreshAndWaitAsync` /
-`WaitUntilCoveredAsync(…, refreshId)` (C#) read it; `refreshAndWait` / `waitUntilCovered` (TypeScript) must by the train.
+`WaitUntilCoveredAsync(…, refreshId)` (C#) and `refreshAndWait` / `waitUntilCovered(…, { refreshId })` (TypeScript) read it.
 
 ⚠️ **Do not wait for every query to read `current: true` in the same poll.** `current` is "current for a reader starting *now*":
 under a live trickle a commit is in flight a share of the time, a poll that lands then sees that query not current, and with
