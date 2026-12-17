@@ -1192,7 +1192,10 @@ beyond that grows with its terms — each expression's working arrays, each `lik
 is charged with the scan's own buffers, so a filter too large for the budget is refused with the same typed errors. The same holds for an
 expression a `select` item, an order key or a join key computes for each row: its working arrays (one for each step of the
 expression) are charged with the stage that computes it, where only one array of the result was charged before, whatever the
-expression's size.
+expression's size. Both are charged **before** the expression first runs, not after: what a filter or a computed column will hold over
+a row group is known when the query is compiled, so a scan thread reserves it before its first row group (a filter of 200 additions
+holds 53 MB a thread at a row group's 8,192 rows, and 4,096 of them about 1 GB, which used to run for one row group before the charge
+could refuse it), and a scan runs on fewer threads when each thread's copy of the filter would not fit beside the others.
 
 Two more join them in 0.3.0 (**BL-817, BL-776, 0.3.0**). A `DELETE` or `UPDATE` whose matched rows do not fit the read
 budget is refused with the same `503` / `MEMORY_BUDGET_EXCEEDED` and changes nothing — it used to hold every matched row, charged to
