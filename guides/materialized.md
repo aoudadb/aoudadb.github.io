@@ -2126,7 +2126,7 @@ reading was the bound, and at a 768 MiB ceiling four queries went to `Error` whe
 (**MqConverge `GB1`, next train**). Two of the figures that wait reads come only from the GC's **compacting** full collections —
 the bytes it kept committed after the last one, and the overhead measured over the last twelve — and an idle server may have none
 for an hour, so the wait never ended though the live heap had room (at a 768 MiB ceiling eight requeues waited 20 minutes and more
-each, on free memory the GC kept committed). A requeue that has waited a minute on those figures, with the live heap leaving room
+each, on free memory the GC kept committed). A requeue — or a failed apply's wait to be rebuilt whole (**MqConverge `HD1`, next train**) — that has waited a minute on those figures, with the live heap leaving room
 for what it asks under both of those lines (so that a collection, which gives back no more than what is not live, could serve it),
 now asks for **one compacting collection** — at most one a minute for the whole server — and reads them again; the server
 logs each one it forces (`heap wait: forced one compacting collection …`). None is forced while the GC's committed bytes leave

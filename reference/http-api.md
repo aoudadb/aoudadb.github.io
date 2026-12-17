@@ -4305,8 +4305,7 @@ load counts `skipLoad` — and only with no hole for who asked:
 | `seedNotAdmitted` | healed a resident state no memory grant could seed |
 | `upstream` | followed the query it is built on, republished |
 | `load` | a table's bulk-load pass, with no hole to heal |
-| `failedApply`, `inexactChange`, `backlogBound`, `commitTooLarge` | healed a hole of some groups (an apply that failed part-way, a change it could not apply exactly, an update past the backlog's bound, a commit no grant could hold) that its repair could not serve (see `repairs`) — such a hole is repaired by its groups, not rebuilt, whenever a repair can serve it |
-| `ladder` | reserved for a repair whose groups cannot be found from the change (not reached yet) |
+| `failedApply`, `inexactChange`, `backlogBound`, `commitTooLarge` | healed a hole of some groups (an apply that failed part-way, a change it could not apply exactly, an update past the backlog's bound, a commit no grant could hold) that its repair could not serve, or whose groups cannot be found from the change (see `repairs`) — such a hole is repaired by its groups, not rebuilt, whenever a repair can serve it (**MqConverge, next train**: there is no `ladder` cause) |
 
 ### Create body: result-table storage
 
