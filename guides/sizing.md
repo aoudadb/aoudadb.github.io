@@ -229,9 +229,9 @@ row), its primary keys (16 bytes a row), its pending rows (the bound columns the
 write buffer's account of the class that writes (`write-buffer.<class>`, above), taken after the write is admitted and before it is
 logged, even past the account's room (only a pool or cgroup with no page left refuses them, and then before anything is logged), and
 given back when the write ends. So budget, for the duration of one large insert, about the size of its values plus 16 bytes a row on that
-account, beside the buffer's pages the rows land in; none of it is on the process's managed heap any more. A record larger than 2 MiB is
-written as several log frames of consecutive rows, and a group of writes goes to the log from the frames themselves, with no copy of the
-group. A flush's row identities — 8 bytes a row flushed (every table's rows carry one: the id each row's log frame wrote) — are pages
+account, beside the buffer's pages the rows land in; none of it is on the process's managed heap any more. A record larger than 64 KiB is
+written as several log frames of consecutive rows (a row larger than that alone is a frame of its own), and a group of writes goes to the
+log from the frames themselves, with no copy of the group. A flush's row identities — 8 bytes a row flushed (every table's rows carry one: the id each row's log frame wrote) — are pages
 of the database's account `row-identities` (`GET /api/server/memory/accounts`: `basis: pages`, `consumer: UnitWorkingMemory`), held while
 the flush runs and, during a restart's log replay, for the replay's flushes until the replay ends; they were an uncounted array.
 
