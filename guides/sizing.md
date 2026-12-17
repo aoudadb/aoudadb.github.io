@@ -1042,7 +1042,9 @@ beside the merge's, up to about twice the grants. A build's result write is char
 beyond its 8 MiB floor, measured as it writes, charged and never refused, and given back as the segments are sealed: a
 time-sliced result keeps a segment open for each slice it writes, about 64 KiB a column each, and all of them sat on the one 8 MiB
 charge before. A restart's rebuild waits for the room its build's first worker will ask, not for the 4 MiB minimum, so a wide
-build no longer starts and is refused a moment later.
+build no longer starts and is refused a moment later. A first worker larger than the database may give any one request is not
+waited for: the rebuild is refused as one that can never fit (the query is in `Error`, still readable, until a `:refresh` on a
+larger budget succeeds), and the restart goes on to the next source's queries.
 
 **The budget is the deployment's.** It is never lowered in-process any more: a host running short of memory, RSS above the
 budget or a full heap do not shrink it (the 512 MB host-availability floor and "tightening" are gone). Give the server a
