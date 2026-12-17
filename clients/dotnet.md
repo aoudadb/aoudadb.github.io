@@ -449,13 +449,21 @@ kind (a filter, an aggregate, the latest or first row per key, the top rows per 
 current, `QUERY_SHAPE_NOT_MAINTAINABLE` at `/spec/…`. `window` is a `MaterializedQueryWindow(keep, column)`; `currency` is `"current"`
 (the default) or `"rebuild"`. See [Materialized queries](../guides/materialized.md).
 
+(**MqConverge, next train**) **A create may answer before its query is built.** The server builds the query's first result on its own, not
+under the request, and waits for it up to its window (`Aouda:MaterializedQueries:CreateAwaitTimeout`, 20 s): `CreateAsync` returns
+`MaterializedQueryCreateOutcome.Created` when the query was built in that time (`204`), or `Building` when its build goes on (`202`) — the
+query exists and reads `MaterializedQueryState.Building` until it is `Ready`. `CreateAndWaitAsync(name, spec, window, currency, timeout,
+pollInterval)` creates and polls until `Ready`, and throws `MaterializedQueryCreateFailedException` if the build ends in `Error`. Cancelling
+either call (or its `timeout`) stops the waiting, never the build. `CreateAsync` returned a bare `Task` before, and a create whose build
+took longer than the client's 30 s timeout was cut and left in `Error`.
+
 ```csharp
 // golden: mq-aggregate
 var daily = Query.From("orders")
     .GroupBy(DateTrunc("day", Col("placedAt")).As("day"), Col("customerId"))
     .Aggregate(Agg.Count().As("n"), Agg.Sum(Col("amount")).As("total"))
     .Build();
-await client.MaterializedQueries.CreateAsync("aggregate", daily);
+await client.MaterializedQueries.CreateAndWaitAsync("aggregate", daily, timeout: TimeSpan.FromMinutes(10));   // or CreateAsync, below
 var rowsOfIt = await client.QueryAsync(Query.From("aggregate").OrderBy(Col("day"), Col("customerId")).Build());   // a result reads as a table
 ```
 
