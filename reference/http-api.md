@@ -5212,7 +5212,7 @@ A rename (`newName`), a change of `nullable` and (**MemExact, next train**) a ch
 `references` set (which holds the referenced table's writes out too) hold the table's writes out while they switch: the
 request waits for the writes already in flight on the table, and a write that arrives meanwhile waits for the change or is refused
 `409 WRITE_CONFLICT` (nothing applied; retry it — the retry reads the table as it is now). If the writes in flight have not finished
-within 60 s, the alter is refused `409 WRITE_CONFLICT` and nothing is changed; retry it. (**MemExact, next train**) Before, a write
+within 60 s (on each table, for a `references`), the alter is refused `409 WRITE_CONFLICT` and nothing is changed; retry it. (**MemExact, next train**) Before, a write
 in flight across a `type` change failed half-done or with `500`; one across a `references` landed a row whose parent did not exist (or a
 delete of a parent left its children without one) under a reference whose check had passed; and one across `autoIncrement` stored an
 id the counter later gave out again — two rows of one key. A column of a materialized query's result

@@ -190,7 +190,7 @@ read null) and is added before the write's rows are validated, in the same reque
   (`Int32` → `Int64`, an integer or `Float32` → `Double`, …) — the change `PATCH …/columns/{col}` makes, authorized and refused as an add is. A text value in a number column, a narrowing
   and a conversion that rewrites data are never inferred; on `inferred` the same write is the type mismatch it always was.
 - **A bulk load's columns are fixed at its `:begin`.** `:begin` takes a `shape` for a job of one table and adds those columns; a frame naming any other column its table lacks is refused whole.
-  A job whose pinned column changed type, or went away, or (**MemExact, next train**) the table's primary key changed (`details` is `table` alone; the message names both keys), or a column it pinned was made `unique`, given a `references`, a new `derived` expression or `autoIncrement`, before `:commit` is refused `409 BULK_LOAD_SCHEMA_CHANGED` (naming table, column and both types), nothing visible — begin it again.
+  A job whose pinned column changed type, or went away, or (**MemExact, next train**) the table's primary key changed (`details` is `table` alone; the message names both keys), or a column it pinned was made `unique`, given a `references`, a new `derived` expression or `autoIncrement`, before `:commit` is refused `409 BULK_LOAD_SCHEMA_CHANGED` (naming table, column and both types — for a rule, what it was and is now), nothing visible — begin it again.
   A column added meanwhile does not refuse it.
 
 **The C# client changes no table.** Its schema reconcile — `AutoReconcileSchema`, `ReconcilePolicy` and their `Safe` / `Unsafe` policies, which
@@ -859,7 +859,7 @@ Operations that still produce warnings (not changes) in v1:
 
 (**MemExact, next train**) **A change a write checks or derives by waits for the writes in flight.** A change of a table's primary key, of
 a column's type, making a column `unique`, setting a `references` (the referenced table's writes too), setting or changing a `derived`
-expression, and turning `autoIncrement` on wait for the table's writes in flight (up to 60 s, then `409 WRITE_CONFLICT`, nothing
+expression, and turning `autoIncrement` on wait for the table's writes in flight (up to 60 s a table, then `409 WRITE_CONFLICT`, nothing
 changed), and a write that read the table before the change is refused `409 WRITE_CONFLICT` (nothing applied; retry it — the retry reads
 the table as it is). A primary-key change interrupted by a restart is resumed with the same checks; one the rows written since no longer
 allow is abandoned, the key unchanged; and the table's key indexes are rebuilt before the database serves again. Before, a write in
