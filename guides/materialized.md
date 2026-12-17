@@ -1894,13 +1894,15 @@ minute per symbol, and its groups pass through the partition files once — and,
 
 (**MemExact, next train**) **A worker's share is a limit the memory pool keeps, not a promise.** A worker's group tables are pool
 pages on its own account, `fold.worker.<i>`, under its grant's account in `GET /api/server/memory/accounts`; the account's limit is the
-worker's share less what the worker holds beside its tables (its part of the finished rows waiting for the writer, its spill files'
-buffers, the rows it is folding), and its pages count inside the grant once. When the account has no page left for the groups a worker
+worker's share less what the worker holds beside its tables (its part of the finished rows waiting for the writer — pages of its own
+account beside it, `fold.worker.<i>.output` (**MemExact, next train**) — its spill files' buffers, the rows it is folding), and its pages
+count inside the grant once. When the account has no page left for the groups a worker
 is about to fold, the worker writes its groups out to its spill files there and goes on — it never holds more than its share; a table
 that cannot take one batch's groups even empty has the worker write out its other tables too, their pages given back. If even then it
 cannot, the rebuild is refused for memory and requeued, resuming from its last checkpoint on fewer
-workers, as any rebuild refused for capacity is. String values and group keys, a carried array column's cells and a `topNPerGroup`'s kept rows are still
-held outside the pages.
+workers, as any rebuild refused for capacity is. String values and group keys and a carried array column's cells are still held
+outside the pages; a `topNPerGroup`'s kept rows are pages of the worker's account (**MemExact, next train**), taken as rows are offered
+and never refused — but they count on the account, so a worker whose kept rows fill its share writes its groups out sooner.
 
 ### Removed with the in-memory build (**MqConverge, next train**)
 
