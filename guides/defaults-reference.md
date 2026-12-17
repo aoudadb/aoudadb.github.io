@@ -515,7 +515,7 @@ Who may change a table's shape is **the table's setting**, not a server mode: `d
 
 A write that adds or widens a column needs `write` on the table **without a row condition** (a row-scoped writer is `403 AUTH_POLICY_DENIED`, nothing changed), and is
 `409 DECLARED_IN_CONFIGURATION` on a database whose declaration names a `schema`. A bulk load's `:begin` takes a `shape` for its one table; its commit is refused
-`409 BULK_LOAD_SCHEMA_CHANGED` when a column it pinned changed type or went away.
+`409 BULK_LOAD_SCHEMA_CHANGED` when a column it pinned changed type or went away, or (**MemExact, next train**) the table's primary key changed (`details` is `table` alone; the message names both keys), or a column it pinned was made `unique`, given a `references`, a new `derived` expression or `autoIncrement`.
 
 ## Declared databases (**BL-1379, 0.11.0**) {#declared-databases}
 
