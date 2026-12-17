@@ -223,6 +223,18 @@ completes it gives the pages of the rows it wrote back, and a buffer the flush e
 during the flush: its pages go back within the governor's next sample, once the read has ended. A buffer
 restored at a restart from its shutdown snapshot is charged its pages, every column (it used to be charged nothing until its flush).
 
+**A write's own state is on pages** (**MemExact, next train**): while a plain insert (or an upsert's new rows) runs, what it holds of its
+own — its rows bound to the table's columns (each value in its stored form; a text column's distinct values as UTF-8, and a 4-byte code a
+row), its primary keys (16 bytes a row), its pending rows (the bound columns themselves, not a copy) and its log record — is pages on the
+write buffer's account of the class that writes (`write-buffer.<class>`, above), taken after the write is admitted and before it is
+logged, even past the account's room (only a pool or cgroup with no page left refuses them, and then before anything is logged), and
+given back when the write ends. So budget, for the duration of one large insert, about the size of its values plus 16 bytes a row on that
+account, beside the buffer's pages the rows land in; none of it is on the process's managed heap any more. A record larger than 2 MiB is
+written as several log frames of consecutive rows, and a group of writes goes to the log from the frames themselves, with no copy of the
+group. A flush's row identities — 8 bytes a row flushed (every table's rows carry one: the id each row's log frame wrote) — are pages
+of the database's account `row-identities` (`GET /api/server/memory/accounts`: `basis: pages`, `consumer: UnitWorkingMemory`), held while
+the flush runs and, during a restart's log replay, for the replay's flushes until the replay ends; they were an uncounted array.
+
 **A batch build's workers are on pages** (**MemExact, next train**): a worker of a materialized query's batch build folds into group
 tables made of pool pages on its account `fold.worker.<i>`, a child of its grant's account, limited to the worker's share (4 MiB at
 most) less what it holds beside them; the account's number is its pages, and they count inside the grant, not beside it. A worker that
