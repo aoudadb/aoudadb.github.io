@@ -6635,7 +6635,7 @@ is also logged as a warning, at most one a second):
 |---|---|---|
 | `reconciliation.pool` | object | The page pool's own arithmetic: `exact`, `committedBytes`, `usedBytes`, `creditBytes`, `deferredBytes`, `freeBytes`, `quarantinedBytes`, `orphanBytes`, `returningBytes`, `differenceBytes`, `errors` (strings), `breaches`. Tolerance **0**: `differenceBytes` is 0 and `errors` empty, always. |
 | `reconciliation.kernel` | object | The kernel's count of the pool's memory against its committed bytes: `method` (`pagemap`, `smaps`, or `weak` where the OS has no per-mapping count — Windows), `committedBytes`, `residentBytes`, `swappedBytes`, `gapBytes`, `toleranceBytes` (one 2 MiB extent), `withinTolerance`, `breaches`. |
-| `reconciliation.process` | object | Anonymous RSS against the pool + the GC's committed bytes + the runtime's native memory: `method` (`smaps`, or `weak`), `rssAnonBytes`, `poolResidentBytes`, `gcCommittedBytes`, `runtimeBytes` (the last minute reading: `runtimeStacksBytes`, `runtimeCodeBytes`, `runtimeMallocBytes`, `runtimeOtherBytes`), `runtimeHighWaterBytes` (over ten readings — what the heap's limit leaves room for), `unexplainedBytes` (negative when the terms count more than the process holds; reported, not a breach), `toleranceBytes` (`max(16 MiB, 2 %)` of the configured total), `withinTolerance`, `breaches`. |
+| `reconciliation.process` | object | Anonymous RSS against the pool + the GC's committed bytes + the runtime's native memory: `method` (`smaps`, or `weak`), `rssAnonBytes`, `poolResidentBytes`, `gcCommittedBytes` (what the runtime counts against its heap limit: the GC's committed bytes and its card, brick and mark tables), `runtimeBytes` (read from `smaps` at this sample, every 10 s: `runtimeStacksBytes`, `runtimeCodeBytes`, `runtimeMallocBytes`, `runtimeOtherBytes`), `runtimeHighWaterBytes` (its highest over the last ten minutes — what the heap's limit leaves room for), `unexplainedBytes` (`rssAnonBytes − poolResidentBytes − gcCommittedBytes − runtimeBytes`; negative when the terms count more than the process holds; reported, not a breach), `toleranceBytes` (`max(16 MiB, 2 %)` of the configured total), `withinTolerance`, `breaches`. |
 | `reconciliation.atUtc` | string | When the readings were taken. |
 
 **`budget`** — the effective total and where it came from ([sizing](../guides/sizing.md#the-budget-follows-the-cgroup-memexact-next-train)):
@@ -6652,8 +6652,10 @@ is also logged as a warning, at most one a second):
 **`admission`** — every request waiting for memory now and each class's counters since start: the same object as
 `GET /api/server/memory/accounts`' `admission` (below).
 
-A page the server's page pool cannot give (an account at its limit, the pool full, or the cgroup's headroom) is refused
-**503 `MEMORY_BUDGET_EXCEEDED`** with a `Retry-After`, as every memory refusal is.
+A page the server's page pool cannot give (an account at its limit, the pool full — its capacity held by pages in use (free pages
+of any size are returned to the operating system first, **MemExact, next train**) — the cgroup's headroom, or the operating system
+refusing to commit memory or to map the pool's reservation, as under `vm.overcommit_memory=2` (**MemExact, next train**)) is
+refused **503 `MEMORY_BUDGET_EXCEEDED`** with a `Retry-After`, as every memory refusal is.
 
 #### `GET /api/server/memory/accounts` (**MemExact, next train**)
 

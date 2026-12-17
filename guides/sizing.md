@@ -21,10 +21,11 @@ Aouda treats `MaxTotalRamBytes` as a **process RSS ceiling**, not an advisory su
 >
 > **What "outside the heap" is measured as (MemExact, next train).** The memory outside the GC heap is no longer read as
 > anonymous RSS less the GC's committed bytes — which would count Aouda's own page pool as overhead and lower the heap twice for
-> every page it commits. The server reads `/proc/self/smaps` once a minute and adds up the runtime's own mappings by class (thread
+> every page it commits. The server reads `/proc/self/smaps` every 10 s and adds up the runtime's own mappings by class (thread
 > stacks, JIT code, malloc arenas and the rest), leaving out the page pool's named mappings and the GC's regions; the heap's limit is
 > the ceiling less that reading's high-water (plus slack) less the pool's committed bytes. Every 10 s anonymous RSS is reconciled
-> against the three (`reconciliation.process` on `GET /api/server/memory`): more than `max(16 MiB, 2 %)` of the ceiling unexplained
+> against the three — the GC's counted as the runtime counts it against its limit, its card, brick and mark tables included
+> (`reconciliation.process` on `GET /api/server/memory`): more than `max(16 MiB, 2 %)` of the ceiling unexplained
 > is counted as a breach and logged as a warning.
 >
 > (**MqConverge, next train**) **The heap's limit is never lowered into the GC's working room.** On .NET 10.0.16 a Server GC
@@ -115,11 +116,19 @@ the server stays under the lower of the two **by its own count**, and reads them
 - The **effective total** is `MaxTotalRamBytes` (or the derived 70 % of the cgroup's limit) capped by the lowest `memory.max` /
   `memory.high` on the process's cgroup path less a headroom of `max(64 MiB, 5 %)` of the limit. The cgroup is re-read every 10 s
   and when its `memory.events` changes; a lowered limit shrinks the budget through the same drain a live resize uses (caches
-  released, running work spilling, new work waiting), and a raised one gives the room back. A shrink the GC refuses at first is
-  retried every tick until it lands — the cgroup's limit is the promise. Nothing of it is persisted: the configured value stays
-  what you set.
+  released, running work spilling, new work waiting), and a raised one gives the room back (up to the configured total the
+  server started with; a configured total raised past it takes effect at the next restart — **MemExact, next train**). A shrink
+  the GC refuses at first is retried every tick until it lands — the cgroup's limit is the promise. Nothing of it is persisted:
+  the configured value stays what you set.
 - The server's **page pool** commits memory only while the cgroup's limit less what the kernel cannot reclaim (`memory.current` less
   its page cache, which the kernel reclaims before it kills) keeps that headroom free.
+- **Strict overcommit** (`vm.overcommit_memory=2`): at its first page the page pool reserves address space of **twice the
+  configured total plus 20 MiB** (`MaxTotalRamBytes`, or the derived one, at least 64 MiB), and in this mode the kernel charges
+  all of it against `CommitLimit` at once (in the default mode 0 it charges nothing until a page is used). On a host whose
+  `CommitLimit` less `Committed_AS` cannot cover it, a page the pool is asked for is refused by name instead of failing with an
+  out-of-memory error — a request gets `503 MEMORY_BUDGET_EXCEEDED`, whose message names the reservation, its bytes and the
+  kernel's error — and the next page asked for tries the reservation again. Raise `vm.overcommit_ratio` (or `vm.overcommit_kbytes`), lower `MaxTotalRamBytes`, or use mode 0 (**MemExact, next
+  train**).
 - **PSI**: `memory.pressure`'s `some avg10` at 10 % or more wakes the memory broker to release caches early. It refuses nothing.
 
 `GET /api/server/memory`'s `budget` says which number is in force and why (`configured`, `derived`, `memory.max`, `memory.high`),
