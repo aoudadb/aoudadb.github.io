@@ -22,9 +22,9 @@ Aouda treats `MaxTotalRamBytes` as a **process RSS ceiling**, not an advisory su
 > **What "outside the heap" is measured as (MemExact, next train).** The memory outside the GC heap is no longer read as
 > anonymous RSS less the GC's committed bytes — which would count Aouda's own page pool as overhead and lower the heap twice for
 > every page it commits. The server reads `/proc/self/smaps` every 10 s and adds up the runtime's own mappings by class (thread
-> stacks, JIT code, malloc arenas and the rest), leaving out the page pool's named mappings and the GC's regions; the heap's limit is
+> stacks, JIT code, malloc arenas and the rest), leaving out the page pool's named mappings and the GC's two reservations (its regions range and its tables); the heap's limit is
 > the ceiling less that reading's high-water (plus slack) less the pool's committed bytes. Every 10 s anonymous RSS is reconciled
-> against the three — the GC's counted as the runtime counts it against its limit, its card, brick and mark tables included
+> against the three — the GC's as the memory its regions and its card, brick and mark tables hold resident, read in the same walk (**MemExact, next train**)
 > (`reconciliation.process` on `GET /api/server/memory`): more than `max(16 MiB, 2 %)` of the ceiling unexplained
 > is counted as a breach and logged as a warning.
 >
@@ -147,7 +147,9 @@ its account `page-cache`, and a cached page is read from its file straight into 
 512, 1,024 or 2,048 bytes — of a 4 KiB pool page it shares with cached pages of the same slot size, a larger one into a pool page of its
 own, the smallest of the ten sizes from 4 KiB to 2 MiB (each a power of two) that holds it. The account's number is the pool pages it
 holds, exact (a page a running read still holds counts until the read lets it go; a shared pool page is given back with its last slot),
-and its limit is the cache's `T12`, so the cache never holds more than its cap. Because a cached page occupies a whole slot or pool page,
+and its cached pages are held to the cache's `T12`. The cache's index — a 64-byte record per cached page and a hash table — is pool
+pages of the same account, counted beside `T12` (**MemExact, next train**): about 75 to 130 bytes beside each cached page — up to half a
+256-byte slot, 2 % to 3 % of a 4 KiB page. Because a cached page occupies a whole slot or pool page,
 the same `T12` holds fewer cached pages than their raw sizes add up to — the account's numbers are what the memory costs. A cached page
 larger than 2 MiB is read but not kept.
 
