@@ -1097,8 +1097,8 @@ string column), and a read runs no more workers than three quarters of the most 
 few rows at a small share is then answered on fewer workers. Before, it ran a worker a core and could be refused
 `400 STATEMENT_TOO_LARGE` for those pages alone: at a 64 MiB share, an hour of one ticker (30 rows) of a minute-candle result was refused.
 (**MqConverge, next train**) A **whole** read — every row of a table or of a materialized query's result, no `where` — keeps every row it
-reads until it answers, so it first sets aside what its rows will hold at least (8 bytes a row a column), and runs no more workers than a
-quarter of what is left can carry. A worker's page of a column is freed when the worker finishes, before the workers' rows are put
+reads until it answers, so it first sets aside what its rows will hold at least (a cell a row for each column: a value's width, 8 bytes for a
+`long` or for a string's reference), and runs no more workers than a quarter of what is left can carry. A worker's page of a column is freed when the worker finishes, before the workers' rows are put
 together, and a string shared by many rows (a ticker, a partition's name) is counted once, not once a row. Before, on a machine with many
 cores, the read of a 72,000-group result at a 256 MiB share was refused `400 STATEMENT_TOO_LARGE`: sixteen workers' pages beside its rows,
 each row's string counted as if it were its own, came to more than the read may hold, though the rows and their answer fit.
