@@ -1249,8 +1249,8 @@ request's ceiling leaves, divided among the scan's workers) — or a step is ref
 aggregate's running state, to 64 partitions by the hash of the key, and goes on with an empty table. After the scan each partition is read
 back and merged alone, and a partition that still does not fit is split on the next bits of the hash (at most three levels). The answer is
 the one a group that never spilled gives; the cost is disk I/O. A worker whose step the grant cannot cover first has its sibling workers
-write out the groups they hold — a finished worker's at once, a running one's before its next step, while it waits — and is refused only
-when no worker of the stage holds groups it could write (**MemExact, next train**): a worker that started late, after the others had
+write out the groups they hold — a finished worker's at once, a running one's before its next step, while it waits (at most 30 s) — and is
+refused only when no worker of the stage holds groups it could write, at once, or when that wait ends (**MemExact, next train**): a worker that started late, after the others had
 filled the grant, was refused `400 STATEMENT_TOO_LARGE` though the others could spill. A `distinct` and a join's build do the same. (**MemExact, next train**) A `countDistinct` writes each group's distinct
 values with it, a `median` / `percentile` / `percentileDisc` each group's kept values, and a `pick` each group's chosen rows (up to its
 `n`): they come back with their group and are combined as two workers' partial groups are. A `distinct` spills the same way, each row with the place it was first
