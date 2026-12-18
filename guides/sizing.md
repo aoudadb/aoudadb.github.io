@@ -246,7 +246,10 @@ the flush runs and, during a restart's log replay, for the replay's flushes unti
 
 **A batch build's workers are on pages** (**MemExact, next train**): a worker of a materialized query's batch build folds into group
 tables made of pool pages on its account `fold.worker.<i>`, a child of its grant's account, limited to the worker's share (4 MiB at
-most) less what it holds beside them; the account's number is its pages, and they count inside the grant, not beside it. A worker that
+most) less what it holds beside them; the account's number is its pages, and they count inside the grant, not beside it. Its group keys'
+strings and its string and array values are UTF-8 bytes on those pages too (**MemExact, next train**) — a group of a text key costs its
+key's bytes once, not a managed string — and a top-N's candidates are reserved with each batch, so a worker never holds more than its
+share. A worker that
 runs out of pages writes its groups to its spill files and goes on ([Materialized queries §2.11b](materialized.md#211b-what-a-rebuild-costs-and-what-bounds-it)).
 The build's **finished rows** waiting for the writer are pages too (**MemExact, next train**): each worker's on `fold.worker.<i>.output`,
 beside its fold account under the same grant and limited to the output's share of it (a quarter of the worker's share), so they count
@@ -1245,7 +1248,10 @@ type, `inner` to `anti`).
 request's ceiling leaves, divided among the scan's workers) — or a step is refused — a worker writes the groups it holds, keys and each
 aggregate's running state, to 64 partitions by the hash of the key, and goes on with an empty table. After the scan each partition is read
 back and merged alone, and a partition that still does not fit is split on the next bits of the hash (at most three levels). The answer is
-the one a group that never spilled gives; the cost is disk I/O. (**MemExact, next train**) A `countDistinct` writes each group's distinct
+the one a group that never spilled gives; the cost is disk I/O. A worker whose step the grant cannot cover first has its sibling workers
+write out the groups they hold — a finished worker's at once, a running one's before its next step, while it waits (at most 30 s) — and is
+refused only when no worker of the stage holds groups it could write, at once, or when that wait ends (**MemExact, next train**): a worker that started late, after the others had
+filled the grant, was refused `400 STATEMENT_TOO_LARGE` though the others could spill. A `distinct` and a join's build do the same. (**MemExact, next train**) A `countDistinct` writes each group's distinct
 values with it, a `median` / `percentile` / `percentileDisc` each group's kept values, and a `pick` each group's chosen rows (up to its
 `n`): they come back with their group and are combined as two workers' partial groups are. A `distinct` spills the same way, each row with the place it was first
 read: an ordered `distinct` ranks every partition's first rows by its order, an unordered one keeps the rows first read — the same rows
@@ -1255,7 +1261,8 @@ in the same order as a `distinct` that never spilled.
 values and hash tables, each aggregate's running state, its workers' merge maps and the order of its answer; a `distinct`'s distinct rows
 (each value, a string's characters, a row of several columns as one key) and where each was first read; and a join's build side — its
 rows' keys (a string key's bytes), its columns' values and null bits, and the index the probe looks rows up in — are pages of the query's
-own account — `query-state.<n>`, an `operator` account under the read's `Transient.<class>` account in
+own account — `query-state.<n>`, an `operator` account under the read's own `read.<n>` account (kind `owner`, `category` `Transient`,
+`workClass` the read's class: its reservations and its pages, charged as the larger of the two) in
 [`GET /api/server/memory/accounts`](../reference/http-api.md#get-apiservermemoryaccounts-memexact-next-train) — counted exactly as they grow
 (what the stage says it holds is those pages) and given back to the pool when the stage spills, when it is done, or when the query ends,
 never kept on the managed heap after it. A join build's string columns are the one part still on the managed heap, charged to the read
