@@ -2404,6 +2404,10 @@ What it costs is the caller's question, and visible:
   beside it, so the read is held to one ceiling for everything at once (embedded reads too, outside a request). A whole read of the
   materialized-query endpoint whose rows pass `Aouda:Query:MaxResultRows` is refused `400 RESULT_TOO_LARGE` as soon as the rows it has
   gathered pass the ceiling ("more than N rows"), not `503` part-way: a `Retry-After` would only repeat a read that can never be served.
+  (**MqConverge, next train**) The same holds for a whole read of an unwindowed result: its rows are charged as they are gathered, and
+  the answer's arrays before they are built from them (the build holds the gathered rows and each built column at once), so a result
+  that cannot fit is refused part-way, `400 STATEMENT_TOO_LARGE`. Before, such a read gathered its rows uncharged, and at 200 million rows
+  on a 1.5 GiB server the read of a day-candle result ran the server out of heap building its answer (`503`).
 - **A read ordered by the window column with a `LIMIT`** (a keyset page) computes only the pieces it needs, in its own
   direction. An unordered `LIMIT` that the stored part satisfies computes nothing.
 - A windowed query over another windowed result computes its part below `H` from its upstream's answer, which is complete by
