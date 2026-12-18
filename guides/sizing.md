@@ -221,8 +221,9 @@ cells (16 bytes a value a row of a page, an input).
 cache is off, full of pages readers hold, or a scan larger than the cache has used its share — is read into a page of the account its
 reader names (a merge's `merge-read`, a key rebuild's `key-build`) or of the database's `page-read` (`GET /api/server/memory/accounts`:
 `basis: pages`, `consumer: UnitWorkingMemory`): a scan's pages, the deferred pass's, a type change's check, a column rewrite, a derived
-column's fill, a cold segment's promotion, a vector export and a nearest-neighbour search. Each is held while its page is decoded (a scan's
-text page for its row group) and given back; no read copies a page into memory the server's accounts do not see. A page larger than 2 MiB
+column's fill, a cold segment's promotion, a vector export, a nearest-neighbour search and the scrubber's check of each frame. Each is held
+while its page is decoded (a scan's text page for its row group) and given back, and the account's idle room with it at the next memory
+sample; no read copies a page into memory the server's accounts do not see. A page larger than 2 MiB
 (a page of very long strings) is the one exception: it is read into memory of its own while it is read.
 
 **The write buffer is on pages** (**MemExact, next train**): a table's buffered rows of every column are pool pages, in chunks of 4,096
