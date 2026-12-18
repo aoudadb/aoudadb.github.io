@@ -2395,9 +2395,11 @@ What it costs is the caller's question, and visible:
   long its history, folded as a rebuild folds it (a segment that holds its series' rows in time order is grouped as it is read, and a
   segment larger than one piece is read a row group at a time, a piece handed between two (**MqConverge, next train**): a segment of
   many series no longer goes to temporary files whole, and a segment whose every row is at or above `H` — a live trickle's, flushed —
-  no longer stops the others from being grouped; rows in no such order, a row group whose groups alone outgrow a piece, and every
-  segment of a source where a small segment of many series' rows lies below `H` go to temporary files past the fold's working memory
-  and are merged), and
+  no longer stops the others from being grouped; nor, once it ages below `H`, does such a small segment of many series' rows while the
+  small segments together hold no more rows than the fold's working memory keeps groups (a few thousand at a read's share): their
+  groups are read first and they are folded apart (**MqConverge, next train**); rows in no such order, a row group whose groups alone
+  outgrow a piece, and every segment of a source whose small segments below `H` hold more rows than that — until a merge folds them —
+  go to temporary files past the fold's working memory and are merged), and
   handed to the read **in pieces** as its groups are finished — each scanned into the read's result and let go before the next, a
   piece cut at half of what the read may still grow to beside the fold's working memory — so a long history holds one piece at a
   time, as a stored read holds one segment. Before, a part too large for one piece was cut into bucket-aligned ranges of the source's
