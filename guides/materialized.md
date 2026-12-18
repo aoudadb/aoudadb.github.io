@@ -2397,7 +2397,7 @@ What it costs is the caller's question, and visible:
   many series no longer goes to temporary files whole, and a segment whose every row is at or above `H` — a live trickle's, flushed —
   no longer stops the others from being grouped; nor, once it ages below `H`, do such small segments of many series' rows, however
   many a live trickle has left there: the read first notes their groups in a compact filter (about 10 bits a group, within a quarter of
-  the piece's share and charged to the read — millions of rows at a read's share), groups the other segments as it reads them, and sends
+  the read's share and charged to it — millions of rows at a read's share), groups the other segments as it reads them, and sends
   only the groups the filter may hold — the small segments' own, and about one in a hundred others — to temporary files, to be merged
   with the small segments' rows (**MqConverge, next train**); rows in no such order, a row group whose groups alone outgrow a piece,
   and every segment of a source whose small segments below `H` hold more rows than that filter — until a merge folds them — go to
