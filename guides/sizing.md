@@ -501,6 +501,15 @@ drains nothing, which is the healthy resting state. The condition worth alerting
 segment. The two readings look similar and have opposite remedies, which is why they are separate
 fields rather than one.
 
+(**MqConverge, next train**) A demotion can also **stand down for a moment** without counting as an attempt. When a write
+into a table — a materialized query's apply into its result, or a keyed upsert — has just had a round of key placement undone
+by a demotion of that same table's hot segments, each of its later rounds holds that table's demotions until the round commits
+(one round of key placement: usually under a second, longer for a large batch over many cold segments). The broker and the sweep
+skip the table meanwhile and demote elsewhere; a stood-down segment is asked again at the next release or sweep. Without the hold, a broker that was demoting
+a result's hot tier one segment at a time could undo every round, and the apply then wrote its rows one at a time (minutes
+for a few thousand rows with disk sync on). A demotion you ask for (`POST …/tables/{name}:demote`) and an emergency one are
+never held.
+
 ## What happens when the hot tier fills
 
 Aouda answers hot-tier pressure in cost order, and **the first answer costs the writer nothing**.
