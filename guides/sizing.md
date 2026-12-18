@@ -199,11 +199,31 @@ while the page waits); what each page is encoded into before it is written to it
 decoded sort key of a copied page and, when a column added since the rows were written is computed for them, the page's values the
 expression reads are pages there too (**MemExact, next train**), so a writer's account counts every byte it encodes, exact, and still
 holds nothing between writes. Only an array or vector column's page buffer is still an array of references (8 bytes a row of the page),
-and a bulk load's merge pass and bucket write budget for it.
+and a bulk load's merge pass and bucket write budget for it. An array column's encoder builds each page on the writer's `segment-write`
+pages too (**MemExact, next train**).
 
 **A backup's file hashes read through a page** (**MemExact, next train**): each file a backup hashes is read 1 MiB at a time into a page
 of the database's account `backup-read` (`GET /api/server/memory/accounts`: `basis: pages`, `consumer: UnitWorkingMemory`), held while
-that file is hashed and given back after it.
+that file is hashed and given back after it. A restore in a server hashes the files already in place through the server's `backup-read`
+account (**MemExact, next train**).
+
+**A merge reads its input pages where they lie** (**MemExact, next train**): a cold merge and a bulk load's merge passes read each input
+page through the page cache — the cache's page, held while it is read — or, for a page the cache does not keep, into a page of the
+database's account `merge-read` (`GET /api/server/memory/accounts`: `basis: pages`, `consumer: UnitWorkingMemory`), given back once read;
+a merge larger than the cache adds at most half the cache. A text column of an input page is kept as its page (one page a text column an
+input) and its values go to the writer as their UTF-8, never as strings; a fixed-width column of an input page (the integers, floats,
+`Bool`, `Date`, `Timestamp`, `Guid` and both decimals) is decoded onto a page of `merge-read` (up to 8,192 values a page, 1 to 16 bytes a
+value; 65,536 at a bulk load's page) held while its page's rows are merged, and its values go to the writer page to page, never as a
+managed array or a value at a time. A bulk load's merge pass budgets only for the array and vector columns it still decodes into managed
+cells (16 bytes a value a row of a page, an input).
+
+**Every page read is the cache's page or a page of an account** (**MemExact, next train**): a page the page cache does not keep — the
+cache is off, full of pages readers hold, or a scan larger than the cache has used its share — is read into a page of the account its
+reader names (a merge's `merge-read`, a key rebuild's `key-build`) or of the database's `page-read` (`GET /api/server/memory/accounts`:
+`basis: pages`, `consumer: UnitWorkingMemory`): a scan's pages, the deferred pass's, a type change's check, a column rewrite, a derived
+column's fill, a cold segment's promotion, a vector export and a nearest-neighbour search. Each is held while its page is decoded (a scan's
+text page for its row group) and given back; no read copies a page into memory the server's accounts do not see. A page larger than 2 MiB
+(a page of very long strings) is the one exception: it is read into memory of its own while it is read.
 
 **The write buffer is on pages** (**MemExact, next train**): a table's buffered rows of every column are pool pages, in chunks of 4,096
 rows. A fixed-width column — the integers, floats, `Bool`, `Date`, `Timestamp`, `Guid` and both decimals — is one page per chunk (4 KiB
