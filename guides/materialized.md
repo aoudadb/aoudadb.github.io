@@ -2391,9 +2391,16 @@ What it costs is the caller's question, and visible:
   quarter of the piece's share unless the query's plan needs more; past it the fold spills to temporary files), the text the piece's
   scan decodes beyond those buffers, as it decodes it, the piece's groups as they are written, and the copy the read scans. Before, the fold's state
   was charged but its groups were then written a second time into an uncharged copy, and at 100 million rows that copy ran the
-  server out of heap. A part whose groups and their copy fit beside the fold's working memory in half of what the read may still grow to is folded at once; a larger one is folded **in pieces** — bucket-aligned ranges of the source's time, all from one pinned view
-  of the source, each scanned into the read's result and let go before the next — so a long history holds one piece at a
-  time, as a stored read holds one segment. A single bucket that alone outgrows the read's ceiling is refused
+  server out of heap. (**MqConverge, next train**) The part is computed from **one** scan of a pinned view of the source, however
+  long its history, folded as a rebuild folds it (a segment that holds its series' rows in time order, and whose groups fit one piece,
+  is grouped as it is read; a larger segment, and rows in no such order, go to temporary files past the fold's working memory and are
+  merged), and
+  handed to the read **in pieces** as its groups are finished — each scanned into the read's result and let go before the next, a
+  piece cut at half of what the read may still grow to beside the fold's working memory — so a long history holds one piece at a
+  time, as a stored read holds one segment. Before, a part too large for one piece was cut into bucket-aligned ranges of the source's
+  time and each range was a scan of its own; on a source partitioned by series, whose every segment spans the whole history, each range
+  read the whole source again, and the minute candles' history of 22 million rows took 20 minutes to read. Only a read ordered by the
+  window column with a `LIMIT` (below) still cuts by time. A single bucket that alone outgrows the read's ceiling is refused
   `400 STATEMENT_TOO_LARGE` with no `Retry-After`, as a stored read of that size is; one refused only because other work holds the
   memory is `503` + `Retry-After` ([sizing](sizing.md#windowed-results)). (**MqConverge, next train**) The rows the read gathers
   from the pieces are charged as they are gathered, beside the piece it holds: a read of the whole history that cannot fit its
@@ -2409,7 +2416,7 @@ What it costs is the caller's question, and visible:
   that cannot fit is refused part-way, `400 STATEMENT_TOO_LARGE`. Before, such a read gathered its rows uncharged, and at 200 million rows
   on a 1.5 GiB server the read of a day-candle result ran the server out of heap building its answer (`503`).
 - **A read ordered by the window column with a `LIMIT`** (a keyset page) computes only the pieces it needs, in its own
-  direction. An unordered `LIMIT` that the stored part satisfies computes nothing.
+  direction: bucket-aligned ranges of the source's time, each a scan of its own. An unordered `LIMIT` that the stored part satisfies computes nothing.
 - A windowed query over another windowed result computes its part below `H` from its upstream's answer, which is complete by
   the same rule.
 
