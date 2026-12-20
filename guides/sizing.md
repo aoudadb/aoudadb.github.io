@@ -434,6 +434,11 @@ Open-file limit: soft 1024 -> 1048576 (hard 1048576).
 `--ulimit nofile=1048576:1048576` (Docker) or set it in the runtime. A systemd install already sets
 `LimitNOFILE`. If the log line reports a hard limit near 1024, raise it there.
 
+**An embedded engine does not raise it** (**MemExact, next train**): the process is yours. A host whose soft limit is 1024 — Docker's
+default for a .NET console application — runs out at a large load: a rebuild then fails with `Could not open … (errno 24)` and its
+materialized query stays in `Error` until it is refreshed. Start the host with `--ulimit nofile=65536:65536` (Docker), `LimitNOFILE=`
+(systemd) or `ulimit -n 65536`.
+
 `GET /api/admin/metrics` reports current usage as `aouda.process.open_files_count` and the soft limit as
 `aouda.process.open_files_limit_count`, which has no point on Windows, where there is no such limit (the
 `process` block of `GET /api/server/metrics`, gone with that route, also had the hard limit).
@@ -1296,8 +1301,11 @@ type, `inner` to `anti`).
 **A group spills while it reads, too** (**MemExact, next train**). When its groups would pass their share of the grant (a quarter of what the
 request's ceiling leaves, divided among the scan's workers) — or a step is refused — a worker writes the groups it holds, keys and each
 aggregate's running state, to 64 partitions by the hash of the key, and goes on with an empty table. After the scan each partition is read
-back and merged alone, and a partition that still does not fit is split on the next bits of the hash (at most three levels). The answer is
-the one a group that never spilled gives; the cost is disk I/O. A worker whose step the grant cannot cover first has its sibling workers
+back and merged alone, and a partition that does not fit — its groups, or its groups and the answer made from them (a text key's strings
+take about twice its stored bytes) — is split on the next bits of the hash (at most three levels). The answer is
+the one a group that never spilled gives; the cost is disk I/O: plan about twice the groups' size in spill files, more under a small
+grant. Reading them back is part of the request: past `Aouda:RequestTimeoutMs` (30 s by default) it stops there and the answer is
+`504 REQUEST_TIMEOUT`, so give a query meant to run longer than that a longer timeout. A worker whose step the grant cannot cover first has its sibling workers
 write out the groups they hold — a finished worker's at once, a running one's before its next step, while it waits (at most 30 s) — and is
 refused only when no worker of the stage holds groups it could write, at once, or when that wait ends (**MemExact, next train**): a worker that started late, after the others had
 filled the grant, was refused `400 STATEMENT_TOO_LARGE` though the others could spill. A `distinct` and a join's build do the same. (**MemExact, next train**) A `countDistinct` writes each group's distinct
