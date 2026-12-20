@@ -508,7 +508,10 @@ by a demotion of that same table's hot segments, each of its later rounds holds 
 skip the table meanwhile and demote elsewhere; a stood-down segment is asked again at the next release or sweep. Without the hold, a broker that was demoting
 a result's hot tier one segment at a time could undo every round, and the apply then wrote its rows one at a time (minutes
 for a few thousand rows with disk sync on). A demotion you ask for (`POST …/tables/{name}:demote`) and an emergency one are
-never held.
+never held. (**MqConverge, next train**) Nor does the broker undo a round by releasing the table's in-memory key index for its hot
+segments while the round runs, which it does at a small budget: the round reads those segments' keys from memory as it commits
+and still places every new key, where before every key the index had vouched for went back, and after four such rounds the rest
+was written one row at a time. A key one of those segments already holds still goes round again, as it always did.
 
 ## What happens when the hot tier fills
 
