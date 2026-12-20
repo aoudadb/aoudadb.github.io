@@ -268,6 +268,17 @@ completes it gives the pages of the rows it wrote back, and a buffer the flush e
 during the flush: its pages go back within the governor's next sample, once the read has ended. A buffer
 restored at a restart from its shutdown snapshot is charged its pages, every column (it used to be charged nothing until its flush).
 
+**An edge or vector table's buffers are on pages** (**MemExact, next train**): the edges and vectors waiting to be flushed are pool pages of
+the same account (`write-buffer.<class>`, `category: HraAppend`), exact; the estimate that counted them (`GraphVectorBuffers` in
+`chargedByConsumer`, `graph_vector_buffers` in `aouda.memory.charged_bytes`' `consumer` label) is gone. An edge costs 24 bytes and its
+label's UTF-8, in chunks of 4,096 edges, so a small buffer holds about 116 KiB once it has an edge with a label. A vector costs 8 bytes for
+its key and 4 a dimension, in blocks of 16 rows doubling to 1,024. A query, a vector search or an export reads them where they lie and keeps
+the pages it reads until it ends. An edge or vector insert takes its pages after it is admitted and before it is logged, even past the
+account's room; only a pool or cgroup with no page left refuses them, and then the write has changed nothing, now or after a restart (a `503`
+to retry). A delete of a buffered edge takes pages for the chunks it rewrites by the same rule; a vector delete takes none. A vector flush
+reads its rows in place and keeps its working state — each row's IVF cell and the order of the cells (4 bytes a row each), a PQ column's
+codes — on the database's `segment-write` account, given back with the flush.
+
 **A write's own state is on pages** (**MemExact, next train**): while a plain insert (or an upsert's new rows) runs, what it holds of its
 own — its rows bound to the table's columns (each value in its stored form; a text column's distinct values as UTF-8, and a 4-byte code a
 row), its primary keys (16 bytes a row), its pending rows (the bound columns themselves, not a copy) and its log record — is pages on the
@@ -792,7 +803,9 @@ nothing reads it.
 `Aouda:BulkLoad:Temperature` now defaults to `ColdDirect`: an edge or vector bulk load writes cold
 only. Previously both built a hot segment for every segment written, without consulting the hot
 ceiling — one of the ways a large historical load could fill RAM. Set `HotAndCold` to restore the
-previous behaviour; the bytes are still checked against the ceiling.
+previous behaviour; the bytes are still checked against the ceiling. A load's hot copies take hot-tier memory
+from the moment each segment is written, not from the commit, and a load that fails gives them back
+(**MemExact, next train**).
 
 🔎 Ordinary **tabular** bulk loads were always cold-only and are unaffected.
 
