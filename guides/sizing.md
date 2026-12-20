@@ -120,6 +120,10 @@ the server stays under the lower of the two **by its own count**, and reads them
   server started with; a configured total raised past it takes effect at the next restart — **MemExact, next train**). A shrink
   the GC refuses at first is retried every tick until it lands — the cgroup's limit is the promise. Nothing of it is persisted:
   the configured value stays what you set.
+- **Lowering a running container's limit** (**MemExact, next train**): set it above what the process holds at that moment
+  (`memory.current` less its page cache), or lower `memory.high` first and `memory.max` once the use is under it. Without swap the
+  kernel kills a process at once when `memory.max` is set below memory it cannot reclaim, before any program can give it back;
+  above it, the budget is at its new size at the next reading, about 10 s later.
 - The server's **page pool** commits memory only while the cgroup's limit less what the kernel cannot reclaim (`memory.current` less
   its page cache, which the kernel reclaims before it kills) keeps that headroom free.
 - **Strict overcommit** (`vm.overcommit_memory=2`): at its first page the page pool reserves address space of **twice the
