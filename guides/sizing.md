@@ -223,13 +223,14 @@ managed value a row.
 
 **A bulk load's merge pass reads within the load's memory grant** (**MemExact, next train**): a pass reads onto an account of its own,
 `bulk.merge-read`, under the load's grant — not onto `merge-read`, which no grant bounds. Before it runs it takes from the grant what its
-readers hold at once, read from its inputs' page sizes (each input's largest page's fixed-width values and text pages, and its largest
-page); a page past that — an array column's cells, whose size is known only once read — grows the grant by that page. A pass the grant
-cannot cover is **narrowed**: it merges fewer inputs at a time, down to two, in more passes over disk (logged: *a spill-merge pass of N
-input(s) … does not fit the job's memory grant; narrowed to M input(s) a pass*). A two-input pass the grant still cannot cover runs one at
-a time for the load, its pages on `bulk.merge-read.short` under the database, counted as working memory; a page the grant cannot grow by
-goes there too, so the grant's account never holds more than its limit. Only a vector column's cells are budgeted as before (16 bytes a
-value a row of a page, an input).
+readers hold at once, read from its inputs' page sizes (each input's largest page's fixed-width values, array slots and text pages, and the
+largest page of any input): of the bytes the grant already holds and nothing uses — the load's buffer is empty when it merges — and, past
+them, by growing the grant. A page past that — an array column's elements, whose size is known only once read — is taken the same way. A
+pass the grant cannot cover is **narrowed**: it merges fewer inputs at a time, down to two, in more passes over disk (logged: *a
+spill-merge pass of N input(s) … does not fit the job's memory grant; narrowed to M input(s) a pass*). A two-input pass the grant still
+cannot cover runs one at a time for the load, its pages on `bulk.merge-read.short` under the database, counted as working memory; an array
+column's page the grant cannot grow by goes there too. Only a vector column's cells are budgeted as before (16 bytes a value a row of a
+page, an input).
 
 **Every page read is the cache's page or a page of an account** (**MemExact, next train**): a page the page cache does not keep — the
 cache is off, full of pages readers hold, or a scan larger than the cache has used its share — is read into a page of the account its
