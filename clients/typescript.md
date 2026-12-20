@@ -1754,8 +1754,8 @@ await client.table('readings').bulkLoad(rows, { shape: { at: 'Timestamp' } }); /
 `shape` is on `insert`, `insertMany` (and a `ColumnBatch` insert), `update`'s options, `openWriteStream`'s options and `bulkLoad`'s options. An insert with a shape is sent as JSON column arrays (a column-batch frame
 carries none). Only columns the write **adds** go in it: an entry for a column the table has, of another type, is `400 INVALID_REQUEST` (a type mismatch), and an array, vector or `Expression` type is refused — a write adds no
 array column. A shape that is not an object of non-empty type names is a `TypeError` before anything is sent, and a bulk load of several tables takes none. A write that needs a column on a `declarative` table rejects with an
-`AoudaConflictError` coded `SCHEMA_EVOLUTION_FORBIDDEN`. Adding a column by writing needs `write` on the table without a row condition (`403 AUTH_POLICY_DENIED` otherwise). A bulk load whose pinned column changed type
-before `:commit` rejects with an `AoudaConflictError` coded `BULK_LOAD_SCHEMA_CHANGED`: nothing was loaded, begin it again.
+`AoudaConflictError` coded `SCHEMA_EVOLUTION_FORBIDDEN`. Adding a column by writing needs `write` on the table without a row condition (`403 AUTH_POLICY_DENIED` otherwise). A bulk load whose pinned column changed type,
+or (**MqConverge, next train**) whose table's primary key changed, before `:commit` rejects with an `AoudaConflictError` coded `BULK_LOAD_SCHEMA_CHANGED`: nothing was loaded, begin it again.
 
 ### Several tables in one load, and operating a load
 
@@ -2015,6 +2015,10 @@ changed; it is not retried. Drop or redefine them, rename, then re-create them b
 the column: its key, a filter, a group key, an aggregate's input, an order or tie column, or a window column. The message names each query and nothing was changed; it is not
 retried, and the drop is refused again until the query is dropped or redefined. A column a result only carries is dropped from the result instead. Before, the same `409` was a
 plain `AoudaApiError` (its `code` was there already).
+
+(**MqConverge, next train**) Dropping one column of a composite primary key changes the key to the rest. When two rows share that rest, `dropColumn` rejects with an
+`AoudaConflictError` coded `SCHEMA_PK_DUPLICATES` (409): the message names one repeated key, nothing was changed, and it is not retried. Delete or update all but one
+row of each repeated key, or change the primary key, then drop the column again.
 
 **Residency and sealing** (**StudioControl S03, next train**): `updatePolicy` sends every member that is set — `hotOnlyBackstop`,
 `memoryFilter`, `memoryRowCap`, `targetMemoryBytes` (before, the call dropped these four although the server took them) and the new
