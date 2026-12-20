@@ -22,9 +22,9 @@ Aouda treats `MaxTotalRamBytes` as a **process RSS ceiling**, not an advisory su
 > **What "outside the heap" is measured as (MemExact, next train).** The memory outside the GC heap is no longer read as
 > anonymous RSS less the GC's committed bytes — which would count Aouda's own page pool as overhead and lower the heap twice for
 > every page it commits. The server reads `/proc/self/smaps` every 10 s and adds up the runtime's own mappings by class (thread
-> stacks, JIT code, malloc arenas and the rest), leaving out the page pool's named mappings and the GC's regions; the heap's limit is
+> stacks, JIT code, malloc arenas and the rest), leaving out the page pool's named mappings and the GC's two reservations (its regions range and its tables); the heap's limit is
 > the ceiling less that reading's high-water (plus slack) less the pool's committed bytes. Every 10 s anonymous RSS is reconciled
-> against the three — the GC's counted as the runtime counts it against its limit, its card, brick and mark tables included
+> against the three — the GC's as the memory its regions and its card, brick and mark tables hold resident, read in the same walk (**MemExact, next train**)
 > (`reconciliation.process` on `GET /api/server/memory`): more than `max(16 MiB, 2 %)` of the ceiling unexplained
 > is counted as a breach and logged as a warning.
 >
@@ -147,7 +147,9 @@ its account `page-cache`, and a cached page is read from its file straight into 
 512, 1,024 or 2,048 bytes — of a 4 KiB pool page it shares with cached pages of the same slot size, a larger one into a pool page of its
 own, the smallest of the ten sizes from 4 KiB to 2 MiB (each a power of two) that holds it. The account's number is the pool pages it
 holds, exact (a page a running read still holds counts until the read lets it go; a shared pool page is given back with its last slot),
-and its limit is the cache's `T12`, so the cache never holds more than its cap. Because a cached page occupies a whole slot or pool page,
+and its cached pages are held to the cache's `T12`. The cache's index — a 64-byte record per cached page and a hash table — is pool
+pages of the same account, counted beside `T12` (**MemExact, next train**): about 75 to 130 bytes beside each cached page — up to half a
+256-byte slot, 2 % to 3 % of a 4 KiB page. Because a cached page occupies a whole slot or pool page,
 the same `T12` holds fewer cached pages than their raw sizes add up to — the account's numbers are what the memory costs. A cached page
 larger than 2 MiB is read but not kept.
 
@@ -198,8 +200,9 @@ train**: the bytes of the page's strings, at most a few bytes more a row for its
 while the page waits); what each page is encoded into before it is written to its file, a page copied whole from a source segment, the
 decoded sort key of a copied page and, when a column added since the rows were written is computed for them, the page's values the
 expression reads are pages there too (**MemExact, next train**), so a writer's account counts every byte it encodes, exact, and still
-holds nothing between writes. Only an array or vector column's page buffer is still an array of references (8 bytes a row of the page),
-and a bulk load's merge pass and bucket write budget for it. An array column's encoder builds each page on the writer's `segment-write`
+holds nothing between writes. Only a vector column's page buffer is still an array of references (8 bytes a row of the page), and a bulk load's merge pass and bucket
+write budget for it; an array column's is its cells' encoded elements on the same account (**MemExact, next train**), no longer a reference
+to each cell kept alive while the page waits. An array column's encoder builds each page on the writer's `segment-write`
 pages too (**MemExact, next train**).
 
 **A backup's file hashes read through a page** (**MemExact, next train**): each file a backup hashes is read 1 MiB at a time into a page
@@ -214,8 +217,20 @@ a merge larger than the cache adds at most half the cache. A text column of an i
 input) and its values go to the writer as their UTF-8, never as strings; a fixed-width column of an input page (the integers, floats,
 `Bool`, `Date`, `Timestamp`, `Guid` and both decimals) is decoded onto a page of `merge-read` (up to 8,192 values a page, 1 to 16 bytes a
 value; 65,536 at a bulk load's page) held while its page's rows are merged, and its values go to the writer page to page, never as a
-managed array or a value at a time. A bulk load's merge pass budgets only for the array and vector columns it still decodes into managed
-cells (16 bytes a value a row of a page, an input).
+managed array or a value at a time. An array column of an input page is decoded onto pages of `merge-read` as its cells' encoded
+elements (**MemExact, next train**), held while its page's rows are merged, and each cell goes to the writer as its bytes, never as a
+managed value a row.
+
+**A bulk load's merge pass reads within the load's memory grant** (**MemExact, next train**): a pass reads onto an account of its own,
+`bulk.merge-read`, under the load's grant — not onto `merge-read`, which no grant bounds. Before it runs it takes from the grant what its
+readers hold at once, read from its inputs' page sizes (each input's largest page's fixed-width values, array slots and text pages, and the
+largest page of any input): of the bytes the grant already holds and nothing uses — the load's buffer is empty when it merges — and, past
+them, by growing the grant. A page past that — an array column's elements, whose size is known only once read — is taken the same way. A
+pass the grant cannot cover is **narrowed**: it merges fewer inputs at a time, down to two, in more passes over disk (logged: *a
+spill-merge pass of N input(s) … does not fit the job's memory grant; narrowed to M input(s) a pass*). A two-input pass the grant still
+cannot cover runs one at a time for the load, its pages on `bulk.merge-read.short` under the database, counted as working memory; an array
+column's page the grant cannot grow by goes there too. Only a vector column's cells are budgeted as before (16 bytes a value a row of a
+page, an input).
 
 **Every page read is the cache's page or a page of an account** (**MemExact, next train**): a page the page cache does not keep — the
 cache is off, full of pages readers hold, or a scan larger than the cache has used its share — is read into a page of the account its
