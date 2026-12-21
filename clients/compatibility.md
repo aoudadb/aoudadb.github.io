@@ -32,7 +32,7 @@ package built for `net10.0` does not restore into a `net8.0` project, so an appl
 
 ## The protocol version: one rule
 
-A server speaks **one** protocol version, and so does every SDK release: `3` in 0.18.0, `4` in 0.19.0. It travels in the
+A server speaks **one** protocol version, and so does every SDK release: `3` in 0.18.0, `4` in 0.19.0, `5` from the next train (**MqConverge, next train**: the wire moved after 0.19.0). It travels in the
 `X-Aouda-Protocol-Version` header of every HTTP and long-poll request and in the realtime `auth` message's `protocol_version`, and the
 server answers with its own in every response's header and in `auth_ok.protocol.version` ([HTTP API: Protocol
 Version](../reference/http-api.md#protocol-version)).
@@ -41,7 +41,7 @@ Version](../reference/http-api.md#protocol-version)).
 HTTP, `auth_error` of that code on the socket — and both SDKs end for good on it (`AoudaProtocolVersionException` in C#,
 `AoudaProtocolVersionError` in TypeScript): no retry, no reconnect, no fallback to long poll. An SDK also refuses a server whose
 `auth_ok` names another version, or none. **There is no window**: use the SDK release published with the server, and move the server,
-the SDKs and Studio's `@aouda/client` pin together. A request that names no version — `curl`, a probe — is served. The `aouda` CLI and the installer name their release's version (`4` in 0.19.0), so a
+the SDKs and Studio's `@aouda/client` pin together. A request that names no version — `curl`, a probe — is served. The `aouda` CLI and the installer name their release's version (`4` in 0.19.0, `5` from the next train), so a
 CLI talks to a server of its own release: against another, a command prints the server's refusal and exits `1`.
 
 | Release | Protocol version | What a client of another release gets |

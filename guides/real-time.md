@@ -1145,7 +1145,7 @@ Sec-WebSocket-Key: <key>
 Fields: `user_id` (null for a key), `expires_at` (null when no expiry), `wire_mode` (the negotiated wire mode), `limits`, and
 `protocol.version` — the server's protocol version, the same number as the HTTP header's.
 
-**The protocol version**. `protocol_version` in `auth` names the version the client speaks, `4`. A server of
+**The protocol version**. `protocol_version` in `auth` names the version the client speaks, `5` (**MqConverge, next train**; `4` in 0.19.0). A server of
 another version answers `auth_error` `PROTOCOL_VERSION_UNSUPPORTED` with its own `protocol_version`, then closes the socket — before it
 looks at the database, the wire mode or the credential. Omitted, the handshake goes on. Both SDKs send it, end for good on that refusal
 (no reconnect, no fallback to long poll: long poll is the same server and carries the version in its header), and refuse an `auth_ok`
