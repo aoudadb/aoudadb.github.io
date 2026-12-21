@@ -316,6 +316,10 @@ S3 destination, credentials from the standard AWS chain (environment, `~/.aws/cr
 }
 ```
 
+With neither `Region` nor `ServiceUrl`, the server takes the region from `AWS_REGION` or the credential profile. Failing that, it asks EC2/ECS instance
+metadata **once per process**; a host where that address does not answer spends about 16 s there, once. If no region is found, every archive operation fails
+at once with `No S3 region: …` until `Region` is set and the server restarted. Outside AWS, set `Region` (or `ServiceUrl`). (**LD13, next train**)
+
 An S3-compatible service (MinIO, LocalStack) needs `ServiceUrl` and `ForcePathStyle`. The keys below are the defaults of a **throwaway
 container**; never write a real credential into a file:
 
@@ -472,6 +476,7 @@ refused key (401 / 403) has the authentication envelope instead, and a `507 DISK
 | A blob of the set or the WAL archive does not match its key | `BACKUP_BLOB_DAMAGED` 409, naming the file and the set | Restore another set: the destination's copy is damaged. The database the restore stopped in refuses to open until a restore of it completes |
 | A database whose restore did not complete | `RESTORE_INCOMPLETE`: the database is quarantined (an embedded open throws; an unquarantine answers 503 `RESTORE_INCOMPLETE`) | Run the restore again, or restore another set; a restore that completes clears it |
 | An S3 error on first use | `AmazonServiceException` in the log | Check the bucket, the region and the credential chain |
+| `No S3 region: set the S3 Region …` | neither `Region` nor `ServiceUrl` is configured, and no region in `AWS_REGION`, the profile or instance metadata | Set `Region` (or `ServiceUrl` for an S3-compatible store) and restart (**LD13, next train**) |
 
 ## 11. Formats and upgrading
 
