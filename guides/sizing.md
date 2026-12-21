@@ -996,6 +996,9 @@ locks and waits there (up to its lock-acquisition timeout, 30 s by default), so 
 inserts into its tables. Once work is running, its next step — a load's buffer doubling, a read growing past 1 MiB, a
 materialized-query build's accumulators, a deferred pass's wave — is taken only if nothing of the same or a higher class is
 waiting: a load spills sooner, a build spills, a pass takes smaller waves, a read is refused with the queue's `Retry-After`.
+(**MqConverge, next train**) A materialized-query build no longer grows by steps: it is a batch fold whose workers each hold a
+fixed grant and write their folded state to partition files when it is full ([the batch build](materialized.md)), so it takes
+no step for a waiting request to refuse.
 (**BL-861, WorkloadCore S18, 0.3.0**) Two narrowings: a request waiting only because **its own database** has reached its
 memory cap holds back that database alone, not the others; and a **read**, which cannot adapt to a refused step, yields only
 to a waiting request of a *higher* class than its own — so an `Interactive` read that has started is not refused part-way

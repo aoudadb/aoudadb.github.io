@@ -470,8 +470,9 @@ column type a query can group, order or aggregate by is folded (**MqConverge, ne
 A query over another query's windowed result is a batch build too (**MqConverge, next train**): its source's stored segments and
 the part computed from the source below them are folded once, in one scan with the result's other readers; so is a query that
 selects an array column, whose values are carried through the fold as they are stored. A query the batch build cannot build — one
-that carries a `Vector` column (selects it, or keeps the whole row of a source that has one), or groups by more than 64 parts — is refused at create (`400 INVALID_REQUEST`, `cannot be built:
-<reason>`; [§2.11b](#211b-what-a-rebuild-costs-and-what-bounds-it)); until this release those kept an older build that partitioned
+that carries a `Vector` column (selects it, or keeps the whole row of a source that has one), or groups by more than 64 parts — is
+refused at create (`400 INVALID_REQUEST`, `cannot be built: <reason>`; [§2.11b](#211b-what-a-rebuild-costs-and-what-bounds-it));
+until this release those kept an older build that partitioned
 and spilled. Ties on the order column (`first`, `last`, latest- and first-per-key) are
 broken by the source's primary key, as on every other path.
 
@@ -1963,7 +1964,7 @@ registered. What went with it:
 | Removed | What it was |
 |---|---|
 | `Aouda:MaterializedQueries:Rebuild:ReservationFloorBytes`, `…:Rebuild:MaxPartitions`, `…:Rebuild:MaxOutstandingSpillBytes` | The in-memory build's first grant, its partition count and its spill-ceiling report. A configuration that still sets them starts, and the server logs `Aouda:MaterializedQueries:Rebuild` as an unknown key at boot. (`ReservationCeilingBytes`, `SpillEnabled` and `PartitioningEnabled` went in **WorkloadCore S12, 0.3.0**.) |
-| `<data>/materialized/<query>/_build_runs/<buildId>.mqspill` | Its spill file; an engine open no longer looks for the directory. |
+| `<data>/materialized/<query>/_build_runs/<buildId>.mqspill` | Its spill file; an engine open no longer looks for the directory. A data directory from 0.19.0 or earlier may still hold one (a rebuild refused for memory kept it across a restart): nothing reads it or removes it, so delete `_build_runs/` by hand with the server stopped. |
 | `aouda.materialized.spill_bytes`, `aouda.materialized.spill_ceiling_bytes` on `GET /api/admin/metrics` | The spill on disk and its ceiling. `aouda.materialized.pending_jobs_count` (the bulk loads a pass owes) stays. |
 | `MqRebuildBytesReserved`, `MqAccumulatorGrowthsRefused`, `MqAccumulatorExcessCharged`, `MqBuildPartitioningAdopted`, `MqBuildPartitionsEvicted`, `MqBuildRunsWritten`, `MqBuildRunsFolded`, `MqBuildRunBytesWritten`, `MqBuildSpillGenerations`, `MqBuildSpillFilesCreated`, `MqBuildSpillCeilingExceeded`, `MqBuildsCompletedByPartitioning`, `MqRebuildScanBudgetGrowths`, `MqRebuildScanBudgetHighWaterBytes`, `MqAccumulatorSlackReleasedBytes` | Its counters. |
 
