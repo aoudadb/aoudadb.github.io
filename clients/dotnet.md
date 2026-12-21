@@ -16,7 +16,7 @@ _Repo: `aouda` (`src/Aouda.Client/`)_
 
 `Aouda.Client` is the official .NET client for an Aouda server. It provides:
 
-- **Queries**: one query spec, built with `Query.From(…)` (shared with `Aouda.Embedded`) and read with `QueryAsync`, `QueryAsync<T>` or `QueryPagesAsync`; table handles over `client.GetTable(name)` (untyped) and `client.GetTable<T>()` (typed) for whole-table reads and writes (**Query-3, next train**)
+- **Queries**: one query spec, built with `Query.From(…)` (shared with `Aouda.Embedded`) and read with `QueryAsync`, `QueryAsync<T>` or `QueryPagesAsync`; table handles over `client.GetTable(name)` (untyped) and `client.GetTable<T>()` (typed) for whole-table reads and writes
 - **Inserts**: single rows, lists of rows, typed objects, batched writers, and column batches (**Lead S13, 0.6.0**)
 - **Bulk load**: the `:begin` / `:append` / `:commit` protocol behind one call, from rows or from column batches
   (**Lead S13, 0.6.0**), with resume after a failure
@@ -86,9 +86,9 @@ application.
 | `CircuitBreakerPolicy` | `CircuitBreakerPolicy.Default` (opens after 5 failures in 30 s) | While open, calls fail at once with `CircuitBreakerOpenException`. `CircuitBreakerPolicy.Disabled` turns it off. |
 | `AuthFailurePolicy` (**BL-1386, 0.11.0**) | nothing happens | Opt-in: `FailFast` throws `AoudaAuthenticationFatalException` for a rejected key instead of a failure a caller may retry later; `OnSustained` is called once after `SustainedAfter` (default 3) failures in a row. See [Getting Started](../getting-started/index.md#a-rejected-key-is-not-a-retry-bl-1386-0110). |
 | `SubscriptionConsumerQueueCapacity` (**BL-1421, 0.12.0**) | `10_000` | The unread-event bound of every subscription consumer on this client (table and named-query subscribes, typed tables too). Validated `>= 1` when the client is built (`ArgumentOutOfRangeException`-style refusal at construction). `SubscribeOptions.ConsumerQueueCapacity` overrides it for one subscription. See §8a. |
-| `AutoCreateSchema` | `false` | Typed inserts create a missing table from the type, `inferred` (**BL-1179, next train**). The client changes no table otherwise: the `AutoReconcileSchema` and `ReconcilePolicy` options are deleted (**BL-1179, next train**; a configuration that still names them is ignored). A typed insert or update tells the server the types of the columns the table lacks (the write's `shape`), and the server adds them to an `inferred` or `open` table; a `declarative` table answers `409 SCHEMA_EVOLUTION_FORBIDDEN`. See [Schema § Writes add columns](../guides/schema.md#writes-add-columns). |
+| `AutoCreateSchema` | `false` | Typed inserts create a missing table from the type, `inferred`. The client changes no table otherwise: the `AutoReconcileSchema` and `ReconcilePolicy` options are deleted (a configuration that still names them is ignored). A typed insert or update tells the server the types of the columns the table lacks (the write's `shape`), and the server adds them to an `inferred` or `open` table; a `declarative` table answers `409 SCHEMA_EVOLUTION_FORBIDDEN`. See [Schema § Writes add columns](../guides/schema.md#writes-add-columns). |
 | `TreatMissingAsEmpty` | `false` | A query on a missing table returns no rows instead of an error. |
-| `MaxResultRows` (**Query-3, next train**) | `1_000_000` | The most rows a table handle's read with no `Limit` returns: it follows the query's cursor page by page and fails `RESULT_TOO_LARGE` past this, never a silent cut. Set it to the server's `Aouda:Query:MaxResultRows` (the server does not publish it). A read with a `Limit`, `QueryAsync` and `QueryPagesAsync` are one page each and never reach it. See §4. |
+| `MaxResultRows` | `1_000_000` | The most rows a table handle's read with no `Limit` returns: it follows the query's cursor page by page and fails `RESULT_TOO_LARGE` past this, never a silent cut. Set it to the server's `Aouda:Query:MaxResultRows` (the server does not publish it). A read with a `Limit`, `QueryAsync` and `QueryPagesAsync` are one page each and never reach it. See §4. |
 | `ConsistencyTokenStore` | in-memory, per client | Holds the read-your-writes token. Share one store between clients that must see each other's writes. See [Freshness](../guides/freshness.md). |
 
 ```csharp
@@ -252,7 +252,7 @@ What it registers and what it refuses:
 
 ## 4) Queries
 
-(**Query-3, next train**) A read is one request, a **query spec**: the source, the joins, the filter, the groups and aggregates, the outputs, the order and the page
+A read is one request, a **query spec**: the source, the joins, the filter, the groups and aggregates, the outputs, the order and the page
 (see [the query reference](../reference/http-api.md#post-apidatabasesdbquery) for every member). `Aouda.Abstractions.Query` builds it in
 code, and **the same builder serves `Aouda.Client` and `Aouda.Embedded`**: `Query.From(…)` starts it, `Ex` writes the expressions, `Agg`
 the aggregates. The builder is immutable (every call returns a new one), refuses nothing the server would refuse, and `Build()` makes the
@@ -414,7 +414,7 @@ parameter is bound to the column of the same name (**BL-1390, 0.11.0**; see [Get
 Query results arrive as column-batch frames and are read into typed columns; the values are the ones the JSON answer would
 give.
 
-### Values in an answer (**Query-3, next train; breaking**) {#values-in-an-answer}
+### Values in an answer (**breaking**) {#values-in-an-answer}
 
 `Aouda.Client` reads **every value at its SDK type, by the answer's `types`, on every transport**: a query page (JSON or frames), a named execute, a batch slot, a materialized-query read, a
 `returning` row and a [subscription's](#8a-subscriptions-which-listener-takes-which) snapshot and changes (WebSocket JSON, MessagePack and long-poll). The server's forms are in
@@ -552,7 +552,7 @@ query's result replaced while the read was starting; nothing was read) is read a
 
 `Aouda.Embedded` takes the same spec: `db.QueryAsync(spec)`, `QueryAsync<T>(spec)` and `QueryPagesAsync(spec)` are on `IAoudaContext`, so code
 written against it runs on either. The answer of the embedded one is the engine's `ColumnarResult` (`Columns`, `Types`, one array per column in
-`Data`, `RowCount`, `NextCursor`); `QueryAsync<T>` maps it to rows. A refusal is the same `AoudaException` with `ErrorCode` and `Path` — and the same type and status as the remote client's (`AoudaRequestException` for a 400 or 409, `AoudaNotFoundException` for a 404; **Query-3 S09h, next train**) — and a spec that names another
+`Data`, `RowCount`, `NextCursor`); `QueryAsync<T>` maps it to rows. A refusal is the same `AoudaException` with `ErrorCode` and `Path` — and the same type and status as the remote client's (`AoudaRequestException` for a 400 or 409, `AoudaNotFoundException` for a 404) — and a spec that names another
 database is `DATABASE_NOT_FOUND`. The table handle of the embedded database reads and writes as the remote one does (`Select`, `OrderBy`, `Skip`,
 `Limit`, `ToListAsync()` — every row up to the engine's `Aouda:Query:MaxResultRows`, then `RESULT_TOO_LARGE` — `UpdateAsync(where, …)`,
 `DeleteAsync(where, …)`), and the typed `Where(expression)` is the same expression. **The engine's own read builders are gone**: `engine.Table(…)`
@@ -605,7 +605,7 @@ default, and an explicit `null` is stored as null.
 
 Rows go to the server as one binary column-batch frame once the server has advertised that it reads one, and as JSON column
 arrays before that (see [the insert endpoint](../reference/http-api.md#post-apidatabasesdbtablesnamerows)). Nothing about the call
-changes. (**Query-3, next train**) A `decimal`, a `Decimal128` or a decimal's string is accepted for a decimal column and goes **exactly**: a frame's decimal column is kind 8
+changes. A `decimal`, a `Decimal128` or a decimal's string is accepted for a decimal column and goes **exactly**: a frame's decimal column is kind 8
 (`ScaledDecimal`, a 64-bit integer at one scale) while every value fits, and kind 10 (`ScaledDecimal128`, 16 bytes a row, up to 38 digits, scale 0–18) past that. A value that no common scale holds
 within 38 digits is declined by the frame and its rows go as JSON, where the server binds it exactly: it is never rounded and never goes through a `double`.
 
@@ -686,13 +686,13 @@ static factory on `ColumnBatchColumn`, then the batch with `ColumnBatch.Of(...)`
 | `FromTimestampTicks(name, long[] unixTicks, nullBits, absentBits)` | instants as 100-nanosecond ticks since the Unix epoch, UTC (`ColumnBatchTime.ToUnixTicks` converts a `DateTime` or `DateTimeOffset`) | `Timestamp` |
 | `FromDecimals(name, decimal[] values, byte scale, nullBits, absentBits)` | decimals at one scale (0–18), each sent as its unscaled 64-bit integer (`123.45` at scale 2 is `12345`). A value with more decimal places than `scale`, or one whose unscaled value does not fit a `long`, throws `ArgumentException` naming the column and row; nothing is rounded. | `ScaledDecimal` |
 | `FromScaledDecimals(name, long[] unscaled, byte scale, nullBits, absentBits)` | unscaled values you already have (`12345` at scale 2 is `123.45`) | `ScaledDecimal` (kind 8) |
-| `FromScaledDecimals128(name, Int128[] unscaled, byte scale, nullBits, absentBits)` (**Query-3, next train**) | unscaled 128-bit values (below 10^38 in magnitude), scale 0–18: each is `v / 10^scale`. For a `Decimal(p > 18, s)` column | `ScaledDecimal128` (kind 10: `scale:u8`, 16 bytes a row, little-endian two's complement) |
+| `FromScaledDecimals128(name, Int128[] unscaled, byte scale, nullBits, absentBits)` | unscaled 128-bit values (below 10^38 in magnitude), scale 0–18: each is `v / 10^scale`. For a `Decimal(p > 18, s)` column | `ScaledDecimal128` (kind 10: `scale:u8`, 16 bytes a row, little-endian two's complement) |
 | `FromStrings(name, string?[] values, byte[]? absentBits = null)` | strings, dictionary-encoded for you (each distinct value stored once); a `null` element is a null row | `String` |
 | `FromDictionary(name, string[] dictionary, int[] codes, nullBits, absentBits)` | a string column you already hold encoded (a Parquet or Arrow dictionary column): the distinct values and one index per row. A null or absent row's code is ignored, and the dictionary may hold values no row uses. | `String` |
 | `FromNulls(name, int rows, byte[]? absentBits = null)` | a column whose every row is null (or, with `absentBits`, absent) | `Null` |
 
 A `Decimal(p ≤ 18, s)` column stores a scaled 64-bit integer, so `FromDecimals` at the column's scale (or `FromScaledDecimals`) sends
-exactly what it stores. (**Query-3, next train**) A `Decimal(p > 18, s)` column stores 128 bits: send it with `FromScaledDecimals128` (kind 10); a `decimal` whose unscaled value does not fit a `long` is
+exactly what it stores. A `Decimal(p > 18, s)` column stores 128 bits: send it with `FromScaledDecimals128` (kind 10); a `decimal` whose unscaled value does not fit a `long` is
 refused by `FromDecimals` (it names the column and row), never rounded. A decimal cell of a frame that is stored into a `String` column is the value's **shortest text** (`1.50` stores `1.5`), unlike a JSON column array, which stores the
 number as written. See [`Decimal(p,s)`](../guides/schema.md#decimalps-a-decimal-stored-as-a-scaled-integer-columnarcore-s13-020).
 
@@ -748,7 +748,7 @@ ColumnBatch batch = builder.Build();   // the builder is reset for the next batc
 ```
 
   The builder decides each column's kind from its values: an integer column that meets a fraction becomes a decimal at the
-  largest scale it meets. (**Query-3, next train**) `SetDecimal128(Decimal128)` and `SetExactDecimal(decimal)` mark the column as one of decimal values, which widens to kind 10 when a value is past 64 bits
+  largest scale it meets. `SetDecimal128(Decimal128)` and `SetExactDecimal(decimal)` mark the column as one of decimal values, which widens to kind 10 when a value is past 64 bits
   at the common scale (every earlier row exactly, an integer set later included); a double's text keeps the JSON rule and is never widened. Values that disagree otherwise, and `SetObject`, make an object column, which no frame can carry: a
   batch with one is sent as JSON column arrays instead (§7).
 
@@ -796,7 +796,7 @@ ArgumentException: Column 's' (row 0) is Byte; a byte[] is sent as base64 text, 
 ```
 
 Before, `"0012"`-shaped bytes were stored in a `Byte` column as `12` and others refused by the server. To know the column's type
-the SDK reads the table (`GET …/tables/{name}`) **for every write call that holds a `byte[]`** (**next train**, card BL-1650: it kept the
+the SDK reads the table (`GET …/tables/{name}`) **for every write call that holds a `byte[]`** (card BL-1650: it kept the
 types from the first such write, so a table dropped and re-made — or a column altered — with a `String` or `Byte[]` column turned `Byte`
 by someone else stored the next `byte[]` as a number), and once at the start of each bulk load. That is one more round trip on such a
 write — an `InsertAsync`, an `UpdateAsync`, a write stream's `WriteAsync` — the price of not storing a number. A row without a
@@ -850,14 +850,13 @@ var rows = (await client.QueryAsync(Query.From("Samples").Where(Eq(Col("Id"), Li
 - **A POCO with array properties writes and creates its columns** (**BL-1374, 0.9.1**). `double[]`, `float[]`, `int[]`, `long[]`,
   `byte[]` and `string[]` properties map to `Double[]`, `Float32[]`, `Int32[]`, `Int64[]`, `Byte[]` and `String[]` (nullable
   columns; a `byte[]` is the `Byte[]` column, a scalar `byte` stays `Byte`). `GetTable<T>().InsertAsync` / `InsertManyAsync` /
-  `BulkLoadAsync`, `GetTable(name).InsertAsync(entity)`, `UpdateAsync(where, new { … })` and `AutoCreateSchema` all take them (**BL-1179, next train**: a typed insert
+  `BulkLoadAsync`, `GetTable(name).InsertAsync(entity)`, `UpdateAsync(where, new { … })` and `AutoCreateSchema` all take them (a typed insert
   adds **no** array column to a table that lacks it — a write adds scalar columns only, `400 INVALID_REQUEST`; add the column first with `POST …/columns` or schema apply). The match is on the exact CLR type: `uint[]`, `short[]`, `bool[]`, `decimal[]`, `int?[]`, jagged arrays and
   `List<T>` / `IReadOnlyList<T>` properties are refused (`NotSupportedException` naming the property) before anything is sent;
   mark them `[AoudaIgnore]`. In 0.9.0 every typed write of such a POCO threw `unsupported type 'Int32[]'`.
 - **Writes** take the same arrays: dictionary rows (as JSON; a row whose only array values are `byte[]` may go in a frame, as base64 text, with the same result), `UpdateAsync`, named-mutation arguments and
   `batchParam` rows. A NaN or infinity element is refused by the server (`AoudaRequestException`, status 400), and locally
-  (`ArgumentException`, before sending) in a `batchParam` row and on the write stream (array elements stay finite; a **scalar** `Double` or `Float32` column does read `NaN` and `±Infinity`,
-  **Query-3, next train**):
+  (`ArgumentException`, before sending) in a `batchParam` row and on the write stream (array elements stay finite; a **scalar** `Double` or `Float32` column does read `NaN` and `±Infinity`):
 
   ```text
   AoudaRequestException: Column 'D': Element 0 of the Double[] value is NaN; array elements must be finite numbers (NaN and ±Infinity are refused).
@@ -1098,7 +1097,7 @@ A `CreateBatchWriter` writer inherits the insert rule: a batch whose answer was 
 
 ## 8a) Subscriptions: which listener takes which
 
-(**Query-3, next train; breaking**) A **table subscription is a query spec** (ADR 0076 `D-16`): `client.SubscribeAsync(spec)` takes the spec
+(**breaking**) A **table subscription is a query spec** (ADR 0076 `D-16`): `client.SubscribeAsync(spec)` takes the spec
 `Query.From(…)…Build()` writes and sends `{ type: "subscribe", id, spec }`. The rows it delivers are the rows the spec's `where` (and its source's `filter`) admit, shaped
 by its `select`; its `orderBy` and `limit` shape the **snapshot** only. The server holds the spec to its **`Live` restriction**: a join, a `group`, a `having`, a `distinct`, a
 non-zero `offset`, an `after` and `now()` are refused `QUERY_STAGE_NOT_SUBSCRIBABLE` with the `Path` of the stage (`/spec/group`), and a
@@ -1140,7 +1139,7 @@ admit, as an HTTP query by the same credential does. `SubscribeAsync` is authori
 query `execute` on it), and the server re-reads the principal's statements on every subscribe. Every credential that works over HTTP on
 the database, a `_serverauth` principal's included, opens its socket too. Details: [Real-time Streaming](../guides/real-time.md#who-may-subscribe-and-what-a-subscription-sees).
 
-### Values in a subscription (**Query-3, next train; breaking**) {#values-in-a-subscription}
+### Values in a subscription (**breaking**) {#values-in-a-subscription}
 
 A subscription's rows have the SDK types of a query's ([Values in an answer](#values-in-an-answer)), on every subscription surface (table, named query, typed) and on every
 wire (JSON, MessagePack, long-poll), in the snapshot rows and in each change's `Row`, `PreviousRow` and `Key`:
@@ -1156,7 +1155,7 @@ form ends the subscription** with an `InvalidDataException` naming the column �
 shapes older servers sent. No converter or option is needed. Wire detail:
 [Real-time Streaming](../guides/real-time.md).
 
-### Notices: `truncated`, `loaded` and `Ended` (**Query-3, next train**) {#subscription-notices}
+### Notices: `truncated`, `loaded` and `Ended` {#subscription-notices}
 
 Besides snapshot and changes, a subscription delivers **notices** that name no row (ADR 0020 `CS-1` to `CS-6`): `horizon` and `range_delete` (a table with retention or a delete before a
 time), and now `truncated` and `loaded`. A `SubscriptionEvent` has `IsHorizon`, `IsRangeDelete`, `IsTruncated` and `IsLoaded`, and on every notice `Ended`; a `truncated` and a `loaded` event
@@ -1187,7 +1186,7 @@ await foreach (var evt in client.SubscribeAsync(spec, ct: ct))
 ### Subscribing across partitions
 
 On a partitioned table that requires a partition filter, a subscription that names no partition is refused with
-`PARTITION_FILTER_REQUIRED`. (**Query-3, next train; breaking**) The waiver is a member of the spec, **`from.crossPartitionAccess`**, the only way to ask on a table
+`PARTITION_FILTER_REQUIRED`. (**breaking**) The waiver is a member of the spec, **`from.crossPartitionAccess`**, the only way to ask on a table
 subscription: `Source.Table(t).WithCrossPartitionAccess()` in a spec, `RemoteTableQuery.WithCrossPartitionAccess()` on a table handle, or
 `SubscribeOptions.CrossPartitionAccess` on any of them (the client writes it into the spec's `from`). Any of them asks; **none cancels another**. The waiver travels with the spec on the `subscribe` message and
 again on every resubscribe after a reconnect (**BL-1227, 0.9.0**). A `cross_partition_access` member next to a `spec` is the retired shape and is refused
@@ -1232,7 +1231,7 @@ unconditional statement on a table other statements restrict is audited once per
 A named query that binds no partition key on a partitioned table is refused the same way, and takes the flag **per call**
 (**BL-1227, 0.9.0**): `NamedQueriesApi.ExecuteAsync(…, crossPartitionAccess: true)`,
 `new NamedQueryBatchInput(…, crossPartitionAccess: true)` for one batch item, and `SubscribeOptions.CrossPartitionAccess` on
-`NamedQueriesApi.SubscribeAsync`. A batch has no batch-wide switch. (**Query-3, next train**) The definition's author may set it on a
+`NamedQueriesApi.SubscribeAsync`. A batch has no batch-wide switch. The definition's author may set it on a
 source of the definition, as a standing waiver (`from.crossPartitionAccess`): it counts on both listeners, where the call's flag counts on
 the admin one only.
 
@@ -1360,7 +1359,7 @@ Console.WriteLine($"{client.ActiveConsumers} consumers on {client.ActiveServerSu
   subscribe refused `MQ_NOT_READY` (the query is still building) or `MQ_RESULT_REPLACED` (its result was replaced while the snapshot was
   starting; nothing was read) is sent again, fresh, after 250, 500, 1000, 2000 and 4000 ms — five times for each code between two
   snapshots that land —, then the `AoudaRequestException` with the code ends it. Before, the first refusal ended the subscription.
-- **A subscription that an `Ended` notice closed subscribes again** (**Query-3, next train**): the server unregisters the subscription before it sends the notice, so its place under
+- **A subscription that an `Ended` notice closed subscribes again**: the server unregisters the subscription before it sends the notice, so its place under
   the per-connection and per-identity caps is free and the new subscribe cannot meet `SUBSCRIPTION_LIMIT_EXCEEDED` for its own sake. It is sent fresh (no `resume_from`), and
   a consumer that joins the shared subscription meanwhile waits for the new snapshot. See [Notices](#subscription-notices).
 - **A stream's refusal carries the `Path`** of the spec member at fault, as an HTTP one does: an `AoudaRequestException` with the server's `ErrorCode` and `Path`
@@ -1455,6 +1454,38 @@ the client's session like `AUTH_REFRESH_TOKEN_INVALID`: the SDK clears its token
 realtime transports stop reconnecting — sign in again for that database. See
 [Sessions](../reference/http-api.md#sessions).
 
+### MFA and password reset (**Hub-1, next train**)
+
+A password sign-in of an account that holds an active factor answers an `aal1` session with `MfaRequired = true` and `MfaFactors`
+(`MfaFactor(Id, Type, MaskedPhone, Status, CreatedAt)`). Step it up with a challenge and a code; `VerifyFactorAsync` adopts the new
+`aal2` session and raises `TokensChanged` with `SignedIn`, as `SignInAsync` does:
+
+```csharp
+var result = await client.Auth.SignInAsync("alice@example.com", password);
+if (result.MfaRequired)
+{
+    var challenge = await client.Auth.ChallengeFactorAsync(result.MfaFactors![0].Id);
+    await client.Auth.VerifyFactorAsync(challenge.ChallengeId, codeFromTheAuthenticatorApp, deviceInfo: "Alice's laptop");
+}
+
+// Enrol a TOTP factor (needs an aal2 session): show TotpUri as a QR code, and the recovery codes once
+var enrolment = await client.Auth.EnrollTotpFactorAsync();
+var first = await client.Auth.ChallengeFactorAsync(enrolment.FactorId);
+await client.Auth.VerifyFactorAsync(first.ChallengeId, firstCode); // activates the factor
+var factors = await client.Auth.ListFactorsAsync();
+await client.Auth.RemoveFactorAsync(enrolment.FactorId);          // needs an aal2 session too
+```
+
+An `aal1` session's `EnrollTotpFactorAsync` or `RemoveFactorAsync` throws `AoudaAuthenticationException` with `ErrorCode`
+`AUTH_MFA_STEP_UP_REQUIRED`. `RequestPasswordResetAsync(email)` asks for a code by e-mail and completes the same way whether or not the address
+is known; `ResetPasswordAsync(email, code, newPassword)` sets the password, ends every session of the user and adopts the new one (an `aal1`
+session when the user holds an active factor: check `ListFactorsAsync()` and step up). A wrong or spent code throws with
+`AUTH_RESET_TOKEN_INVALID`, `AUTH_RESET_TOKEN_EXPIRED` or `AUTH_RESET_TOKEN_EXHAUSTED`. These seven calls are for an app's users: a
+client built with a key and holding no session, and a client of the server's own auth, throw `InvalidOperationException` before any
+request. No exception they
+throw carries the code, the password or the session's token. `TotpEnrollment.ToString()` leaves out the URI, the secret and the
+recovery codes.
+
 ---
 
 ## 8c) Formula tables (**ADR 0072, 0.14.0**)
@@ -1519,7 +1550,7 @@ var profit = Formula.FromValue(rows.Single(r => (string)r["Field"]! == "Profit")
 - **Why a cell has the value it has:** `await pnl.ExplainAsync("value", ("Field", "Margin"), ("Period", 2026L))` (or with a key dictionary,
   on a typed table too) re-evaluates the cell and returns a `FormulaExplainResponse`: its `Kind`, `Formula`, each of its `References` with
   its resolved key and current value, the `Value` or the `Reason` it has none, the `StoredValue`, and the cells that read it (`ReadBy`) —
-  only what the caller may read. (**Query-3, next train**) These values are handed on as the server sent them, and a decimal is its **string at the column's scale** (`"0.00"`, `"-830.00"`),
+  only what the caller may read. These values are handed on as the server sent them, and a decimal is its **string at the column's scale** (`"0.00"`, `"-830.00"`),
   never a number; a read through `QueryAsync` gives a `Decimal(18,2)` value as a `decimal`, and a driven column typed wider than 28 digits as a `Decimal128` (see [Values in an answer](#values-in-an-answer)).
 - **Subscribing** is the ordinary `SubscribeAsync` on the table: after an input edit it yields the input's change and then each formula row
   that changed, once. A subscription row's `Timestamp`, `Date` and decimal cells are typed as a query's are ([Values in a subscription](#values-in-a-subscription)); its other cells, a formula's JSON
@@ -1530,11 +1561,11 @@ catching it:
 
 | Code (status) | Exception |
 |---|---|
-| `FORMULA_COLUMN_INVALID`, `FORMULA_INVALID`, `FORMULA_REFERENCE_INVALID`, `FORMULA_REFERENCE_NOT_PRIMARY_KEY`, `FORMULA_CYCLE`, `FORMULA_DEPTH_EXCEEDED`, `FORMULA_LIMIT_EXCEEDED`, `FORMULA_OVERRIDE_INVALID`, `FORMULA_EVALUATE_TOO_LARGE`, `SCENARIO_TABLE_INVALID` (**BL-2063, next train**) (400); `FORMULA_REFERENCE_NOT_READABLE` (403); `FORMULA_VALUE_WRITE_REFUSED`, `FORMULA_TABLE_REFERENCED`, `SCENARIO_LIVE_LIMIT` (**BL-2063, next train**) (409) | `AoudaFormulaRefusedException` (an `AoudaRequestException`), with `Kind` a `FormulaErrorKind`: `ColumnInvalid`, `Invalid`, `ReferenceInvalid`, `ReferenceNotPrimaryKey`, `Cycle`, `DepthExceeded`, `LimitExceeded`, `OverrideInvalid`, `EvaluateTooLarge`, `ScenarioTableInvalid` (**BL-2063, next train**), `ReferenceNotReadable`, `ValueWriteRefused`, `TableReferenced`, `ScenarioLiveLimit` (**BL-2063, next train**) |
+| `FORMULA_COLUMN_INVALID`, `FORMULA_INVALID`, `FORMULA_REFERENCE_INVALID`, `FORMULA_REFERENCE_NOT_PRIMARY_KEY`, `FORMULA_CYCLE`, `FORMULA_DEPTH_EXCEEDED`, `FORMULA_LIMIT_EXCEEDED`, `FORMULA_OVERRIDE_INVALID`, `FORMULA_EVALUATE_TOO_LARGE`, `SCENARIO_TABLE_INVALID` (400); `FORMULA_REFERENCE_NOT_READABLE` (403); `FORMULA_VALUE_WRITE_REFUSED`, `FORMULA_TABLE_REFERENCED`, `SCENARIO_LIVE_LIMIT` (409) | `AoudaFormulaRefusedException` (an `AoudaRequestException`), with `Kind` a `FormulaErrorKind`: `ColumnInvalid`, `Invalid`, `ReferenceInvalid`, `ReferenceNotPrimaryKey`, `Cycle`, `DepthExceeded`, `LimitExceeded`, `OverrideInvalid`, `EvaluateTooLarge`, `ScenarioTableInvalid`, `ReferenceNotReadable`, `ValueWriteRefused`, `TableReferenced`, `ScenarioLiveLimit` |
 | `FORMULA_TOKEN_REQUIRES_PRIMARY` (421) | `AoudaFormulaTokenRequiresPrimaryException` (an `AoudaMisdirectedRequestException`): read from the primary |
-| `FORMULA_NOT_MAINTAINED` (503) | `AoudaFormulaNotMaintainedException` (an `AoudaServiceUnavailableException`): **not retried** and not counted against the circuit breaker; it is the node's state, not overload. (**BL-2063, next train**) Also what a replica answers to an evaluation |
+| `FORMULA_NOT_MAINTAINED` (503) | `AoudaFormulaNotMaintainedException` (an `AoudaServiceUnavailableException`): **not retried** and not counted against the circuit breaker; it is the node's state, not overload. Also what a replica answers to an evaluation |
 
-### What-if evaluation (**BL-2063, next train**)
+### What-if evaluation {#what-if-evaluation-bl-2063-next-train}
 
 `client.EvaluateAsync(…)` answers *what would change if these cells held these values?* and **writes nothing** — no row, no event, no
 consistency token moves ([the guide](../guides/formulas.md#what-if-evaluate-without-writing); the route and every field:
@@ -1572,11 +1603,11 @@ var tax = both.Sets.Single(s => s.Name == "typed").Changed.Single();   // Tax: 8
   `.WithBasedOn(null)` says it was null; **not calling it says nothing** and `Stale` is `null`. An override is immutable: `WithBasedOn`
   returns a copy.
 - **Values.** Give the value as the column holds it: a `decimal` (or a `Decimal128` past its range) for a `Decimal` column — the answer's
-  `JsonElement` sent back as it is works too (**Query-3 S03o, next train**) — and never more decimals than the column's scale: nothing is rounded. A `double.NaN` is sent as the text `"NaN"` and judged by the server.
+  `JsonElement` sent back as it is works too — and never more decimals than the column's scale: nothing is rounded. A `double.NaN` is sent as the text `"NaN"` and judged by the server.
 - **The answer.** `FormulaEvaluateSetResponse` — `Name`, `Position` (a consistency token's text), `Changed` (`Table`, `Key`, `Column`, `Stored`,
   `Value`, `Reason`, `Withheld`, `Explain`) and `Overrides` (`Table`, `Key`, `Column`, `Value`, `Stored`, `Stale`, `FormulaCell`). The several-set
   overload answers a `FormulaEvaluateResponse` with `Sets`, one per set, in order. `Stored`, `Value` and the key values are `JsonElement`s written by the
-  cell's type, as `explain` writes them (**Query-3 S03o, next train**): a `Decimal` is a **string at the column's scale** (`"400.00"`;
+  cell's type, as `explain` writes them: a `Decimal` is a **string at the column's scale** (`"400.00"`;
   `Decimal128.Parse(element.GetString())` reads every digit of a `Decimal(38,4)`), a `Date` ISO text. `ScenarioOverrideSetAnswer` and
   `ScenarioKeepAnswer` write theirs the same way. A
   `Value` is null when the cell would have none, with a `Reason` when something went wrong (`"division by zero."`).
@@ -1588,7 +1619,7 @@ var tax = both.Sets.Single(s => s.Name == "typed").Changed.Single();   // Tax: 8
   a row the caller may not read is `OverrideInvalid`, exactly as a missing row is; an override naming a **table** the caller may not read is that
   table's policy refusal (`403 AUTH_POLICY_DENIED`), as a read of it is.
 
-### Stored scenarios (**BL-2063, next train**)
+### Stored scenarios {#stored-scenarios-bl-2063-next-train}
 
 `client.Scenario(table, name)` is a draft the database keeps — the rows of a **scenario table** that carry one scenario's name — with four calls
 that map one to one onto the routes ([the guide](../guides/formulas.md#scenarios-a-draft-the-database-keeps); every field:
@@ -1654,7 +1685,7 @@ await client.Scenario("drafts", "low").DiscardAsync();     // deletes that scena
   `Unconditional`, `Code`, `Reason`) and `Invalid`. A `Stale` or `Refused` override **stays in the scenario**; others may read figures computed from
   a partly kept scenario; a Keep that fails midway leaves the overrides it kept kept. **Keep again continues** and never writes a value twice.
   Check the answer: a Keep that returns has not necessarily kept everything. A Keep that **fails after some of its writes landed** is
-  `500 WRITE_APPLIED_RESPONSE_FAILED` (an `AoudaException` with that `ErrorCode` and `StatusCode` 500; **BL-2063, next train**): the earlier writes are applied, it is **not**
+  `500 WRITE_APPLIED_RESPONSE_FAILED` (an `AoudaException` with that `ErrorCode` and `StatusCode` 500): the earlier writes are applied, it is **not**
   re-sent for you — call `KeepAsync` again. One that fails before any write is a capacity refusal the SDK re-sends.
 - **Writes are never re-sent after an outcome that proves nothing** (a timeout, a connection lost after the request went out, a plain 503): the
   call throws, and you call it again. That is safe for `KeepAsync` and `DiscardAsync`, by the design above; **not blindly for `SetAsync`**: a set
@@ -1666,7 +1697,7 @@ await client.Scenario("drafts", "low").DiscardAsync();     // deletes that scena
   (name private drafts apart); a table that is not a scenario table is `AoudaFormulaRefusedException` with `Kind` `ScenarioTableInvalid` from
   `SetAsync`, `DiscardAsync` and `KeepAsync`, and `OverrideInvalid` from `EvaluateAsync` (the evaluation's refusal of a set).
 
-### Live scenarios (**BL-2063, next train**)
+### Live scenarios {#live-scenarios-bl-2063-next-train}
 
 A **live** scenario table is one whose scenarios the formula maintainer keeps **computed**, in a values table you read and subscribe to like any table
 ([the guide](../guides/formulas.md#live-scenarios-the-values-table); every wire fact is in the [HTTP reference](../reference/http-api.md#live-scenario-tables)). The handle above is
@@ -1823,8 +1854,8 @@ handles (namespace `Aouda.Client` unless noted):
 | `AoudaException` | Any other status — a `500`, a `413`, a `429` other than `SERVER_AT_CAPACITY`, a `507 DISK_FULL` (the write was not applied; the client does not re-send it) — with `StatusCode` set. |
 | `CircuitBreakerOpenException` | The circuit breaker is open; the call was not attempted. |
 | `ArgumentException` | A column batch failed `Validate()` (§6), or a factory refused its input (a decimal with too many places, a bitmap too short), or a row held a `byte[]` for a column that is neither `Byte[]` nor `String` (§6). Nothing was sent for that batch or row. |
-| `InvalidDataException` (`System.IO`) (**Query-3, next train**) | A cell is not its type's form, so the answer is not read: a tick number in a `Timestamp` column, a day number in a `Date` column, a number in a decimal column, a string in a float column other than `"NaN"`, `"Infinity"` or `"-Infinity"`. The message names the column. In a subscription it ends the stream ([Values in a subscription](#values-in-a-subscription)). |
-| `OverflowException` (**Query-3, next train**) | A `Decimal128` read into a `decimal` property holds more than `System.Decimal` can hold exactly; the message names the column. Nothing is rounded: map the column to `Decimal128` ([Values in an answer](#values-in-an-answer)). |
+| `InvalidDataException` (`System.IO`) | A cell is not its type's form, so the answer is not read: a tick number in a `Timestamp` column, a day number in a `Date` column, a number in a decimal column, a string in a float column other than `"NaN"`, `"Infinity"` or `"-Infinity"`. The message names the column. In a subscription it ends the stream ([Values in a subscription](#values-in-a-subscription)). |
+| `OverflowException` | A `Decimal128` read into a `decimal` property holds more than `System.Decimal` can hold exactly; the message names the column. Nothing is rounded: map the column to `Decimal128` ([Values in an answer](#values-in-an-answer)). |
 
 Bulk load adds its own (namespace `Aouda.Client.Exceptions`):
 

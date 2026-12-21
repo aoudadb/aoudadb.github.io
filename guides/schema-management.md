@@ -116,7 +116,7 @@ Config and env vars (e.g. `AOUDA_SERVER`, `AOUDA_DATABASE`) work the same way as
 
 **Column evolution (P36):** changing a column's `type`, `nullable`, `primaryKey`, `references`, `default`, `description`, rename, or reorder is now an applyable **change** (not a warning). Safe type widening (e.g. `Int32` → `Int64`) is an instant metadata flip with read-time coercion; lossy conversions validate all values first, then flip and rewrite column files in the background (`GET …/jobs`).
 
-(**Durability-1, next train**) **A rename takes the table's definitions with it.** Renaming a **column** rewrites, in the same catalog change as the new name, every definition of the table that names it — derived expressions, checks, insert transforms (`tee` / `route` conditions), an edge table's source and destination columns, a memory filter — and other tables' `references` to it. Renaming a **table** rewrites other tables' (and its own) `references` to it and every `tee` / `route` transform whose `to` is it. A crash recovery, a point-in-time restore across the rename and a replica end with the same definitions: the rewrite is a function of the catalog and the rename, not of anything logged beside it. A definition stored **outside** the catalog is not rewritten, so a rename is **refused** while one names the column or the table — `409 COLUMN_RENAME_REFERENCED` / `409 TABLE_RENAME_REFERENCED`, naming each definition, nothing changed: a materialized query (or, for a table, its result), a named query or named mutation, an access-policy statement. In a declared schema the refused rename is that change's `Failed` entry, a dry run included, so `apply` refuses the document before applying anything; drop or redefine each definition, rename, then create them again by the new name. See [the HTTP reference](../reference/http-api.md#patch-apidatabasesdbtablesnamecolumnscolumnname). Writes to the table in flight finish before a column rename takes its gate and new ones wait for it; a rename refuses, changing nothing, if a write stays open for 5 s.
+**A rename takes the table's definitions with it.** Renaming a **column** rewrites, in the same catalog change as the new name, every definition of the table that names it — derived expressions, checks, insert transforms (`tee` / `route` conditions), an edge table's source and destination columns, a memory filter — and other tables' `references` to it. Renaming a **table** rewrites other tables' (and its own) `references` to it and every `tee` / `route` transform whose `to` is it. A crash recovery, a point-in-time restore across the rename and a replica end with the same definitions: the rewrite is a function of the catalog and the rename, not of anything logged beside it. A definition stored **outside** the catalog is not rewritten, so a rename is **refused** while one names the column or the table — `409 COLUMN_RENAME_REFERENCED` / `409 TABLE_RENAME_REFERENCED`, naming each definition, nothing changed: a materialized query (or, for a table, its result), a named query or named mutation, an access-policy statement. In a declared schema the refused rename is that change's `Failed` entry, a dry run included, so `apply` refuses the document before applying anything; drop or redefine each definition, rename, then create them again by the new name. See [the HTTP reference](../reference/http-api.md#patch-apidatabasesdbtablesnamecolumnscolumnname). Writes to the table in flight finish before a column rename takes its gate and new ones wait for it; a rename refuses, changing nothing, if a write stays open for 5 s.
 
 **Still warnings only:** changing table `clusterColumns` (and Vector/MdVector type changes). Those require dropping and re-creating the table (or a future migration phase).
 
@@ -146,7 +146,7 @@ That’s it. Your schema is now in code, and you can run diff/apply in CI/CD. Se
 ## Materialized queries in the schema file
 
 Materialized queries are declared under a top-level `materializedQueries` map, keyed by name. The name **is** the identity, and it is also the result table you query.
-(**Query-3, next train**) An entry is a query **spec** plus its settings: the spec says what is kept, and the server derives the kind of result from the spec's shape.
+An entry is a query **spec** plus its settings: the spec says what is kept, and the server derives the kind of result from the spec's shape.
 
 ```json
 {
@@ -313,7 +313,7 @@ Then add `"$schema": "https://aouda.io/schema/v1.json"` at the top and set `data
 
 `InferenceMode` decides one thing: what an insert into a missing table does. See [Schema evolution](schema.md#schema-evolution)
 and [ADR 0019](https://github.com/aoudadb/aouda/blob/main/docs/decisions/0019-declarative-schema-management.md) (its inference table is superseded by
-[ADR 0020](https://github.com/aoudadb/aouda/blob/main/docs/decisions/0020-real-time-streaming.md) `CS-9`–`CS-11`). With **`Off`** (the default; **BL-1179, next train**):
+[ADR 0020](https://github.com/aoudadb/aouda/blob/main/docs/decisions/0020-real-time-streaming.md) `CS-9`–`CS-11`). With **`Off`** (the default):
 
 - Inserts to a **non-existent table** return `404`.
 - **New tables** must be created by running `schema apply` (or by direct DDL).
@@ -322,7 +322,7 @@ and [ADR 0019](https://github.com/aoudadb/aouda/blob/main/docs/decisions/0019-de
 **`Inferred`** and **`Open`** create a missing table from the first insert's rows, with that `schemaEvolution`. That helps in development. It does not suit an
 environment whose tables the file owns.
 
-**What keeps a client from changing a table the file owns is the table's `schemaEvolution`, which is `declarative` for every table the file declares** (**BL-1179, next train**;
+**What keeps a client from changing a table the file owns is the table's `schemaEvolution`, which is `declarative` for every table the file declares** (
 a table's `schemaEvolution` in the file says otherwise). Dropping or renaming the table, changing its options, its policy's temperature or retention, and adding, altering,
 reordering or dropping a column are all answered `409 SCHEMA_EVOLUTION_FORBIDDEN`, and so is a write that names a column the table lacks. Residency tuning (`memoryRowCap` and the
 rest) is not in the file, and it stays open. It replaces the lock of **BL-1177, 0.7.1**, which was `400 DECLARATIVE_SCHEMA_DDL_FORBIDDEN`. A `schema apply` that names a table adopts the

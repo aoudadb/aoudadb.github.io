@@ -40,7 +40,7 @@ a safe fraction from detected host memory whether or not you have replicas — s
 
 | Concern | `Replicate` (default) | `DoNotReplicate` (single-node profile) |
 |---|---|---|
-| Bulk-load WAL frames | Written for every `strict` load | Written for every `strict` load too — one table or several; **no setting elides them** (**BL-1724, next train**: the load's `replicationMode` option, whose `skipReplication` wrote them too, is removed). An `os` load, and a load into a database without a WAL, write none |
+| Bulk-load WAL frames | Written for every `strict` load | Written for every `strict` load too — one table or several; **no setting elides them** (the load's `replicationMode` option, whose `skipReplication` wrote them too, is removed). An `os` load, and a load into a database without a WAL, write none |
 | Replication streaming | Runs for this database | Not started for this database |
 | Per-table replication override | May be enabled | Rejected — a table cannot opt into replication while its database has it disabled |
 
@@ -87,7 +87,7 @@ and of [Replication and Clustering](replication.md). The steps are:
    process.
 4. After reopen: replication streaming starts for that database.
 
-(**Replication-Build-2, next train**) The order matters, and membership is configured, not joined:
+The order matters, and membership is configured, not joined:
 
 1. Set `ReplicationMode: Replicate` on each database that should replicate **while the node is still standalone** (steps 2–3 above). On a
    replica-set member a database's mode cannot change — `409 REPLICATION_MODE_CHANGE_REFUSED`; drop the database and create it again in the

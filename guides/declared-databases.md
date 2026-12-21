@@ -36,11 +36,11 @@ member, with its type, is the [reference](../reference/declaration.md#databasesn
 | `maxMemoryShareBytes` | integer | none | Cap on this database's share of the memory budget; none, or not negative |
 | `memoryWeight` | number | `1` | Relative weight when the budget is divided; positive |
 | `defaultTemperature` | string | `"Auto"` | `"Auto"`, `"HotOnly"` or `"ColdPreferred"` for new tables |
-| `schemaEvolution` | string | `"declarative"` | `"declarative"`, `"inferred"` or `"open"`: the [schema-evolution setting](schema.md#schema-evolution) a table created here without one takes (**BL-1179, next train**). A table keeps the setting it was created with; changing this changes no existing table |
+| `schemaEvolution` | string | `"declarative"` | `"declarative"`, `"inferred"` or `"open"`: the [schema-evolution setting](schema.md#schema-evolution) a table created here without one takes. A table keeps the setting it was created with; changing this changes no existing table |
 | `replicationMode` | string | `"Replicate"` | `"Replicate"` or `"DoNotReplicate"` |
 | `writeConcern` | string | `"One"` | `"One"`, `"Majority"` or `"All"` |
 | `writeConcernTimeoutMs` | integer | `5000` | How long to wait for acknowledgements; at least `100` |
-| `onWriteConcernTimeout` | string | unset: `Fail` on a replica-set member, `DegradeAndLog` on a standalone (**w:majority by membership, next train**) | `"Fail"`, `"Degrade"` or `"DegradeAndLog"` |
+| `onWriteConcernTimeout` | string | unset: `Fail` on a replica-set member, `DegradeAndLog` on a standalone | `"Fail"`, `"Degrade"` or `"DegradeAndLog"` |
 
 The environment that selects a schema file's overlay is no longer a member of the entry: it is the process setting
 `Aouda:Environment` (`--env`, `AOUDA_ENVIRONMENT`), one for the whole server. The old `MaxMemoryBytes`, `EnableWal` and

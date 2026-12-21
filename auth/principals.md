@@ -24,7 +24,7 @@ A principal is who is acting. There is no type field. A person is a principal wh
 
 ### Finding a principal
 
-(**BL-2102, next train**) `GET /api/auth/{authDatabase}/principals` answers one page of at most `limit` principals (default 100, at most 1 000), in the order of the name compared without regard to case, with the `total` the filters select and a `nextCursor` for the next page. It filters by `q` (name or description, a substring, without regard to case), `id` (repeatable, at most 100), `role`, `source` and `disabled`. To turn a principal id into its name, ask for that `id`; do not list everyone. A caller without `manage` on `<auth>/principal/*` is refused whatever it asks, and learns nothing about which principals exist. The parameters and refusals are in the [HTTP API](../reference/http-api.md#principal-list); the SDKs' calls are `principals.list(options)` (TypeScript) and `client.Access.ListPrincipalsAsync(authDatabase, options)` (.NET).
+`GET /api/auth/{authDatabase}/principals` answers one page of at most `limit` principals (default 100, at most 1 000), in the order of the name compared without regard to case, with the `total` the filters select and a `nextCursor` for the next page. It filters by `q` (name or description, a substring, without regard to case), `id` (repeatable, at most 100), `role`, `source` and `disabled`. To turn a principal id into its name, ask for that `id`; do not list everyone. A caller without `manage` on `<auth>/principal/*` is refused whatever it asks, and learns nothing about which principals exist. The parameters and refusals are in the [HTTP API](../reference/http-api.md#principal-list); the SDKs' calls are `principals.list(options)` (TypeScript) and `client.Access.ListPrincipalsAsync(authDatabase, options)` (.NET).
 
 ## Auth databases
 
@@ -101,7 +101,7 @@ It works with `"enabled": false`: password self-signup and issuer sign-in are se
 
 An attribute is a named list of values on a principal. A statement's `where` reads it as `attributes.<name>`. A name matches `^[a-z][a-z0-9_]{0,62}$`. Values are strings and numbers; a boolean is refused. Caps are enforced when the attribute is written (`400 AUTH_ATTRIBUTE_CAP`): at most 1 000 values in one attribute and 5 000 across a principal.
 
-`PATCH …/principals/{name}` with `attributes` replaces them all. To add or remove values of one attribute without losing another writer's change, use `PATCH …/principals/{name}/attributes/{attr}` with `{ "add": [...], "remove": [...] }` ([Attribute values](../reference/http-api.md#attribute-values); **BL-2104, next train**). The server applies it to the stored value, as a set. Either route needs `manage` on the principal and coverage of everything the principal holds ([Grant only what you hold](authorization.md#grant-only-what-you-hold)).
+`PATCH …/principals/{name}` with `attributes` replaces them all. To add or remove values of one attribute without losing another writer's change, use `PATCH …/principals/{name}/attributes/{attr}` with `{ "add": [...], "remove": [...] }` ([Attribute values](../reference/http-api.md#attribute-values)). The server applies it to the stored value, as a set. Either route needs `manage` on the principal and coverage of everything the principal holds ([Grant only what you hold](authorization.md#grant-only-what-you-hold)).
 
 A missing attribute, a value that cannot be bound, or several values under a scalar operator match **no row**. They do not match every row.
 
@@ -115,7 +115,7 @@ A role is a named bundle of statements in one auth database. Names are unique wi
 | `writer` | `read`, `write` and `delete` on `*/table/*`; `execute` on `*/query/*` and `*/mutation/*` |
 | `reader` | `read` on `*/table/*`; `execute` on `*/query/*` |
 
-None of the three reaches a table of an auth database: a wildcard (`*`, `*/table/*`) does not match one, only a statement that names the auth database does, and even then the data routes do not write it or read a table that holds a secret (**BL-2107, next train**; [Auth databases' tables](authorization.md#auth-databases-tables)). `admin` still manages principals, roles and keys through `/api/auth/{authDatabase}/…`.
+None of the three reaches a table of an auth database: a wildcard (`*`, `*/table/*`) does not match one, only a statement that names the auth database does, and even then the data routes do not write it or read a table that holds a secret ([Auth databases' tables](authorization.md#auth-databases-tables)). `admin` still manages principals, roles and keys through `/api/auth/{authDatabase}/…`.
 
 A role you declare is `source: declared` and is edited in `aouda.json`. A role created through the API is `source: runtime`. The built-in names cannot be declared again (`409 AUTH_BUILTIN_READ_ONLY` on a write).
 
@@ -138,4 +138,4 @@ Setup mode is how the first operator is created on a data directory that has nev
 
 ## Password
 
-Password, reset and MFA mechanics are in [Setup and flows](setup.md). An administrator sets a principal's password, sends it an invite and administers its phone MFA factors under `/api/auth/{authDatabase}/principals/{name}/…`, by name, for an application auth database and `_serverauth` alike (MFA: application auth databases only): [Administering a principal's account](../reference/http-api.md#principal-account) (**BL-2106, next train**; the old `…/auth/admin/users/{id}/…` routes are gone). Only a principal named by an email takes a password. The actor is a principal, recorded in the audit log.
+Password, reset and MFA mechanics are in [Setup and flows](setup.md). An administrator sets a principal's password, sends it an invite and administers its phone MFA factors under `/api/auth/{authDatabase}/principals/{name}/…`, by name, for an application auth database and `_serverauth` alike (MFA: application auth databases only): [Administering a principal's account](../reference/http-api.md#principal-account) (the old `…/auth/admin/users/{id}/…` routes are gone). Only a principal named by an email takes a password. The actor is a principal, recorded in the audit log.

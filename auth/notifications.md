@@ -26,8 +26,8 @@ Application Auth uses server-level notification services:
 - OTPs are **never** stored in plain text on disk. With the default null provider, OTPs **do not** appear in server logs (only "email not sent" / "SMS not sent" warnings).
 - With the **`capture` provider** (Studio/API-settable, recommended for Windows Service / local Studio testing), OTPs are written to a bounded **in-memory outbox** and Warning logs — retrieve via Studio or `GET /admin/notifications/outbox`. See [§5](#5-capture-provider-local-outbox--studio).
 - With the **`console` provider** (env-only interim for CLI/CI/Event Viewer), OTPs and full message content are written to server stdout — see [§6](#6-console-provider-cli--event-viewer-interim).
-- Admin password override (`PUT /api/auth/{authDatabase}/principals/{name}/password`, **BL-2106, next train**) remains available for bootstrap without OTP.
-- (**BL-2106, next train**) A `_serverauth` invite (`POST /api/auth/_serverauth/principals/{name}/invite`) goes through the same email service, so with `capture` or `console` its code reaches the outbox or stdout too. That code sets a **server operator's** password at `POST /api/auth/reset-password` for 15 minutes, so anyone who can read the outbox (`manage` on `server`) or the server's stdout can take the invited account. Use these providers only where that is acceptable.
+- Admin password override (`PUT /api/auth/{authDatabase}/principals/{name}/password`) remains available for bootstrap without OTP.
+- A `_serverauth` invite (`POST /api/auth/_serverauth/principals/{name}/invite`) goes through the same email service, so with `capture` or `console` its code reaches the outbox or stdout too. That code sets a **server operator's** password at `POST /api/auth/reset-password` for 15 minutes, so anyone who can read the outbox (`manage` on `server`) or the server's stdout can take the invited account. Use these providers only where that is acceptable.
 
 **What needs which channel:**
 
@@ -174,7 +174,7 @@ Email content depends on whether `InviteUrl` / `PasswordResetUrl` are configured
 | Flow | Trigger | Subject | Body |
 |------|---------|---------|------|
 | Password reset | `POST .../auth/request-password-reset` | `Reset your {FromName} password` | Link to reset page + manual-entry code + 15-minute expiry note |
-| Invite | `POST /api/auth/{authDatabase}/principals/{name}/invite` on an application auth database (**BL-2106, next train**) | `You've been invited to {FromName}` | Link to set-password page + manual-entry code + 15-minute expiry note |
+| Invite | `POST /api/auth/{authDatabase}/principals/{name}/invite` on an application auth database | `You've been invited to {FromName}` | Link to set-password page + manual-entry code + 15-minute expiry note |
 
 Example invite email body:
 
@@ -199,7 +199,7 @@ This code expires in 15 minutes. If you did not expect this invitation, ignore t
 
 Both flows use the same 6-digit OTP and `POST .../auth/reset-password` to complete the password change.
 
-**An invite to `_serverauth`** (**BL-2106, next train**) never carries the link, configured or not: `InviteUrl` is an application's set-password page, which redeems at the application's `reset-password` and cannot redeem a server operator's code (and its URL would carry the code to that page). Its subject is `You've been invited — set your server password`; its body is the code, how to redeem it (`POST /api/auth/reset-password` with `{ "email", "otp", "newPassword" }`, then `POST /api/auth/signin`) and the 15-minute expiry note. See [Redeem an invite](../reference/http-api.md#redeem-an-invite).
+**An invite to `_serverauth`** never carries the link, configured or not: `InviteUrl` is an application's set-password page, which redeems at the application's `reset-password` and cannot redeem a server operator's code (and its URL would carry the code to that page). Its subject is `You've been invited — set your server password`; its body is the code, how to redeem it (`POST /api/auth/reset-password` with `{ "email", "otp", "newPassword" }`, then `POST /api/auth/signin`) and the 15-minute expiry note. See [Redeem an invite](../reference/http-api.md#redeem-an-invite).
 
 ### 3.2 SendGrid setup checklist
 
