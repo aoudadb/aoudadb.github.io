@@ -73,7 +73,7 @@ nothing is lost, a named test in the repository proves it.
   zero. In both, the damaged frame **and every frame after it** are trimmed as a torn tail, and the database opens without them:
   acknowledged writes can be among them. The log does not record how far each write reached, which would settle both (BL-1749). Case 2
   logs a warning at the open (`[WAL] The active segment … ends in a torn write with an unwritten sector … trimmed at position …`); case 1
-  logs one, as every trimmed tail does, in the **next train** (Durability-1 S27), and nothing before it. After a crash such a line is
+  logs one, as every trimmed tail does, since Durability-1 S27, and nothing before it. After a crash such a line is
   expected, because a write that was cut off and never acknowledged reads the same; after a clean shutdown it is not: restore from a
   backup.
 - **The `os` power-loss statement is proved against a model of power loss**, not on a real disk. On a real disk the kernel can write some files
@@ -317,7 +317,7 @@ When you do not set durability knobs explicitly:
 - Write concern:
   - Database default `WriteConcern = One`.
   - Database default `WriteConcernTimeoutMs = 5000`.
-  - Database default timeout behavior `OnWriteConcernTimeout = DegradeAndLog` — (**w:majority by membership, next train**) unset, `Fail` on a replica-set member and `DegradeAndLog` on a standalone.
+  - Database default timeout behavior `OnWriteConcernTimeout = DegradeAndLog` — unset, `Fail` on a replica-set member and `DegradeAndLog` on a standalone.
   - Per-write override can be sent on DML protocol payloads.
 - Effective resolution precedence:
   1. Per-write override (`Insert/Update/Delete` request field)
@@ -467,7 +467,7 @@ _Replication is not supported in any release yet; this describes the code as it 
 | `ReplicationMode` | Database default | enum string | `Replicate` | `Replicate`, `DoNotReplicate` | Whether this database participates in WAL streaming replication. |
 | `WriteConcern` | Database default | enum string | `One` | `One`, `Majority`, `All` | `One` = primary ACK only (async replication); `Majority` = quorum of replicas; `All` = every configured replica must ACK. |
 | `WriteConcernTimeoutMs` | Database default | int | `5000` | `>=100` | Milliseconds to wait for replica ACKs before applying the timeout behavior. Validator enforces minimum of 100ms. |
-| `OnWriteConcernTimeout` | Database default | enum string | unset: `Fail` on a replica-set member, `DegradeAndLog` on a standalone (**w:majority by membership, next train**) | `Fail`, `Degrade`, `DegradeAndLog` | `Fail` = return an error to the caller; `Degrade` = return success without full ACKs; `DegradeAndLog` = same as `Degrade` but also writes a server warning log. |
+| `OnWriteConcernTimeout` | Database default | enum string | unset: `Fail` on a replica-set member, `DegradeAndLog` on a standalone | `Fail`, `Degrade`, `DegradeAndLog` | `Fail` = return an error to the caller; `Degrade` = return success without full ACKs; `DegradeAndLog` = same as `Degrade` but also writes a server warning log. |
 
 ### Engine/catalog durability model (`TableDurabilityOptions`)
 
@@ -479,7 +479,7 @@ _Replication is not supported in any release yet; this describes the code as it 
 | `WriteConcernTimeoutMs` | int | yes | `>=100`, `null` | Timeout override in milliseconds. `null` inherits the database default. |
 | `OnWriteConcernTimeout` | enum | yes | `Fail`, `Degrade`, `DegradeAndLog`, `null` | Timeout behavior override. `null` inherits the database default. Same semantics as the database-level setting. |
 
-(**w:majority by membership, next train**) On a replica-set member `Majority` means durable in the logs of ⌊N/2⌋ + 1 of the set's voting members, counted among the data-bearing ones and the primary included — fixed by the configuration, never by which replicas are connected — and `All` every data-bearing member; a primary demoted or shut down while a write waits answers it by its `OnWriteConcernTimeout` at once, never as achieved. (**BL-1167, next train**) On a database at durability `os`, `Majority` and `All` are refused — asked by a write, or set as the database's or a table's default — with `400 WRITE_CONCERN_UNSUPPORTED_FOR_DURABILITY`: an `os` member's writes are durable in the page cache only.
+On a replica-set member `Majority` means durable in the logs of ⌊N/2⌋ + 1 of the set's voting members, counted among the data-bearing ones and the primary included — fixed by the configuration, never by which replicas are connected — and `All` every data-bearing member; a primary demoted or shut down while a write waits answers it by its `OnWriteConcernTimeout` at once, never as achieved. On a database at durability `os`, `Majority` and `All` are refused — asked by a write, or set as the database's or a table's default — with `400 WRITE_CONCERN_UNSUPPORTED_FOR_DURABILITY`: an `os` member's writes are durable in the page cache only.
 
 Validation and invariants:
 - Table `Level = Strict` is invalid unless the database has a WAL (`strict` or `os`); `Level = Os` is always invalid (**Lead S26, 0.6.0**).

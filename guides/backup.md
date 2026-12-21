@@ -155,7 +155,7 @@ instant** (`targetTime`).
 
 - **Commit boundaries.** The log carries the time each commit happened, nothing finer: a transaction, a bulk load, a schema change, or
   an edge or vector write is each its own commit. A restore never lands in the middle of one, and a schema change is restored exactly
-  when it was acknowledged at or before the target (**Durability-1, next train**).
+  when it was acknowledged at or before the target.
 - **Rows buffered at the backup come back** (§2), and so do the buffered rows of tables created after it.
 - **Tables created after the backup come back** through any route — REST, a table an insert inferred, an edge table or a vector column,
   schema apply, Embedded — with one row per key.
@@ -179,13 +179,13 @@ instant** (`targetTime`).
   Restore to a target before that time, or from a backup taken after the load (**MqConverge, next train**). Before this train the
   restore staged the archive and was refused at the open.
   An `os` load made after the backup is **not** restored (BL-1717).
-- **A table without a primary key** restores exactly to every target (**Replication-Build-2, next train**): each of its rows keeps an
+- **A table without a primary key** restores exactly to every target: each of its rows keeps an
   identity wherever a flush, a merge or a bulk load puts it, and a delete or an update names its rows by it, so the restore applies it past
   any flush after the backup. (Before this train the restore was refused past the first delete or update of a row flushed, bulk-loaded or
   merged after the backup, `PITR_KEYLESS_DELETE_UNRESOLVED`; no server of this train sends that code.)
 - **Edge and vector writes** made after the target are not restored: each carries its own commit time, and the replay stops at the first
   one past the target.
-- **A table that changed inside the window comes back as it was at the target** (**Durability-1, next train**): a column added or made
+- **A table that changed inside the window comes back as it was at the target**: a column added or made
   nullable, a primary-key change, a widened column type, a dropped column and a derived column each apply at their own place in the log,
   as they did live. Before this release a restore across a column made nullable brought nulls back as zeros, one across a key change
   (or a widened key column) brought deleted rows back, and a widened or dropped column refused the restore — a primary-key column
@@ -193,10 +193,10 @@ instant** (`targetTime`).
   database quarantined; BL-1900).
   **Known limit:** a derived column whose expression was set and then cleared inside the window leaves the rows before it
   unrewritten (BL-1895).
-- **A point-in-time restore that did not finish is resumed** (**Durability-1, next train**). The replay runs at the database's next
+- **A point-in-time restore that did not finish is resumed**. The replay runs at the database's next
   open. When that open is cut short — a crash, a kill, a flush that fails at its end — the next open continues from where the replay
   stopped (it saves its progress with each schema change it applies), and nothing needs to be run again: the database stays out of
-  service until the replay is done. Every table resumes, keyless ones included (**Replication-Build-2, next train**: a keyless
+  service until the replay is done. Every table resumes, keyless ones included (a keyless
   table's delete names its rows by identity, so a replay that already flushed them still finds them; the refusal *The point-in-time
   restore cannot be resumed …* is gone). A restore killed in its last steps is repeated exactly: its control
   file (`PITR_TARGET`) is deleted durably, or the open is refused.
@@ -212,7 +212,7 @@ instant** (`targetTime`).
 - **WAL that covers the window.** The local WAL since the backup — bounded by write volume, not by days (`MaxSlotWalKeepBytes`) — or,
   past that, the **WAL archive** (`Aouda:Archive`, §6). A restore whose archive does not reach back to the backup's replay position is
   refused with `PITR_WINDOW_UNAVAILABLE` (409), never restored short. So is a restore whose archive holds a segment of the window that
-  is **not the whole segment** its manifest entry spans — cut short, damaged or longer (**Durability-1, next train**): the archive
+  is **not the whole segment** its manifest entry spans — cut short, damaged or longer: the archive
   worker proves a sealed segment whole before it uploads it and does not publish one that is not (nor anything after it, nor a record
   of the log as quiet past it), and the restore proves every archived segment of the window again as it stages it, the last included.
   Every database's window is checked before any engine stops or any file changes, so a refused window leaves every database as it
@@ -408,7 +408,7 @@ await client.admin.backup.setSchedule({ ...schedule, cronExpression: "0 2 * * *"
 ```
 
 The MCP `aouda_backup_restore` tool restores exactly only. Studio's backup page restores exact points; from the Studio release after 0.16.0 it also
-restores to a point in time, edits retention, previews a prune, labels an incomplete set and shows each error with its remedy (**BL-332, next train**).
+restores to a point in time, edits retention, previews a prune, labels an incomplete set and shows each error with its remedy.
 Point-in-time restore is available over HTTP, the CLI and both SDKs.
 
 **After a restore, a client's consistency tokens are ahead of the node.** A read that carries one answers `409 TOKEN_UNSATISFIED` until it is
@@ -426,7 +426,7 @@ store, or use a new client.
   was always `-1` (BL-1841).
 - **Health**: `GET /health/detailed` reports a backup component (read from the same record as `aouda.backup.last_success_age_ms`, so a server that restarted knows its last backup; `degraded` when the last backup failed and none has succeeded since, or the last success is older than `Aouda:Health:Thresholds:BackupIntervalHours`, `unhealthy` at twice that; `not_configured` before any backup) and an archive
   that is not advancing.
-- **A WAL segment that is not whole stops the archive in front of it** (**Durability-1, next train**). A sealed segment that is short,
+- **A WAL segment that is not whole stops the archive in front of it**. A sealed segment that is short,
   damaged or longer than its manifest entry is not archived, and nothing after it is; each pass tries again and reports it in the server
   log, in `archiveErrorsTotal` and in the archive slot's lag, which grows. The `archive` health component does **not** reliably show it
   (BL-1896: it judges counters shared by every database, and another database's clean pass hides one that fails). The window then stops
@@ -454,12 +454,12 @@ refused key (401 / 403) has the authentication envelope instead, and a `507 DISK
 | A branch could not be captured | `BACKUP_BRANCH_UNAVAILABLE` 409 | Repair or delete the branch the message names, retry |
 | A registered database is not open (listed in `Aouda:SkipDatabases`, or quarantined) | `BACKUP_DATABASE_NOT_OPEN` 409, naming it and why; no set is taken (it was `400 BACKUP_DESTINATION_UNAVAILABLE`) | Open it — take it out of `Aouda:SkipDatabases` and restart, or resolve its quarantine — or drop it, then retry |
 | Restore of a set taken before this release | `BACKUP_SET_INCOMPLETE` 409: the set has no completion record | Restore it with the build that took it, or take a new backup after the upgrade |
-| A set whose manifest is of another version | `BACKUP_MANIFEST_REFUSED` 400, `found=<n> expected=6 backup=<id> path=<manifest>` — every backup taken before the next train is `found=5` (**Replication-Build-1, next train**; a 0.17 backup is `found=4`) | Restore it with the build that took it |
+| A set whose manifest is of another version | `BACKUP_MANIFEST_REFUSED` 400, `found=<n> expected=6 backup=<id> path=<manifest>` — a 0.18 backup is `found=5` (a 0.17 backup is `found=4`) | Restore it with the build that took it |
 | Restore of a set one database failed | `BACKUP_SET_INCOMPLETE` 409 | Restore another set; a prune removes it |
 | A set record of another version | `BACKUP_SET_REFUSED` 400 | Restore with the build that took it |
 | A target at or before the backup, or in the future; or a PITR of an exact-restore-only set | `BACKUP_TARGET_TIME_INVALID` 400 | Pick a target after the set's last cut, or restore the set exactly |
 | The archive does not cover the window, or an archived segment of it is not the whole segment its entry spans (the message names the segment's seq and what was found), or the window replays a bulk load the archive holds no files for (the message names the job and its commit time; **MqConverge, next train**) | `PITR_WINDOW_UNAVAILABLE` 409 | Pick a target before the segment (or the load's commit), restore exactly, or point `--archive` at the archive's destination. Nothing was changed — unless the message ends *The database '…' refuses to open (RESTORE_INCOMPLETE) until a restore of it completes*: the staging found the segment after the database's backup files were restored. Restore it again (to an earlier target, exactly, or once the archive is whole) |
-| A point-in-time restore that cannot be resumed (a keyless table whose rows an interrupted open flushed before their deletes were read) | (**Replication-Build-2, next train**: no longer refused — such a delete names its rows by identity, which the flushed rows keep, and the next open resumes the restore) | Nothing: the next open resumes it |
+| A point-in-time restore that cannot be resumed (a keyless table whose rows an interrupted open flushed before their deletes were read) | (no longer refused — such a delete names its rows by identity, which the flushed rows keep, and the next open resumes the restore) | Nothing: the next open resumes it |
 | A schema change that cannot fit in one WAL segment | no code of its own: the route's error, a table create `500`, with *A catalog change of N bytes (F frames) cannot fit in a B-byte segment: a change is logged in one, which holds M bytes of it. Nothing was changed.* | Nothing was changed: the table, column or rule was not saved and nothing was logged. No route can reach this limit with the default 64 MB segment |
 | A bulk load committed before the target is not in the store | `PITR_BULK_LOAD_UNAVAILABLE` 409 | Restore before the load's commit (the message names the job) or from a later backup |
 | A damaged pending restore (`PITR_TARGET`) | `PITR_TARGET_REFUSED` | Run the restore again |
@@ -480,12 +480,12 @@ refused key (401 / 403) has the authentication envelope instead, and a `507 DISK
 
 ## 11. Formats and upgrading
 
-A backup carries its own format (`manifest.json`, version **6**, **Replication-Build-1, next train**: the database's `term` in place of
+A backup carries its own format (`manifest.json`, version **6**: the database's `term` in place of
 `fencingToken`, the WAL root's history with each epoch's writer (`walHistory`), and the database's logical `options` — durability,
 replication mode, write concern and its timeout and timeout behaviour, the internal and auth flags, the linked auth database — in
 place of `durabilityLevel`; a restore registers a database it did not know with them. The same manifest is a replica's bootstrap image.
 0.18 wrote version 5, with the definition stores; 0.17 wrote version 4). A build reads one version: an older backup is **listed**
-(`pitrEligible: false`) but cannot be restored — every backup taken before the next train is refused
+(`pitrEligible: false`) but cannot be restored — a 0.18 backup is refused
 `BACKUP_MANIFEST_REFUSED: found=5 expected=6 …` (take a new backup after upgrading), and a version-6 manifest that still carries
 `fencingToken` or `durabilityLevel` is refused by name (`found=fencingToken`); a 0.17
 backup is refused `found=4`, because it holds no definition and its restore would leave every

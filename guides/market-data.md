@@ -37,7 +37,7 @@ You cannot (data-plane restrictions):
 
 - Call `POST .../query` ad-hoc — 404 on the data-plane.
 - Create tables, MQs, or named queries via HTTP.
-- Use `crossPartitionAccess` — the data-plane listener ignores it from a caller. A named-query call accepts it only on the admin listener; a definition may carry `from.crossPartitionAccess: true` as its author's standing waiver, which is reviewed at apply. (**BL-1227, 0.9.0**; **Query-3, next train**)
+- Use `crossPartitionAccess` — the data-plane listener ignores it from a caller. A named-query call accepts it only on the admin listener; a definition may carry `from.crossPartitionAccess: true` as its author's standing waiver, which is reviewed at apply. (**BL-1227, 0.9.0**)
 - Select internal MQ accumulator columns (`_max_bid`, `_first_open_val`, …) — the `as` names of a materialized query's `group` and `select` are the public surface.
 
 **Admin / operator** paths (ingest servers, Studio, workflow services) are covered in the [Admin appendix](#admin-appendix) at the end of this guide.
@@ -254,7 +254,7 @@ All tables, materialized queries, and named queries for the market-data fixture 
 }
 ```
 
-(**Query-3, next train**) A materialized query and a named query are each a `spec`: the same [query spec](../reference/http-api.md#post-apidatabasesdbquery) an ad-hoc read takes, with no `database` (the declaring database's). A materialized query's spec is held to its `Maintainable` shapes (here a pick of one per key, and two aggregates over a time bucket or a ticker), and the engine derives its type from the spec: `latest_quote` is a LatestPerKey, the other two are Aggregates. A named query's spec has holes: a `param` node stands for a value, `ifParam` makes a conjunct optional, and `limit` / `offset` are `{"type": "param"}` nodes whose declaration has a `max`. A body of the retired shape (a `type` / `sourceTable` / `groupBy` / `computed` MQ, a named query with a top-level `table` / `where`, `whenParamPresent`, `limitParam` / `offsetParam`) is refused `400 QUERY_FORM_RETIRED`, naming the member.
+A materialized query and a named query are each a `spec`: the same [query spec](../reference/http-api.md#post-apidatabasesdbquery) an ad-hoc read takes, with no `database` (the declaring database's). A materialized query's spec is held to its `Maintainable` shapes (here a pick of one per key, and two aggregates over a time bucket or a ticker), and the engine derives its type from the spec: `latest_quote` is a LatestPerKey, the other two are Aggregates. A named query's spec has holes: a `param` node stands for a value, `ifParam` makes a conjunct optional, and `limit` / `offset` are `{"type": "param"}` nodes whose declaration has a `max`. A body of the retired shape (a `type` / `sourceTable` / `groupBy` / `computed` MQ, a named query with a top-level `table` / `where`, `whenParamPresent`, `limitParam` / `offsetParam`) is refused `400 QUERY_FORM_RETIRED`, naming the member.
 
 Key design decisions:
 
@@ -330,7 +330,7 @@ Authorization: Bearer <session-token>
 { "args": { "tickers": ["AAPL", "MSFT"], "source": "nasdaq" } }
 ```
 
-Response includes `totalMatches` (from `count: true`), `columns`, `types`, `rowCount`, and columnar `data`. (**Query-3, next train**) A decimal is a **string** at its column's scale, never a number: `bid` and `ask` are `Decimal(18,2)`, so `"153.00"`, and `time` is a `Timestamp`, ISO text in UTC (`"2023-11-15T10:00:00Z"`). Cut down, from the fixture's `expected.json`:
+Response includes `totalMatches` (from `count: true`), `columns`, `types`, `rowCount`, and columnar `data`. A decimal is a **string** at its column's scale, never a number: `bid` and `ask` are `Decimal(18,2)`, so `"153.00"`, and `time` is a `Timestamp`, ISO text in UTC (`"2023-11-15T10:00:00Z"`). Cut down, from the fixture's `expected.json`:
 
 ```json
 {
@@ -355,7 +355,7 @@ Response includes `totalMatches` (from `count: true`), `columns`, `types`, `rowC
   "args": { "tickers": ["AAPL", "MSFT"], "source": "nasdaq" } }
 ```
 
-(**Query-3, next train**) The server sends the snapshot, then `snapshot_complete`, then a `change` for each tick inserted into the watchlist's partitions. The snapshot has the columns of the definition's `select`, in the answer's value forms (a decimal a string at its scale, a `Timestamp` ISO text in UTC), and `snapshot_complete` carries `total_matches` because `quotes.watchlist` declares `count: true` (it counts every row the watchlist matches, not the page):
+The server sends the snapshot, then `snapshot_complete`, then a `change` for each tick inserted into the watchlist's partitions. The snapshot has the columns of the definition's `select`, in the answer's value forms (a decimal a string at its scale, a `Timestamp` ISO text in UTC), and `snapshot_complete` carries `total_matches` because `quotes.watchlist` declares `count: true` (it counts every row the watchlist matches, not the page):
 
 ```json
 { "type": "snapshot", "id": "wl",
@@ -370,7 +370,7 @@ Response includes `totalMatches` (from `count: true`), `columns`, `types`, `rowC
 { "type": "snapshot_complete", "id": "wl", "row_count": 6, "total_matches": 6 }
 ```
 
-A `change` carries `op` (`insert`, `update`, `delete`), a `row` (and, for an update, a `prev`) holding the same columns, and `column_types` where a column's values do not say their type (`bid` and `ask`, decimals, and the `Timestamp`). A `Timestamp` arrives as text in every case. `@aouda/client` keeps a `Timestamp` and a `Date` as text by default and takes a `dates` option (`'text'`, `'date'` or `'temporal'`) for reads, frames and streams alike (**Query-3, next train**).
+A `change` carries `op` (`insert`, `update`, `delete`), a `row` (and, for an update, a `prev`) holding the same columns, and `column_types` where a column's values do not say their type (`bid` and `ask`, decimals, and the `Timestamp`). A `Timestamp` arrives as text in every case. `@aouda/client` keeps a `Timestamp` and a `Date` as text by default and takes a `dates` option (`'text'`, `'date'` or `'temporal'`) for reads, frames and streams alike.
 
 {: .note }
 A prefix of the composite partition key is not sufficient. `ticker in ["AAPL"]` alone — without `source eq "nasdaq"` — is refused on the data-plane with a partition-filter error. Both columns must be covered. See [browser-tier read limits — partition filter rule](browser-tier-read-limits.md#partition-filter-rule).
@@ -385,7 +385,7 @@ Default `conflate` does not throttle an insert-only tick table. When new ticks a
 
 Declare a latest-per-key MQ over `quotes` (a `pick` of one row per key; the engine derives the type `latestPerKey` from the spec). The MQ maintains one row per `(ticker, source)` pair, and a new tick for a pair **updates that row in place**: the subscriber's `change` is an `update` carrying `row` and `prev`. `conflate` holds a value `update` visible before and after, so the default `conflate` (key: the result's key `(ticker, source)`) holds each pair's updates for the interval and delivers the latest, whatever the tick rate; `values_skipped` counts the updates it held back.
 
-(**Query-3, next train**) The query is a `pick` of one row per `(ticker, source)`, the newest by `time`:
+The query is a `pick` of one row per `(ticker, source)`, the newest by `time`:
 
 <!-- golden: mq-latest-per-key (the form; this page's table and columns) -->
 ```json
@@ -441,7 +441,7 @@ Authorization: Bearer <session-token>
 { "args": { "ticker": "AAPL" } }
 ```
 
-Response columns: `["ticker", "time", "open", "high", "low", "close"]`. (**Query-3, next train**) The `time` column is the start of each hour bucket, a `Timestamp`: ISO text in UTC (`"2023-11-15T10:00:00Z"`). `open`, `high`, `low` and `close` are `Decimal(18,2)` strings (`"150.00"`). Candles are ordered ascending by time (as defined in the NQ).
+Response columns: `["ticker", "time", "open", "high", "low", "close"]`. The `time` column is the start of each hour bucket, a `Timestamp`: ISO text in UTC (`"2023-11-15T10:00:00Z"`). `open`, `high`, `low` and `close` are `Decimal(18,2)` strings (`"150.00"`). Candles are ordered ascending by time (as defined in the NQ).
 
 {: .important }
 **Ad-hoc `POST .../query` is 404 on the data-plane.** All browser-tier access goes through named-query names. Both the MQ (`candles_bid_1h`) and the named query (`candles.byTicker`) must be declared in the schema file; the caller needs an `execute` statement on the named query.
@@ -580,7 +580,7 @@ and [Sizing](sizing.md#mq-result-residency).
 
 `listings.screener` demonstrates the full optional-predicate + pagination pattern. It sits on the unpartitioned `listings` table so `count: true` is legal without required partition predicates.
 
-**Four optional facets — one definition:** (**Query-3, next train**)
+**Four optional facets — one definition:**
 
 ```json
 "where": { "type": "call", "fn": "and", "args": [
@@ -609,7 +609,7 @@ Response: `rowCount: 5`, `totalMatches: 5`.
 
 Response: `rowCount: 3`, `totalMatches: 3`.
 
-**Pagination:** (**Query-3, next train**) the definition's `limit` is `{"type": "param", "name": "pageSize"}`, so the caller chooses the page size, and the param's declared `max` (25) is the cap; a caller who sends none gets that cap. Its `offset` is `{"type": "param", "name": "pageOffset"}`, so the caller skips rows, up to the declared `max` (1000). Omitting `pageOffset` (or sending null) binds skip **0** — first page. You do not have to send `0` to avoid an empty page; the cap is a maximum skip, not the default. A `limit` or `offset` param with no `max` is refused at apply (`NAMED_QUERY_UNCAPPED_LIMIT`).
+**Pagination:** the definition's `limit` is `{"type": "param", "name": "pageSize"}`, so the caller chooses the page size, and the param's declared `max` (25) is the cap; a caller who sends none gets that cap. Its `offset` is `{"type": "param", "name": "pageOffset"}`, so the caller skips rows, up to the declared `max` (1000). Omitting `pageOffset` (or sending null) binds skip **0** — first page. You do not have to send `0` to avoid an empty page; the cap is a maximum skip, not the default. A `limit` or `offset` param with no `max` is refused at apply (`NAMED_QUERY_UNCAPPED_LIMIT`).
 
 {: .note }
 `count: true` on a **partitioned** table requires required `eq`/`in` on every partition-key column. A conjunct under `ifParam` never satisfies that requirement. Use an unpartitioned reference table (like `listings`) for optional-facet screeners, or require the partition key in the NQ params.
@@ -618,7 +618,7 @@ Response: `rowCount: 3`, `totalMatches: 3`.
 
 ## 8. Top gainers
 
-`gainers.top` selects from `bars_with_change` — an aggregate MQ over `trades` whose `select` computes a column from the group's own outputs (**Query-3, next train**):
+`gainers.top` selects from `bars_with_change` — an aggregate MQ over `trades` whose `select` computes a column from the group's own outputs:
 
 ```json
 { "expr": { "type": "call", "fn": "cast", "args": [
@@ -643,7 +643,7 @@ The default sort is `changePct` descending. A caller can pick an alternative sor
 { "args": {}, "orderByIndex": 1 }
 ```
 
-`orderByChoices` in the schema declares the allowed sort lists (0-indexed), each a list of `{"expr", "descending"?}` items. `orderByIndex` selects one, and it replaces the spec's own `orderBy`. The engine rejects an index outside the declared list: `400 NAMED_QUERY_ORDER_BY_INDEX`, at `/orderByIndex`. A caller never sends an `orderBy`: every order the data-plane can run is one the definition wrote, in its `orderBy` or in a choice. (**Query-3, next train**)
+`orderByChoices` in the schema declares the allowed sort lists (0-indexed), each a list of `{"expr", "descending"?}` items. `orderByIndex` selects one, and it replaces the spec's own `orderBy`. The engine rejects an index outside the declared list: `400 NAMED_QUERY_ORDER_BY_INDEX`, at `/orderByIndex`. A caller never sends an `orderBy`: every order the data-plane can run is one the definition wrote, in its `orderBy` or in a choice.
 
 {: .note }
 `bars_with_change.changePct` is a column of the result table, computed by the materialized query's `select` as each group changes, so it is orderable and selectable as a first-class column. The `derived` expression (a base-table computed column) is the fallback for ranking on raw tables.
@@ -654,7 +654,7 @@ The default sort is `changePct` descending. A caller can pick an alternative sor
 
 ### Pattern 1 — one attribute value (single ticker per user)
 
-Each user's principal carries an attribute (for example `ticker: ["AAPL"]`), and the `execute` statement's `where` binds the partition key to it, with the condition `{ "column": "ticker", "op": "eq", "principal": "attributes.ticker" }`. The condition is added to the query and scopes its rows. (**Query-3, next train**) It does not satisfy the partition filter: the definition's own `where` binds the partition key to a parameter (`quotes.watchlist`'s `in`), and the statement pins that parameter's rows to the caller. Ideal for apps where each end user watches one symbol.
+Each user's principal carries an attribute (for example `ticker: ["AAPL"]`), and the `execute` statement's `where` binds the partition key to it, with the condition `{ "column": "ticker", "op": "eq", "principal": "attributes.ticker" }`. The condition is added to the query and scopes its rows. It does not satisfy the partition filter: the definition's own `where` binds the partition key to a parameter (`quotes.watchlist`'s `in`), and the statement pins that parameter's rows to the caller. Ideal for apps where each end user watches one symbol.
 
 See [Row conditions](../auth/authorization.md#row-conditions).
 
@@ -673,7 +673,7 @@ See [Attributes](../auth/principals.md#attributes), [Partitioning](partitioning.
 | Schema file includes MQs | `materializedQueries` section in `aouda.schema.json` |
 | `execute` statements for every named query the browser runs | In `aouda.json`, for `anonymous`, `signup` or a role; not on the table or MQ |
 | Named queries select the MQ's `as` columns | `open`, `high`, `low`, `close` — not `_max_bid` / `_first_open_val` |
-| No `crossPartitionAccess` in NQ params | A caller cannot set it on the data-plane listener, which ignores it; bind the partition keys in the where clause. A definition's own `from.crossPartitionAccess` is its author's standing waiver (**BL-1227, 0.9.0**; **Query-3, next train**) |
+| No `crossPartitionAccess` in NQ params | A caller cannot set it on the data-plane listener, which ignores it; bind the partition keys in the where clause. A definition's own `from.crossPartitionAccess` is its author's standing waiver (**BL-1227, 0.9.0**) |
 | Watchlist: both partition keys required | `ticker in $tickers` + `source eq $source` (not just ticker) |
 | Last-price: use `latestPerKey` MQ or `collapse_inserts` | Default `conflate` is a no-op on insert-only streams |
 | Screener: `ifParam` on optional facets | A required param with no `ifParam` throws `NAMED_QUERY_PARAM_REQUIRED` when omitted |
@@ -687,7 +687,7 @@ The following patterns require **admin / service-key** access on the admin liste
 
 ### Imperative MQ creation (.NET)
 
-(**Query-3, next train**) A materialized query is created from a query spec: build it with the same builder a read uses, and hand it to `CreateAsync`. The engine derives the query's type (here an Aggregate) from the spec; there is no type, source or config to pass.
+A materialized query is created from a query spec: build it with the same builder a read uses, and hand it to `CreateAsync`. The engine derives the query's type (here an Aggregate) from the spec; there is no type, source or config to pass.
 
 ```csharp
 using Aouda.Abstractions.Query;   // Query, Ex, Agg
@@ -760,7 +760,7 @@ A body in the retired shape (`sourceTable`, `type`, `config`, `configJson`, `ver
 
 ### Cross-partition analytics (admin)
 
-(**Query-3, next train**) One hour-bar per ticker over every source, from the raw ticks. `from.crossPartitionAccess: true` waives the partition-filter guard for that source. `first` and `last` take the order they are first and last in.
+One hour-bar per ticker over every source, from the raw ticks. `from.crossPartitionAccess: true` waives the partition-filter guard for that source. `first` and `last` take the order they are first and last in.
 
 <!-- golden: cross-partition-access, aggregates-every-function (first / last with orderBy) -->
 ```http
@@ -824,7 +824,7 @@ const { rows } = await client.query(source("quotes").crossPartitionAccess())
   .execute();
 ```
 
-`crossPartitionAccess` is honoured on the admin listener only: the data-plane listener ignores it from a caller. The flag waives the partition-filter guard (a scan cost guard) and nothing else. It never widens what the caller sees, so the caller still needs its `read` statement. A named query accepts it per call on the admin listener (`crossPartitionAccess` in the execute body or a batch item), and waives the guard for every source of the definition; a definition may carry `from.crossPartitionAccess: true` itself as its author's standing waiver. (**BL-1227, 0.9.0**; **Query-3, next train**)
+`crossPartitionAccess` is honoured on the admin listener only: the data-plane listener ignores it from a caller. The flag waives the partition-filter guard (a scan cost guard) and nothing else. It never widens what the caller sees, so the caller still needs its `read` statement. A named query accepts it per call on the admin listener (`crossPartitionAccess` in the execute body or a batch item), and waives the guard for every source of the definition; a definition may carry `from.crossPartitionAccess: true` itself as its author's standing waiver. (**BL-1227, 0.9.0**)
 
 ### Ad-hoc query on a candle table (admin HTTP)
 

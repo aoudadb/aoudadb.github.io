@@ -138,7 +138,7 @@ If you create a table/database without tuning partition or multidb options:
   - If partitioned, `PartitionOptions` defaults are active (`StorageMode = Auto`, `RequirePartitionFilter = true`, promotion thresholds enabled). Out-of-order (late) rows need no setting: they are flushed like any other row and visible at once.
 - Query safety:
   - Partition-filter enforcement is on by default for partitioned tables unless explicitly disabled.
-  - Reading a partitioned table without a filter on its partition key requires an explicit opt-in: `crossPartitionAccess` on that source (**Query-3, next train**: `from.crossPartitionAccess` or `joins[i].source.crossPartitionAccess`, `.WithCrossPartitionAccess()` on a C# `Source`, `source(…).crossPartitionAccess()` in the TypeScript client; per call on a named query; `cross_partition_access` on a named subscribe). The flag is a **cost waiver** for the scan guard, never a grant (**BL-1227, 0.9.0**): it is ignored on the data-plane listener, so a browser cannot use it. See [the flag](#the-crosspartitionaccess-flag-a-cost-waiver-never-a-grant) and the browser-tier rule [partition-filter rule](#partition-filter-rule-p40).
+  - Reading a partitioned table without a filter on its partition key requires an explicit opt-in: `crossPartitionAccess` on that source (`from.crossPartitionAccess` or `joins[i].source.crossPartitionAccess`, `.WithCrossPartitionAccess()` on a C# `Source`, `source(…).crossPartitionAccess()` in the TypeScript client; per call on a named query; `cross_partition_access` on a named subscribe). The flag is a **cost waiver** for the scan guard, never a grant (**BL-1227, 0.9.0**): it is ignored on the data-plane listener, so a browser cannot use it. See [the flag](#the-crosspartitionaccess-flag-a-cost-waiver-never-a-grant) and the browser-tier rule [partition-filter rule](#partition-filter-rule-p40).
 - Multitenancy:
   - Database-scoped HTTP routes are the default API shape.
   - Database creation defaults to durability `strict` (WAL written through; **Lead S26, 0.6.0**), replication mode `Replicate`, default temperature `Auto`.
@@ -163,7 +163,7 @@ If you create a table/database without tuning partition or multidb options:
 
 On a partitioned table the guard defaults **on**. A query must include `eq` or `in` on **every** partition-key column. `in` lowers to OR-of-equality and satisfies the guard.
 
-(**Query-3, next train**) The guard is checked **per source**. `from` and every join's `source` must each constrain every partition-key column of **its own table**, in that source's own `filter` or in a `where` conjunct that names that source alone (a `where` that is an `and` is read conjunct by conjunct, whether or not the plan pushes the conjunct into the scan). A joined table is guarded like any other. It is refused at the path of the source at fault, before anything is read. **The caller's row rule never satisfies it**: a role statement's `where` is not a filter the caller wrote, and the refusal is the same for every caller, whatever its grants.
+The guard is checked **per source**. `from` and every join's `source` must each constrain every partition-key column of **its own table**, in that source's own `filter` or in a `where` conjunct that names that source alone (a `where` that is an `and` is read conjunct by conjunct, whether or not the plan pushes the conjunct into the scan). A joined table is guarded like any other. It is refused at the path of the source at fault, before anything is read. **The caller's row rule never satisfies it**: a role statement's `where` is not a filter the caller wrote, and the refusal is the same for every caller, whatever its grants.
 
 | Shape | Guard |
 |---|---|
@@ -195,7 +195,7 @@ does one thing, for every credential, on every admin-listener surface: it waives
 sees**:
 
 - A caller whose `read` statements admit some partitions reads exactly those, with the flag or without it. The statement's `where`
-  scopes the rows; it is not a filter the caller wrote, so it does not satisfy the guard (**Query-3, next train**): such a caller filters
+  scopes the rows; it is not a filter the caller wrote, so it does not satisfy the guard: such a caller filters
   on every partition key in its own query, or sends the flag, and gets the same rows.
 - A caller with no `read` statement on the table is refused as before, with or without the flag: `403 AUTH_POLICY_DENIED`. Up to 0.8.0 an
   administrator's credential could read every partition of a protected table by sending the flag, as an audited exception; that read is gone.
@@ -209,30 +209,30 @@ Where it is accepted:
 
 | Surface | How | Notes |
 |---|---|---|
-| HTTP query, branch query | `"crossPartitionAccess": true` **on a source**: `from.crossPartitionAccess`, `joins[i].source.crossPartitionAccess` (**Query-3, next train**) | Per source: each source asks for itself. A top-level `crossPartitionAccess` is refused `400 QUERY_FORM_RETIRED`; `POST …/query/count` is gone (`404`; count with `group.aggregates`) |
-| Frame export `POST …/tables/{name}/export` | `"crossPartitionAccess": true` in the body (**Query-3, next train**) | The whole table, under the caller's row rule; frames only |
-| Named query: execute and each batch item | `"crossPartitionAccess": true`, **per call** | It waives the guard for **every** source of the definition. In a batch each item asks for itself; there is no batch-wide flag. (**Query-3, next train**) A definition may also carry `crossPartitionAccess` on its own source: that is the author's standing waiver |
-| WebSocket and long-poll subscribe, **table** (a `spec`) | `"crossPartitionAccess": true` **on the spec's source**, `spec.from.crossPartitionAccess` (**Query-3, next train**) | Waives the guard for the snapshot. A `cross_partition_access` member on a subscribe that carries a `spec` is refused `QUERY_FORM_RETIRED` (path `/cross_partition_access`): *'cross_partition_access' with 'spec' belongs to the subscribe shape retired in protocol 4; set spec.from.crossPartitionAccess (ADR 0076).* |
+| HTTP query, branch query | `"crossPartitionAccess": true` **on a source**: `from.crossPartitionAccess`, `joins[i].source.crossPartitionAccess` | Per source: each source asks for itself. A top-level `crossPartitionAccess` is refused `400 QUERY_FORM_RETIRED`; `POST …/query/count` is gone (`404`; count with `group.aggregates`) |
+| Frame export `POST …/tables/{name}/export` | `"crossPartitionAccess": true` in the body | The whole table, under the caller's row rule; frames only |
+| Named query: execute and each batch item | `"crossPartitionAccess": true`, **per call** | It waives the guard for **every** source of the definition. In a batch each item asks for itself; there is no batch-wide flag. A definition may also carry `crossPartitionAccess` on its own source: that is the author's standing waiver |
+| WebSocket and long-poll subscribe, **table** (a `spec`) | `"crossPartitionAccess": true` **on the spec's source**, `spec.from.crossPartitionAccess` | Waives the guard for the snapshot. A `cross_partition_access` member on a subscribe that carries a `spec` is refused `QUERY_FORM_RETIRED` (path `/cross_partition_access`): *'cross_partition_access' with 'spec' belongs to the subscribe shape retired in protocol 4; set spec.from.crossPartitionAccess (ADR 0076).* |
 | WebSocket and long-poll subscribe, **named query** | `"cross_partition_access": true` on the `subscribe` message | Waives the guard for the snapshot; the one subscribe that still has the message-level member, because a named subscribe sends no spec |
-| .NET client | `Source.Table("events").WithCrossPartitionAccess()` in `Query.From(…)` (a `Source` per table; **Query-3, next train**), `.WithCrossPartitionAccess()` on a table query (it reaches `SubscribeAsync` too, as `spec.from.crossPartitionAccess`), `SubscribeOptions.CrossPartitionAccess` (the same member of the spec), `NamedQueriesApi.ExecuteAsync(…, crossPartitionAccess)`, `NamedQueryBatchInput(…, crossPartitionAccess)` | The builder or the options ask; neither cancels the other |
-| TypeScript client | `source('events').crossPartitionAccess()` in `client.query(…)`, a table subscription's waiver too (**Query-3, next train**; `SubscribeOptions.crossPartitionAccess` is removed and refused by name), `NamedQueryExecuteOptions`, `NamedQuerySubscribeOptions`, `NamedQueryBatchItem.crossPartitionAccess` | Sent only when `true` |
+| .NET client | `Source.Table("events").WithCrossPartitionAccess()` in `Query.From(…)` (a `Source` per table), `.WithCrossPartitionAccess()` on a table query (it reaches `SubscribeAsync` too, as `spec.from.crossPartitionAccess`), `SubscribeOptions.CrossPartitionAccess` (the same member of the spec), `NamedQueriesApi.ExecuteAsync(…, crossPartitionAccess)`, `NamedQueryBatchInput(…, crossPartitionAccess)` | The builder or the options ask; neither cancels the other |
+| TypeScript client | `source('events').crossPartitionAccess()` in `client.query(…)`, a table subscription's waiver too (`SubscribeOptions.crossPartitionAccess` is removed and refused by name), `NamedQueryExecuteOptions`, `NamedQuerySubscribeOptions`, `NamedQueryBatchItem.crossPartitionAccess` | Sent only when `true` |
 | Data-plane listener (the browser tier) | **Ignored** | The guard decides; the error says so |
 
 A server that predates this release ignores the field on a subscribe or a named-query call and answers `PARTITION_FILTER_REQUIRED`.
 
 **What the error tells you, per surface** (the engine's message, then the surface's own remedy):
 
-- *Ad-hoc query, admin listener* (**Query-3, next train**): "Table 'events' is partitioned by tenant: filter on it, or set crossPartitionAccess on this source." with `path` at the source (`/from`, or the joined source's own path).
+- *Ad-hoc query, admin listener*: "Table 'events' is partitioned by tenant: filter on it, or set crossPartitionAccess on this source." with `path` at the source (`/from`, or the joined source's own path).
 
-- *Table subscribe, admin listener* (**Query-3, next train**): the ad-hoc query's message, "Table 'events' is partitioned by tenant:
+- *Table subscribe, admin listener*: the ad-hoc query's message, "Table 'events' is partitioned by tenant:
   filter on it, or set crossPartitionAccess on this source.", with `path` at the spec's source (`/spec/from`). The remedy is the
   source's waiver, `spec.from.crossPartitionAccess`, not a member of the message.
-- *Named-query call or subscribe, admin listener* (**Query-3, next train**): "Named query '<name>' reads table '<table>', partitioned by
+- *Named-query call or subscribe, admin listener*: "Named query '<name>' reads table '<table>', partitioned by
   <keys>, without binding every partition key. Pass crossPartitionAccess with the call (cross_partition_access on the subscribe
   message). In the definition, bind every partition key with eq or in (in its source's filter or its where), or set its source's
   crossPartitionAccess (the author's standing waiver). A waiver waives this guard only: the rows are still the credential's grants."
   The sentence in parentheses is the subscribe's alone.
-- *Data-plane listener* (**Query-3, next train**): the same lead, then "crossPartitionAccess with the call is not accepted on the
+- *Data-plane listener*: the same lead, then "crossPartitionAccess with the call is not accepted on the
   data-plane listener (the browser tier, ADR 0009)." and the definition's two remedies as above (its `eq` / `in`, or its source's
   `crossPartitionAccess`: the author's waiver counts on both listeners, the call's flag only on the admin one). The message ends "A role
   statement's where does not satisfy this guard: it reads only the definition's own predicates (ADR 0076 D-13)." A statement's `where`
@@ -262,7 +262,7 @@ The common shape is a table partitioned by the user's own id:
     "limit": 500 } } } }   // fails at first call or subscribe
 ```
 
-(**Query-3, next train**) A named query is a `spec` plus its `params`. It binds no partition key here, so the guard refuses it however the caller's role is written.
+A named query is a `spec` plus its `params`. It binds no partition key here, so the guard refuses it however the caller's role is written.
 
 **First check whether this table should be partitioned at all.** A membership, roster, inbox or
 presence table typically holds a handful of rows per user and a few thousand rows in total — orders of
@@ -273,7 +273,7 @@ At that size the partition key buys no pruning worth having, and it is the direc
 If the table *is* partitioned for volume reasons, every user should still see only their own rows — so
 the partition value **is** the caller's identity, and you need Option A or Option B to say so.
 
-**Option A — the definition names the key, the statement pins it to the caller.** (**Query-3, next train**) The definition takes the partition key as a parameter and compares it in its own `where`: that is what satisfies the guard, because the guard reads only what the query itself says, never the caller's row rule. Then give the caller's role an `execute` statement whose `where` binds the same column to the caller. The condition is added to every query, snapshot and subscription of that named query, so a client that sends another user's id gets no rows:
+**Option A — the definition names the key, the statement pins it to the caller.** The definition takes the partition key as a parameter and compares it in its own `where`: that is what satisfies the guard, because the guard reads only what the query itself says, never the caller's row rule. Then give the caller's role an `execute` statement whose `where` binds the same column to the caller. The condition is added to every query, snapshot and subscription of that named query, so a client that sends another user's id gets no rows:
 
 <!-- golden: named-apply (the form) -->
 ```jsonc
@@ -347,7 +347,7 @@ same on an unpartitioned table. An attribute's values are values *within the pri
 not a claim about the table's physical layout. That is what lets a "user belongs to many rooms" app keep
 attribute-based authorization while dropping partitioning it does not have the volume to justify.
 
-Without one of these three, the definition can never execute for a user-token caller. That is worth stating plainly, because the runtime error suggests a flag. On the admin listener a named query takes the flag **per call** (`crossPartitionAccess` on the call or batch item, `cross_partition_access` on its subscribe) and a table subscribe takes it on its spec's source (`spec.from.crossPartitionAccess`; **Query-3, next train**), and the error names whichever applies (**BL-1227, 0.9.0**; see [the flag](#the-crosspartitionaccess-flag-a-cost-waiver-never-a-grant)). A browser-tier caller cannot use it: the data-plane listener ignores it, so those three options are the only ways to a runnable definition there.
+Without one of these three, the definition can never execute for a user-token caller. That is worth stating plainly, because the runtime error suggests a flag. On the admin listener a named query takes the flag **per call** (`crossPartitionAccess` on the call or batch item, `cross_partition_access` on its subscribe) and a table subscribe takes it on its spec's source (`spec.from.crossPartitionAccess`), and the error names whichever applies (**BL-1227, 0.9.0**; see [the flag](#the-crosspartitionaccess-flag-a-cost-waiver-never-a-grant)). A browser-tier caller cannot use it: the data-plane listener ignores it, so those three options are the only ways to a runnable definition there.
 
 #### Which one you want
 
@@ -361,8 +361,8 @@ Without one of these three, the definition can never execute for a user-token ca
 
 **Option C is not the "small table" option.** It is listed first for small tables because there the
 partition key should not exist at all. On a table that *is* partitioned, a statement's condition on the
-partition key scopes the rows and is no filter the caller wrote: since Query-3 it does not satisfy the guard (**Query-3, next
-train**), so the query itself still has to bind the key (Option A). Choose the layout on volume and the statements on
+partition key scopes the rows and is no filter the caller wrote: since Query-3 it does not satisfy the guard,
+so the query itself still has to bind the key (Option A). Choose the layout on volume and the statements on
 policy — they are independent.
 
 See [Access control](../auth/authorization.md) for identity sources and how the injected predicate is resolved.
@@ -371,7 +371,7 @@ See [Access control](../auth/authorization.md) for identity sources and how the 
 
 (**BL-1227, 0.9.0**) A `subscribe` on a partitioned table with no filter on its partition key is refused with `PARTITION_FILTER_REQUIRED`, as a query is. To
 subscribe across partitions on purpose, set **`crossPartitionAccess: true` on the spec's source**, `spec.from.crossPartitionAccess`
-(**Query-3, next train**; it was `cross_partition_access: true` on the `subscribe` message, which a subscribe that carries a `spec` now
+(it was `cross_partition_access: true` on the `subscribe` message, which a subscribe that carries a `spec` now
 refuses `QUERY_FORM_RETIRED`). In the SDKs: `.WithCrossPartitionAccess()` or `SubscribeOptions.CrossPartitionAccess` in the .NET client,
 `source('events').crossPartitionAccess()` in `client.query(…)` in the TypeScript client. A **named**-query subscribe still takes
 `cross_partition_access: true` on its message (`crossPartitionAccess` in `NamedQuerySubscribeOptions`), because it sends no spec. The
@@ -446,7 +446,7 @@ the reason, unless the scan was an explicit, intentional cross-partition read (s
   - Auto-promotion pipeline with queue/in-progress tracking and WAL hooks.
 - Partition query enforcement:
   - Partition-filter required by default for partitioned tables.
-  - Explicit cross-partition flag (a cost waiver, **BL-1227, 0.9.0**), per source since **Query-3, next train**, in the protocol and both SDKs' builders, on queries, named queries and subscriptions.
+  - Explicit cross-partition flag (a cost waiver, **BL-1227, 0.9.0**), per source since **Query-3**, in the protocol and both SDKs' builders, on queries, named queries and subscriptions.
 - Multi-database architecture:
   - `DatabaseRegistry` persisted metadata under server scope.
   - `DatabaseManager` runtime engine-per-database orchestration.
@@ -457,7 +457,7 @@ the reason, unless the scan was an explicit, intentional cross-partition read (s
   - Per-db memory coordination and server memory view.
   - Per-db monitoring/health surfaces from P6.
 - Access interaction:
-  - A statement's `where` on a partition column scopes reads and writes and prunes partitions (**BL-1464, 0.16.0**). (**Query-3, next train**) It no longer satisfies the partition-filter guard: the guard reads only the query's own predicates ([Option A](#the-per-user-feed)).
+  - A statement's `where` on a partition column scopes reads and writes and prunes partitions (**BL-1464, 0.16.0**). It no longer satisfies the partition-filter guard: the guard reads only the query's own predicates ([Option A](#the-per-user-feed)).
   - A table has no security options of its own (`SCHEMA_UNKNOWN_MEMBER` in a schema document).
   - Audit logging of every use of an unconditional statement on a restricted table (`unconditional_access`); there is no cross-partition rate limiter.
 
@@ -488,7 +488,7 @@ the reason, unless the scan was an explicit, intentional cross-partition read (s
 | Shared-bucket routing + nested dedicated paths | Yes | No | No | `PartitionRouter.cs` + P4 F1 report | Dedicated path supports multi-level directories |
 | Auto-promotion shared -> dedicated | Yes | No | No | P4 F3 report + `PartitionVolumeTracker.cs` + `PartitionPromoter.cs` | Queue/in-progress/wal-callback flow implemented |
 | Partition-filter-required query guard | Yes | No | No | P4 F2 report + `PartitionEnforcer.cs` + `TableQuery.cs` | Default safety on partitioned tables |
-| Explicit cross-partition query opt-in (a cost waiver, **BL-1227, 0.9.0**) | Yes | No | No | `from.crossPartitionAccess` and `joins[i].source.crossPartitionAccess` in the query spec (**Query-3, next train**), a `Source` waiver in both SDKs; per call on named queries; a table subscribe's is `spec.from.crossPartitionAccess`, a named subscribe's `cross_partition_access` on the message | Never widens what a credential sees |
+| Explicit cross-partition query opt-in (a cost waiver, **BL-1227, 0.9.0**) | Yes | No | No | `from.crossPartitionAccess` and `joins[i].source.crossPartitionAccess` in the query spec, a `Source` waiver in both SDKs; per call on named queries; a table subscribe's is `spec.from.crossPartitionAccess`, a named subscribe's `cross_partition_access` on the message | Never widens what a credential sees |
 | Retrospective partitioning baseline | Yes | Yes | No | P4 BL005 report + policy model | Strategy surface exists; some strategy fields remain phase-2 intent |
 | Multi-database registry and lifecycle state machine | Yes | No | No | P6 A2 report + `DatabaseRegistry.cs` | Persistent registry with create/drop transitions |
 | Multi-engine routing per database | Yes | No | No | P6 A3 report + `DatabaseManager.cs` | One active engine per active database |
@@ -696,7 +696,7 @@ Core modules:
 
 ### Walk-through A: Partitioned query enforcement path
 
-1. Entry point (**Query-3, next train**): a query spec reaches the plan; `PartitionGuard.Check(plan)` runs once per source, before anything is read.
+1. Entry point: a query spec reaches the plan; `PartitionGuard.Check(plan)` runs once per source, before anything is read.
 2. For each source, it reads the source's own predicates (its `filter` and the `where` conjuncts that name it alone) and calls `PartitionEnforcer.Validate(...)`.
 3. Decision branches:
    - Not partitioned -> valid.
@@ -787,7 +787,7 @@ Core modules:
 | `databases.<db>.replicationMode` | string | `Replicate` | `Replicate`, `DoNotReplicate` | `aouda.json` (**BL-1463, 0.16.0**) | Per-db replication mode |
 | `databases.<db>.writeConcern` | string | `One` | `One`, `Majority`, `All` | `aouda.json` (**BL-1463, 0.16.0**) | Per-db write concern |
 | `databases.<db>.writeConcernTimeoutMs` | int | `5000` | `>=100` | `aouda.json` (**BL-1463, 0.16.0**) | Per-db write concern timeout |
-| `databases.<db>.onWriteConcernTimeout` | string | unset: `Fail` on a replica-set member, `DegradeAndLog` on a standalone (**w:majority by membership, next train**) | `Fail`, `Degrade`, `DegradeAndLog` | `aouda.json` (**BL-1463, 0.16.0**) | Per-db timeout behavior |
+| `databases.<db>.onWriteConcernTimeout` | string | unset: `Fail` on a replica-set member, `DegradeAndLog` on a standalone | `Fail`, `Degrade`, `DegradeAndLog` | `aouda.json` (**BL-1463, 0.16.0**) | Per-db timeout behavior |
 | `CreateDatabaseRequest.durability` | string? | `null` (`strict`) | `strict`, `os`, `unlogged`, `memory` | create-db API | DB create-time durability level (**Lead S26, 0.6.0**; replaces `enableWal`, now refused) |
 | `CreateDatabaseRequest.replicationMode` | string | `Replicate` | `Replicate`, `DoNotReplicate` | create-db API | DB create-time operational setting |
 | `CreateDatabaseRequest.maxMemoryShareBytes` | long? | `null` | null or non-negative | create-db API | DB create-time cap on its share of the server budget (**BL-980, 0.4.0:** was `maxMemoryBytes`) |
@@ -813,7 +813,7 @@ Precedence and operational notes:
 
 ### .NET example (database-scoped query with explicit cross-partition access)
 
-(**Query-3, next train**) A read is a query spec; the waiver belongs to the source it waives.
+A read is a query spec; the waiver belongs to the source it waives.
 
 ```csharp
 using Aouda.Abstractions.Query;
@@ -854,7 +854,7 @@ const orders = await client
 
 Expected result: request is sent to `/api/databases/appdb/query` with explicit `database` in body and partition-safe filter (the two `where` calls are ANDed). `fx` and `source` are imported from `@aouda/client`.
 
-To read across partitions deliberately, put the flag on the source (**BL-1227, 0.9.0** for its subscribe and named-query halves; the source's own member is **Query-3, next train**):
+To read across partitions deliberately, put the flag on the source (**BL-1227, 0.9.0** for its subscribe and named-query halves; the source's own member is **Query-3**):
 
 ```typescript
 const all = await client
@@ -898,7 +898,7 @@ Content-Type: application/json
 }
 ```
 
-(**Query-3, next train**) The body is a query spec; the `where` is an expression (the form of golden `write-where`, on a read).
+The body is a query spec; the `where` is an expression (the form of golden `write-where`, on a read).
 
 Expected result: table is created with partition settings, and query executes within partition scope. Who may read which partition is not a member of this body: it is a statement's `where`.
 
@@ -909,8 +909,8 @@ Common mistake: omitting `database` in request body or mismatching route/body da
 | Capability | .NET API | TypeScript API | HTTP/Protocol | Status | Notes |
 |---|---|---|---|---|---|
 | Create partitioned table (partition key + storage mode) | Table create DTOs / schema APIs | `tables.createTable(...)` with partition fields | `POST /api/databases/{db}/tables` | Implemented | End-to-end available |
-| Query partitioned table with required filters | `client.QueryAsync(Query.From(…).Where(…).Build())` | `client.query(…).where(…).execute()` | `POST /api/databases/{db}/query` | Implemented | Guarded per source by server/engine partition enforcement (**Query-3, next train**) |
-| Explicit cross-partition opt-in (a cost waiver; **BL-1227, 0.9.0**) | `Source.WithCrossPartitionAccess()` (**Query-3, next train**), `.WithCrossPartitionAccess()` (`RemoteTableQuery`; it reaches `SubscribeAsync`), `SubscribeOptions.CrossPartitionAccess`, named-query execute / batch input | `source(…).crossPartitionAccess()` (a table subscription's too), `NamedQueryExecuteOptions` / `NamedQuerySubscribeOptions` / per-item `crossPartitionAccess` | `from.crossPartitionAccess` / `joins[i].source.crossPartitionAccess` (query), `crossPartitionAccess = true` (named-query call and batch item); `spec.from.crossPartitionAccess` on a table `subscribe`, `cross_partition_access` on a named one | Implemented | Ignored on the data-plane listener |
+| Query partitioned table with required filters | `client.QueryAsync(Query.From(…).Where(…).Build())` | `client.query(…).where(…).execute()` | `POST /api/databases/{db}/query` | Implemented | Guarded per source by server/engine partition enforcement |
+| Explicit cross-partition opt-in (a cost waiver; **BL-1227, 0.9.0**) | `Source.WithCrossPartitionAccess()`, `.WithCrossPartitionAccess()` (`RemoteTableQuery`; it reaches `SubscribeAsync`), `SubscribeOptions.CrossPartitionAccess`, named-query execute / batch input | `source(…).crossPartitionAccess()` (a table subscription's too), `NamedQueryExecuteOptions` / `NamedQuerySubscribeOptions` / per-item `crossPartitionAccess` | `from.crossPartitionAccess` / `joins[i].source.crossPartitionAccess` (query), `crossPartitionAccess = true` (named-query call and batch item); `spec.from.crossPartitionAccess` on a table `subscribe`, `cross_partition_access` on a named one | Implemented | Ignored on the data-plane listener |
 | Database CRUD | `.Databases` client surface (P6 C2) | `client.databases.list/create/get/drop` | `/api/databases` endpoints | Implemented | Database-scoped operations shipped |
 | Database-scoped data/schema routes | .NET client routes with `DatabaseName` | Client paths built from configured `database` | `/api/databases/{db}/...` | Implemented | Flat route era replaced |
 | Who may reach which partition | `client.Access` (principals, roles) | `client.access.authDatabase(name)` | `/api/auth/{authDatabase}/principals`, `/roles` | Implemented | A statement's `where` on the partition column (**BL-1464, 0.16.0**) |
@@ -963,8 +963,8 @@ When to use:
 
 Steps:
 1. Give the job's principal a `read` statement on the table with no `where` (or the built-in role `reader`), and a key.
-2. Send the query with `"crossPartitionAccess": true` on its source (`from.crossPartitionAccess`; **Query-3, next train**). The statement decides whose rows the caller may see; the flag lifts the partition-filter guard.
-3. Read the audit rows: action `unconditional_access` in the `_audit_log` table of the auth database that governs the database. Reading it takes a `read` statement that **names** that auth database (`<auth>/table/_audit_log`); `*`, `*/table/*` and the built-in `reader` and `admin` do not reach an auth database's tables (**BL-2107, next train**).
+2. Send the query with `"crossPartitionAccess": true` on its source (`from.crossPartitionAccess`). The statement decides whose rows the caller may see; the flag lifts the partition-filter guard.
+3. Read the audit rows: action `unconditional_access` in the `_audit_log` table of the auth database that governs the database. Reading it takes a `read` statement that **names** that auth database (`<auth>/table/_audit_log`); `*`, `*/table/*` and the built-in `reader` and `admin` do not reach an auth database's tables.
 
 Expected result checks:
 - Every partition's rows come back. Without the flag the same query is `PARTITION_FILTER_REQUIRED`; with the flag but without a `read` statement it is `403 AUTH_POLICY_DENIED`, and with a conditional one only the admitted partitions come back.
@@ -1025,7 +1025,7 @@ Suggested tuning sequence:
 | `400` saying body database must match path database | Route/body mismatch | Ensure request body `database` equals `/api/databases/{db}` segment |
 | Query on partitioned table fails with partition filter required | Missing `eq`/`in` on every partition-key column (ranges and prefixes do not count) and the flag is not set | Add `eq`/`in` on the missing keys of that source (named in the error), or set `crossPartitionAccess` on that source (the data-plane listener ignores it, so the browser tier cannot). See [partition-filter rule](#partition-filter-rule-p40) |
 | A named artifact returns `404 NOT_FOUND` to a user token, but exists in the catalog export | On the data-plane listener a permission denial is deliberately masked as "not found", so callers cannot enumerate artifacts | Read the **server** log: it records the real denial reason, code and subject for every masked 404. Grant the caller access — re-deploying the artifact will not change it |
-| A named query deploys fine, then every `subscribe` fails with `PARTITION_FILTER_REQUIRED` — but a backend's key works | The table is partitioned and the definition binds no partition key (the caller's `execute` statement does not count, **Query-3, next train**). The backend's own call sets the waiver (`cross_partition_access` on a named subscribe), which waives the guard, so it hides the gap; the browser tier cannot send the flag | First ask whether the table clears [the partitioning rule](#should-this-table-have-a-partition-key-p45) — on a membership or roster table it usually does not, and dropping `partitionKey` removes the guard outright. Otherwise bind the key in the definition as a parameter, with an `execute` statement whose `where` pins it to the caller (a statement alone does not satisfy the guard since Query-3). See [live subscriptions on a partitioned table](#live-subscriptions-on-a-partitioned-table) |
+| A named query deploys fine, then every `subscribe` fails with `PARTITION_FILTER_REQUIRED` — but a backend's key works | The table is partitioned and the definition binds no partition key (the caller's `execute` statement does not count). The backend's own call sets the waiver (`cross_partition_access` on a named subscribe), which waives the guard, so it hides the gap; the browser tier cannot send the flag | First ask whether the table clears [the partitioning rule](#should-this-table-have-a-partition-key-p45) — on a membership or roster table it usually does not, and dropping `partitionKey` removes the guard outright. Otherwise bind the key in the definition as a parameter, with an `execute` statement whose `where` pins it to the caller (a statement alone does not satisfy the guard since Query-3). See [live subscriptions on a partitioned table](#live-subscriptions-on-a-partitioned-table) |
 | An unconditional read is not in the audit log | The table is not row-scoped (no statement of the auth database restricts it), the caller's statement has a `where`, the request was refused first, or the audit write failed (best-effort; check the server log) | Read the action `unconditional_access` in the governing auth database's `_audit_log`; a conditional statement, or a table nothing restricts, writes none |
 
 ## 2.15 Verification ledger

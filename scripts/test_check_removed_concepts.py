@@ -95,6 +95,33 @@ class RemovedConceptsTests(unittest.TestCase):
         self.assertTrue(any("pinAllInMemory" in f and "storageTemperature" in f for f in findings), findings)
         self.assertTrue(any("pkUniquenessOverride" in f for f in findings), findings)
 
+    def test_the_earlier_hub_is_a_hit_on_every_page_but_the_one_that_says_what_became_of_it(self) -> None:
+        # Hub-1 H07 (ADR 0078 D-5): one case per name. Each is refused on a page that teaches it, and allowed on the Cloud and Hub page's
+        # "what changed" table only.
+        cases = {
+            "credential vault": "Hub keeps a credential vault of each server's keys.",
+            "AOUDA_HUB_AOUDA_SERVICE_KEY": "Set `AOUDA_HUB_AOUDA_SERVICE_KEY` on the backend.",
+            "AOUDA_HUB_AOUDA_ANON_KEY": "Set `AOUDA_HUB_AOUDA_ANON_KEY` as well.",
+            "AOUDA_STUDIO_HUB_URL": "| `AOUDA_STUDIO_HUB_URL` | Hub API URL at runtime | — |",
+            "/api/auth/register": "curl -X POST https://hub.aouda.com/api/auth/register",
+            "/api/servers/{id}/credential": "`GET /api/servers/{serverId}/credential` returns the stored key.",
+            "hub.aouda.dev": "Open https://hub.aouda.dev and sign in.",
+        }
+        self.assertEqual(set(cases), {n for n in crc.REMOVAL_TABLES["guides/cloud-hub.md"]})
+        for name, line in cases.items():
+            on_a_page = crc.scan_text("guides/studio.md", line + "\n", vocabulary=True)
+            self.assertEqual(len(on_a_page), 1, (name, on_a_page))
+            self.assertIn(name, on_a_page[0])
+            self.assertEqual(crc.scan_text("guides/cloud-hub.md", line + "\n", vocabulary=True), [], name)
+
+    def test_what_hub_is_now_is_not_a_hit(self) -> None:
+        page = (
+            "Build Studio with `NEXT_PUBLIC_HUB_URL`. Set `Hub__Aouda__KeyFile` and `Hub:Issuer`.\n"
+            "The issuer is https://hub.aouda.com and a server exchanges the token at `POST /api/auth/oidc/token`.\n"
+            "`POST /api/organizations/{org}/servers/{id}/identity-token`; a registration holds no credential.\n"
+        )
+        self.assertEqual(crc.scan_text("guides/studio.md", page, vocabulary=True), [])
+
     def test_word_anchors(self) -> None:
         page = "numk_ stays. aouda_exampleexampleex_mk_notakey stays.\n`mk_` goes.\nmk_svc_abc goes.\n"
         root = _repo({"guides/real-time.md": page})
@@ -201,15 +228,22 @@ class RemovedConceptsTests(unittest.TestCase):
         )
         self.assertEqual(crc.scan_stand_ins("guides/a.md", page), [])
 
-    def test_a_pending_page_is_not_read_and_still_exists(self) -> None:
-        self.assertEqual(list(crc.STAND_INS_PENDING), ["guides/cloud-hub.md"])
-        self.assertEqual(crc.scan_stand_ins("guides/cloud-hub.md", crc.STAND_INS[0]), [])
-        repo = os.path.dirname(_HERE)
-        for path, reason in crc.STAND_INS_PENDING.items():
-            self.assertTrue(reason)
-            with open(os.path.join(repo, *path.split("/")), encoding="utf-8") as handle:
-                text = handle.read()
-            self.assertTrue(any(crc._is_stand_in(l) for l in text.split("\n")), f"{path} is clean: remove its row")
+    def test_a_pending_page_is_not_read_and_the_table_is_empty(self) -> None:
+        # Hub-1 H07 removed the last row (guides/cloud-hub.md, "Operability Q-5"): every page is read by the fourth rule.
+        # The mechanism stays for the next page that needs a reason; while a row exists it must say why and the page must still hold a stand-in.
+        self.assertEqual(crc.STAND_INS_PENDING, {})
+        saved = dict(crc.STAND_INS_PENDING)
+        try:
+            crc.STAND_INS_PENDING["guides/x.md"] = "a reason"
+            self.assertEqual(crc.scan_stand_ins("guides/x.md", crc.STAND_INS[0]), [])
+            self.assertEqual(len(crc.scan_stand_ins("guides/y.md", crc.STAND_INS[0])), 1)
+        finally:
+            crc.STAND_INS_PENDING.clear()
+            crc.STAND_INS_PENDING.update(saved)
+
+    def test_the_cloud_and_hub_page_is_read_by_the_fourth_rule(self) -> None:
+        self.assertNotIn("guides/cloud-hub.md", crc.STAND_INS_PENDING)
+        self.assertEqual(len(crc.scan_stand_ins("guides/cloud-hub.md", crc.STAND_INS[0] + "\n")), 1)
 
     def test_no_published_page_holds_one(self) -> None:
         repo = os.path.dirname(_HERE)

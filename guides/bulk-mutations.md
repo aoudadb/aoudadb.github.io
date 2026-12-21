@@ -64,7 +64,7 @@ authorization scope to prevent accidental use.
 
 ### A write's `where` is a query expression
 
-(**Query-3, next train**) The `where` of `PATCH` and `DELETE …/tables/{name}/rows`, of each operation of
+The `where` of `PATCH` and `DELETE …/tables/{name}/rows`, of each operation of
 `POST …/tables/{name}/rows/batch` and of a named mutation is an **expression of type `Bool`** over the table's columns: the node a
 query's `where` is (see [Query execution](query.md#filtering-with-where)). A delete's `orderBy` is a list of order items,
 `{expr, descending?}`.
@@ -223,7 +223,7 @@ await client.GetTable("orders").UpdateAsync(
 
 The `PATCH /api/databases/{db}/tables/{name}/rows` endpoint now accepts an optional `setExpr`
 field alongside the existing `set` field. Each `setExpr` value is a query-spec expression, the same nodes a `select` item or a
-`where` is made of (**Query-3, next train**).
+`where` is made of.
 
 ```http
 PATCH /api/databases/shop/tables/products/rows HTTP/1.1
@@ -268,7 +268,7 @@ When both `set` and `setExpr` target the same column, the literal `set` value wi
 
 - Division by zero in an expression returns `null` for that row's column value (no exception).
 - `$col` can only reference columns in the same row — no subqueries or cross-table references.
-- **A write whose `where` is an equality on a `Timestamp` or `Date` key** (**Query-3, next train**) is a documented trade-off, not a
+- **A write whose `where` is an equality on a `Timestamp` or `Date` key** is a documented trade-off, not a
   fault: it does not take the keyed-buffer delete or the partition pruning that an equality on another key type takes, and the scan
   answers instead. The rows reached are the same; only the speed differs.
 - `LIMIT` on `UPDATE` is not supported (only `DELETE` supports `LIMIT` and `ORDER BY`). It is **refused**, not ignored: a .NET or
@@ -295,7 +295,7 @@ await client.table('auditLog').truncate();
 package refuse it on a handle narrowed by a condition, a `limit` or any other narrowing (`InvalidOperationException`; before, an
 embedded narrowed `TruncateAsync()` emptied the table). Use `delete()` with a `where` for some of the rows.
 
-(**Query-3, next train**) A committed `TRUNCATE` is one **`truncated`** notice in the table's change stream, between the changes around it: a subscriber's SDK drops every row it holds and goes on with the changes that follow. Before, a subscriber was told nothing and kept showing the rows that were gone. See [Real-time streaming](real-time.md).
+A committed `TRUNCATE` is one **`truncated`** notice in the table's change stream, between the changes around it: a subscriber's SDK drops every row it holds and goes on with the changes that follow. Before, a subscriber was told nothing and kept showing the rows that were gone. See [Real-time streaming](real-time.md).
 
 ```csharp
 // .NET
@@ -564,7 +564,7 @@ all columns:
 { "returning": ["*"] }
 ```
 
-**Values in `rows`** (**Query-3, next train**). A `returning` cell is written in the forms an answer of `POST …/query` uses, and `types` names each
+**Values in `rows`**. A `returning` cell is written in the forms an answer of `POST …/query` uses, and `types` names each
 column as that answer does: a `Decimal(p,s)` column is `"Decimal(18,2)"` (never the bare `Decimal`) and its cells are **strings at the
 column's scale**, a `Timestamp` is ISO text in UTC with a `Z`, a `Date` is `yyyy-MM-dd`, and a `Float32` / `Double` that is not finite is
 `"NaN"`, `"Infinity"` or `"-Infinity"`. Before, a decimal was a JSON number and a `Timestamp` was a number of ticks, which a reader had to
@@ -743,7 +743,7 @@ operations before it unapplied on both surfaces.
 
 ### What it does
 
-(**Query-3, next train**) A query's `select` item is `{expr, as}`, and the expression may be arithmetic, `coalesce`, a `conditional`
+A query's `select` item is `{expr, as}`, and the expression may be arithmetic, `coalesce`, a `conditional`
 or a function call over the row's columns. The server computes it as the rows are read; nothing is stored. This avoids
 client-side post-processing for common projection math:
 
@@ -1053,7 +1053,7 @@ await client.branches.delete(backup);
 | Symptom | Likely cause | Action |
 |---|---|---|
 | `400 INVALID_REQUEST` on UPDATE or DELETE, `path` `/where` | No `where` — safety guard enforced | Add a `where` expression; `{"type": "literal", "value": true}` is the explicit "every row" |
-| `400 QUERY_FORM_RETIRED` on a write | The `where` is written `{"and": [...]}` / `{"or": ...}` / `{"column", "op", "value"}`, or a delete's `orderBy` item is `{"column": ...}` | Send an expression (`{"type": "call", "fn": "eq", "args": [...]}`) and `{"expr": {...}, "descending": false}` items (**Query-3, next train**) |
+| `400 QUERY_FORM_RETIRED` on a write | The `where` is written `{"and": [...]}` / `{"or": ...}` / `{"column", "op", "value"}`, or a delete's `orderBy` item is `{"column": ...}` | Send an expression (`{"type": "call", "fn": "eq", "args": [...]}`) and `{"expr": {...}, "descending": false}` items |
 | `400 SCHEMA_EXPR_UNKNOWN_FUNCTION` at `/where/fn` | An `and` or `or` with fewer than two arguments, or an unknown function | Give `and` / `or` two or more arguments, or drop the call |
 | `400 INVALID_REQUEST` on `set` / `setExpr` | `set` is empty, or `setExpr` references an unknown column | Check that SET contains at least one key; verify column names exist in table schema |
 | `400 COLUMN_NOT_FOUND` on expression | A `$col` / `colRef` name in `setExpr`, a `where` or a `select` does not exist in the schema | Correct the column name; use `GET /api/databases/{db}/tables/{name}` to inspect the schema |
@@ -1079,7 +1079,7 @@ await client.branches.delete(backup);
 | S4 | D.1 | Batch mutation — `POST .../rows/batch`, sequential execution (each operation commits on its own — not one transaction, BL-843), `operationResults` response, C# `.BatchAsync()`, TS `.batch()` | Complete |
 | S5 | E.1–E.3 | Studio bulk mutation panel — predicate builder, SET editor (literal + expression modes), preview count, confirm dialog, RETURNING selector, LIMIT field, result display | Complete |
 | S6 | F.1–F.2 | User documentation — this guide; cross-links in `query.md`, `getting-started/index.md`, `http-api.md`, `studio.md` | Complete |
-| S7 | BL-080 | Expression SELECT projections — computed columns beside the physical ones, server schema validation (unknown column, alias collision); since the query spec (**Query-3, next train**) they are `select` items `{expr, as}` of the one query, and `selectExpr` is retired | Complete |
+| S7 | BL-080 | Expression SELECT projections — computed columns beside the physical ones, server schema validation (unknown column, alias collision); since the query spec they are `select` items `{expr, as}` of the one query, and `selectExpr` is retired | Complete |
 
 ---
 

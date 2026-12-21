@@ -223,9 +223,9 @@ See [Materialized queries — windows](materialized.md#windows) and [Retention](
 [Array columns](array-columns.md) have two limits, on every surface, with **no configuration key**: **65,536 elements** and
 **1,048,576 bytes (1 MiB) of elements** a value. See [the table of what that means per type](array-columns.md#limits).
 
-## Query limits (**Query-3, next train**) {#query-limits}
+## Query limits {#query-limits}
 
-(**Query-3, next train**) Four keys under `Aouda:Query:` bound a query on the [query spec](../reference/http-api.md#post-apidatabasesdbquery).
+Four keys under `Aouda:Query:` bound a query on the [query spec](../reference/http-api.md#post-apidatabasesdbquery).
 The start checks the last three: a value it refuses stops the server and names the key.
 
 | Setting | Default | Config key | Valid | What it does |
@@ -238,9 +238,9 @@ The start checks the last three: a value it refuses stops the server and names t
 All four are read at start; none changes at runtime. See [Query results — paging](../reference/http-api.md#post-apidatabasesdbquery) for `nextCursor` and `after`, and
 [Server configuration](server-configuration.md) for where a key is set.
 
-## Column types (**Query-3, next train**) {#column-types}
+## Column types {#column-types}
 
-(**Query-3, next train**) A column's type is spelled by its **name**, and the names are a fixed list, among them `Int16`, `Int32`, `Int64`,
+A column's type is spelled by its **name**, and the names are a fixed list, among them `Int16`, `Int32`, `Int64`,
 `UInt16`, `UInt32`, `UInt64`, `Byte`, `Bool`, `Float32`, `Double`, `Decimal`, `String`, `Guid`, `Timestamp`, `Date` and the six
 [array types](array-columns.md) (`Double[]`, `Float32[]`, `Int32[]`, `Int64[]`, `Byte[]`, `String[]`). The rules below hold on every
 path that declares a type (HTTP create and add-column, a schema document, the declaration file, the embedded engine, a materialized
@@ -360,7 +360,7 @@ benchmarks were found running this way).
 ### Changing levels while the server runs
 
 `PATCH /admin/config` (or Studio's server settings) changes the levels at once, without a restart, and they are saved and applied
-again at every start (**next train**; before it, `logging.level` was saved and echoed and changed nothing, and a level saved then
+again at every start (before, `logging.level` was saved and echoed and changed nothing, and a level saved then
 is not applied: set it again). The caller needs `manage` on `server`.
 
 ```json
@@ -477,9 +477,9 @@ Full rules and the exact refusals: [Development admin](development-admin.md).
 | Formula cells per database | 100 000 (`FORMULA_LIMIT_EXCEEDED`) |
 | A chain of formulas, each reading the next | 16 (`FORMULA_DEPTH_EXCEEDED`) |
 | `waitMs` on a token read of a table with an Expression column | default 250 ms, cap 30 000 ms; the SDKs use the default and do not retry `409 TOKEN_UNSATISFIED` |
-| Live scenarios (**BL-2063, next train**) | 16 a database, across all its live scenario tables, a name in two live tables counting twice (`SCENARIO_LIVE_LIMIT`, 409) — a named constant, **not a setting**. Each is recomputed whole whenever a commit reaches its cells: about 35 ms a scenario at a 1 000-cell closure, 100–155 ms at 5 000 (a measurement, [not a promise](formulas.md#the-cap-and-the-cost)) |
+| Live scenarios | 16 a database, across all its live scenario tables, a name in two live tables counting twice (`SCENARIO_LIVE_LIMIT`, 409) — a named constant, **not a setting**. Each is recomputed whole whenever a commit reaches its cells: about 35 ms a scenario at a 1 000-cell closure, 100–155 ms at 5 000 (a measurement, [not a promise](formulas.md#the-cap-and-the-cost)) |
 
-## Schema evolution (**BL-1179, next train**) {#schema-evolution}
+## Schema evolution {#schema-evolution}
 
 Who may change a table's shape is **the table's setting**, not a server mode: `declarative` (the default), `inferred` or `open`. The full rules are in
 [Schema](schema.md#schema-evolution).
