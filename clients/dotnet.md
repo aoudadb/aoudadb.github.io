@@ -81,6 +81,7 @@ application.
 | `ServerUrl` | (required) | The server's base URL. |
 | `DatabaseName` | (required) | Every data and schema call is scoped to this database. |
 | `Timeout` | 30 s | Deadline for one request. Bulk load uses its own, `BulkLoadOptions.RequestTimeout` (§7). |
+| `RefreshAwaitTimeout` (**MqConverge, next train**) | 120 s | How long an awaited materialized-query refresh (`RefreshAsync(name, awaitCompletion: true)`, `RefreshManyAsync`, `RefreshTableAsync`, `RefreshAndWaitAsync`) waits on the server. Sent as the request's `waitMs` — the server waits the shorter of it and its own `RefreshAwaitTimeout` — and the call's deadline is this plus 30 s, not `Timeout`. Until this train the client cut an awaited refresh at `Timeout` (30 s) while the server waited 120 s, and threw `AoudaTimeoutException` although the refresh went on. Must be positive. A caller-supplied `HttpClient`'s own `Timeout` caps every call (100 s by default), so with one the window sent is held under that `Timeout` less 30 s (none left: the server answers `Scheduled` at once, with the refresh's id). |
 | `RetryPolicy` | `RetryPolicy.Default` (3 retries, exponential backoff; `Aouda.Client.Resilience`) | Retries of transient failures; see §8 for what a write may and may not repeat. `RetryPolicy.None` turns retries off. |
 | `CircuitBreakerPolicy` | `CircuitBreakerPolicy.Default` (opens after 5 failures in 30 s) | While open, calls fail at once with `CircuitBreakerOpenException`. `CircuitBreakerPolicy.Disabled` turns it off. |
 | `AuthFailurePolicy` (**BL-1386, 0.11.0**) | nothing happens | Opt-in: `FailFast` throws `AoudaAuthenticationFatalException` for a rejected key instead of a failure a caller may retry later; `OnSustained` is called once after `SustainedAfter` (default 3) failures in a row. See [Getting Started](../getting-started/index.md#a-rejected-key-is-not-a-retry-bl-1386-0110). |
@@ -225,6 +226,7 @@ public sealed class QuoteReader(AoudaClient aouda)
 | `ApiKey` | string | none | A key; surrounding white space is removed. Not together with `ApiKeyFile` |
 | `ApiKeyFile` | string | none | A file holding the key (a Docker or Kubernetes secret). Read **when the client is first resolved**, not when `AddAouda` runs, so a secret mounted late is found; leading and trailing white space (a trailing newline above all) is removed. A missing, unreadable or empty file is an `InvalidOperationException` that names the path and never the content |
 | `Timeout` | `hh:mm:ss` | the client's 30 s | `AoudaClientOptions.Timeout` |
+| `RefreshAwaitTimeout` (**MqConverge, next train**) | `hh:mm:ss` | the client's 120 s | `AoudaClientOptions.RefreshAwaitTimeout` |
 | `ApplicationName` | string | none | Sent in the `User-Agent`, so the server's log names this service |
 | `AutoCreateSchema` | bool | the client's `false` | `AoudaClientOptions.AutoCreateSchema` |
 | `TreatMissingAsEmpty` | bool | the client's `false` | `AoudaClientOptions.TreatMissingAsEmpty` |
@@ -453,13 +455,21 @@ kind (a filter, an aggregate, the latest or first row per key, the top rows per 
 current, `QUERY_SHAPE_NOT_MAINTAINABLE` at `/spec/…`. `window` is a `MaterializedQueryWindow(keep, column)`; `currency` is `"current"`
 (the default) or `"rebuild"`. See [Materialized queries](../guides/materialized.md).
 
+(**MqConverge, next train**) **A create may answer before its query is built.** The server builds the query's first result on its own, not
+under the request, and waits for it up to its window (`Aouda:MaterializedQueries:CreateAwaitTimeout`, 20 s): `CreateAsync` returns
+`MaterializedQueryCreateOutcome.Created` when the query was built in that time (`204`), or `Building` when its build goes on (`202`) — the
+query exists and reads `MaterializedQueryState.Building` until it is `Ready`. `CreateAndWaitAsync(name, spec, window, currency, timeout,
+pollInterval)` creates and polls until `Ready`, and throws `MaterializedQueryCreateFailedException` if the build ends in `Error`. Cancelling
+either call (or its `timeout`) stops the waiting, never the build. `CreateAsync` returned a bare `Task` before, and a create whose build
+took longer than the client's 30 s timeout was cut and left in `Error`.
+
 ```csharp
 // golden: mq-aggregate
 var daily = Query.From("orders")
     .GroupBy(DateTrunc("day", Col("placedAt")).As("day"), Col("customerId"))
     .Aggregate(Agg.Count().As("n"), Agg.Sum(Col("amount")).As("total"))
     .Build();
-await client.MaterializedQueries.CreateAsync("aggregate", daily);
+await client.MaterializedQueries.CreateAndWaitAsync("aggregate", daily, timeout: TimeSpan.FromMinutes(10));   // or CreateAsync, below
 var rowsOfIt = await client.QueryAsync(Query.From("aggregate").OrderBy(Col("day"), Col("customerId")).Build());   // a result reads as a table
 ```
 
@@ -467,12 +477,29 @@ var rowsOfIt = await client.QueryAsync(Query.From("aggregate").OrderBy(Col("day"
 (`Outcome`, `Token`; it returned the bare outcome before), and `RefreshTableAsync` / `RefreshManyAsync`'s result carries `Token` and each
 entry's `Covered`. `WaitUntilCoveredAsync(names, token)` waits until every named query is covered for the token — `Ready`, no hole, its
 `CoveredThrough` at or past it — which, once true, stays true while no hole opens and no committed bulk load into its sources is still
-on its way into the result. Under live writes wait for the token, not for every
+on its way into the result, and through a later `:refresh` of the query (**MqConverge CT1, next train**). A `currency: "rebuild"` query
+is the exception: each commit to its source makes it covered for no token until a rebuild publishes with no commit during it, so under
+live writes the wait for it ends only once the writers pause (give the wait a timeout). Under live writes wait for the token, not for every
 query to read `Current` at once. `ListAsync(atLeast: token)` gives each `MaterializedQueryInfo` its `Covered`.
+Covered is not "the rebuild finished": a query that covered the token before the refresh stays covered while its rebuild runs.
+(**MqConverge, next train**) So a refresh carries its own id — `MaterializedQueryRefreshResult.RefreshId`,
+`MaterializedQueryBulkRefreshResult.RefreshId` — and each query's status lists its recent refreshes by id
+(`MaterializedQueryInfo.Refreshes`, `RefreshOf(id)`: `Pending`, then `Complete`, `Failed` with that refresh's own failure, or `Refused`).
+Pass the id to `WaitUntilCoveredAsync(names, token, refreshId: …)` and the wait follows **your** refresh: while its record is `Pending`
+it goes on (a query refreshed out of `Error` reads its old error until its rebuild starts; a query covered before the refresh is not
+finished), `Failed` throws `MaterializedQueryRefreshFailedException` with your refresh's failure at once — whatever other refreshes of the
+query are doing — `Refused` throws `AoudaCapacityException`, and once it is `Complete` the query covered for the token returns (an
+`Error` then throws: a later refresh failed, and nothing of yours will rebuild it). Without a `refreshId` (a write's token) any `Error`
+throws. `RefreshAndWaitAsync(name)` does this for you, on a `200` and a `202` alike: it returns once its own refresh is `Complete` and
+the query covered — possibly `Rebuilding` again for a later refresh — and throws its own failure, inside the server's await window or
+after it. (**MqConverge, next train**) An awaited refresh waits on the server for `AoudaClientOptions.RefreshAwaitTimeout` (120 s, or the
+server's window when that is shorter) and then answers `Complete` or `Scheduled` with its token and id: it is no longer cut at the client's
+30 s request timeout.
 
 ```csharp
 var refreshed = await client.MaterializedQueries.RefreshTableAsync("FraQuote", staleOnly: true);
-await client.MaterializedQueries.WaitUntilCoveredAsync(refreshed.Results.Select(r => r.Name).ToList(), refreshed.Token!);
+await client.MaterializedQueries.WaitUntilCoveredAsync(
+    refreshed.Results.Select(r => r.Name).ToList(), refreshed.Token!, refreshId: refreshed.RefreshId);
 ```
 
 A **named query** is declared in the schema (`namedQueries`), not created by a call; the client executes it by name. `ExecuteAsync(name, args, …,

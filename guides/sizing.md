@@ -17,7 +17,10 @@ Aouda treats `MaxTotalRamBytes` as a **process RSS ceiling**, not an advisory su
 > per-thread arenas). Measured: a bulk load OOM-killed at 1 GiB on the previous build completes with anonymous RSS at most 994 MiB;
 > at 2 GiB both builds hold. A container or cgroup limit equal to `MaxTotalRamBytes` is now safe — the earlier advice (a limit ~10 %
 > above the setting, `MALLOC_ARENA_MAX=2`) is no longer needed. The startup log states the reserve and the arena cap, and every
-> lowering of the heap's limit is logged with the reading behind it.
+> lowering of the heap's limit is logged with the reading behind it. (**MqConverge, next train**) With materialized-query rebuilds
+> that memory is larger than under a load alone: 319 MiB at a 1 GiB ceiling and 367 MiB at 2.3 GiB in the 50-million-row Rates load
+> (the GC's bookkeeping, malloc arenas, thread stacks and the JIT). The server measures it and lowers the heap's limit, so nothing
+> needs setting, but count it when you size the host or the container around a small ceiling.
 >
 > **What "outside the heap" is measured as (MemExact, next train).** The memory outside the GC heap is no longer read as
 > anonymous RSS less the GC's committed bytes — which would count Aouda's own page pool as overhead and lower the heap twice for
@@ -38,7 +41,11 @@ Aouda treats `MaxTotalRamBytes` as a **process RSS ceiling**, not an advisory su
 > more than about 40 MiB of memory per core. The startup line "Runtime GC configuration" states the room, its heap count and its region
 > size. The server lowers the heap's limit only as far as leaves that room above what the GC has committed (and, for the native
 > reserve, at least 5 % of it, the heap watchdog's headroom), and it no longer forces a collection with less than that room free.
-> A live shrink is held to the same line.
+> A live shrink is held to the same line. (**MqConverge, next train**) That holds for every collection the server forces — the native
+> reserve's, a requeued rebuild's wait for memory, a live shrink's drain and the heap watchdog's — and all of them together force at
+> most one a minute. The watchdog forces its collection at 98 % of the limit, which is inside the room on any server below about
+> 10 GiB with 16 cores; there it forces none, logs why once, and decides on the GC's own full collection instead (the runtime runs
+> one before an allocation fails), so it still ends a process that is out of memory.
 >
 > (**MemExact, next train**) **The runtime's limit is a backstop above the server's line.** The heap's limit `T4'` above is where the
 > server sheds memory; the .NET runtime itself is bound to `T4'` plus the GC's working room, so a heap the server keeps at its line
@@ -72,7 +79,7 @@ Aouda treats `MaxTotalRamBytes` as a **process RSS ceiling**, not an advisory su
 > |---|---|---|---|
 > | 448 MiB | 4 | 4 (a segfault inside the .NET 10.0.16 GC) | — |
 > | 768 MiB | 2 | 0 | in none: queries gave up after hundreds of heap out-of-memory errors |
-> | 1 GiB | 4 | 0 | in 3 of 4: in one run a table's four queries gave up, their rebuild asking more heap than this ceiling can give |
+> | 1 GiB | 5 | 0 | in 4 of 5: in one run a table's four queries gave up, their rebuild asking more heap than this ceiling can give; in the last (on the final code) two builds ran the heap out, each became a refusal that waited and ran again, and every query was current 198 s after the refresh |
 > | **1.5 GiB** | **5** | **0** | **in 5 of 5** |
 > | 2 GiB | 1 | 0 | yes |
 >
@@ -82,6 +89,10 @@ Aouda treats `MaxTotalRamBytes` as a **process RSS ceiling**, not an advisory su
 > | Cores (GC heaps) | 1 or the Workstation GC | 2 | 4 | 8 | 16 | 32 | 64 |
 > |---|---|---|---|---|---|---|---|
 > | Minimum explicit ceiling | 1408 MiB | 1408 MiB | 1408 MiB | 1472 MiB | 1.5 GiB | 1792 MiB | 2176 MiB |
+>
+> A run that converges at 1 GiB does not move the minimum (**MqConverge, next train**): there the heap still runs out under the
+> builds — each time a refusal, never a crash or a lost write — and a build that runs out reads its table again (in the last 1 GiB
+> run a small table's queries read it 1.9 times), so below the minimum the time to current depends on where the heap runs out.
 >
 > It was measured on 16 cores only: on a host with more, treat it as a floor; and it is for a load like this one — a heavier one
 > (more queries, wider rows) needs more. **A server below it says so.** When an explicit `MaxTotalRamBytes` (or `--max-memory`) is
@@ -98,9 +109,12 @@ Aouda treats `MaxTotalRamBytes` as a **process RSS ceiling**, not an advisory su
 >
 > **More rows need more when the results grow with them** (**MqConverge, next train**). The same load at 100 and 200 million rows
 > still converged at 1.5 GiB, but what it keeps resident grew: mostly the results' key maps (about 90 bytes per result row while
-> resident; here about 380 MiB at 50 million rows and 610 MiB at 200 million, as the minute and hour candles gained rows). At 200
-> million rows one refresh ran out of heap while writing its result beside those key maps; the server turned it into a deferral and
-> retried it. Leave room above the minimum for your results' rows, not only for the source's.
+> resident; here about 380 MiB at 50 million rows and 610–705 MiB at 200 million, as the minute and hour candles gained rows). The
+> 1.5 GiB minimum also holds at 200 million rows (**MqConverge, next train**): run alone on a 16-core host, the load, all twelve
+> builds at once (each source read once, every query current 144 s after the refresh) and six minutes of steady trickle ran with
+> no heap out-of-memory error and no write refused for memory, while the native reserve lowered the heap's limit to 1,216 MiB and
+> the key maps held up to 705 MiB of it. Leave room above the minimum for your results' rows, not only for the source's: at this
+> load and ceiling the key maps held more than half of the heap's limit.
 >
 > **Only an explicit ceiling is held this way (BL-983, 0.4.0).** The heap's limit is lowered at runtime only when
 > `MaxTotalRamBytes` is set — in configuration, with `--max-memory`, or by a live resize. A budget the server derives from the host
@@ -676,6 +690,11 @@ such a shrink stayed `Pending` for ever.
 (**MqConverge, next train**) At its end, after the drain, a shrink is also rejected when the new heap limit would leave less
 than the GC's working room above what the runtime counts (above: three regions a GC heap, plus 16 MiB, above what the GC has
 committed and 1/64 of it for the runtime's bookkeeping; before, only a limit below committed was rejected), and the budget is restored: the rejection gives the reason and the committed bytes.
+(**MqConverge, next train**) While a shrink drains, the server forces at most one compacting collection a minute (it forced one
+a second), never with less than the GC's working room free below the heap limit still in force. Its end waits for the memory
+budget's reservations to fit the new budget **and** for the GC's committed heap to leave its working room below the new heap limit
+(the rule above), whichever collection brings it there — the next one the server may force, or the GC's own. A shrink that still
+does not fit at its 10 minutes is rejected with that reason and the budget restored.
 
 (**BL-783, 0.3.0**) The bloom-index cache shows in `bloomFilterBytes`, counts in the database's usage, and its size scales
 with the budget.
@@ -713,6 +732,18 @@ drains nothing, which is the healthy resting state. The condition worth alerting
 `hotDrainStalled`: the engine attempted demotions across the interval and none of them released a
 segment. The two readings look similar and have opposite remedies, which is why they are separate
 fields rather than one.
+
+(**MqConverge, next train**) A demotion can also **stand down for a moment** without counting as an attempt. When a write
+into a table — a materialized query's apply into its result, or a keyed upsert — has just had a round of key placement undone
+by a demotion of that same table's hot segments, each of its later rounds holds that table's demotions until the round commits
+(one round of key placement: usually under a second, longer for a large batch over many cold segments). The broker and the sweep
+skip the table meanwhile and demote elsewhere; a stood-down segment is asked again at the next release or sweep. Without the hold, a broker that was demoting
+a result's hot tier one segment at a time could undo every round, and the apply then wrote its rows one at a time (minutes
+for a few thousand rows with disk sync on). A demotion you ask for (`POST …/tables/{name}:demote`) and an emergency one are
+never held. (**MqConverge, next train**) Nor does the broker undo a round by releasing the table's in-memory key index for its hot
+segments while the round runs, which it does at a small budget: the round reads those segments' keys from memory as it commits
+and still places every new key, where before every key the index had vouched for went back, and after four such rounds the rest
+was written one row at a time. A key one of those segments already holds still goes round again, as it always did.
 
 ## What happens when the hot tier fills
 
@@ -1171,11 +1202,15 @@ that arrives in a bucket folds into that bucket's one group.
 - **A rebuild folds only the window** — it reads its source from the horizon — so its grant ([§ rebuilds](materialized.md#211b-what-a-rebuild-costs-and-what-bounds-it))
   is sized by the window's groups, not the history's.
 - **A read below the horizon is charged to the read's budget**, as its computed groups grow. (**MqConverge, next train**) That
-  charge is everything the piece holds: the fold's fixed working memory (the batch build's few MB, at most a quarter of the piece's
-  share unless the plan needs more; it spills to the database's temporary directory past that), the groups written, and the copy the read scans, which was
+  charge is everything the piece holds: the fold's fixed working memory (the batch build's few MB, its scan's decode buffers among
+  them, at most a quarter of the piece's share unless the plan needs more; it spills to the database's temporary directory past that),
+  the text its scan decodes beyond those buffers, as it decodes it, the groups written, and the copy the read scans, which was
   uncharged before. A part whose groups and their copy fit beside the fold's working memory in half of what the read may still grow to is folded at once; a larger one in bucket-aligned pieces, one held at a time, as a stored read holds one
   segment. A single bucket that alone outgrows the read-path ceiling is refused, as a stored read of that size is —
-  `400 STATEMENT_TOO_LARGE` with no `Retry-After`; it was `503` + `Retry-After`, which no retry could satisfy. `stats.windowCompletionRows` says how many source rows the part read. Before the pieces, reading one ticker's minute-candle
+  `400 STATEMENT_TOO_LARGE` with no `Retry-After`; it was `503` + `Retry-After`, which no retry could satisfy. The rows the read
+  gathers from its pieces are charged as they are gathered, beside the piece it holds, so a whole history that does not fit the
+  read-path ceiling is refused the same way part-way through, rather than gathered uncharged until the heap ran out (200 M rows at
+  1.5 GiB did). `stats.windowCompletionRows` says how many source rows the part read. Before the pieces, reading one ticker's minute-candle
   history keyset-paged 10,000 at a time needed 8.5 MB against a 512 MB server's 4 MB read ceiling, and was refused on every retry.
 
 ## Formula tables: what they cost (**ADR 0072, 0.14.0**) {#formula-tables-what-they-cost}
@@ -1210,7 +1245,13 @@ rate has been measured or when the refusal carries no estimate. (**BL-956, 0.4.0
 
 The top **`max(32 MB, 3 %)` of the budget** (at most an eighth of it) is **held** for small writes (≤ 64 KiB) and sign-ins.
 Everything else is admitted against the budget less that reserve, so a budget of 512 MB gives ordinary work 480 MB. Size for
-it: on a 256 MB budget the reserve is 32 MB.
+it: on a 256 MB budget the reserve is 32 MB. (**MqConverge, next train**) A small write that the reserve admitted is counted once: while it is
+held, ordinary work still has the 480 MB, and once that frees, small writes are admitted up to the whole budget. Before, its bytes
+were taken off ordinary work's room twice, so up to 32 MB of the budget sat unused and a small write could be refused below it.
+(**MqConverge, next train**) A small write's own memory while it runs (its key-index entry, for one) is served from the slice of the
+reserve its admission holds, not from a second slice, so the reserve admits as many small writes at once as its size says: 512
+writes of 64 KiB in 32 MB. Before, a write in flight could hold two slices, so the reserve admitted fewer, by the share of a
+write's own memory in its admission: half as many when the two were the same size.
 
 **A database is no longer held to its share.** Each database's ceiling is the server's budget unless you capped it (a
 database budget, or `MaxMemoryShare`); its weighted share (`MemoryWeight`) decides who gives memory back first when the server
@@ -1240,12 +1281,27 @@ the budget as memory already held.
 (**MqConverge, next train**) **An apply's reads are in its grant.** A queued apply's grant now covers what the apply will read, not
 only its batch: the prior result rows its query reads back for the commit (one window of a result segment where a key has to be
 found by a scan), and, for a top-N over another query's result, the one-off read of that result it keeps in memory. Everything the
-apply reads is charged to that grant and is never refused, whatever the rest of the server holds; a read that goes past it is charged
-on the budget and counted, not refused. Applies always run in the `Streaming` class. Under a full budget an apply waits for its grant
+apply reads is charged to that grant and is never refused, whatever the rest of the server holds; a read that goes past its share
+of the grant — the grant less the batch and the result rows it writes back, which the apply holds too — is charged on the budget and
+counted (`applies.overdrawBytes`), not refused. Applies always run in the `Streaming` class. Under a full budget an apply waits for its grant
 in the queue — before it takes its query's lock, so a rebuild's publication is never stuck behind it — and is applied once there is
 room, in commit order. It used to be refused when rebuilds held the read budget, which marked the query stale and started a rebuild
 whose scans refused the next apply. Only a commit whose apply would need more than any grant here can hold is still marked stale and
 rebuilt.
+
+(**MqConverge, next train**) **An apply counts its own batch, not the other lanes'.** A queued apply's batch is already on the budget,
+so its grant may count that batch as room. It no longer counts the other update lanes' backlogs, which only their own applies free:
+one apply could be admitted past the budget by all of them. When the lanes' backlogs together fill the budget and no apply is
+running, one apply at a time may still count them, so the lanes never wait for each other; while such an apply waits for the running
+ones to end, the applies queued after it wait behind it, so it is not passed over for as long as other lanes have work.
+
+(**MqConverge, next train**) **A queued batch stays on the budget until its apply holds it, and databases do not wait on each other.**
+A batch past an update lane's queue (its backlog) used to leave the budget when the apply took it, before the apply's grant was
+served: while that apply waited for memory — under the very pressure that filled the queue — or a query's `maxCoalesceMs` window
+held the batch, it was held and counted nowhere. It is now charged until the apply's grant holds it, and it counts as that apply's
+own batch. On a server with several databases, the applies' last resort above also works across them: when the databases' queued
+batches together fill the server's budget and no apply is running on any of them, one apply at a time may count them all. Before,
+two databases whose backlogs together filled the server could each wait for the other's applies for good.
 
 (**MqConverge, next train**) **Applies have a reserve of their own.** Below the small-write reserve, the next
 **`min(max(8 MiB, 0.5 %), 64 MiB, 1/16)` of the budget** is kept from `Background` and `Maintenance` grants and steps — a
@@ -1254,9 +1310,27 @@ finds no room is served its minimum from that reserve and gives it back when it 
 other classes' grants) is admitted against the full room, as before. On a 512 MB budget the reserve is 8 MiB, on 4 GB about
 20 MiB, from about 13 GB up 64 MiB. Size for it: a background grant can take at most the budget less both reserves.
 
-(**MqConverge, next train**) **A rebuild's growth is charged, not refused.** A materialized query's rebuild that has its grant
-no longer reserves its scan's growth outside it: a step that does not fit yields to waiting work of a higher class and is then
-charged on the budget and counted, so a rebuild finishes instead of failing and starting over.
+(**MqConverge, next train**) **A rebuild runs in its workers' fixed grants.** A materialized query's rebuild is a batch build: its
+memory is its workers' grants (each a fixed minimum, served first from the maintenance reserve), and room beyond them is taken only
+when it is free. A draw that is refused cuts the worker's run there and hands it to its writer; it never fails the build or grows
+past the budget, so a rebuild finishes in a small fixed memory instead of failing and starting over. Each grant also holds its
+worker's scan's decode buffers (one row group of every column the build reads: about 64 KiB a column, 96 KiB a text column), taken
+out of the 4 MiB before its fold's tables. When the fold's smallest tables no longer fit beside them the worker asks more than
+4 MiB: a pooled build of many queries over a wide source a little more, a filter that keeps whole rows of a table of a hundred
+columns about twice as much. The maintenance reserve serves a worker only its whole grant, so it serves no such worker below a
+128 MiB budget and at most one from there up. The text its scan decodes, whose size no plan knows before it reads it, is charged
+as it is decoded, beside the grants, and given back when the scan ends; a value repeated on many rows is counted on each. It is
+charged and never refused, since a refusal there could only fail the build part-way: for a row group a worker it can take the
+ledger past the budget, where the next admission sees it. Before, a build's scan charged neither its buffers (about a megabyte a
+worker over a wide source) nor its text. (**MqConverge, next train**) The merge that follows a build's scan holds its partition
+tables in the room its workers' grants held: the workers' own tables are released before it begins, where before they stayed
+beside the merge's, up to about twice the grants. A build's result write is charged what its open segments' page buffers hold
+beyond its 8 MiB floor, measured as it writes, charged and never refused, and given back as the segments are sealed: a
+time-sliced result keeps a segment open for each slice it writes, about 64 KiB a column each, and all of them sat on the one 8 MiB
+charge before. A restart's rebuild waits for the room its build's first worker will ask, not for the 4 MiB minimum, so a wide
+build no longer starts and is refused a moment later. A first worker larger than the database may give any one request is not
+waited for: the rebuild is refused as one that can never fit (the query is in `Error`, still readable, until a `:refresh` on a
+larger budget succeeds), and the restart goes on to the next source's queries.
 
 **The budget is the deployment's.** It is never lowered in-process any more: a host running short of memory, RSS above the
 budget or a full heap do not shrink it (the 512 MB host-availability floor and "tightening" are gone). Give the server a
@@ -1333,6 +1407,18 @@ budget by their real size as they arrive. An embedded `Distinct(...)` read holds
 count what they hold — the nodes visited, each hop's frontier, the parent of each node a shortest path keeps, and the edges each hop read —
 against the request's memory as they grow; a traversal past it is refused like a stage that cannot spill (below), naming its `traverse`
 stage, and nothing else on the server is affected. Before, a traversal over a large graph held all of it with no limit.
+
+(**MqConverge, next train**) **Every read sizes its workers to what it may hold**, a plain `where` read of a table or of a
+materialized query's result included. Each worker holds a page of every column it reads (about 64 KiB a column, and 32 KiB more for a
+string column), and a read runs no more workers than three quarters of the most it may hold on an idle server can carry. A read of a
+few rows at a small share is then answered on fewer workers. Before, it ran a worker a core and could be refused
+`400 STATEMENT_TOO_LARGE` for those pages alone: at a 64 MiB share, an hour of one ticker (30 rows) of a minute-candle result was refused.
+(**MqConverge, next train**) A **whole** read — every row of a table or of a materialized query's result, no `where` — keeps every row it
+reads until it answers, so it first sets aside what its rows will hold at least (a cell a row for each column: a value's width, 8 bytes for a
+`long` or for a string's reference), and runs no more workers than a quarter of what is left can carry. A worker's page of a column is freed when the worker finishes, before the workers' rows are put
+together, and a string shared by many rows (a ticker, a partition's name) is counted once, not once a row. Before, on a machine with many
+cores, the read of a 72,000-group result at a 256 MiB share was refused `400 STATEMENT_TOO_LARGE`: sixteen workers' pages beside its rows,
+each row's string counted as if it were its own, came to more than the read may hold, though the rows and their answer fit.
 
 **A stage that cannot spill is refused with one of two codes**, by why: `400 STATEMENT_TOO_LARGE` (no `Retry-After`) when the stage's
 state alone passes the most one request may hold on an idle server, so the same query is refused the same way on any retry;
@@ -1425,7 +1511,7 @@ threshold you choose; a log line is gone from a polling system the moment it scr
 
 ## When ingest outruns flush
 
-Writes that do not fit **wait** for memory — before they take any lock, for up to one 10-second sampling tick — and then return **HTTP 503** with `MEMORY_BUDGET_EXCEEDED` and a `Retry-After` estimated from the queue they waited in (**WorkloadCore S06, 0.3.0**), or `WAL_CAPACITY_EXCEEDED` and `Retry-After` from the WAL. Retry; the process stays up. Small writes (≤ 64 KiB) and sign-ins are admitted from a held reserve whatever else holds the memory. **How large one write may be:** no write larger than the database's memory room — its budget less the reserve held for small writes (`max(32 MB, 3 %)` of it, at most an eighth: 10 MB of a 128 MiB server's 80 MB budget) — can ever be admitted, and one that is (a column body is estimated at 256 bytes a row, so about 275,000 rows on a 128 MiB server) is refused at once with `400 STATEMENT_TOO_LARGE` and no `Retry-After`: send it in smaller requests, or give the database more memory. It waited 10 s and was `503` + `Retry-After` for ever. A body that carries rows is charged to the same budget before it is parsed — its buffer, and a JSON body's parse by its tokens — so a body too large for the memory free now is `503` + `Retry-After` before it is decoded rather than parsed whole first. An insert into a table with [insert transforms](insert-transforms.md) asks for the ingress **and an upper bound of every copy its transforms can make** before it takes any lock: a table that tees is 1 plus the sum of its tee targets' bounds, a table that routes is its largest route target's bound, a table with no transform is 1 (a chain `A → B → C` of tees asks for three times the body). A write that lands as a tee's copy or a route's target is inside that admission and is not asked again. A request whose copies do not fit is refused whole, before anything is written, with the `503` above ([Insert transforms](insert-transforms.md#failure-semantics-the-batch-fails-the-row-does-not-skip) has the rest). After flush and checkpoint, WAL segments below every consumer slot are deleted. The local point-in-time-recovery window is that same bound — **write volume** since the last backup (`MaxSlotWalKeepBytes`), not a number of days; enable WAL archiving to recover further back. Studio Inspect shows bytes on disk versus reclaimable, and `earliestRecoverablePitrPosition`. A database that cannot open (including leftover `insert.wal`) is **quarantined** — inspect it, then drop it if you do not need it (**BL-934, 0.4.0**: `aouda wal convert` is removed; restore from a backup or delete the leftover `insert.wal`). The rest of the server keeps serving.
+Writes that do not fit **wait** for memory — before they take any lock, for up to one 10-second sampling tick — and then return **HTTP 503** with `MEMORY_BUDGET_EXCEEDED` and a `Retry-After` estimated from the queue they waited in (**WorkloadCore S06, 0.3.0**), or `WAL_CAPACITY_EXCEEDED` and `Retry-After` from the WAL. Retry; the process stays up. (**MqConverge, next train**) While a materialized query's apply waits for its memory grant, it keeps its place ahead of client writes (the class order: an apply is served before them), so a write larger than the small-write reserve admits is refused with that `503` and `Retry-After` for the whole of the apply's wait, where it used to slip in at a sampling tick now and then. Small writes (≤ 64 KiB) and sign-ins are admitted from a held reserve whatever else holds the memory, an apply's wait included. **How large one write may be:** no write larger than the database's memory room — its budget less the reserve held for small writes (`max(32 MB, 3 %)` of it, at most an eighth: 10 MB of a 128 MiB server's 80 MB budget) — can ever be admitted, and one that is (a column body is estimated at 256 bytes a row, so about 275,000 rows on a 128 MiB server) is refused at once with `400 STATEMENT_TOO_LARGE` and no `Retry-After`: send it in smaller requests, or give the database more memory. It waited 10 s and was `503` + `Retry-After` for ever. A body that carries rows is charged to the same budget before it is parsed — its buffer, and a JSON body's parse by its tokens — so a body too large for the memory free now is `503` + `Retry-After` before it is decoded rather than parsed whole first. An insert into a table with [insert transforms](insert-transforms.md) asks for the ingress **and an upper bound of every copy its transforms can make** before it takes any lock: a table that tees is 1 plus the sum of its tee targets' bounds, a table that routes is its largest route target's bound, a table with no transform is 1 (a chain `A → B → C` of tees asks for three times the body). A write that lands as a tee's copy or a route's target is inside that admission and is not asked again. A request whose copies do not fit is refused whole, before anything is written, with the `503` above ([Insert transforms](insert-transforms.md#failure-semantics-the-batch-fails-the-row-does-not-skip) has the rest). After flush and checkpoint, WAL segments below every consumer slot are deleted. The local point-in-time-recovery window is that same bound — **write volume** since the last backup (`MaxSlotWalKeepBytes`), not a number of days; enable WAL archiving to recover further back. Studio Inspect shows bytes on disk versus reclaimable, and `earliestRecoverablePitrPosition`. A database that cannot open (including leftover `insert.wal`) is **quarantined** — inspect it, then drop it if you do not need it (**BL-934, 0.4.0**: `aouda wal convert` is removed; restore from a backup or delete the leftover `insert.wal`). The rest of the server keeps serving.
 (**WorkloadCore S06, 0.3.0**) A refusal no longer names a **class** that hit its own share: the per-class ceilings and `Aouda:Memory:PerClassAdmissionEnabled` are removed. A refusal now says how long the request waited, what was queued ahead of it, and the budget less the held reserve it was measured against. `reservedByClass` on `GET /api/server/memory` still says who was holding the budget, and `grants` what was waiting.
 
 Two refusals are new in this release and are worth knowing before you meet them. (**Query-3, next train**: a `/query` is held to the ceiling before it runs: `offset + limit` past `Aouda:Query:MaxResultRows` is `400 QUERY_LIMIT_OUT_OF_RANGE` at `/offset`, and `RESULT_TOO_LARGE` below was then the answer of a whole-result materialized-query read alone — (**MemExact, next train**) a read that is retired, so no query reaches it; see the [defaults reference](defaults-reference.md#query-limits).) A query whose result exceeds `Aouda:Query:MaxResultRows` (default 1 000 000) is refused rather than materialised (**LoadScan, 0.5.0**: a `/query` with no page that asks for column-batch frames is streamed and holds one batch of frames, so neither this nor the read budget refuses an export of a whole table in the cases measured; but the server's read-path ceiling, a fraction of the memory it governs, still refused one: a dump of a 15.3 million-row table failed on a server with 2 GB and passed on one with 4 GB, **BL-1763**, [Dump and load](dump-load.md#memory-time-and-secrets)); and a `POST …/named-queries/batch` whose results genuinely exceed its read budget (the transient pool `T15`, less what other reads hold — the class ceiling it was measured against is gone, **WorkloadCore S06, 0.3.0**) is refused, where it previously succeeded while holding far more memory than it had reserved. The batch's refusal is the typed
@@ -1434,6 +1520,20 @@ blockers, 0.3.0**; it was the same `503`, and a client that honoured its `Retry-
 (**ColumnarRead, 0.3.0**) A large scan's decode buffers and a GROUP BY's, top-K's or `DISTINCT`'s growing state are now
 charged to the query's read budget as they grow, so a GROUP BY with more groups than its budget holds fails with the typed
 retryable error while it grows, rather than after.
+(**MqConverge, next train**) So is what a scan's filter holds, and a long list in a filter no longer holds memory a term. Every
+scan thread compiles the filter for itself, and a compiled filter used to keep about 4 KB a condition for its life, charged to
+nothing: about 210 MB a thread for an `in` (or `nin`, or an `or` / `and` list) of 50,000 values, in a `where`, a row condition or a
+subscription's filter. Now a run of 16 or more equalities of one column (an `in`, or an `or` of `eq` on one column) is one set test
+— one lookup a row, however long the list — and a list of other conditions on columns (comparisons with constants or with each
+other, null tests) holds the same few kilobytes whatever its length, the conditions still tested in their order. What a filter holds
+beyond that grows with its terms — each expression's working arrays, each `like`'s memory of the dictionary codes it has tested — and
+is charged with the scan's own buffers, so a filter too large for the budget is refused with the same typed errors. The same holds for an
+expression a `select` item, an order key or a join key computes for each row: its working arrays (one for each step of the
+expression) are charged with the stage that computes it, where only one array of the result was charged before, whatever the
+expression's size. Both are charged **before** the expression first runs, not after: what a filter or a computed column will hold over
+a row group is known when the query is compiled, so a scan thread reserves it before its first row group (a filter of 200 additions
+holds 53 MB a thread at a row group's 8,192 rows, and 4,096 of them about 1 GB, which used to run for one row group before the charge
+could refuse it), and a scan runs on fewer threads when each thread's copy of the filter would not fit beside the others.
 
 Two more join them in 0.3.0 (**BL-817, BL-776, 0.3.0**). A `DELETE` or `UPDATE` whose matched rows do not fit the read
 budget is refused with the same `503` / `MEMORY_BUDGET_EXCEEDED` and changes nothing — it used to hold every matched row, charged to
@@ -1449,7 +1549,11 @@ evicted footer was not always freed: once a read had decided segments from their
 footer it had read them from — about 0.3 bytes a source row (some 60 MB at 200 million rows), outside the figure — and a read that
 plans all its segments before reading them (fewer than 64 segments, a top-N, or one worker) kept each one's footer and page indexes
 until its last segment was read. A version now keeps none, and such a read lets go of a segment once it has read it; the segments it
-has planned and not yet read are still held while it runs (**MqConverge, next train**).
+has planned and not yet read are still held while it runs (**MqConverge, next train**). A materialized query's build of 64 segments or
+more on one worker — which is when memory is short: its second worker was refused, or it resumed on half its workers — no longer plans
+them all first: it plans each segment as it reaches it, as a build on several workers does, and holds one segment's page indexes at a
+time; so does a read of a windowed result's history below its horizon, which folds each piece of time from the source on one worker
+(**MqConverge, next train**).
 
 ## Which rungs are actually running
 
