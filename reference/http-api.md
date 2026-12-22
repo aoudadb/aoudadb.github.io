@@ -4041,9 +4041,9 @@ The members of the earlier create body — `sourceTable`, `type`, `config`, `con
 > the two raced and the ambient one, being first in the pipeline, always won). The preempted
 > response could come back with an empty body on a success status. `:refresh` now carries its own
 > request-timeout policy derived from `RefreshAwaitTimeout` (`+30s` grace) so the ambient default
-> can never again race it, and a success response always carries the body it advertises. If you see
-> this failure mode against an older server, treat a `202` with an empty body as `"scheduled"` (see
-> `clients/typescript.md` / the C# `Aouda.Client` release notes for the client-side workaround).
+> can never again race it, and a success response always carries the body it advertises.
+> (**MqConverge, next train**) Every `:refresh` success carries its `token` and `refreshId`; the clients
+> refuse an answer without them (an empty `202` included) rather than read it as `"scheduled"`.
 > The same train also raises `Aouda:MaterializedQueries:RefreshAwaitTimeout`'s default from 30s to
 > **120s** — `202 scheduled` was the normal answer for any MQ worth materializing at 30s, which
 > surprised every caller. Non-positive values still skip the wait and return `202` immediately (the
@@ -4088,7 +4088,7 @@ Supplying both `names` and `sourceTable`, or neither, is a `400` naming the conf
 
 | Field | Description |
 |-------|-------------|
-| `status` | `complete` (200) or `scheduled` (202), same vocabulary as `{name}:refresh`. On `scheduled`, `results` lists what was scheduled, not outcomes. (**MqConverge, next train**) The source tables are rebuilt one after another, so a query of a later one that was in `Error` still reads `state` `3` until its table's turn — in `results`, and in its status, where the call's own record (its `refreshId`, below) stands `pending` beside it. (**MqConverge, next train**) Both answers carry **`refreshId`**: the call's own id, under which every query it names lists this call's outcome for it (`refreshes`). |
+| `status` | `complete` (200) or `scheduled` (202), same vocabulary as `{name}:refresh`. On `scheduled`, `results` lists what was scheduled, not outcomes: (**MqConverge, next train**) the queries the call selected and recorded its `refreshId` on — with `staleOnly`, selected once at acceptance. (**MqConverge, next train**) The source tables are rebuilt one after another, so a query of a later one that was in `Error` still reads `state` `3` until its table's turn — in `results`, and in its status, where the call's own record (its `refreshId`, below) stands `pending` beside it. (**MqConverge, next train**) Both answers carry **`refreshId`**: the call's own id, under which every query it names lists this call's outcome for it (`refreshes`). |
 | `token` | (**MqConverge, next train**) The database's position when the refresh was accepted. **Wait for it** — `GET …/materialized-queries?atLeast=<token>` until every query you refreshed says `covered: true` — not for every query to read `current: true` in one poll, which a live writer can make false at any moment. |
 | `results[].covered` | (**MqConverge, next train**) On `complete`: whether that query is covered for `token` (`false` for one in `Error`). |
 | `sourceGroups` | Source tables traversed. `results.length / sourceGroups` is what the pooled call saved over calling `{name}:refresh` per query. |
