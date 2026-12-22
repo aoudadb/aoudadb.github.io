@@ -136,7 +136,7 @@ Use one of these Studio modes:
 
 - **Direct mode (local Docker/npm)** — open Studio, click the server URL in the top nav (or wait for the first-run **Connect** dialog), and paste a key of a `_serverauth` principal. **Settings → Access** shows which principal it is.
 - **Hosted Studio (`studio.aouda.com`)** — the same **Connect** dialog: your server URL and the key. Use Chrome or Edge for localhost connections.
-- **Hub mode** (`NEXT_PUBLIC_HUB_URL` is set) — sign in on `/login` with your Hub account, then select a registered server and provide server credentials when prompted.
+- **Hub mode** (**Hub-1, next train**; a Studio built with `NEXT_PUBLIC_HUB_URL`) — sign in on `/login` to Hub with a password and a second factor, pick an organisation and open a server it has registered. Studio exchanges a short-lived identity token at that server for a session there, so the server must trust Hub; Hub holds no credential of it ([Studio §9](../guides/studio.md#9-hub-integration), [Cloud and Hub §6](../guides/cloud-hub.md#aouda-hub)).
 
 For direct mode, use a server auth credential (`/api/auth/...`) such as:
 
@@ -305,7 +305,7 @@ await db.GetTable("orders").InsertAsync(new Dictionary<string, object?>
     ["created_at"] = DateTime.UtcNow
 });
 
-// Query data: a read is a query spec (Query-3, next train)
+// Query data: a read is a query spec
 var page = await db.QueryAsync(Query.From("orders")
     .Where(Gte(Col("total"), Literal(100)))
     .Select(Col("id"), Col("customer"), Col("total"))
@@ -319,7 +319,7 @@ var first10 = await db.GetTable("orders").Select("id", "customer", "total").Limi
 // When db is disposed, the temp directory is deleted
 ```
 
-**A filter means the same rows embedded and remote** (**Query-3, next train**). `Aouda.Embedded` and `Aouda.Client` share one builder and one spec: the
+**A filter means the same rows embedded and remote**. `Aouda.Embedded` and `Aouda.Client` share one builder and one spec: the
 embedded database reads it with the server's own rules. A literal takes the type of its context (`100` on a `Double` column is `100.0`, an ISO text on
 a `Timestamp` column is that instant, a `Guid`'s text on a `Guid` column is that Guid), and what the column cannot hold is refused with the server's code and
 a `path` (`AoudaException`, `ErrorCode` and `Path`): a fractional value on an integer column, a number on a `String` column, a `like` on a non-`String`
@@ -453,7 +453,7 @@ await db.Engine.CreateTableAsync("sensors", new[]
     new ColumnDef("value", DataType.Double)
 });
 
-// A read is a spec, with the same builder as everywhere (the engine's own read builders are not public: Query-3, next train)
+// A read is a spec, with the same builder as everywhere (the engine's own read builders are not public)
 var recent = await db.QueryAsync(Query.From("sensors")
     .Where(Gte(Col("timestamp"), Param("since")))
     .OrderBy(Col("timestamp").Desc(), Col("sensor_id"))
@@ -688,7 +688,7 @@ await client.GetTable<Product>().InsertAsync(new Product
     Category = "Electronics"
 });
 
-// Query: a spec (Query-3, next train); no database named, so the client sends its own
+// Query: a spec; no database named, so the client sends its own
 var cheap = await client.QueryAsync(Query.From("products")
     .Where(Lt(Col("price"), Literal(25)))
     .Select(Col("id"), Col("name"), Col("price"))
@@ -777,7 +777,7 @@ await client.table("products").insertMany([
   { id: 3, name: "Doohickey", price: 9.99, category: "Tools" },
 ]);
 
-// Query: client.query(...) writes a query spec (Query-3, next train)
+// Query: client.query(...) writes a query spec
 const results = await client.query("products")
   .where(fx.lt(fx.col("price"), fx.lit(25)))
   .select(fx.col("id"), fx.col("name"), fx.col("price"))
@@ -886,7 +886,7 @@ await db.GetTable<Order>().InsertAsync(new Order
 
 ### Query with Predicates
 
-(**Query-3, next train**) A read is a **query spec**: `from` (a table, an alias, a source filter), `where` (an expression), `select`, `orderBy`, `offset`,
+A read is a **query spec**: `from` (a table, an alias, a source filter), `where` (an expression), `select`, `orderBy`, `offset`,
 `limit` and, for aggregates and joins, `group` and `joins`. The C# builder (`Query.From(…)`, with `Ex` for expressions) is shared by the embedded database and the
 client, and `@aouda/client` has the same one (`client.query(…)` with `fx`). Every builder writes the JSON of the [HTTP API](../reference/http-api.md#post-apidatabasesdbquery).
 
@@ -978,7 +978,7 @@ var client = new AoudaClient(new AoudaClientOptions
 
 ### Between, In and Null (Embedded and Server)
 
-(**Query-3, next train**) An expression is the same on both: a range is two comparisons, a list is `In`, and a null test is `IsNull`.
+An expression is the same on both: a range is two comparisons, a list is `In`, and a null test is `IsNull`.
 
 ```csharp
 var results = await db.QueryAsync(Query.From("orders")
@@ -1030,7 +1030,7 @@ for await (const page of client.query("orders").orderBy(fx.col("id")).limit(500)
 
 ### Update and Delete
 
-(**Query-3, next train**) A write names its rows with an expression, as its first argument, and the server refuses a write with no `where`. `truncate()` is the call that
+A write names its rows with an expression, as its first argument, and the server refuses a write with no `where`. `truncate()` is the call that
 clears a table.
 
 ```typescript
@@ -1100,7 +1100,7 @@ For the full reference, examples, and common patterns, see the
 
 ### Aggregations
 
-(**Query-3, next train**) An aggregate is a `group` of the query spec, and it reads the same on every surface. The keys come first, then one column per aggregate, in the order you
+An aggregate is a `group` of the query spec, and it reads the same on every surface. The keys come first, then one column per aggregate, in the order you
 wrote them; `Having` filters the groups after they are computed. A `SUM` over no value is `null`, not `0` (**BL-757, 0.3.0**). A count is the `count` aggregate: there is no separate
 count route.
 
@@ -1210,7 +1210,7 @@ Use both together for the common surrogate-key pattern. You can have a primary k
 
 `SchemaInferrer` maps each property through this table. It is the same map used by
 `AutoCreateSchema` (create the table) and by a typed insert's `shape` (the types of the columns the table lacks,
-sent with the first typed insert of the row type; **BL-1179, next train**), so this table is what a column the client
+sent with the first typed insert of the row type), so this table is what a column the client
 has added looks like.
 
 | C# type | Column `type` |
@@ -1234,7 +1234,7 @@ A `DateTime` of kind `Local` or `Utc` is written with its offset, and a `DateTim
 read as UTC; a `Timestamp` is the instant and a `Date` is the calendar day on the value, on every machine. See
 [Timestamp — time zones](../reference/timestamp.md#which-instant-which-day-time-zones-bl-1225-090) (**BL-1225, 0.9.0**).
 
-**Read back** (**Query-3, next train**), the SDKs give every value exactly, on every transport, a query and a subscription alike. In C#: a `Timestamp` is a UTC `DateTime` (to the 100-ns tick), a `Date` a
+**Read back**, the SDKs give every value exactly, on every transport, a query and a subscription alike. In C#: a `Timestamp` is a UTC `DateTime` (to the 100-ns tick), a `Date` a
 `DateOnly`, and a `Decimal(p,s)` a `decimal` up to 28 digits and a `Decimal128` past that (a `Decimal128` into a `decimal` property is exact or an `OverflowException` that names the column, never rounded). In
 TypeScript: a decimal is a `string` at its scale (`"187.50"`), a `Timestamp` is its ISO 8601 text in UTC (`"2026-11-30T15:30:00.1234567Z"`), a `Date` is `"yyyy-MM-dd"`, and an `Int64` past 2^53 − 1 is a `bigint`; the client's
 `dates` option turns the text into `Date` or `Temporal` objects on request. A live subscription tells you about a TRUNCATE (`truncated`) and a bulk load (`loaded`, which ends it: the SDK subscribes again and a new snapshot
@@ -1249,7 +1249,7 @@ follows). The forms: [.NET values](../clients/dotnet.md#values-in-an-answer), [T
 > ```
 >
 > — has an underlying type of `int`, so a table the client **creates** (`AutoCreateSchema`), and a column it **adds**, is `Int32`, however small the
-> values are. A table whose schema file declares `"Type": { "type": "Byte" }` keeps its `Byte` column: since **BL-1179 (next train)** the client no
+> values are. A table whose schema file declares `"Type": { "type": "Byte" }` keeps its `Byte` column: since **BL-1179** the client no
 > longer compares the model with the table, a typed insert writes the enum's integer, and the server stores it when it fits (0–255) and refuses it
 > when it does not. (Before, the first typed write through `AutoReconcileSchema` failed with `AoudaSchemaException: … column 'Type' has type 'Byte' in the
 > database but the model expects 'Int32'`; that option is deleted.) Nothing is migrated automatically, and that is deliberate: widening a populated column rewrites it,
@@ -1267,7 +1267,7 @@ follows). The forms: [.NET values](../clients/dotnet.md#values-in-an-answer), [T
 > The same trap applies to any property whose C# type you have not checked against the schema
 > file. `bool IsPublic` is `Bool`, not `String`; `DateOnly` is `Date`, not `Timestamp`.
 
-> **⚠️ A typed write never changes a table by DDL.** (**BL-1179, next train**; it was the reconcile of **BL-1178, 0.9.0**)
+> **⚠️ A typed write never changes a table by DDL.** (it was the reconcile of **BL-1178, 0.9.0**)
 >
 > `UpdateAsync(new { name = "b" })` sets `name` and leaves every other column in place. A typed insert writes the row type's columns
 > and drops nothing: a derived column such as `SearchText`, a server-stamped column, or a column left off the row type stays. What the
@@ -1710,17 +1710,17 @@ All server auth endpoints are under `/api/auth/...` and resolve to the internal 
 | `/api/auth/setup` | POST | No (setup mode only) | Bootstrap first admin |
 | `/api/auth/signin` | POST | No | Sign in, get JWT |
 | `/api/auth/refresh` | POST | No | Refresh access token |
-| `/api/auth/reset-password` | POST | No | Redeem an invite's code: `{ email, otp, newPassword }` → `204`, then sign in ([Redeem an invite](../reference/http-api.md#redeem-an-invite), **BL-2106, next train**) |
+| `/api/auth/reset-password` | POST | No | Redeem an invite's code: `{ email, otp, newPassword }` → `204`, then sign in ([Redeem an invite](../reference/http-api.md#redeem-an-invite)) |
 | `/api/auth/signout` | POST | Yes | End this session (`scope`: `others`, `global` for more) |
 | `/api/auth/whoami` | GET | A credential, or `anonymous` on the data plane | Who this credential is and what it may do |
 | `/api/databases/{db}/auth/me` | PATCH | Yes | Update the signed-in profile. `GET …/auth/me` is not a route |
 | `/api/auth/password` | PUT | Yes | Change password |
-| `/api/auth/_serverauth/principals/{name}/sessions` | GET/DELETE | `manage` on the principal (to end: and coverage of all it holds) | List a page of its sessions / end every one ([Sessions of a principal](../reference/http-api.md#principal-sessions), **BL-2103, next train**) |
-| `/api/auth/_serverauth/principals/{name}/sessions/{id}` | DELETE | `manage` on the principal, and coverage of all it holds | End one session (**BL-2103, next train**) |
-| `/api/auth/_serverauth/principals/{name}/password` | PUT | `manage` on the principal, and coverage of all it holds | Set an operator's password; its sessions end ([Administering a principal's account](../reference/http-api.md#principal-account), **BL-2106, next train**) |
-| `/api/auth/_serverauth/principals/{name}/invite` | POST | `manage` on the principal, and coverage of all it holds | Email an operator a code to set its password (**BL-2106, next train**) |
-| `/api/auth/_serverauth/audit-log` | GET | `manage` on `_serverauth/principal/*` (with `principal=`: on that principal) | Read a page of the server auth database's audit rows ([Audit log](../reference/http-api.md#audit-log), **BL-2103, next train**) |
-| `/api/auth/_serverauth/principals` | GET/POST | `manage` on `_serverauth/principal/*` | List a page of principals ([filters and cursor](../reference/http-api.md#principal-list), **BL-2102, next train**) / create one |
+| `/api/auth/_serverauth/principals/{name}/sessions` | GET/DELETE | `manage` on the principal (to end: and coverage of all it holds) | List a page of its sessions / end every one ([Sessions of a principal](../reference/http-api.md#principal-sessions)) |
+| `/api/auth/_serverauth/principals/{name}/sessions/{id}` | DELETE | `manage` on the principal, and coverage of all it holds | End one session |
+| `/api/auth/_serverauth/principals/{name}/password` | PUT | `manage` on the principal, and coverage of all it holds | Set an operator's password; its sessions end ([Administering a principal's account](../reference/http-api.md#principal-account)) |
+| `/api/auth/_serverauth/principals/{name}/invite` | POST | `manage` on the principal, and coverage of all it holds | Email an operator a code to set its password |
+| `/api/auth/_serverauth/audit-log` | GET | `manage` on `_serverauth/principal/*` (with `principal=`: on that principal) | Read a page of the server auth database's audit rows ([Audit log](../reference/http-api.md#audit-log)) |
+| `/api/auth/_serverauth/principals` | GET/POST | `manage` on `_serverauth/principal/*` | List a page of principals ([filters and cursor](../reference/http-api.md#principal-list)) / create one |
 | `/api/auth/_serverauth/principals/{name}` | GET/PATCH/DELETE | `manage` on the principal | Get, update (roles, statements, `disabled`) or delete one |
 | `/api/auth/_serverauth/principals/{name}/keys` | POST | `manage` on the principal | Mint a key |
 | `/api/auth/_serverauth/credentials/{id}` | DELETE | `manage` on its owner | Delete a credential |

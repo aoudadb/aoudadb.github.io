@@ -52,7 +52,7 @@ It is the **existing-application branch** of [How to build apps effortlessly wit
                   ┌────────────────────────────────────────────────┐
                   │            Aouda ADMIN :5433                    │
                   │  never published — schema apply, ad-hoc query,  │
-                  │  bulk load, admin/*, Studio, Hub                │
+                  │  bulk load, admin/*, Studio                     │
                   └────────────────────────────────────────────────┘
 ```
 
@@ -70,7 +70,7 @@ Four rules hold this together:
 | A key of a backend's principal | Your backend services, CI, migration jobs | Admin (and data-plane, but ad-hoc query is admin-only) | **Never** |
 | No credential (`anonymous`) | Your frontend, before sign-in | Data-plane only (`AUTH_CREDENTIAL_MISSING` on admin) | Nothing to ship |
 | End-user JWT | The signed-in browser | Data-plane | Held in memory, refreshed |
-| Operator JWT | Studio / Hub users | Admin | n/a |
+| Operator JWT | Studio users | Admin | n/a |
 
 ---
 
@@ -120,7 +120,7 @@ The wire protocol and the client SDKs are not at the same level of coverage. Pla
 | Named-query batch (cap 32) | ✅ | ✅ `client.namedQueries.batch([{ name, args }])` | ✅ `client.NamedQueries.BatchAsync([…])` |
 | Named-mutation execute by name | ✅ | ✅ `client.namedMutations.execute(name, args)` | ✅ `client.NamedMutations.ExecuteAsync(name, args)` |
 | Optional Args/Row types | ✅ `GET …/schema/typescript` | ✅ `npx @aouda/client generate` | ✅ `aouda generate csharp` |
-| Table subscribe (admin listener) | ✅ a `subscribe` with a `spec` (**Query-3, next train**) | ✅ `client.query(t)…subscribe({…})` | ✅ `SubscribeAsync(spec)` |
+| Table subscribe (admin listener) | ✅ a `subscribe` with a `spec` | ✅ `client.query(t)…subscribe({…})` | ✅ `SubscribeAsync(spec)` |
 | Snapshot paging + `snapshot_complete` | ✅ | ✅ handled in the transport | ✅ |
 | `gap` → automatic `resume_from` | ✅ | ✅ handled in the transport | ✅ |
 | `re_auth` on token refresh | ✅ | ✅ handled in the transport | ✅ |
@@ -137,7 +137,7 @@ Two caveats that still shape a plan:
 
 ### Subscribing on the data-plane
 
-`subscribe` on the data-plane **requires** a `name`; sending a query `spec` instead of one returns `NAMED_QUERY_SUBSCRIBE_REQUIRED` (**Query-3, next train**; it was a `target` and a `filter`, which are now `QUERY_FORM_RETIRED`). Both SDKs expose this directly, returning the same subscription object as table subscribe — so snapshot paging, `gap` → `resume_from`, reconnect, `re_auth`, and `SLOW_CONSUMER` recovery are the transport paths you already have, and every resend carries the same `name` + `args`.
+`subscribe` on the data-plane **requires** a `name`; sending a query `spec` instead of one returns `NAMED_QUERY_SUBSCRIBE_REQUIRED` (it was a `target` and a `filter`, which are now `QUERY_FORM_RETIRED`). Both SDKs expose this directly, returning the same subscription object as table subscribe — so snapshot paging, `gap` → `resume_from`, reconnect, `re_auth`, and `SLOW_CONSUMER` recovery are the transport paths you already have, and every resend carries the same `name` + `args`.
 
 ```typescript
 // Watchlist — table emits value updates (upsert), conflate works:
@@ -245,7 +245,7 @@ Hand this to whoever (or whatever) is writing the plan.
 | Symptom | Cause | Action |
 |---|---|---|
 | `NAMED_QUERY_SUBSCRIBE_REQUIRED` on the data-plane | You sent a query `spec` (a table subscribe, `client.query(t)…subscribe()`); the data-plane takes a `name` | Use `client.namedQueries.subscribe(name, args)` — [subscribing](#subscribing-on-the-data-plane) |
-| `QUERY_STAGE_NOT_SUBSCRIBABLE` at `/name` (**Query-3, next train**) | The definition's `spec` has `joins`, a `group` or `having`, `distinct`, a non-zero offset or `now()`: the stages a standing result cannot keep | Only the live path is restricted; HTTP execute still works. Split the view or poll it |
+| `QUERY_STAGE_NOT_SUBSCRIBABLE` at `/name` | The definition's `spec` has `joins`, a `group` or `having`, `distinct`, a non-zero offset or `now()`: the stages a standing result cannot keep | Only the live path is restricted; HTTP execute still works. Split the view or poll it |
 | Every MQ disappeared after a `schema apply` | `materializedQueries` present but incomplete — the map is desired state | `schema export` first; omit the map entirely to leave MQs unmanaged |
 | `SCHEMA_EXPR_UNKNOWN_FUNCTION` on apply | Unknown `call` `fn`, wrong arity, or non-literal `cast` type | Names are lowercase and the list is closed — [`call` functions](insert-transforms.md#call--string-and-rounding-functions) |
 | `SUBSCRIPTION_LIMIT_EXCEEDED` after deleting a relay | Item-shaped subscriptions × N browsers | Make the named query take a list parameter; one subscription per view, not one per row |
@@ -253,7 +253,7 @@ Hand this to whoever (or whatever) is writing the plan.
 | `IDENTITY_CONNECTION_LIMIT_EXCEEDED` (**BL-1383, 0.11.0**) | One identity holds 16 sockets (tabs, devices, a reconnect loop) | Close what is not needed; do not retry in a loop; raise `MaxConnectionsPerIdentity` only from measurement |
 | `SUBSCRIBE_RATE_EXCEEDED` (**BL-1383, 0.11.0**) | A resubscribe loop, or a mass reconnect replay | Wait `retry_after_ms` (frame) or `Retry-After` (long-poll `/send`); pace the replay |
 | `404 NAMED_QUERY_NOT_FOUND` on a query that exists | Browser-tier caller with no `execute` statement for it | Write the statement; `whoami?database=` shows what the caller holds |
-| Studio shows a connect error after adding the listener | Studio is pointed at the data-plane | Studio and Hub use the **admin** URL |
+| Studio shows a connect error after adding the listener | Studio is pointed at the data-plane | Studio uses the **admin** URL |
 | Ingest throughput fell after adding transforms | Write amplification on small batches | Batch size is the tuning parameter; avoid stacking `tee`s on a hot path |
 | Rows silently vanished after adding `route` | Events follow storage, not the request | Query the target table, or use `tee` if you meant to keep both |
 | The plan assumes an OAuth redirect to your IdP | A hosted authorization server is not shipped | Aouda email/password (+ MFA), or a backend holding a key |

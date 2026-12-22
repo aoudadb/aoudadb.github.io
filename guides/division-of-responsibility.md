@@ -137,7 +137,7 @@ Adopt named queries for (2) and (3), and for the security properties (bounded co
 
 ## Copy-paste: the BFF that becomes a named query
 
-Schema (admin apply) — then call from the **data-plane**. (**Query-3, next train**) A named query is a `spec` plus its `params`:
+Schema (admin apply) — then call from the **data-plane**. A named query is a `spec` plus its `params`:
 
 <!-- golden: named-apply (the form) -->
 ```json

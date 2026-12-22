@@ -226,7 +226,7 @@ DELETE /api/databases/market/tables/trades/rows
 }
 ```
 
-(**Query-3, next train**) A write's `where` is an expression, as a query's. The shape is exactly one comparison, `lt` or `lte` (either way round), of the first cluster column with a constant, with no `limit`, `orderBy` or `returning`, on a
+A write's `where` is an expression, as a query's. The shape is exactly one comparison, `lt` or `lte` (either way round), of the first cluster column with a constant, with no `limit`, `orderBy` or `returning`, on a
 tabular table with no vector column that no foreign key references. Anything else — a second condition, a lower bound, a `limit`, an
 edge table — takes the ordinary row path, unchanged. For `lte` the cutoff is the successor of the value at the column's resolution
 (one tick for a `Timestamp`, one day for a `Date`), so "below the cutoff" is exactly the statement's rows. `rowsDeleted` is exact either way.
@@ -309,7 +309,7 @@ The client drops what it holds below the time. Both SDKs do it for you (`evt.Rem
 - A range delete on a table without retention is replicated as its one log record, and reaches only a replica's **buffered** rows:
   rows below the cutoff in the segments the replica got from its checkpoint image stay visible there until its next image — the same
   as a `TRUNCATE` and a range delete today (**Horizon, 0.5.0**); a keyed delete or update of an image row now reaches those segments
-  (**Durability-1, next train**, see [Replication](replication.md)).
+  (see [Replication](replication.md)).
 - **An early expiry reaches the replica** as its one logged record: the replica raises its horizon to the cutoff (the higher of the
   two), hides the rows below it at once and expires its segments, as the primary did. One that arrives while a rebuild on the replica
   holds the table's horizon is applied by the replica's next advance round after the rebuild, instead of failing after 30 s

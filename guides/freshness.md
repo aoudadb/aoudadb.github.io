@@ -32,7 +32,7 @@ This is a **lower bound** (`AtLeast`), not a point-in-time pin. Aouda retains no
 
 ## The one token
 
-The token is an opaque, sortable, **66-character** lowercase hex string (**consistency token 2, next train**: version 2; it was 42 characters). Callers compare tokens for ordering and never parse them. Internally it carries a database fingerprint, the **epoch** — the term of the branch of the database's log the position lies on — the WAL byte offset, and the database's **WAL root** (its incarnation: a restore, a wiped data directory or a re-created database is a new root).
+The token is an opaque, sortable, **66-character** lowercase hex string (version 2; it was 42 characters). Callers compare tokens for ordering and never parse them. Internally it carries a database fingerprint, the **epoch** — the term of the branch of the database's log the position lies on — the WAL byte offset, and the database's **WAL root** (its incarnation: a restore, a wiped data directory or a re-created database is a new root).
 
 | Surface | How |
 |---|---|
@@ -64,11 +64,11 @@ Content-Type: application/json
 { "database": "appdb", "from": { "table": "orders" } }
 ```
 
-(**Query-3, next train**) The body is a query spec; the token travels in the query string and the header, as before.
+The body is a query spec; the token travels in the query string and the header, as before.
 
-Empty `at_least` or `X-Aouda-Token` is `TOKEN_MALFORMED`. This is **not** the fencing header `X-Aouda-Current-Token` (an integer on writes in a replica set). (**BL-1442, next train**) No longer true: the fencing header is removed — a write in a replica set carries no fencing token.
+Empty `at_least` or `X-Aouda-Token` is `TOKEN_MALFORMED`. This is **not** the fencing header `X-Aouda-Current-Token` (an integer on writes in a replica set). No longer true: the fencing header is removed — a write in a replica set carries no fencing token.
 
-### What a token survives (**consistency token 2, next train**) {#what-a-token-survives}
+### What a token survives {#what-a-token-survives}
 
 A token names a **branch** of the database's log: every node that opens a database for writes starts a new **epoch** in it (a term, recorded in the log at the position where it starts). A token is covered only on its own branch, at or below the position the node has applied:
 
@@ -134,7 +134,7 @@ On the **primary** a token that is already covered is a no-op. `Standalone` serv
 
 The budget lives on the named query. A name with no `freshness` block is fail-safe: `readYourWrites: true`, primary-only. Changing a budget does not fire `named_query_body_changed` (that finding is for the query body).
 
-(**Query-3, next train**) A named query is a `spec` (the query, without `database`) and its `params`; `freshness` sits beside them.
+A named query is a `spec` (the query, without `database`) and its `params`; `freshness` sits beside them.
 
 <!-- golden: named-apply (the form) -->
 ```json
@@ -175,7 +175,7 @@ Freshness is keyed by the path, batch, or subscribe **name**. There is no `?alia
 
 ## SDKs
 
-Both `Aouda.Client` and `@aouda/client` capture `X-Aouda-Token` after every data-plane response and present the last-observed value on the next request. The store is **injectable**. The default is in-memory **per client instance**. A store keeps the ordinally greatest token per database and never parses one; the client forgets the stored token when the server answers `TOKEN_EPOCH_SUPERSEDED` or (**consistency token 2, next train**) `TOKEN_MALFORMED`, and takes the server's token from that response.
+Both `Aouda.Client` and `@aouda/client` capture `X-Aouda-Token` after every data-plane response and present the last-observed value on the next request. The store is **injectable**. The default is in-memory **per client instance**. A store keeps the ordinally greatest token per database and never parses one; the client forgets the stored token when the server answers `TOKEN_EPOCH_SUPERSEDED` or `TOKEN_MALFORMED`, and takes the server's token from that response.
 
 ### TypeScript
 
@@ -278,7 +278,7 @@ This engine work makes a regional replica *safe*. Hub region-aware scheduling (`
 
 [Scale-out](#scale-out--the-default-store-is-not-enough) is a **new client** with no token talking to an **unchanged** store. This is the reverse: an **existing client** holding a valid-looking token talks to a store that was wiped and recreated — a standalone node reset, a replica set restored from backup, a test fixture that drops and recreates data between runs. The fresh store's WAL starts at a lower epoch/offset than the token names, so that position is never reached, not on the current primary and not on any future one.
 
-(**consistency token 2, next train**: a wiped or recreated store is a new WAL root, so the old token is `409 TOKEN_EPOCH_SUPERSEDED` and both SDKs forget it on that first refusal — [what a token survives](#what-a-token-survives). What follows describes the current release.) Every read that presents the old token gets `421 TOKEN_FETCH_PRIMARY` (or `409 TOKEN_UNSATISFIED` under `onExceeded: wait`/`fail`), and it does not stop: retrying against "the real primary" does not help, because the token itself is stale, not the node's role. Nothing in the response distinguishes this from ordinary replication lag — the error code is identical either way.
+(a wiped or recreated store is a new WAL root, so the old token is `409 TOKEN_EPOCH_SUPERSEDED` and both SDKs forget it on that first refusal — [what a token survives](#what-a-token-survives). What follows describes the current release.) Every read that presents the old token gets `421 TOKEN_FETCH_PRIMARY` (or `409 TOKEN_UNSATISFIED` under `onExceeded: wait`/`fail`), and it does not stop: retrying against "the real primary" does not help, because the token itself is stale, not the node's role. Nothing in the response distinguishes this from ordinary replication lag — the error code is identical either way.
 
 The fix is client-side and one-time: clear the token from the client's [consistency-token store](#sdks) (the in-memory default, or an injected shared store) so the next write or `GET …/token` mints a fresh one against the recreated store. There is no server-side signal for this case — if a wipe/recreate is part of your deploy or test-reset flow, clear the token store as part of that same flow rather than waiting for clients to loop.
 

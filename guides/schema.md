@@ -43,7 +43,7 @@ Schema lifecycle is where reliability breaks first in fast teams:
 
 Aouda's schema lifecycle combines both worlds:
 
-- Start fast with HTTP DDL, the C# client's `AutoCreateSchema`, or `Aouda:Schema:InferenceMode` `Inferred` / `Open` (an insert creates a missing table), on tables whose [`schemaEvolution`](#schema-evolution) lets a write add the columns it names (**BL-1179, next train**).
+- Start fast with HTTP DDL, the C# client's `AutoCreateSchema`, or `Aouda:Schema:InferenceMode` `Inferred` / `Open` (an insert creates a missing table), on tables whose [`schemaEvolution`](#schema-evolution) lets a write add the columns it names.
 - Move to declarative desired-state with schema diff/apply workflows.
 - Keep runtime truth in the server catalog.
 - Apply destructive changes only by explicit opt-in.
@@ -109,7 +109,7 @@ Aouda's schema lifecycle combines both worlds:
 
 ## 2.3 Defaults and zero-config behavior
 
-If you do not configure schema management explicitly (**BL-1179, next train**):
+If you do not configure schema management explicitly:
 
 - Every table is **`declarative`** unless it or its database says otherwise: only `schema apply` changes its shape, and every other
   change — an explicit DDL call, or a write that names a column the table lacks — answers `409 SCHEMA_EVOLUTION_FORBIDDEN`. See
@@ -125,9 +125,9 @@ If you do not configure schema management explicitly (**BL-1179, next train**):
 
 | Setting / behavior | Default | Allowed values | Practical impact |
 |---|---|---|---|
-| Table `schemaEvolution` | the database's, which is `declarative` | `declarative`, `inferred`, `open` | Who may change the table's shape (below). Written into the table when it is created; changing the database's default changes no existing table (**BL-1179, next train**) |
+| Table `schemaEvolution` | the database's, which is `declarative` | `declarative`, `inferred`, `open` | Who may change the table's shape (below). Written into the table when it is created; changing the database's default changes no existing table |
 | Database `schemaEvolution` | `declarative` | `declarative`, `inferred`, `open` | The setting a table created without one takes: `POST /api/databases`, the declaration file's `databases.<name>.schemaEvolution`, or an embedded host's database options |
-| `Aouda:Schema:InferenceMode` | `Off` | `Off`, `Inferred`, `Open` | What an insert into a missing table does: `Off` answers `404`, `Inferred` and `Open` create the table with that setting. `On` and `Extend` are gone: a server configured with either refuses to start, naming the new values (**BL-1179, next train**) |
+| `Aouda:Schema:InferenceMode` | `Off` | `Off`, `Inferred`, `Open` | What an insert into a missing table does: `Off` answers `404`, `Inferred` and `Open` create the table with that setting. `On` and `Extend` are gone: a server configured with either refuses to start, naming the new values |
 | `AOUDA_SCHEMA_INFERENCE_MODE` | unset | `Off`, `Inferred`, `Open`; or unset (no override) | No override unless explicitly set |
 | Apply option `allowDestructive` | `false` | `true`, `false` | Drop operations are skipped unless explicitly allowed |
 | Apply option `dryRun` | `false` | `true`, `false` | Apply executes unless dry-run requested — and refused where the apply would refuse whatever the rows are (**BL-1494, 0.15.0**) |
@@ -136,7 +136,7 @@ If you do not configure schema management explicitly (**BL-1179, next train**):
 
 ### Schema evolution
 
-A table's `schemaEvolution` says who may change its shape (**BL-1179, next train**; ADR 0020 `CS-9`). It is the table's, not the
+A table's `schemaEvolution` says who may change its shape (ADR 0020 `CS-9`). It is the table's, not the
 server's mode, and the engine enforces it, so the HTTP routes, a write stream, a bulk load and the embedded API answer alike.
 
 | `schemaEvolution` | Who may change the table's shape | A write naming a column the table lacks | Explicit DDL (the HTTP routes below) |
@@ -172,7 +172,7 @@ server's mode, and the engine enforces it, so the HTTP routes, a write stream, a
 
 ### Writes add columns
 
-On an `inferred` or `open` table, a write that names a column the table lacks adds it (**BL-1179, next train**; ADR 0020 `CS-10`) — an
+On an `inferred` or `open` table, a write that names a column the table lacks adds it (ADR 0020 `CS-10`) — an
 insert, an update's `set`, a batch's updates, a write stream's `stream_rows`, and a bulk load at its begin. The column is **nullable** (earlier rows
 read null) and is added before the write's rows are validated, in the same request.
 
@@ -194,13 +194,13 @@ read null) and is added before the write's rows are validated, in the same reque
   A column added meanwhile does not refuse it.
 
 **The C# client changes no table.** Its schema reconcile — `AutoReconcileSchema`, `ReconcilePolicy` and their `Safe` / `Unsafe` policies, which
-added and dropped columns before a typed insert and retried a `COLUMN_NOT_FOUND` — is deleted (**BL-1179, next train**). A typed insert tells the server what
+added and dropped columns before a typed insert and retried a `COLUMN_NOT_FOUND` — is deleted. A typed insert tells the server what
 its row type has: the first typed insert of a (table, row type) reads the table's columns once and sends the row type's types for the ones the table lacks as the insert's `shape`; every later
 insert sends none. A table the client creates (`AutoCreateSchema`) is `inferred`. A row type with an extra property writes to an `inferred` or `open` table and is
 `409 SCHEMA_EVOLUTION_FORBIDDEN` on a `declarative` one; a typed update does the same with its set object (`UpdateAsync(new { At = DateTime.UtcNow })`: its first update of a (table, set type) reads the table's columns once and sends the property types of the ones the table lacks, so `At` is added a `Timestamp`, not the `String` its JSON would make it), and **nothing the client does ever drops a column**. A property of a
 row type that is an array adds no column (a write adds none); a column the row type does not have is left alone, a derived column included. The client no longer compares the row type's types with the table's: a value that does not fit is the server's refusal.
 
-> **Migrating** (**BL-1179, next train**). Delete `AutoReconcileSchema` and `ReconcilePolicy` from options and configuration: the C# client reads neither (a configuration that still names them is ignored by
+> **Migrating**. Delete `AutoReconcileSchema` and `ReconcilePolicy` from options and configuration: the C# client reads neither (a configuration that still names them is ignored by
 > the binder). A table created without a setting is `declarative`, so a table a client or Studio still alters is created with `schemaEvolution` named, or released afterwards (`PUT …/options` with
 > `{"schemaEvolution": "inferred"}`). A database a service creates for tests should say `"schemaEvolution": "inferred"` at `POST /api/databases` (or `CreateDatabaseOptions.SchemaEvolution`).
 
@@ -226,8 +226,8 @@ row type that is an array adds no column (a write adds none); a column the row t
   - query-time defaults for missing historical values,
   - cold-page aligned backfill support for new columns.
 - Branch lifecycle with schema diff/merge and copy-on-write segment sharing (server-side branch endpoints and engine support).
-- `InferenceMode` `Inferred` / `Open`: an insert into a missing table infers and creates it with that `schemaEvolution` (BL-022; **BL-1179, next train**).
-- The per-table `schemaEvolution` (`declarative` by default), enforced by the engine: a `declarative` table refuses explicit DDL and unknown write columns with `409 SCHEMA_EVOLUTION_FORBIDDEN` (**BL-1179, next train**; it replaces the lock of a table schema apply created, **BL-1177, 0.7.1**).
+- `InferenceMode` `Inferred` / `Open`: an insert into a missing table infers and creates it with that `schemaEvolution` (BL-022).
+- The per-table `schemaEvolution` (`declarative` by default), enforced by the engine: a `declarative` table refuses explicit DDL and unknown write columns with `409 SCHEMA_EVOLUTION_FORBIDDEN` (it replaces the lock of a table schema apply created, **BL-1177, 0.7.1**).
 - **`autoIncrement` toggle on existing columns** — the `UpdateColumnAutoIncrement` change type enables toggling `autoIncrement` on or off for any existing integer-type column via the declarative schema apply path or the Studio "Toggle AutoId" action. The counter recovers from the column's MAX existing value on first insert after enabling. Available via `POST /schema/apply`, Studio UI, and (Studio-internal) schema export→patch→apply pattern. Tracked in BL-126.
 - **Identity-insert (request-scoped / job-scoped)** — supply explicit IDs on an `autoIncrement` column **without** flipping the schema flag. Ordinary insert: `identityInsert: true` on `POST …/rows` (BL-130). Large ingest: `options.identityInsert: true` on bulk-load `:begin` (BL-131). Complementary to BL-126 (toggle = permanent Auto↔Manual; identity-insert = one request/job). See [Getting Started](../getting-started/index.md), [HTTP API](../reference/http-api.md), [Bulk Load](../guides/bulk-load.md).
 
@@ -258,7 +258,7 @@ row type that is an array adds no column (a write adds none); a column the row t
 
 | Capability | Implemented | Partial | Missing | Primary evidence | Notes |
 |---|---|---|---|---|---|
-| Insert-time table creation (`Inferred` / `Open`) | Yes | No | No | `SchemaOptions.cs`, `TablesController.cs` | Default is `Off`, which answers `404` to an insert into a missing table; the created table takes the mode's `schemaEvolution` (**BL-1179, next train**) |
+| Insert-time table creation (`Inferred` / `Open`) | Yes | No | No | `SchemaOptions.cs`, `TablesController.cs` | Default is `Off`, which answers `404` to an insert into a missing table; the created table takes the mode's `schemaEvolution` |
 | Declarative DDL lock | Yes | No | No | `TablesController.RejectIfDeclarativeSchemaDdlForbidden` | Every mode (**BL-1177, 0.7.1**); only tables apply created |
 | Imperative table and column lifecycle APIs | Yes | No | No | `TablesController.cs`, P4 report | Mature and well-tested |
 | Declarative schema diff/apply/export/history APIs | Yes | No | No | `SchemaController.cs`, P8 C.4 report | Includes markdown diff format |
@@ -408,7 +408,7 @@ Key anchors:
 
 | Surface | Key | Default | Effect |
 |---|---|---|---|
-| startup config | `Aouda:Schema:InferenceMode` | `Off` | What an insert into a missing table does (`Off`, `Inferred`, `Open`). The table's `schemaEvolution` does not depend on it (**BL-1179, next train**; `On` and `Extend` were deleted) |
+| startup config | `Aouda:Schema:InferenceMode` | `Off` | What an insert into a missing table does (`Off`, `Inferred`, `Open`). The table's `schemaEvolution` does not depend on it (`On` and `Extend` were deleted) |
 | Env var | `AOUDA_SCHEMA_INFERENCE_MODE` | unset | Overrides server inference mode |
 
 ### B) CLI context resolution
@@ -834,7 +834,7 @@ The namespaces match exactly what the engine uses internally, so code written ag
 | `UpdateColumnReferences` | No | FK target (`table.column`) set/clear. |
 | `UpdateColumnDefault` | No | Configured default literal (metadata; does not rewrite existing pages). |
 | `UpdateColumnDescription` | No | Column description metadata. |
-| `UpdateColumnHolds` | No | A column's [`holds`](#a-column-that-holds-a-principal) marker added or dropped — metadata only, no row is read or written (**BL-2105, next train**). Counted in `DiffSummary.ColumnsAltered`. |
+| `UpdateColumnHolds` | No | A column's [`holds`](#a-column-that-holds-a-principal) marker added or dropped — metadata only, no row is read or written. Counted in `DiffSummary.ColumnsAltered`. |
 | `UpdateTablePrimaryKey` | No | PK membership change; uniqueness scan + PK index rebuild. |
 | `UpdateTableCulture` | No | Table culture for locale-aware parsing. |
 | `DropColumn` | **Yes** | A column exists in actual but not in desired. Skipped unless `AllowDestructive = true`. |
@@ -870,7 +870,7 @@ expression after the change had rewritten the rest, an id the new auto-increment
 middle of a primary-key change — a second row of one key. A `default`, a `checks` entry, a transform and a `holds` marker do not wait: they
 apply to writes from the change on and to no stored row, so a write in flight is simply the last one under the old rule.
 
-(**Durability-1, next train**) **A Tier 2 type change converts every live value and keeps nulls.** A `String` column that holds nulls can change to a number, a date, a boolean or a GUID: each null becomes the new type's null — in the write buffer, in hot and cold segments, after a restart or a crash, on a replica, and through a point-in-time restore that replays the change. A change that cannot complete is **refused before anything changes** (the catalog, the log and the data are as they were): a live value that does not convert, or a null in a `NOT NULL` column. The refusal names the value and where it is — `Column 'w' on table 't' cannot change from String to Int32: the value 'xyz' (hot segment 3, row 2) does not convert. Every live value converts or the change is refused; nothing was changed.` Only **live** rows count: a row deleted, or repaired with `UPDATE`, keeps its old value stored until its segment is rewritten, and that value does not block the change (a cold segment holding one is rewritten without its deleted rows first). A change that cannot put such a value out of reach — a coalesce or a tier move of the table still running after 60 s — is refused with *"… Nothing was changed; retry the request."* (`409 WRITE_CONFLICT`); retry it. A segment that still stores the column at a type before an earlier change, which the new type cannot be read from (`Int32` to `String` to `Guid` over a cold segment), is refused too, naming the segment and the type it stores. Writes to the table wait while a column's type changes, for the moment between the catalog change and the write buffer's migration (a key column's, until its key indexes are rebuilt).
+**A Tier 2 type change converts every live value and keeps nulls.** A `String` column that holds nulls can change to a number, a date, a boolean or a GUID: each null becomes the new type's null — in the write buffer, in hot and cold segments, after a restart or a crash, on a replica, and through a point-in-time restore that replays the change. A change that cannot complete is **refused before anything changes** (the catalog, the log and the data are as they were): a live value that does not convert, or a null in a `NOT NULL` column. The refusal names the value and where it is — `Column 'w' on table 't' cannot change from String to Int32: the value 'xyz' (hot segment 3, row 2) does not convert. Every live value converts or the change is refused; nothing was changed.` Only **live** rows count: a row deleted, or repaired with `UPDATE`, keeps its old value stored until its segment is rewritten, and that value does not block the change (a cold segment holding one is rewritten without its deleted rows first). A change that cannot put such a value out of reach — a coalesce or a tier move of the table still running after 60 s — is refused with *"… Nothing was changed; retry the request."* (`409 WRITE_CONFLICT`); retry it. A segment that still stores the column at a type before an earlier change, which the new type cannot be read from (`Int32` to `String` to `Guid` over a cold segment), is refused too, naming the segment and the type it stores. Writes to the table wait while a column's type changes, for the moment between the catalog change and the write buffer's migration (a key column's, until its key indexes are rebuilt).
 
 Always inspect `SchemaDiffResult.Warnings` after a diff, especially before significant schema migrations. Warnings indicate intent/reality gaps that the apply pass will not carry out.
 
@@ -945,7 +945,7 @@ This section documents every field available in `aouda.schema.json` by type. All
 `aouda plan`, `schema apply` / `diff`, the HTTP endpoints and the start-time apply — with `SCHEMA_UNKNOWN_MEMBER`, naming its JSON
 pointer and the member meant. It used to be dropped without a word. The same holds inside named queries (`spec`, `params`, `count`, `orderByChoices`, `freshness`, and inside `spec` the query spec's members;
 the retired top-level `table`, `where`, `select`, `selectExpr`, `joins`, `aggregates`, `groupBy`, `perKey`, `limitParam` and `offsetParam` are refused
-`QUERY_FORM_RETIRED` — **Query-3, next train**), named mutations and expressions. `schemas/aouda-schema.v1.json` lists exactly these
+`QUERY_FORM_RETIRED`), named mutations and expressions. `schemas/aouda-schema.v1.json` lists exactly these
 members, for an editor's completion and squiggles.
 
 A rule a table breaks on its own (a partition-key column that does not exist, a `references` to no table, …) refuses the **whole** document
@@ -986,17 +986,17 @@ describe the behaviour before that. A security member of the 0.14 access model i
 | ~~`encoder`~~ | — | — | — | Removed (**BL-768, 0.3.0**): it named an encoder preference that changed nothing once columns chose an encoding per vector. A schema file that still carries it applies; the key is ignored, as any unknown key is. |
 | `default` | `default` | `string` | None | Invariant string literal default for the column type. Does not rewrite already-written pages when changed. |
 | `description` | `description` | `string` | None | Human-readable column description (metadata only). |
-| `holds` | `holds` | `string` | None | (**BL-2105, next train**) `"principal"`: the column holds a principal id of the database's governing auth database. **Metadata only** — nothing is checked, refused or cascaded because of it. Only on a `Guid` column, never with `references`. See [A column that holds a principal](#a-column-that-holds-a-principal). |
+| `holds` | `holds` | `string` | None | `"principal"`: the column holds a principal id of the database's governing auth database. **Metadata only** — nothing is checked, refused or cascaded because of it. Only on a `Guid` column, never with `references`. See [A column that holds a principal](#a-column-that-holds-a-principal). |
 | `derived` | `derived` | object | None | Write-time compute: a `ScalarExprNode` **or** `{ "identity": "subject" }` (P43). An operand the written row omits reads as that column's configured default — the value the row is stored with (up to 0.17.1 it read null: `v + x` over an omitted `x DEFAULT 5` stored null, and a NOT NULL derived column refused the write). Identity columns may be PK / partition key / unique. They cannot be named-mutation `values` / `set` targets. User JWT omit stamps; user JWT supply → `TRANSFORM_DERIVED_READONLY`; service omit → `IDENTITY_STAMP_REQUIRED`. |
-| `precision` | `precision` | `int` | None | With `scale`, on `"type": "Decimal"` only: declares `Decimal(p,s)`: **1–38** digits, stored as a scaled 64-bit integer up to 18 and a 128-bit one above (**Query-3, next train**; it was 1–18). See below (**ColumnarCore S13, 0.2.0**). (**LoadSpeed S13, 0.4.0**) Required on every `Decimal` column. |
-| `scale` | `scale` | `int` | None | Digits after the decimal point of a `Decimal(p,s)` column: 0 to the smaller of `precision` and 18 (**Query-3, next train**). |
+| `precision` | `precision` | `int` | None | With `scale`, on `"type": "Decimal"` only: declares `Decimal(p,s)`: **1–38** digits, stored as a scaled 64-bit integer up to 18 and a 128-bit one above (it was 1–18). See below (**ColumnarCore S13, 0.2.0**). (**LoadSpeed S13, 0.4.0**) Required on every `Decimal` column. |
+| `scale` | `scale` | `int` | None | Digits after the decimal point of a `Decimal(p,s)` column: 0 to the smaller of `precision` and 18. |
 | `drives` | `drives` | `string` | None | (**ADR 0072, 0.14.0**) On `"type": "Expression"` only: the column of the same table this formula column drives. See [Formulas](formulas.md#the-column). |
 
 Valid `type` values: `Int32`, `Int64`, `Int16`, `UInt16`, `UInt32`, `UInt64`, `Bool`, `Byte`, `Float32`, `Double`, `Decimal`, `String`, `Timestamp`, `Date`, `Guid`.
 
 #### A column that holds a principal
 
-(**BL-2105, next train**) A business column that holds an account's id — an order's `createdBy`, a user profile's `principalId` —
+A business column that holds an account's id — an order's `createdBy`, a user profile's `principalId` —
 can say so: `"holds": "principal"` on a `Guid` column means *this column holds a principal id of the database's governing auth
 database*. Clients read it from the table's column info (`GET …/tables/{name}`, `…/schema`: `"holds": "principal"`), so a tool can show
 an account where it would show a bare Guid.
@@ -1028,7 +1028,7 @@ export` writes the marker only where it was declared, so either way the export p
 
 Adding or dropping the marker is one `UpdateColumnHolds` change. It is stored in the catalog (data-directory format 28).
 
-(**Query-3, next train**) A type is spelled by its **name** and nothing else: `"Int32"`, and on `POST …/tables` and `POST …/columns`
+A type is spelled by its **name** and nothing else: `"Int32"`, and on `POST …/tables` and `POST …/columns`
 also `"int32"` (a name matches without regard to case; an array type is spelled exactly). A number (`"7"`) or a list
 (`"Int32, Double"`) is refused as an unknown type; it used to create a `Timestamp` or a `Byte` column. **Two names are reserved** and
 refused on every path that declares a type (a schema document, `POST …/tables`, `POST …/columns`, a type change, the declaration file,
@@ -1054,7 +1054,7 @@ nullable (the rows that were there read null; `schema apply` refuses a non-nulla
 
 #### `Decimal(p,s)`: a decimal stored as a scaled integer (**ColumnarCore S13, 0.2.0**)
 
-A `Decimal` column declares `precision` (total digits, 1–38; **Query-3, next train**, it was 1–18) and `scale` (digits after the point, 0 to the smaller of `precision` and 18):
+A `Decimal` column declares `precision` (total digits, 1–38; it was 1–18) and `scale` (digits after the point, 0 to the smaller of `precision` and 18):
 
 ```json
 "Price": { "type": "Decimal", "precision": 18, "scale": 2 }
@@ -1064,7 +1064,7 @@ A declared decimal of up to 18 digits is stored, logged, compared, aggregated an
 (`123.45` is stored as `12345`) — as ClickHouse's and DuckDB's `Decimal(18,2)` are. It is 8 bytes instead of 16, its
 pages encode like an `Int64`, and filters, sorts, keys, `min` / `max` / `sum` run as integer operations.
 
-(**Query-3, next train**) **A decimal of 19 to 38 digits** (`Decimal(38,4)` holds a notional of up to 34 integer digits) is the same
+**A decimal of 19 to 38 digits** (`Decimal(38,4)` holds a notional of up to 34 integer digits) is the same
 type with a **128-bit** scaled integer: the declared precision picks the width, and a client never has to. It costs 16 bytes a value in
 memory (see [Sizing](sizing.md#wide-decimals)), its pages narrow to the 64-bit form when every value of a vector fits it, and it
 filters, sorts, groups and aggregates exactly like the 64-bit one, with values compared by value across scales (`1.5` equals `1.50`).
@@ -1081,7 +1081,7 @@ retired:
 - `"type": "Decimal"` without `precision` and `scale` — in a schema document, `POST …/tables` or
   `POST …/tables/{t}/columns` — is refused with `400`: *A Decimal column declares its precision and scale (Decimal(p,s),
   1 ≤ p ≤ 38, 0 ≤ s ≤ min(p, 18)); the undeclared Decimal is retired.* A precision above 38 is refused: *Decimal precision
-  above 38 is not supported (got N).* (**Query-3, next train**; the limit was 18. A value that needs more than 38 digits belongs in a
+  above 38 is not supported (got N).* (the limit was 18. A value that needs more than 38 digits belongs in a
   `Double` or a `String` column.) A precision below 1 is *Decimal precision must be between 1 and 38 (got N).*, and a scale outside 0 to
   `min(precision, 18)` is *Decimal scale must be between 0 and 18 and at most the precision P (got N).*
 - Where a type is named by a string alone, with no `precision` / `scale` beside it — a materialized query's computed
@@ -1103,9 +1103,9 @@ retired:
 | More decimal places than `scale` | refused (`400`), except trailing zeros: `1.50` into scale 1 is `1.5` |
 | More than `p − s` integer digits | refused (`400`) |
 | Derived columns / computed outputs | computed as decimals, then rounded half away from zero to the scale |
-| Reading | a decimal with exactly `scale` places (`10.50`, not `10.5`). (**Query-3, next train**) In a JSON answer it is a **string** at its scale, `"10.50"`, never a number, and an answer's `types` names it `Decimal(p,s)` (`Decimal(18,2)`); a column's details report `Decimal` with `precision` / `scale` |
-| Filters | exact: `> 10.555` on scale 2 is `> 10.55`, `= 10.555` matches nothing. Values are compared by value across both widths and every scale (`1.5` equals `1.50`). A literal in a request is a JSON number or a string of the same digits (**Query-3, next train**) |
-| `sum` | (**Query-3, next train**) **`Decimal(38,s)`** whatever the column's precision, exact in any order. A total of 38 digits or more (an absolute value of 10^38 or more, scaled) is `400 QUERY_AGGREGATE_OVERFLOW` naming the aggregate, never a wrap. In a materialized query the `sum` result column is the same `Decimal(38,s)` and is checked at every fold: *A Decimal sum does not fit Decimal(38,s).* A running total that passes 10^38 on its way back to a smaller answer is refused there and answered by a query. Before this train it answered the source column's `Decimal(18,s)`, bounded at 10^18 (LoadSpeed S13, 0.4.0) |
+| Reading | a decimal with exactly `scale` places (`10.50`, not `10.5`). In a JSON answer it is a **string** at its scale, `"10.50"`, never a number, and an answer's `types` names it `Decimal(p,s)` (`Decimal(18,2)`); a column's details report `Decimal` with `precision` / `scale` |
+| Filters | exact: `> 10.555` on scale 2 is `> 10.55`, `= 10.555` matches nothing. Values are compared by value across both widths and every scale (`1.5` equals `1.50`). A literal in a request is a JSON number or a string of the same digits |
+| `sum` | **`Decimal(38,s)`** whatever the column's precision, exact in any order. A total of 38 digits or more (an absolute value of 10^38 or more, scaled) is `400 QUERY_AGGREGATE_OVERFLOW` naming the aggregate, never a wrap. In a materialized query the `sum` result column is the same `Decimal(38,s)` and is checked at every fold: *A Decimal sum does not fit Decimal(38,s).* A running total that passes 10^38 on its way back to a smaller answer is refused there and answered by a query. Before this train it answered the source column's `Decimal(18,s)`, bounded at 10^18 (LoadSpeed S13, 0.4.0) |
 | `min`, `max`, `first`, `last`, `pick`, `percentileDisc` | the column's own type `Decimal(p,s)`, exact |
 | `avg`, `stddev`, `median`, `percentile` | `Double` (an exact average is `sum` over `count`, with a `cast` to a `Decimal(p,s)`) |
 | `countDistinct` | `Int64`, by value |
@@ -1132,7 +1132,7 @@ computed output, a `SET` expression and a query's computed `select` item:
 | `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `and`, `or`, `not` | (**ADR 0072, 0.14.0**) Bool |
 | `if(c, a, b)` | (**ADR 0072, 0.14.0**) the type of `a` and `b` when they agree; otherwise no type is inferred |
 
-(**Query-3, next train**) **Every computed decimal is `Decimal(38, s′)`**, `s′` the scale in the table, whatever the precisions of its
+**Every computed decimal is `Decimal(38, s′)`**, `s′` the scale in the table, whatever the precisions of its
 operands, so a client never predicts a width: the answer's `types` says `Decimal(38,4)`, and the value is a string at that scale. (A
 bare column and a `cast` to `Decimal(p,s)` keep their own `p`.) It is computed exactly and rounded once, half away from zero, to `s′`.
 A result of 38 digits or more (`|value × 10^s′| ≥ 10^38`) is an error, never a wrapped value and never a silent `Double`: **null** in a
@@ -1388,7 +1388,7 @@ Expected result:
 | Symptom | Likely cause | What to do |
 |---|---|---|
 | Insert fails with "table does not exist... InferenceMode is Off" | Inference disabled on server | Create via schema apply or direct DDL endpoint, or set `Aouda:Schema:InferenceMode` to `Inferred` |
-| `409 SCHEMA_EVOLUTION_FORBIDDEN` on a table or column call, or on a write naming a column | The table is `declarative` (the default of a table created without a setting; every table a schema file declares): only schema apply changes its shape (**BL-1179, next train**) | Change the schema file and re-apply, or release the table: `PUT …/tables/{name}/options` with `{"schemaEvolution": "inferred"}` (`manage`) |
+| `409 SCHEMA_EVOLUTION_FORBIDDEN` on a table or column call, or on a write naming a column | The table is `declarative` (the default of a table created without a setting; every table a schema file declares): only schema apply changes its shape | Change the schema file and re-apply, or release the table: `PUT …/tables/{name}/options` with `{"schemaEvolution": "inferred"}` (`manage`) |
 | A typed insert is `409 SCHEMA_EVOLUTION_FORBIDDEN` for a property the table lacks | The table is `declarative` and the row type has a property it does not | Add the column in the schema file, or release the table as above |
 | An insert naming a new column is `403 AUTH_POLICY_DENIED` | The principal's `write` carries a `where`; adding or widening a column needs `write` without one | Grant `write` on the table without a condition, or add the column first |
 | `409 BULK_LOAD_SCHEMA_CHANGED` at `:commit` | A column the job pinned at `:begin` changed type or was dropped meanwhile, or (**MemExact, MqConverge, next train**) the table's primary key changed (`details` is `table` alone; the message names both keys), or a column it pinned was made `unique`, given a `references`, a new `derived` expression or `autoIncrement`; nothing of the job is visible | Begin the load again |
