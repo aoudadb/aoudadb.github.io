@@ -3443,9 +3443,9 @@ await client.materializedQueries.drop('filter');
 // Refresh (BL-419, 0.1.22): refresh() now resolves the outcome instead of void.
 // "complete" (200) only reaches you with await: true; "scheduled" (202) means the rebuild is
 // still running — fire-and-forget, or the server's await window elapsed. Either way the rebuild
-// is never cancelled. A 202 with an empty body (an already-deployed server hitting the
-// ambient-timeout race this fix closes server-side) also resolves "scheduled" rather than
-// throwing; a 200 with an empty body still throws — that's a real protocol violation.
+// is never cancelled. (MqConverge, next train) Every answer carries its token and refreshId: an
+// empty success (a 202 as a 200) or a body without either throws AoudaResponseError, from
+// refresh() and refreshMany() alike — it is never read as "scheduled".
 const answer = await client.materializedQueries.refresh('filter', { await: true });
 // answer.status: "complete" | "scheduled"; answer.token: the database's position when the refresh was accepted
 // (MqConverge, next train; breaking: refresh() resolved the bare string before); answer.refreshId: this refresh's own id
@@ -3457,11 +3457,13 @@ const answer = await client.materializedQueries.refresh('filter', { await: true 
 // stays true while no hole opens and no committed bulk load is on its way into the result, however many writes arrive meanwhile,
 // and through a later :refresh (MqConverge CT1, next train). A `currency: "rebuild"` query is the exception: each commit to its
 // source uncovers it until a rebuild publishes with no commit during it, so give its wait a timeout.
-await client.materializedQueries.waitUntilCovered(['filter'], answer.token!, { timeoutMs: 5 * 60_000, refreshId: answer.refreshId });
+await client.materializedQueries.waitUntilCovered(['filter'], answer.token, { timeoutMs: 5 * 60_000, refreshId: answer.refreshId });
 const listed = await client.materializedQueries.list({ atLeast: answer.token });   // each status carries `covered`, and `coveredThrough`
 
 // refreshAndWait() (BL-419, 0.1.22) is the answer to "after a 202, how do I know it's done?"
 // — it issues the refresh and, on "scheduled", waits until the query is covered for the refresh's token.
+// (MqConverge, next train) It always follows its own refresh's record and token, never the query's state alone: a query
+// serving its published result reads Ready while its rebuild is still queued.
 const finished = await client.materializedQueries.refreshAndWait('filter', {
   timeoutMs: 5 * 60_000,   // optional caller deadline; default: none
   pollIntervalMs: 2000,    // optional; default 2000, floor 250

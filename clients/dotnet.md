@@ -490,12 +490,14 @@ throws. `RefreshAndWaitAsync(name)` does this for you, on a `200` and a `202` al
 the query covered — possibly `Rebuilding` again for a later refresh — and throws its own failure, inside the server's await window or
 after it. (**MqConverge, next train**) An awaited refresh waits on the server for `AoudaClientOptions.RefreshAwaitTimeout` (120 s, or the
 server's window when that is shorter) and then answers `Complete` or `Scheduled` with its token and id: it is no longer cut at the client's
-30 s request timeout.
+30 s request timeout. (**MqConverge, next train**) An answer without its `token` or `refreshId` throws — an empty success
+`AoudaEmptyResponseException` (a `202` as a `200`), a body without either `AoudaException` naming the field — so `Token` and `RefreshId`
+are never null.
 
 ```csharp
 var refreshed = await client.MaterializedQueries.RefreshTableAsync("FraQuote", staleOnly: true);
 await client.MaterializedQueries.WaitUntilCoveredAsync(
-    refreshed.Results.Select(r => r.Name).ToList(), refreshed.Token!, refreshId: refreshed.RefreshId);
+    refreshed.Results.Select(r => r.Name).ToList(), refreshed.Token, refreshId: refreshed.RefreshId);
 ```
 
 A **named query** is declared in the schema (`namedQueries`), not created by a call; the client executes it by name. `ExecuteAsync(name, args, …,
