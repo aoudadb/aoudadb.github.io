@@ -62,7 +62,7 @@ and `ledger` is refused. `_serverauth`, `_auth` and `_settings` belong to the se
 | `replicationMode` | string | `"Replicate"` | `"Replicate"` or `"DoNotReplicate"` |
 | `writeConcern` | string | `"One"` | `"One"`, `"Majority"` or `"All"` |
 | `writeConcernTimeoutMs` | integer | `5000` | Milliseconds to wait for the write concern's acknowledgements; at least `100` |
-| `onWriteConcernTimeout` | string | unset: `Fail` on a replica-set member, `DegradeAndLog` on a standalone (**w:majority by membership, next train**) | `"Fail"`, `"Degrade"` or `"DegradeAndLog"` |
+| `onWriteConcernTimeout` | string | unset: `Fail` on a replica-set member, `DegradeAndLog` on a standalone | `"Fail"`, `"Degrade"` or `"DegradeAndLog"` |
 | `defaultTemperature` | string | `"Auto"` | `"Auto"`, `"HotOnly"` or `"ColdPreferred"`, for new tables |
 | `memoryWeight` | number | `1` | Relative weight of this database's memory share; positive |
 | `maxMemoryShareBytes` | integer | none | Cap on the computed memory share, in bytes; not negative. `0` is no cap, as when it is absent |
@@ -230,7 +230,7 @@ A statement of an application auth database names only what that auth database g
 
 ---
 
-## The queries a database declares: `namedQueries`, `namedMutations`, `materializedQueries` (**Query-3, next train**)
+## The queries a database declares: `namedQueries`, `namedMutations`, `materializedQueries`
 
 `databases.<name>.schema` names the schema file (`aouda.schema.json`) that is applied at start and by `schema/apply`. Next to `tables` it holds three maps of the objects a database declares *to be queried or to write*: the entries below are the grammar of those maps, and the same objects are the `schema` member of the body of `POST /api/databases/{db}/schema/apply`. An entry the document no longer names is removed (`RemoveNamedQuery`, `RemoveNamedMutation`); for `materializedQueries` the map is **desired state**: a map that is present drops every live result it does not list, `{}` drops them all, and omitting the key leaves them unmanaged. How to write them, with worked examples: [Named queries and mutations](../guides/named-queries.md), [Materialized queries](../guides/materialized.md), [Schema management](../guides/schema-management.md).
 
@@ -398,7 +398,7 @@ What `Maintainable` refuses in `spec` (code `QUERY_SHAPE_NOT_MAINTAINABLE`, at t
 
 ### What an old declaration gets
 
-(**Query-3, next train**) Every member of the earlier shapes is refused `400 QUERY_FORM_RETIRED` at `schema/apply` and at start, naming the member, its replacement and protocol 4, with a `path` into the apply body, and **nothing is stored**: a named query's `table`, `where`, `select`, `selectExpr`, `joins`, `orderBy`, `distinct`, `aggregates`, `groupBy`, `perKey`, `limit`, `offset`, `limitParam`, `offsetParam` and a parameter's `serverTime`; a named mutation's `WhereClause` `where` and `orderBy[].column`; a materialized query's `type`, `sourceTable`, `groupBy`, `orderBy`, `descending`, `select`, `aggregates`, `predicate`, `computed` and `n`. A stored named query written by an earlier build is refused when the server loads it (`FILE_FORMAT_REFUSED`, `kind=named-query`, naming the file), and a stored named mutation of the earlier shape is refused at load naming its file: define each again. There is no converter.
+Every member of the earlier shapes is refused `400 QUERY_FORM_RETIRED` at `schema/apply` and at start, naming the member, its replacement and protocol 4, with a `path` into the apply body, and **nothing is stored**: a named query's `table`, `where`, `select`, `selectExpr`, `joins`, `orderBy`, `distinct`, `aggregates`, `groupBy`, `perKey`, `limit`, `offset`, `limitParam`, `offsetParam` and a parameter's `serverTime`; a named mutation's `WhereClause` `where` and `orderBy[].column`; a materialized query's `type`, `sourceTable`, `groupBy`, `orderBy`, `descending`, `select`, `aggregates`, `predicate`, `computed` and `n`. A stored named query written by an earlier build is refused when the server loads it (`FILE_FORMAT_REFUSED`, `kind=named-query`, naming the file), and a stored named mutation of the earlier shape is refused at load naming its file: define each again. There is no converter.
 
 ---
 

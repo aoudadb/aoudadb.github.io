@@ -8,7 +8,7 @@ parent: "Guides"
 
 One request shape reads Aouda. `POST /api/databases/{db}/query` takes a **query spec**: the sources to read (`from`, `joins`),
 the rows to keep (`where`), an optional grouping (`group`, `having`), the columns to answer (`select`, `distinct`), their order
-and the page to return (`orderBy`, `offset` or `after`, `limit`). The answer is column arrays. (**Query-3, next train**)
+and the page to return (`orderBy`, `offset` or `after`, `limit`). The answer is column arrays.
 
 The same spec is the body of every other read: the branch route, a named query's definition, a subscription's `spec` and a
 materialized query's `spec` each take it, or a stated restriction of it ([Named queries](named-queries.md),
@@ -40,7 +40,7 @@ The members run in this order. Every one but `database` and `from` is optional.
 
 A condition or a value is an **expression**: a node with a `type` (`literal`, `colRef`, `param`, `arithmetic`, `coalesce`,
 `conditional`, `call`). Comparisons and logic are `call` nodes (`eq`, `gt`, `and`, `not`, `isNull`, …), so one grammar serves
-`where`, `on`, `having`, `select`, `orderBy` and an aggregate's argument. (**Query-3, next train**)
+`where`, `on`, `having`, `select`, `orderBy` and an aggregate's argument.
 
 ## Reading a table
 
@@ -170,7 +170,7 @@ The calls a `where` can use:
 ```
 
 An error in one row is a null in that row, never a failed query: a division by zero, an overflow, a `cast` that does not fit and
-a date out of range make the value null, and a predicate that meets one is UNKNOWN for that row. (**Query-3, next train**)
+a date out of range make the value null, and a predicate that meets one is UNKNOWN for that row.
 
 ### A filter on one source
 
@@ -346,7 +346,7 @@ client.query('orders')
 ```
 
 An expression is legal in a `select` beside joins, groups and `distinct`, and an `orderBy` key can name a `select` output or be
-an expression of its own. A computed value is not stored: it exists in the answer only. (**Query-3, next train**)
+an expression of its own. A computed value is not stored: it exists in the answer only.
 
 ## Joins
 
@@ -461,7 +461,7 @@ holds the week (the `joins` and `params` members of that query; `from` is `custo
 ```
 
 A `where` over a join names both sources (`where-after-join`: `status` of `o`, `tier` of `c`). The same table twice is two
-sources with two aliases, which is how a dimension is joined in two roles. (**Query-3, next train**)
+sources with two aliases, which is how a dimension is joined in two roles.
 
 ## Groups, aggregates and `having`
 
@@ -618,7 +618,7 @@ client.query('orders')
 ```
 
 `n` can be up to 10000: the top two orders of each customer by amount is `pick` with `n` 2 over `amount` descending
-(`group-pick-top-n`). A row whose key is null forms a group of its own, as it does under `aggregates`. (**Query-3, next train**)
+(`group-pick-top-n`). A row whose key is null forms a group of its own, as it does under `aggregates`.
 
 ### Joins and groups together
 
@@ -935,7 +935,7 @@ What a page sequence guarantees:
 - A frame answer carries the cursor in the response header `X-Aouda-Next-Cursor`.
 
 A read of more than 10000 rows pages with `after`. To move a whole table, export it as column-batch frames:
-`POST /api/databases/{db}/tables/{name}/export` ([reference](../reference/http-api.md)). (**Query-3, next train**)
+`POST /api/databases/{db}/tables/{name}/export` ([reference](../reference/http-api.md)).
 
 ## The answer
 
@@ -956,7 +956,7 @@ a number; a **decimal is a string** with exactly its scale (`"187.5000"`); a `Ti
 seven fraction places (`"2026-11-30T15:30:00.1234567Z"`); a `Date` is `yyyy-MM-dd`; a float that is not finite is the string
 `"NaN"`, `"Infinity"` or `"-Infinity"`; a null is `null`. The JSON answer is always column arrays: the `format` query parameter is
 gone, and any `format=` is refused `400 INVALID_FORMAT`. A request whose `Accept` asks for the column-batch media type gets binary
-frames instead, with the same columns and types; both SDKs ask for them. (**Query-3, next train**)
+frames instead, with the same columns and types; both SDKs ask for them.
 
 ## What is refused
 
@@ -1050,7 +1050,7 @@ query, `any` / `all`, array functions and the zone argument of the date function
 What to watch on [`GET /api/admin/metrics`](../reference/http-api.md#admin-metrics): `aouda.query.rows_scanned_total` (by `tier`),
 `row_groups_read_total`, `row_groups_pruned_total`, `segments_pruned_total` (by `reason`) and `parallel_scans_total`. A query that
 reads more cold rows than expected shows in `rows_scanned_total{tier="cold"}`; one that prunes nothing shows in
-`row_groups_pruned_total`. (**Query-3, next train**)
+`row_groups_pruned_total`.
 
 ## See also
 

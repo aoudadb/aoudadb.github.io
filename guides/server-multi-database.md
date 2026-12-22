@@ -13,7 +13,7 @@ Last updated: 2026-08-13
 Coverage phases: P4 (Server & Clients), P6, P7, P16  
 Primary task folders: `docs/tasks/P4-Server-And-Clients-COMPLETION.md`, `docs/tasks/P6-COMPLETION.md`, `docs/tasks/P7-COMPLETION.md`, `docs/tasks/P16-COMPLETION.md`  
 Primary ADRs: `docs/decisions/0006-target-scope.md`, `docs/decisions/0026-aouda-cloud-and-hub-architecture.md`  
-Related functionality docs: `docs/dev/Functionality-HotCold-And-Memory.md`, `docs/dev/Functionality-Partitioning-And-Multitenancy.md`, `docs/dev/Functionality-Replication-And-Clustering.md`, `docs/dev/Functionality-Cloud-And-Hub.md`, `docs/dev/Functionality-Storage-And-Persistence.md`, `docs/dev/Functionality-Write-Path-Durability.md`
+Related functionality docs: `docs/dev/Functionality-HotCold-And-Memory.md`, `docs/dev/Functionality-Partitioning-And-Multitenancy.md`, `docs/dev/Functionality-Replication-And-Clustering.md`, `docs/dev/Functionality-Storage-And-Persistence.md`, `docs/dev/Functionality-Write-Path-Durability.md`
 
 ---
 
@@ -53,7 +53,7 @@ If your question is "What endpoints exist for operators?", go to:
 - Replication wire protocol details and write-concern semantics → `Functionality-Replication-And-Clustering.md`.
 - Memory budget internals and hot/cold demotion ladder → `Functionality-HotCold-And-Memory.md`.
 - On-disk storage layout and segment format → `Functionality-Storage-And-Persistence.md`.
-- Cloud, Hub, Kubernetes, and Docker packaging → `Functionality-Cloud-And-Hub.md`.
+- Cloud, Hub, Kubernetes, and Docker packaging → [Cloud and Hub](cloud-hub.md).
 - Studio and TypeScript client → `Functionality-Studio.md`, `Functionality-TypeScript-Client.md`.
 
 ---
@@ -122,7 +122,7 @@ Starting `aouda start` (or `Aouda.Server.exe start`) with no arguments produces:
 | Replication mode | `Replicate` per-db | Tables replicated to secondaries by default |
 | Write concern | `One` per-db | Acknowledged by primary WAL only |
 | Write concern timeout | `5 000 ms` | Applies when `majority` or `all` is requested |
-| Write concern timeout behavior | unset: `Fail` on a replica-set member, `DegradeAndLog` on a standalone (**w:majority by membership, next train**) | `DegradeAndLog` logs a warning and degrades to `One`; `Fail` answers `504 WRITE_CONCERN_TIMEOUT` |
+| Write concern timeout behavior | unset: `Fail` on a replica-set member, `DegradeAndLog` on a standalone | `DegradeAndLog` logs a warning and degrades to `One`; `Fail` answers `504 WRITE_CONCERN_TIMEOUT` |
 
 ---
 
@@ -137,7 +137,7 @@ Starting `aouda start` (or `Aouda.Server.exe start`) with no arguments produces:
 - **Database-scoped data API** — Query, insert, schema, materialized queries, streaming, branches all under `/api/databases/{db}/…`.
 - **Server-level observability** — `/api/server/memory`, `/api/admin/metrics` and its `history` (the [admin metrics contract](../reference/http-api.md#admin-metrics): `/api/server/metrics` and `/api/server/databases/{db}/metrics` are gone), `/health`, `/ready`, `/health/detailed`.
 - **Graceful shutdown** — `POST /api/server/shutdown` (loopback-only).
-- **Row count** — a `count` aggregate of `POST /api/databases/{db}/query`: `"group": { "aggregates": [ { "fn": "count", "as": "count" } ] }` (**Query-3, next train**; the `…/query/count` route is retired and answers `404 QUERY_FORM_RETIRED`).
+- **Row count** — a `count` aggregate of `POST /api/databases/{db}/query`: `"group": { "aggregates": [ { "fn": "count", "as": "count" } ] }` (the `…/query/count` route is retired and answers `404 QUERY_FORM_RETIRED`).
 - **Connection lifecycle middleware** — request timeout (504), concurrency limit (503), correlation ID propagation, request logging.
 - **AOUDA_\* environment variable configuration** — Full config surface via env vars and CLI args.
 - **Structured JSON logging** — opt-in via `Logging:Console:FormatterName: aouda-json`; the fields are on [Linux](../deployment/linux.md#logs).
@@ -166,7 +166,7 @@ Starting `aouda start` (or `Aouda.Server.exe start`) with no arguments produces:
 | Phase | Tasks / Reports | Delivered capability | Undone / deferred | Backlog |
 |---|---|---|---|---|
 | **P6** (Multi-Database) | Epics A–F | Multi-database registry (`databases.json`); `DatabaseManager`; database-scoped routes (`/api/databases/{db}/…`); database CRUD; wire protocol v2 (required `database` field); .NET client `AoudaClient(url, dbName)`, `client.Databases.List/Create`; per-database memory governance (`ServerMemoryBudgetManager`); per-database metrics (`DatabaseMetricsTracker`); per-database health check; `GET /api/server/memory`, `/api/server/metrics`, `/api/server/databases/{db}/metrics`; replication v2/v3; write concern | TypeScript multi-database client (Epic C.3) not evidenced in this repo; Studio DB navigation (Epic D) not evidenced; per-database Prometheus deferred; dynamic table-subscription reconfig requires reconnect | BL-001 resolved; per-db Prometheus deferred |
-| **P7** (Production Scenarios) | T6 (durability), T10 (harness reports), bug-fix session | `POST /api/server/shutdown` (loopback-only, BL-028); ~~`POST /api/databases/{db}/query/count`~~ (retired, **Query-3, next train**: a `count` aggregate of `/query`); `RemoteTableQuery.CountAsync`; harness scenario M.1–M.8 multi-database validation | BL-028 formal resolution carried into P14 write-path improvements | BL-028 resolved here; BL-023, BL-024 partially open |
+| **P7** (Production Scenarios) | T6 (durability), T10 (harness reports), bug-fix session | `POST /api/server/shutdown` (loopback-only, BL-028); ~~`POST /api/databases/{db}/query/count`~~ (retired: a `count` aggregate of `/query`); `RemoteTableQuery.CountAsync`; harness scenario M.1–M.8 multi-database validation | BL-028 formal resolution carried into P14 write-path improvements | BL-028 resolved here; BL-023, BL-024 partially open |
 | **P16** (Cloud & Hub), SA6 | A.1–A.11, SA6, ENG1 | Unified CLI: `aouda start/stop/databases`; `ServerHostRunner`; admin API expansion under `/admin/*` (cluster, backup, config, node, capabilities); `cluster-state.json` + `backup-config.json` runtime persistence; CORS defaults for Hub; `Aouda:Bind`, `Aouda:Join`, `Aouda:Role` config keys | `aouda dev` not evidenced as distinct command vs `aouda start`; Hub/Studio/TypeScript implementations in sibling repos | BL-042, BL-043 (OAuth) deferred |
 
 ---
@@ -194,7 +194,7 @@ Starting `aouda start` (or `Aouda.Server.exe start`) with no arguments produces:
 | `/health`, `/ready`, `/health/detailed` | ✅ | | | `src/Aouda.Server/Controllers/HealthController.cs`, P4 §2 #18 | |
 | Per-database health check | ✅ | | | `src/Aouda.Server/Health/DatabaseHealthCheck.cs`, P6 §2 #15 | |
 | `POST /api/server/shutdown` (loopback only) | ✅ | | | `src/Aouda.Server/Controllers/ServerController.cs` line 162, P7 §2 #11 | |
-| ~~`POST /api/databases/{db}/query/count`~~ | | | ❌ | Retired (**Query-3, next train**): `QueryController` answers `404 QUERY_FORM_RETIRED`; the count is a `group.aggregates` `count` of `POST /api/databases/{db}/query` (`RemoteTableQuery.CountAsync` sends it) | See [the HTTP API](../reference/http-api.md) |
+| ~~`POST /api/databases/{db}/query/count`~~ | | | ❌ | Retired: `QueryController` answers `404 QUERY_FORM_RETIRED`; the count is a `group.aggregates` `count` of `POST /api/databases/{db}/query` (`RemoteTableQuery.CountAsync` sends it) | See [the HTTP API](../reference/http-api.md) |
 | Structured JSON logging | ✅ | | | `src/Aouda.Server/Logging/JsonConsoleFormatter.cs`, P4 §2 #16 | opt-in |
 | OpenTelemetry tracing | ✅ | | | `src/Aouda.Engine.Diagnostics/Tracing/AoudaActivitySources.cs`, P4 §2 #17 | opt-in |
 | Unified CLI (`aouda start/stop/databases`) | ✅ | | | `src/Aouda.Cli/Commands/`, `src/Aouda.Server/Hosting/ServerHostRunner.cs`, P16 §5.4 | |
@@ -426,7 +426,7 @@ DELETE /api/databases/{db}
 
 ```
 POST /api/databases/{db}/query
-  Body: { "database": "{db}", "from": { "table": "orders" }, "limit": 100 }       // a query spec (Query-3, next train)
+  Body: { "database": "{db}", "from": { "table": "orders" }, "limit": 100 }       // a query spec
   → middleware chain (protocol, correlation, rate limit, timeout)
   → QueryController.ExecuteQuery(db, request, ct)
       → read the body as a QuerySpec (strict: a retired member → 400 QUERY_FORM_RETIRED)
@@ -507,8 +507,8 @@ aouda.json: { "version": 1, "databases": { "analytics": { "kind": "data", "durab
 | `Aouda:MaxConcurrentRequests` | `int` | `50` | `AOUDA_MAXCONCURRENTREQUESTS` | Concurrency limiter; returns 503 at capacity |
 | `Aouda:RequestQueueLimit` | `int` | `100` | — | Queue depth before 503 |
 | `Aouda:RequestTimeoutMs` | `int` | `30000` | `AOUDA_REQUESTTIMEOUTMS` | Must be ≥ 100 ms; returns `504 REQUEST_TIMEOUT` on breach — inside a write too: it was a `500 INTERNAL_ERROR` there). A data write answered `504` applied nothing; one already applied when the timeout fired is `500 WRITE_APPLIED_RESPONSE_FAILED` |
-| `Aouda:Join` | `string` | `null` | `AOUDA_JOIN` / `--join` | Join-on-startup primary address (P16). (**Replication-Build-2, next train**) Removed: refused at start, `SETTING_REMOVED` (membership is static) |
-| `Aouda:Role` | `string` | `null` | `AOUDA_ROLE` / `--role` | Startup role hint, e.g., `witness` (P16). (**Replication-Build-2, next train**) Removed: refused at start, `SETTING_REMOVED` (the set names its arbiter, `Aouda:ReplicaSet:TieBreaker:Arbiter`) |
+| `Aouda:Join` | `string` | `null` | `AOUDA_JOIN` / `--join` | Join-on-startup primary address (P16). Removed: refused at start, `SETTING_REMOVED` (membership is static) |
+| `Aouda:Role` | `string` | `null` | `AOUDA_ROLE` / `--role` | Startup role hint, e.g., `witness` (P16). Removed: refused at start, `SETTING_REMOVED` (the set names its arbiter, `Aouda:ReplicaSet:TieBreaker:Arbiter`) |
 | `AOUDA_CORS_ORIGINS` / `Aouda:CorsOrigins` | `string[]` | Hub + localhost | env/config | Default CORS policy origins; comma-separated |
 
 ### Memory settings (`Aouda:Memory`)
@@ -550,7 +550,7 @@ aouda.json: { "version": 1, "databases": { "analytics": { "kind": "data", "durab
 | `databases.<db>.defaultTemperature` | `string` | `Auto` | `Auto`, `HotOnly`, `ColdPreferred` |
 | `databases.<db>.writeConcern` | `string` | `One` | `One`, `Majority`, `All` |
 | `databases.<db>.writeConcernTimeoutMs` | `int` | `5000` | ACK wait timeout (≥ 100 ms) |
-| `databases.<db>.onWriteConcernTimeout` | `string` | unset: `Fail` on a replica-set member, `DegradeAndLog` on a standalone (**w:majority by membership, next train**) | `Fail`, `Degrade`, `DegradeAndLog` |
+| `databases.<db>.onWriteConcernTimeout` | `string` | unset: `Fail` on a replica-set member, `DegradeAndLog` on a standalone | `Fail`, `Degrade`, `DegradeAndLog` |
 | `databases.<db>.schema` | `string?` | `null` | Path of a schema file the server applies to this database at start, after the declared databases and the auth startup and before the server is ready. Absolute, or relative to the directory of `aouda.json`. Refused on a `"kind": "auth"` database. Its overlay (`<stem>.<env>.json` beside it) is merged over it for the process setting `Aouda:Environment` (`--env`; **BL-1463, 0.16.0**), which replaces the old `SchemaEnvironment`. Omitted = nothing is applied (**BL-1388, 0.11.0**) |
 | `databases.<db>.schemaAllowDestructive` | `bool` | `false` | Lets the start-time apply run destructive changes (drop table, drop column). When `false` they are refused, logged, and the start goes on. Needs `schema` (**BL-1388, 0.11.0**) |
 | `databases.<auth>.roles.<role>`, `.principals.<name>`, `.signup` | `object` | none | The access section of a `"kind": "auth"` database: roles (`description`, `statements`), principals (`roles`, `statements`, `attributes`, `credentials`) and what a sign-up may do. Created, updated and removed to match the file at start and reload; the built-in roles `admin`, `writer` and `reader` cannot be declared (**BL-1464, 0.16.0**; [Declared access](declared-access.md)) |
@@ -588,8 +588,8 @@ Nested sections use `__` separator in env vars: `AOUDA_MEMORY__MAXTOTALRAMBYTES`
 | Create database | `client.Databases.CreateAsync(name, opts)` | `POST /api/databases` | ✅ | |
 | Get database | — | `GET /api/databases/{db}` | ⚠️ Partial | HTTP endpoint exists; .NET client wrapper missing (see §2.18) |
 | Drop database | — | `DELETE /api/databases/{db}` | ⚠️ Partial | HTTP endpoint exists; .NET client wrapper missing |
-| Query (columnar) | `client.QueryAsync(spec)` | `POST /api/databases/{db}/query` | ✅ | A query spec (**Query-3, next train**) |
-| Query count | `client.GetTable(t).CountAsync()` | `POST /api/databases/{db}/query` with a `count` aggregate | ✅ | The `…/query/count` route is retired (**Query-3, next train**) |
+| Query (columnar) | `client.QueryAsync(spec)` | `POST /api/databases/{db}/query` | ✅ | A query spec |
+| Query count | `client.GetTable(t).CountAsync()` | `POST /api/databases/{db}/query` with a `count` aggregate | ✅ | The `…/query/count` route is retired |
 | Insert rows | `client.Table(t).InsertAsync(rows)` | `POST /api/databases/{db}/tables/{t}/rows` | ✅ | |
 | Schema DDL | `client.Schema.*` | `GET/POST/DELETE/PATCH /api/databases/{db}/tables/*` | ✅ | |
 | Server memory | — | `GET /api/server/memory` | ✅ | Operator/monitoring use |
@@ -600,7 +600,7 @@ Nested sections use `__` separator in env vars: `AOUDA_MEMORY__MAXTOTALRAMBYTES`
 | Graceful shutdown | — | `POST /api/server/shutdown` | ✅ | Loopback only; 403 for non-loopback |
 | First-run status | — | `GET /api/auth/setup/status` | ✅ | Loopback-exempt; returns setup state |
 | `aouda init` bootstrap | CLI `aouda init` | — | ✅ | Idempotent; no data creation |
-| Cluster operations | — | `POST /admin/cluster/promote`, `POST /admin/cluster/failover`, `GET /admin/cluster/config` | ✅ (P16) | Server-auth scope required. (**Replication-Build-2, next train**) join, leave, drain and the config patch are removed (`404` / `405`): membership is static |
+| Cluster operations | — | `POST /admin/cluster/promote`, `POST /admin/cluster/failover`, `GET /admin/cluster/config` | ✅ (P16) | Server-auth scope required. join, leave, drain and the config patch are removed (`404` / `405`): membership is static |
 | Backup/restore admin | — | `POST/GET /admin/backup/*` | ✅ (P16) | Server-auth scope required |
 | Runtime config | — | `GET/PATCH /admin/config[/schema]` | ✅ (P16) | Mutable fields only; `cluster-state.json` |
 | Capabilities discovery | — | `GET /admin/capabilities` | ✅ (P16) | Feature-flags payload |
@@ -637,7 +637,7 @@ var created = await client.Databases.CreateAsync("trading", new CreateDatabaseOp
 
 // Query a table in the created database
 var tradeClient = new AoudaClient("http://localhost:5000", "trading");
-// (Query-3, next train: a read is a query spec; `using Aouda.Abstractions.Query; using static Aouda.Abstractions.Query.Ex;`)
+// (a read is a query spec; `using Aouda.Abstractions.Query; using static Aouda.Abstractions.Query.Ex;`)
 var result = await tradeClient.QueryAsync(
     Query.From("orders")
         .Where(Eq(Col("status"), Literal("open")))
@@ -1009,7 +1009,7 @@ curl -s http://localhost:5000/api/databases
 - `docs/dev/Functionality-HotCold-And-Memory.md` — Memory budget internals; `MemoryBudgetManager` per-engine.
 - `docs/dev/Functionality-Partitioning-And-Multitenancy.md` — `DatabaseManager` narrative and partition details; cross-link from here.
 - `docs/dev/Functionality-Replication-And-Clustering.md` — Wire protocol v2/v3, write concern, table subscription filtering.
-- `docs/dev/Functionality-Cloud-And-Hub.md` — CLI unification, Helm chart, Hub architecture.
+- [Cloud and Hub](cloud-hub.md) — CLI, Docker, Helm chart, Hub.
 - `docs/dev/Functionality-Storage-And-Persistence.md` — On-disk layout for each database's segment files.
 
 ---

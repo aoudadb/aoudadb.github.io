@@ -1,4 +1,4 @@
-# A sheet: the 10-year project model (**BL-2063, next train**)
+# A sheet: the 10-year project model
 
 `project-model.json` is a **10-year project model of 3 000 formula cells** — capex, opex and financing for 40 assets — and a scripted
 what-if session on it: a growing draft typed one keystroke at a time, a low and a high case side by side, a stored draft, a Keep of which one

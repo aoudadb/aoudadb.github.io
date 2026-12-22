@@ -51,7 +51,7 @@ Six actions. `*` means all six.
 | `manage` | Administer the resource: a database, a principal, a role, or `server`. |
 | `set-identity` | Supply the caller identity on a column the table stamps. Not implied by any other action. |
 
-`crossPartitionAccess` on a query's source (`from.crossPartitionAccess`; **Query-3, next train**) waives the cost of reading across partitions. It does not show a row the caller's `read` statements do not admit, and the statement's own `where` is not a filter the query wrote: it never satisfies the partition guard ([the flag](../guides/partitioning.md#the-crosspartitionaccess-flag-a-cost-waiver-never-a-grant)).
+`crossPartitionAccess` on a query's source (`from.crossPartitionAccess`) waives the cost of reading across partitions. It does not show a row the caller's `read` statements do not admit, and the statement's own `where` is not a filter the query wrote: it never satisfies the partition guard ([the flag](../guides/partitioning.md#the-crosspartitionaccess-flag-a-cost-waiver-never-a-grant)).
 
 ## Resources
 
@@ -74,7 +74,7 @@ A statement on a resource the principal's auth database does not govern is refus
 
 ## Auth databases' tables
 
-(**BL-2107, next train.**) An auth database keeps its state in tables (`_principals`, `_roles`, `_sessions`, `_signing_keys`, …). They are not ordinary tables to the data routes (`/api/databases/{db}/…`, the realtime socket and long-poll), for `_serverauth` and an application auth database alike, and whatever database the caller signed in at:
+An auth database keeps its state in tables (`_principals`, `_roles`, `_sessions`, `_signing_keys`, …). They are not ordinary tables to the data routes (`/api/databases/{db}/…`, the realtime socket and long-poll), for `_serverauth` and an application auth database alike, and whatever database the caller signed in at:
 
 - **No wildcard reaches them.** `*`, `*/*`, `*/table/*` and `*/table/<name>` match no table of an auth database. Only a resource that names the auth database does: `<auth>/*`, `<auth>/table/*` or `<auth>/table/<name>`. So the built-in `admin`, `writer` and `reader` read and write none of them. Everything else is unchanged: `*` still reaches the auth database's principals and roles, which the access-model routes (`/api/auth/{authDatabase}/…`) administer. The data routes' pages of the auth database itself (`GET /api/databases/<auth>` and its table list) ask `read` on `<auth>/table/*`, so they too need a statement that names it (`403 AUTH_POLICY_DENIED` for `admin`'s `*`).
 - **A table that holds a secret column is read by no data route, whoever asks.** These are `_principals` (`password_hash`), `_principal_credentials` (`key_sha256`), `_sessions`, `_refresh_tokens`, `_revoked_tokens` and `_password_reset_tokens` (`token_hash`), `_signing_keys` (`private_key_pem`), `_mfa_factors` (`totp_secret`, `recovery_codes_hash`), `_mfa_challenges` (`otp_hash`), `_authorization_codes` (`code_hash`, `code_challenge`) and `_credentials`. The whole table is refused with `403 AUTH_TABLE_SECRET`, remedy `none`: its rows, a `where`, an `orderBy`, an aggregate or a join that reads it, an export and a subscription. Refusing the table rather than leaving the column out means no column of it can answer a question about a secret (a count of the rows whose hash starts with `$`, say). A named query of an auth database is refused the same way (on the data plane, as any artifact the caller may not run, it answers `404 NAMED_QUERY_NOT_FOUND`).
@@ -87,7 +87,7 @@ Up to 0.18.0 (since 0.16.0) these were ordinary tables: the built-in `reader` re
 
 ## Internal databases
 
-(**BL-2119, next train.**) The server keeps two databases of its own, `isInternal: true` in [`GET /api/databases?include=internal`](../reference/http-api.md#get-apidatabases): `_serverauth` (the server auth database) and `_settings` (the server's settings: the email and SMS providers, their API keys, the backup destination, the cluster record). No auth database is linked to `_settings`, so `_serverauth` governs it.
+The server keeps two databases of its own, `isInternal: true` in [`GET /api/databases?include=internal`](../reference/http-api.md#get-apidatabases): `_serverauth` (the server auth database) and `_settings` (the server's settings: the email and SMS providers, their API keys, the backup destination, the cluster record). No auth database is linked to `_settings`, so `_serverauth` governs it.
 
 - **No wildcard reaches an internal database's tables or named artifacts.** `*`, `*/*`, `*/table/*`, `*/query/*` and `*/mutation/*` match no table, named query or named mutation of `_serverauth` or `_settings`, nor `_settings` itself; only a resource that names the database does (`_settings/*`, `_settings/table/server_settings`). `*` still reaches `_serverauth` itself (its keys), its principals and roles, and the server. Granting follows reach, as for an auth database.
 - **No data route reads or writes `_settings`, whoever asks** — `admin` and a statement that names `_settings` included. A read (rows, a count, an export, a subscription, a named query, the database's page and table list) is `403 AUTH_TABLE_SECRET`; everything else (an insert, update or delete, the batch, the write stream, a bulk load, a named mutation, a table or schema change, a materialized query, a branch, dropping the database) is `403 AUTH_TABLE_READ_ONLY`; both have remedy `none`. The server's settings are read and changed through [`/admin/notifications`](notifications.md), `/admin/config`, `/admin/cluster` and the backup routes, which ask `manage` on `server`.
@@ -97,11 +97,11 @@ Up to 0.18.0 (since 0.16.0) `_settings` was an ordinary database to the data rou
 
 ## Row conditions
 
-`where` is the row condition. (**Query-3, next train**) A statement's `where` keeps its own grammar, below; a query's or a write's `where` is an expression (`{ "type": "call", "fn": "eq", … }`, [the query reference](../reference/http-api.md#where-clause)). The grammar the server accepts in a statement:
+`where` is the row condition. A statement's `where` keeps its own grammar, below; a query's or a write's `where` is an expression (`{ "type": "call", "fn": "eq", … }`, [the query reference](../reference/http-api.md#where-clause)). The grammar the server accepts in a statement:
 
 - `{ "and": [ ... ] }`, `{ "or": [ ... ] }`, or `{ "groups": [ ... ] }` of nested ones. **One condition is an `and` of one**; a condition that is not in a list is refused (`AUTH_POLICY_INVALID`, `DECLARATION_SHAPE_INVALID` in a plan)
 - a comparison in a list: `{ "column", "op", "value" }` with `op` one of `eq`, `ne`, `lt`, `lte`, `gt`, `gte`, `in`, `nin`, `like`
-- a null test in a list: `{ "column", "op": "isNull" }` or `"op": "isNotNull"`, with no `value`, no `principal` and no `ignoreCase` (**BL-2061, next train**). `eq` and `ne` do not take JSON `null`; that spelling stays refused, and the message names `isNull` / `isNotNull`
+- a null test in a list: `{ "column", "op": "isNull" }` or `"op": "isNotNull"`, with no `value`, no `principal` and no `ignoreCase`. `eq` and `ne` do not take JSON `null`; that spelling stays refused, and the message names `isNull` / `isNotNull`
 - a hole in a list: `{ "column", "op": "eq", "principal": "id" }` or `"principal": "name"`, or `{ "column", "op": "in", "principal": "attributes.<name>" }`
 - `ignoreCase` on a string comparison
 
@@ -139,7 +139,7 @@ A `where` that reads `principal.id` or `principal.name` covers only its own hold
 
 Deleting a role, renaming it, or removing a statement from it changes every holder, so the writer must cover each holder's whole policy. A disabled principal holds nothing, whatever its policy says.
 
-**Administering a principal needs coverage of everything it holds.** Every write to a principal — its statements, roles, attributes or one attribute's values (**BL-2104, next train**), its name, `disabled`, a password, a key, a credential's deletion or revocation, the principal's deletion — needs `manage` on `<auth>/principal/<name>` **and** a policy that covers the principal's whole policy: its own statements, its roles' statements and its sign-up statements. `manage` alone is not enough. (A caller may delete or revoke its own credential without either.) Changing a principal's attributes (any of them, one value or all) can open the rows of every statement of the principal whose `where` reads an attribute, so it needs each such statement without its `where`.
+**Administering a principal needs coverage of everything it holds.** Every write to a principal — its statements, roles, attributes or one attribute's values, its name, `disabled`, a password, a key, a credential's deletion or revocation, the principal's deletion — needs `manage` on `<auth>/principal/<name>` **and** a policy that covers the principal's whole policy: its own statements, its roles' statements and its sign-up statements. `manage` alone is not enough. (A caller may delete or revoke its own credential without either.) Changing a principal's attributes (any of them, one value or all) can open the rows of every statement of the principal whose `where` reads an attribute, so it needs each such statement without its `where`.
 
 A user-management role for an application therefore holds `manage` on the principals and, unconditionally, everything the managed users hold. For users whose roles name only named queries:
 

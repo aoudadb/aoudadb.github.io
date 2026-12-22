@@ -116,7 +116,7 @@ its driven column keeps its last values, now as inputs.
 
 ## Writing a formula
 
-(**ADR 0072, 0.14.0**) A formula is written by an ordinary write — insert, upsert, update by `where` (an expression, **Query-3, next train**) or by key, a named mutation, a
+(**ADR 0072, 0.14.0**) A formula is written by an ordinary write — insert, upsert, update by `where` (an expression) or by key, a named mutation, a
 WebSocket write stream, a bulk load, a schema seed — as the value of the Expression column. In a JSON body it is the expression's JSON
 **object**; a string holding that JSON is accepted too.
 
@@ -152,7 +152,7 @@ into a formula table (below).
 **A formula is a value, never a computation.** A `setExpr` that names an Expression column is `400 FORMULA_INVALID` (write the formula with
 `set`). A formula is never written through a [transform](insert-transforms.md) — a route or tee hop, a transform backfill, a bulk load's
 transform landing: refused. And a `cellRef` is valid only inside a formula: in a `setExpr`, a derived column, a named query or mutation, a
-query's `select` item (**Query-3, next train**) or a materialized query's output it is `400 EXPR_CELLREF_NOT_ALLOWED`, well-formed or not, with `path` at the node (`/select/0/expr` for a `select` item; golden `refuse-cellref`). Inside a formula a malformed one
+query's `select` item or a materialized query's output it is `400 EXPR_CELLREF_NOT_ALLOWED`, well-formed or not, with `path` at the node (`/select/0/expr` for a `select` item; golden `refuse-cellref`). Inside a formula a malformed one
 (no column, a key part that is not a non-null literal, a key column named twice) is `400 FORMULA_REFERENCE_INVALID`.
 
 **Bulk load.** A bulk load into a formula table loads that table alone (a multi-table load that includes one is refused) and checks its
@@ -198,7 +198,7 @@ as `"table": ""`); it is resolved again when the row's key changes.
 - **What a formula may read:** an ordinary table with a strict primary key, a formula table, or the result of a [materialized query](materialized.md)
   that is **not** built over a formula table (one whose source chain holds a formula table is refused: the dependency between them cannot be
   followed through the query). Not an edge table, not an engine-owned table.
-- **A `conditional`'s `when`** is an expression of type `Bool` (**ADR 0076 D-4, next train**): it reads columns of the formula's own row
+- **A `conditional`'s `when`** is an expression of type `Bool`: it reads columns of the formula's own row
   with `colRef`, and may read a cell with `cellRef`, as any operand does.
 
 ---
@@ -214,7 +214,7 @@ as `"table": ""`); it is resolved again when the row's key changes.
 | `colRef` | A column of the formula's own row: `{ "type": "colRef", "col": "Revenue" }`. |
 | `arithmetic` | `+ - * /` over two nodes: `{ "type": "arithmetic", "op": "-", "left": …, "right": … }`. |
 | `coalesce` | The first non-null argument. |
-| `conditional` | `{ "when": <predicate>, "then": …, "else": … }` — `when` is an expression of type `Bool`: `{ "type": "call", "fn": "gt", "args": [{ "type": "colRef", "col": "Revenue" }, { "type": "literal", "value": 0 }] }` (**ADR 0076 D-4, next train**; it was a where clause). `then` where it is TRUE, `else` where it is FALSE or unknown. |
+| `conditional` | `{ "when": <predicate>, "then": …, "else": … }` — `when` is an expression of type `Bool`: `{ "type": "call", "fn": "gt", "args": [{ "type": "colRef", "col": "Revenue" }, { "type": "literal", "value": 0 }] }` (it was a where clause). `then` where it is TRUE, `else` where it is FALSE or unknown. |
 | `call` | A function, below. |
 
 Not `param`: a formula has no parameters (`400 FORMULA_INVALID`).
@@ -343,7 +343,7 @@ write you just made. The full contract is in the [HTTP reference](../reference/h
 
 ## What if? Evaluate without writing
 
-(**BL-2063, next train**) *What happens to Profit and Tax if Revenue is 1500?* An **evaluation** answers it **without writing anything**:
+*What happens to Profit and Tax if Revenue is 1500?* An **evaluation** answers it **without writing anything**:
 you send the cells you would change and the values you would give them, and the database computes every formula cell that reads them —
 the same cells, in the same order, with the same functions and the same null rules the formula maintainer uses — and says which would
 change. Nothing is stored. No row, no event, no [consistency token](#when-values-change-eventual-consistency-and-tokens) moves, and no formula
@@ -371,7 +371,7 @@ On the [model above](#the-model-on-one-screen):
 ```
 
 Profit and Tax would change; each says what it holds now (`stored`) and what it would hold (`value`). Every value is written by its cell's declared type,
-as [`explain`](#a-cell-that-cannot-be-computed-null-and-explain) writes it (**Query-3 S03o, next train**): a decimal is a **string at the
+as [`explain`](#a-cell-that-cannot-be-computed-null-and-explain) writes it: a decimal is a **string at the
 column's scale** — `"900.00"`, and every digit of a `Decimal(38,4)` — a number a number, a timestamp its ISO text. An override, a
 `basedOn` or a key part you send may be a JSON number or that same string, so a value or a key read from an answer can be sent back as it is. The scenario answers below
 (set, evaluate, Keep) write their values the same way. The override says what it replaces
@@ -419,7 +419,7 @@ the [HTTP reference](../reference/http-api.md#evaluate-a-what-if-formula-cells);
 
 ### Security: an override is a probe
 
-(**BL-2063, next train**) An evaluation needs `read`; **it tells a caller nothing the caller could not have computed by reading**. The care is
+An evaluation needs `read`; **it tells a caller nothing the caller could not have computed by reading**. The care is
 needed because an override can be used to *measure*: with a formula `if(x > hidden, 1, 0)`, overriding `x` with different numbers and watching
 the result finds the value of `hidden` — a row the caller may not read — by bisection. So:
 
@@ -456,7 +456,7 @@ C# `AoudaClient.EvaluateAsync` and TypeScript `client.evaluate` take the overrid
 
 ## Scenarios: a draft the database keeps
 
-(**BL-2063, next train**) A [what-if](#what-if-evaluate-without-writing) holds the draft in the caller: close the tab and it is gone, and nobody
+A [what-if](#what-if-evaluate-without-writing) holds the draft in the caller: close the tab and it is gone, and nobody
 else can see it. A **scenario** is the same draft **stored in the database**, as rows of a table you own — so it survives a reload, can be
 shared (a `low` and a `high` case the whole team evaluates), is secured by the table's own statements, and can be **kept**: applied to the model as
 ordinary writes. Every JSON answer below is output of a real server, run on the model of [the first sections](#the-model-on-one-screen) plus a `capex`
@@ -502,7 +502,7 @@ naming the rule; a scenario route on a table that is not a scenario table is ref
 {"error":"Table 'pnl' is not a scenario table (ADR 0079 D-9).","code":"SCENARIO_TABLE_INVALID","details":null,"requestId":"…","remedy":"Nothing was written. Name a table created with \"scenarios\": true (a scenario table), or create one."}
 ```
 
-A scenario table may be partitioned (by `key`, say) (**BL-2063, next train**): every scenario route reads a scenario by its name across
+A scenario table may be partitioned (by `key`, say): every scenario route reads a scenario by its name across
 partitions, under the caller's row policy, and needs no partition filter.
 
 You do not write the rows by hand: the routes below write them with the right texts. A raw write is allowed — the table is an ordinary one — but its
@@ -636,7 +636,7 @@ A few rules worth knowing:
   stops it (the one whose write landed is `kept`, the rest `invalid`); a table changed between Keep's read and its write answers `stale`. Never
   an error after a write.
 - A Keep that ends in a server failure **after some writes landed** (a capacity refusal on a later override) answers `500 WRITE_APPLIED_RESPONSE_FAILED`
-  with no `Retry-After` (**BL-2063, next train**): the earlier writes are applied, and neither SDK re-sends it. The scenario table tells what was kept
+  with no `Retry-After`: the earlier writes are applied, and neither SDK re-sends it. The scenario table tells what was kept
   (those overrides are gone): run **Keep again**. A failure before the first write (a target's update, or the removal of the row of an override its target
   already holds) is the ordinary refusal — `503 MEMORY_BUDGET_EXCEEDED` with a `Retry-After`, nothing applied — which the SDKs re-send.
 
@@ -644,7 +644,7 @@ A few rules worth knowing:
 
 `DELETE /api/databases/finance/scenarios/drafts/low` deletes the scenario's rows — **that scenario's only**, and only those your `delete`
 statements admit — and answers how many: `{"rowsDeleted":1,"token":"…"}`. Discarding a scenario with no rows answers `rowsDeleted: 0`. A table that is
-not a scenario table is `400 SCENARIO_TABLE_INVALID`, whatever your `delete` statements admit (**BL-2063, next train**).
+not a scenario table is `400 SCENARIO_TABLE_INVALID`, whatever your `delete` statements admit.
 
 ### Private drafts and shared cases
 
@@ -677,7 +677,7 @@ TypeScript), type the values table's row (`ScenarioValueRow`) and type its one n
 
 ## Live scenarios: the values table
 
-(**BL-2063, next train**) A stored scenario is **evaluated when you ask**. A **live** scenario is evaluated **for you, all the time**: the database
+A stored scenario is **evaluated when you ask**. A **live** scenario is evaluated **for you, all the time**: the database
 keeps each live scenario's computed figures in a table, so a grid can subscribe to "the low case" and see every dependent number move when an input
 of the model — or an override of the case — changes. You do not call anything to see them. Every JSON answer below is output of a real server, run on
 the model of [the first sections](#the-model-on-one-screen) (`pnl` with `Profit`, `Tax` and `Margin` as formula rows) and a `cases` scenario table;
@@ -726,7 +726,7 @@ table must exist, have exactly these columns, be `Strict`, and belong to one liv
 A values table cannot be dropped while its live table exists, and **a formula may not read a values table** (`400 FORMULA_REFERENCE_INVALID`: its rows are
 the maintainer's output, an edge the formulas' dependency graph cannot see, so a formula over one could not settle). A live table needs a **formula table to
 compute from**: with none, there is nothing to evaluate and a token read of its values table waits until `409 TOKEN_UNSATISFIED`.
-Declare a live table over an **empty** values table (**BL-2063, next train**): rows the values table already holds when the live table is created —
+Declare a live table over an **empty** values table: rows the values table already holds when the live table is created —
 your own, or a dropped live table's — are not checked then, and readers see them as computed figures until the server's next start, which
 deletes the rows of every scenario the live table does not hold. To reuse a values table after dropping its live table, truncate it first
 (once its live table is gone it is an ordinary table).
@@ -853,7 +853,7 @@ many live scenarios is the case to size, not a handful of named cases (low, base
 
 ## Live subscriptions
 
-(**ADR 0072, 0.14.0**) A formula table is subscribed to like any table, by its own columns. (**Query-3, next train**) The subscribe carries
+(**ADR 0072, 0.14.0**) A formula table is subscribed to like any table, by its own columns. The subscribe carries
 a query `spec` under the `Live` restriction, and the membership predicate is its `where`:
 
 <!-- the `subscribe-table` golden's shape, on this page's table -->
@@ -958,7 +958,7 @@ a query a formula reads.
 - A **branch** validates formulas written on it like the main database (its index of formulas is built when it opens) but computes none: it
   shows the values it inherited, and a formula written on the branch has a null value (BL-1436). `explain` still works on a branch: it
   shows what the formula computes now from the branch's rows, beside the null the branch stores.
-- **Live scenarios** (**BL-2063, next train**): a restart or crash recomputes every live scenario; a replica serves the replicated values table and computes none, and refuses a
+- **Live scenarios**: a restart or crash recomputes every live scenario; a replica serves the replicated values table and computes none, and refuses a
   token read of it `421 FORMULA_TOKEN_REQUIRES_PRIMARY`; `aouda dump` does not carry a values table's rows (the maintainer computes them after a load). See
   [the live section](#restart-crash-restore-and-dump).
 - **Point-in-time restore**: see BL-1485 under [Known issues](#known-issues) before restoring a database that has formula tables to a point in
@@ -976,17 +976,17 @@ a query a formula reads.
 | A chain of formulas, each reading the next | 16 (`FORMULA_DEPTH_EXCEEDED`) |
 | A reference's key | The full strict primary key. A declared unique key is not served (BL-1405). |
 | Token wait | `waitMs` default 250 ms, at most 30 000 ms |
-| A what-if evaluation (**BL-2063, next train**) | 16 sets a call, 1 000 overrides a set, 100 000 formula cells evaluated a call, a 10 s deadline (`FORMULA_EVALUATE_TOO_LARGE`) |
-| A stored scenario (**BL-2063, next train**) | 1 000 overrides (a set, an evaluation of it, a Keep — the rows you may read); scenario overrides count against no formula cap and wake nothing |
-| Live scenarios (**BL-2063, next train**) | 16 a database, across all its live scenario tables, a name in two live tables counting twice (`SCENARIO_LIVE_LIMIT`, 409); a limit, not a setting. A values table is written by the maintainer alone (`FORMULA_VALUE_WRITE_REFUSED`) |
+| A what-if evaluation | 16 sets a call, 1 000 overrides a set, 100 000 formula cells evaluated a call, a 10 s deadline (`FORMULA_EVALUATE_TOO_LARGE`) |
+| A stored scenario | 1 000 overrides (a set, an evaluation of it, a Keep — the rows you may read); scenario overrides count against no formula cap and wake nothing |
+| Live scenarios | 16 a database, across all its live scenario tables, a name in two live tables counting twice (`SCENARIO_LIVE_LIMIT`, 409); a limit, not a setting. A values table is written by the maintainer alone (`FORMULA_VALUE_WRITE_REFUSED`) |
 
 There is no configuration key for any of this.
 
 **Not there, by decision:** a text formula syntax (`= Revenue - Cost`: the SDK builders write the JSON); history of values or formulas;
 column-level security (private formulas); a variant type (one type per driven column); ranges or aggregation across rows in a formula (a
-`SUM` is a [materialized query](materialized.md) whose result row a formula reads); a structural what-if (**BL-2063, next train**: an
+`SUM` is a [materialized query](materialized.md) whose result row a formula reads); a structural what-if (an
 [evaluation](#what-if-evaluate-without-writing) answers changed *values*, not new rows, changed formulas or new columns); an **atomic Keep**
-(**BL-2063, next train**: a [Keep](#keep-apply-it-as-ordinary-writes) is one write per override and **not atomic**; a transaction across tables is BL-1122); a scenario on a branch (a branch computes no formulas, BL-1436); a live scenario that is not eventual (its values follow the write that changed them, as a formula's do), or one computed incrementally (the maintainer recomputes a woken scenario whole, which is why the cap is 16); an
+(a [Keep](#keep-apply-it-as-ordinary-writes) is one write per override and **not atomic**; a transaction across tables is BL-1122); a scenario on a branch (a branch computes no formulas, BL-1436); a live scenario that is not eventual (its values follow the write that changed them, as a formula's do), or one computed incrementally (the maintainer recomputes a woken scenario whole, which is why the cap is 16); an
 evaluation as of a past point; Excel compatibility or `A1` addressing; a
 grid or UI component; values computed per viewer.
 
@@ -1012,7 +1012,7 @@ grid or UI component; values computed per viewer.
   the cell.
 - **BL-1492** — in the C# SDK a typed (POCO) read gives a non-nullable property its type's default for a null: map a driven column as
   `decimal?`, or a null formula cell reads as `0`.
-- **BL-2065**, **BL-2067** (**BL-2063, next train**) — a [what-if evaluation](#what-if-evaluate-without-writing) reads a **derived** or
+- **BL-2065**, **BL-2067** — a [what-if evaluation](#what-if-evaluate-without-writing) reads a **derived** or
   **server-time** column as stored (a write would recompute it), and does not carry an override through a [materialized query](materialized.md)'s
   result to a formula that reads it.
 - **BL-1449**, **BL-1450** — in the TypeScript client: two first `subscribe` calls on a fresh client can race the WebSocket opening (wait for
@@ -1038,12 +1038,12 @@ grid or UI component; values computed per viewer.
 | `409 FORMULA_TABLE_REFERENCED` | DDL on a table or column a formula reads, or an Expression column added to the source of a materialized query a formula reads | Change those formulas first (`TRUNCATE` is allowed) |
 | `409 TOKEN_UNSATISFIED` on a read | The formulas did not catch up with your token within `waitMs` — or a materialized query a formula **of this table** (or of a formula table it reads) reads cannot catch up (**BL-1505, 0.15.0**) | Read again, with a longer wait for a large model; check the queries your formulas read |
 | `421 FORMULA_TOKEN_REQUIRES_PRIMARY` | A token read of a formula table went to a replica | Send it to the primary, or read without a token |
-| `503 FORMULA_NOT_MAINTAINED` | This node's formula maintainer is not running (a branch, a role not resolved yet, a promoted node: BL-1441), or a what-if evaluation (**BL-2063, next train**) was sent to a replica | Wait or evaluate on the primary |
+| `503 FORMULA_NOT_MAINTAINED` | This node's formula maintainer is not running (a branch, a role not resolved yet, a promoted node: BL-1441), or a what-if evaluation was sent to a replica | Wait or evaluate on the primary |
 | `400 EXPR_CELLREF_NOT_ALLOWED` | A `cellRef` outside a formula | Move it into a formula |
-| `400 FORMULA_OVERRIDE_INVALID` (**BL-2063, next train**) | An override of a [what-if](#what-if-evaluate-without-writing) names an `Expression` column, a missing table, column or row (a row the caller may not read is a missing row), a partial key, a value the column cannot hold unchanged, or a cell twice | The message names the set and the override: fix or drop it and send the whole draft again |
-| `400 FORMULA_EVALUATE_TOO_LARGE` (**BL-2063, next train**) | A what-if past 16 sets, 1 000 overrides a set, 100 000 cells, or its 10 s deadline | Send fewer sets or overrides, or evaluate a smaller part of the model |
-| `400 SCENARIO_TABLE_INVALID` (**BL-2063, next train**) | A [scenario table](#the-scenario-table)'s columns break its fixed shape, or a scenario route names a table that is not one | The message names the rule; keep the seven columns as they are, or create a new table |
-| `403 AUTH_ROW_DENIED` on a scenario's set (**BL-2063, next train**) | A draft of the same name, by another user, holds that cell ([private drafts](#private-drafts-and-shared-cases)) | Give your draft its own name |
-| A Keep answers `stale`, `refused` or `invalid` for some overrides (**BL-2063, next train**) | Keep is **not atomic**: those overrides were not written and stay in the scenario | Read each answer; set a stale override again to re-base it, fix a refusal's cause, drop an invalid one, then **Keep again** |
+| `400 FORMULA_OVERRIDE_INVALID` | An override of a [what-if](#what-if-evaluate-without-writing) names an `Expression` column, a missing table, column or row (a row the caller may not read is a missing row), a partial key, a value the column cannot hold unchanged, or a cell twice | The message names the set and the override: fix or drop it and send the whole draft again |
+| `400 FORMULA_EVALUATE_TOO_LARGE` | A what-if past 16 sets, 1 000 overrides a set, 100 000 cells, or its 10 s deadline | Send fewer sets or overrides, or evaluate a smaller part of the model |
+| `400 SCENARIO_TABLE_INVALID` | A [scenario table](#the-scenario-table)'s columns break its fixed shape, or a scenario route names a table that is not one | The message names the rule; keep the seven columns as they are, or create a new table |
+| `403 AUTH_ROW_DENIED` on a scenario's set | A draft of the same name, by another user, holds that cell ([private drafts](#private-drafts-and-shared-cases)) | Give your draft its own name |
+| A Keep answers `stale`, `refused` or `invalid` for some overrides | Keep is **not atomic**: those overrides were not written and stay in the scenario | Read each answer; set a stale override again to re-base it, fix a refusal's cause, drop an invalid one, then **Keep again** |
 | A formula cell is null | It cannot be computed | `explain` it |
 | A formula cell keeps an old value | A check on the driven column refuses null as well as the new value | `explain` it; let the check admit null |

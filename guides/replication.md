@@ -9,7 +9,7 @@ parent: "Guides"
 {: .warning }
 **Replication is not supported in any release of Aouda yet.** A replica cannot catch up after a disconnect, keeps streamed rows only in memory, and a primary's election and failover are not proven; run one node per database and protect data with [backups](backup.md). This page describes the code as it stands.
 
-(**Replication-Build-2, next train**) The rest of this page describes replication as the next train ships it: a replica set that
+The rest of this page describes replication as the current release ships it: a replica set that
 elects its primary, fails over without losing an acknowledged `w:majority` write, and replicates every table of a replicated database —
 **tables without a primary key included, which are the default Aouda offers**. Every number on this page was measured in the HA lab gate
 of that train (three to five members in containers over mutual TLS, a fault injected under write load, every member's rows compared
@@ -365,7 +365,7 @@ nothing Hub-specific: form 1 is the whole of its side.
 
 ### The lease in an S3-compatible store (form 3)
 
-(**Replication-Build-2, next train**) A single object in a bucket **is the third vote** of a set of two data members — no third machine. It
+A single object in a bucket **is the third vote** of a set of two data members — no third machine. It
 holds the highest term the lease has voted or abstained in and the member it voted for; a vote is one **conditional write** (`If-Match` on the
 version just read), so of two members asking in one term at most one wins, whatever their timing. Nothing in it is a time: no clock decides a
 vote, and no member compares its clock with another's or the store's.
@@ -388,7 +388,7 @@ export AOUDA_REPLICASET__TIEBREAKER__LEASE__S3__REGION=eu-west-1
   the highest term either member holds, abstained (`TIEBREAKER_LEASE_GENERATION from=… to=… reason=absent`, then
   `TIEBREAKER_LEASE_RESEEDED generation=… term=…`): a deleted lease never lets a term be voted twice, and a delayed request lands on a key
   nobody reads. Objects of older generations stay in the bucket: you may delete every `<key>.g<n>` below the current one, which each data member's
-  `GET /admin/replication/status` shows as `leaseGeneration` (**Replication-Build-2, next train**). When the two members show different
+  `GET /admin/replication/status` shows as `leaseGeneration`. When the two members show different
   generations, a generation round is under way or not yet heard by one of them: delete only below the lower of the two.
 - **At start** each member probes the store on `<key>.probe-<node id>`: a second create with `If-None-Match: *` and a write with an `If-Match`
   no object has must both be refused (412). A store that accepts either **refuses the start**: `TIEBREAKER_LEASE_REFUSED reason=no conditional

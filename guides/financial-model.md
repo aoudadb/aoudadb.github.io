@@ -166,7 +166,7 @@ for (const name of ["pnl", "balance"]) {
 }
 ```
 
-`"schemaEvolution": "inferred"` (**BL-1179, next train**) lets the tables be dropped and changed over HTTP, as [step 8](#step-8-what-the-database-refuses) does: a table created without a setting takes its
+`"schemaEvolution": "inferred"` lets the tables be dropped and changed over HTTP, as [step 8](#step-8-what-the-database-refuses) does: a table created without a setting takes its
 database's, `declarative` unless the database names another, and refuses HTTP DDL with `409 SCHEMA_EVOLUTION_FORBIDDEN`. See [Schema evolution](schema.md#schema-evolution).
 
 A table with a formula column needs a primary key (a formula addresses a row by it) and is otherwise an ordinary table. The rules of the
@@ -369,7 +369,7 @@ database never rounds for you. See [Types](formulas.md#types-the-driven-column-d
 moment later. Your write never waits for it. To read the values your write produced, read with the write's **consistency token**: a
 token read of a table with a formula column waits until the formulas have caught up with it.
 
-(**Query-3, next train**) A read is a [query spec](../reference/http-api.md#post-apidatabasesdbquery): a `from`, a `select` of `{expr}` items and a
+A read is a [query spec](../reference/http-api.md#post-apidatabasesdbquery): a `from`, a `select` of `{expr}` items and a
 `where` that is one expression, `and` of two `eq` calls here. A decimal in an answer is a **string** at its column's scale (`"480.00"`),
 never a number.
 
@@ -475,7 +475,7 @@ update MarginGap:      1.67 ->    5.00
 
 `Margin` is computed once even though `Revenue` reaches it two ways. A formula whose value did not change sends nothing.
 
-**HTTP** (**Query-3, next train**) — the edit is an ordinary update, whose `where` is one expression; the subscription is the ordinary
+**HTTP** — the edit is an ordinary update, whose `where` is one expression; the subscription is the ordinary
 [WebSocket](../reference/http-api.md#websocket-streaming-protocol) `subscribe` on `ws://localhost:5433/api/databases/finance/ws`. It
 carries a query `spec`, the same form a read takes, held to its [`Live` restrictions](../reference/http-api.md#subscribe):
 
@@ -576,7 +576,7 @@ error column and no failed write; the other cells still settle:
 To learn why a cell is null, ask the database to **explain** it. `explain` evaluates the cell again now and answers its formula, every
 cell it reads with that cell's current value, the value or the reason it has none, and the formula cells that read it.
 
-**HTTP** (**Query-3, next train**) — the explain answer writes a decimal as its string at the column's scale, as a read does:
+**HTTP** — the explain answer writes a decimal as its string at the column's scale, as a read does:
 
 ```bash
 curl -s -X PATCH "$AOUDA/api/databases/finance/tables/pnl/rows" "${A[@]}" -d '{
@@ -896,7 +896,7 @@ Two things follow from access being decided by the row:
 
 ## Step 10: what-if cases — scenarios, not a scenario column
 
-(**BL-2063, next train**) A planner wants a **low** and a **high** case next to the base, and to see `NetIncome` move in each without touching
+A planner wants a **low** and a **high** case next to the base, and to see `NetIncome` move in each without touching
 the model. The tempting shape is a `scenario` column in the key of `pnl` — `(scenario, dept, line, year)` — with every formula reading its own
 scenario's rows. **Do not build it:** every case then multiplies the model's formula cells (three cases is three times the cells against the cap,
 and every input is copied three times), the cases have to be cleaned up by hand, and an input changed in the base has to be changed in each copy.
@@ -928,11 +928,11 @@ When the planner decides, `POST …/scenarios/drafts/low/keep` applies the case 
 answer, and Keep again after fixing what it names. [The formulas guide](formulas.md#scenarios-a-draft-the-database-keeps) runs every one of these calls
 on a small model and shows their real answers; the SDKs wrap them as `client.Scenario("drafts", "low")` and `client.scenario("drafts", "low")`.
 
-(**BL-2063, next train**) A case everyone watches — a board's low and high figures on a screen — can be made **live**: declare the scenario table with its values table and the database keeps
+A case everyone watches — a board's low and high figures on a screen — can be made **live**: declare the scenario table with its values table and the database keeps
 every dependent figure of each case computed in a table you subscribe to, with no call to evaluate. It costs the maintainer work on every commit that reaches the case, and a database keeps 16
 of them: [live scenarios](formulas.md#live-scenarios-the-values-table).
 
-(**BL-2063, next train**) **The same on a sheet's scale.** [`examples/scenarios-project-model/`](https://github.com/aoudadb/aoudadb.github.io/tree/main/examples/scenarios-project-model)
+**The same on a sheet's scale.** [`examples/scenarios-project-model/`](https://github.com/aoudadb/aoudadb.github.io/tree/main/examples/scenarios-project-model)
 is a 10-year project model — capex, opex and financing for 40 assets, **3 000 formula cells** — with a scripted session on it: 200 keystrokes of a
 growing draft, a low and a high case side by side, a stored draft, a Keep with one stale override and a live case followed by a subscriber, each step
 with the answer it must get. Aouda's acceptance tests drive that file against a real server (raw HTTP and the TypeScript SDK; the C# SDK test, the model it is written from). Two things carry over to a model

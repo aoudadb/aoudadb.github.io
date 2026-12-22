@@ -204,6 +204,7 @@ Invariants:
 - (**MqConverge, next train**) **`SCHEMA_PK_DUPLICATES` is also the answer of a drop of one of the key's columns** when two rows share the rest of the key: the key would
   become that rest. Nothing is changed, and the remedy is the same. Over HTTP and embedded it is a `409`; in a schema apply, the drop's `Failed` entry. The
   check covers a table in every key mode.
+- (**MqConverge, next train**) **`SCHEMA_PK_DUPLICATES` is also the answer of a change of a key column's type** in a `Strict` table when two rows' keys would be one key at the new type (an `Int64` past 2^53 as a `Double`, `"1"` and `"01"` as an `Int64`). Nothing is changed; delete or update all but one row of each such key, or keep the type.
 - **Changing a table's mode away from `Strict` is safe under writes**: the ALTER waits for the table's writes in
   flight (up to 60 s), flushes the table, then switches — and is refused (a retryable conflict, nothing changed) if the writes do not
   finish or the flush fails. A write that read the old mode while the change began is answered `409 WRITE_CONFLICT` ("… read its key

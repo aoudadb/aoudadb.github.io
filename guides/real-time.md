@@ -20,7 +20,7 @@ If your question is "How do I use streaming now?", start with:
 - `2.11 API and CLI coverage reference`
 - `2.12 Scenario playbooks`
 - **P37 (current):** [HTTP API WebSocket](../reference/http-api.md#websocket-streaming-protocol) — path is `/api/databases/{db}/ws`; snapshots page then `snapshot_complete`; overflow is a server `gap` (`last_seq`, `discarded`), not client `seq > last + 1`; opt-in `conflate` sets `values_skipped` (distinct from `gap`) **on value updates only** — it is a no-op on insert-only streams; `re_auth` keeps subscriptions through token refresh. Browser-tier callers subscribe **by named-query name**. See [Named queries](named-queries.md#subscribe-by-name), [Direct client access](direct-client-access.md), and [browser-tier read limits](browser-tier-read-limits.md).
-- (**Query-3, next train; breaking**) **A table subscription carries a query spec**, not a `target` and a `filter`: the `subscribe` message's `spec` is the object `POST /query` takes, held to the `Live` restriction ([2.5](#25-subscribing-the-spec-the-live-restriction-and-the-membership-predicate)). A TRUNCATE and a bulk load are announced to subscribers (`truncated`, `loaded`), and a notice can end a subscription (`ended`) ([Notices](#notices-truncated-loaded-and-ended)). A `Timestamp`, a `Date` and a decimal are text on the stream ([Values in a subscription](#values-in-a-subscription)).
+- (**breaking**) **A table subscription carries a query spec**, not a `target` and a `filter`: the `subscribe` message's `spec` is the object `POST /query` takes, held to the `Live` restriction ([2.5](#25-subscribing-the-spec-the-live-restriction-and-the-membership-predicate)). A TRUNCATE and a bulk load are announced to subscribers (`truncated`, `loaded`), and a notice can end a subscription (`ended`) ([Notices](#notices-truncated-loaded-and-ended)). A `Timestamp`, a `Date` and a decimal are text on the stream ([Values in a subscription](#values-in-a-subscription)).
 
 (**ADR 0072, 0.14.0**) **Subscribing to a formula table.** A table with a [formula column](formulas.md#live-subscriptions) is subscribed to like any table, with a `where` on its own columns: no new message. After an input edit the subscription receives the input's change and then each formula row that changed, once, at its final value; a recompute that left a value unchanged sends nothing. A row's formula is its JSON object in `row`, `prev` and a snapshot page (a map in MessagePack). A change event's `token` never claims an input the event's values do not reflect; tokens are not ordered across events, so keep the highest. A subscribe with `at_least` on a formula table waits for the formulas, as a read does.
 
@@ -119,10 +119,10 @@ If you do nothing:
   - Connection manager/session state with per-connection subscriptions and write streams.
 - Subscription behavior:
   - Snapshot + incremental delivery.
-  - (**Query-3, next train**) A table subscription is a [query spec](../reference/http-api.md#post-apidatabasesdbquery) under the `Live` restriction: one source, `from.filter` and `where` as **one membership predicate**, `select` shaping the snapshot and every change, `orderBy` and `limit` shaping the snapshot ([2.5](#25-subscribing-the-spec-the-live-restriction-and-the-membership-predicate)). A named query is subscribed by `name` and `args`.
+  - A table subscription is a [query spec](../reference/http-api.md#post-apidatabasesdbquery) under the `Live` restriction: one source, `from.filter` and `where` as **one membership predicate**, `select` shaping the snapshot and every change, `orderBy` and `limit` shaping the snapshot ([2.5](#25-subscribing-the-spec-the-live-restriction-and-the-membership-predicate)). A named query is subscribed by `name` and `args`.
   - Row filtering of snapshots and events by the caller's `read` statements, and a re-read of the statements on every subscribe and resume (**BL-1227, 0.9.0**: see [Who may subscribe, and what a subscription sees](#who-may-subscribe-and-what-a-subscription-sees)).
   - Resume semantics with `resume_from` and change-buffer replay/fallback.
-  - (**Query-3, next train**) Change notices that name no row: `truncated` and `loaded` beside `horizon` and `range_delete`, each sequenced against the token, replayed on a resume and never conflated away; `ended` says the notice ended the subscription ([Notices](#notices-truncated-loaded-and-ended)).
+  - Change notices that name no row: `truncated` and `loaded` beside `horizon` and `range_delete`, each sequenced against the token, replayed on a resume and never conflated away; `ended` says the notice ended the subscription ([Notices](#notices-truncated-loaded-and-ended)).
 - Write-stream behavior:
   - `stream_open`, `stream_rows`, `stream_ack`, `stream_close`.
   - `insert` and `upsert` modes.
@@ -155,7 +155,7 @@ Documented intent that is not currently fully productized:
 
 ## 2.5 Subscribing: the spec, the `Live` restriction and the membership predicate
 
-(**Query-3, next train; breaking**) A **table subscription is a query spec**: the `subscribe` message's `spec` is the object
+(**breaking**) A **table subscription is a query spec**: the `subscribe` message's `spec` is the object
 [`POST …/query`](../reference/http-api.md#post-apidatabasesdbquery) takes, and the server reads and binds it with the same reader and
 binder a query uses. A **named subscription** carries `name`, `args` and `orderByIndex` instead and runs the definition the schema declared
 ([Named queries](named-queries.md#subscribe-by-name)). A `subscribe` names one of the two: with neither it is `INVALID_REQUEST`, with both
@@ -416,10 +416,10 @@ binds the partition key in a named query. The choice between a per-partition fil
 | Capability | Status | Notes |
 |---|---|---|
 | Snapshot + incremental table subscriptions | Implemented | Snapshot first, with its version; live changes after it |
-| A table subscription as a query spec (`Live`) | Implemented (**Query-3, next train**) | One membership predicate; `select` shapes snapshot and changes; `orderBy` / `limit` shape the snapshot |
+| A table subscription as a query spec (`Live`) | Implemented | One membership predicate; `select` shapes snapshot and changes; `orderBy` / `limit` shape the snapshot |
 | Named-query subscriptions | Implemented | The definition must be `Live`; browser-tier callers subscribe this way |
 | Resume from version (`resume_from`, `resume_stream`) | Implemented | At-least-once replay; a resume of another stream is a fresh snapshot |
-| Notices: `horizon`, `range_delete`, `truncated`, `loaded`, and `ended` | Implemented (**Query-3, next train**) for `truncated`, `loaded` and `ended` | Sequenced, replayed on a resume, never conflated away |
+| Notices: `horizon`, `range_delete`, `truncated`, `loaded`, and `ended` | Implemented for `truncated`, `loaded` and `ended` | Sequenced, replayed on a resume, never conflated away |
 | Streaming writes (`insert`/`upsert`) | Implemented | Includes per-row rejection reporting |
 | Write-stream backpressure and ack cadence | Implemented | Soft reject, hard close thresholds |
 | .NET streaming API surface | Implemented | Embedded mode intentionally throws not-supported |
@@ -475,7 +475,7 @@ binds the partition key in a named query. The choice between a per-partition fil
     frames, and one subscription id's `subscribe` and `unsubscribe`, one after another in the order they were made, so they reach the
     server in order; everything else is sent at once. A client that calls `/send` itself must do the same:
     the server handles one stream's frames in the order their requests arrive.
-- Bulk loads and TRUNCATE (**Query-3, next train**):
+- Bulk loads and TRUNCATE:
   - **A committed TRUNCATE and a committed bulk load are announced**: a `truncated` notice (the client empties its copy of the table) and a
     `loaded` notice (the subscription ends; the client subscribes again, fresh). See [Notices](#notices-truncated-loaded-and-ended). A bulk
     load still emits **no `change` event per row** on the table it loads: the notice is the signal. Up to the previous train a load and a
@@ -592,7 +592,7 @@ then. Handle all three codes at any point of a subscription's life.
 
 ### Notices: `truncated`, `loaded` and `ended`
 
-(**Query-3, next train**) A **notice** is a change-stream message that names no row. Four exist: `horizon` and `range_delete`
+A **notice** is a change-stream message that names no row. Four exist: `horizon` and `range_delete`
 ([below](#horizons-and-range-deletes)) and the two a TRUNCATE and a bulk load send, `truncated` and `loaded`. One set of rules covers
 all four:
 
@@ -761,7 +761,7 @@ replayed in order on `resume_from`; a resume that falls back to a fresh snapshot
 **Who receives them.** Every subscriber of the table that is not denied it. A notice names no row, so the subscription's `from.filter` and
 `where`, a named query's bound `where` and row-level security do not apply to it.
 
-(**Query-3, next train**) **A notice can end the subscription.** A subscription whose `select` does not keep the notice's column under its
+**A notice can end the subscription.** A subscription whose `select` does not keep the notice's column under its
 own name cannot apply it to the rows it holds, so the notice carries `ended: true` and the server has unregistered the subscription: the
 client subscribes again, fresh ([Notices](#ended-the-server-ended-the-subscription)).
 
@@ -778,13 +778,13 @@ lies below the cutoff, so you drop exactly the rows the statement's time would h
 nothing (a table with no row time) gets no notice that leaves it open (no `truncated`, `horizon` or `range_delete`); one that ends it is sent, with its time at the earliest instant. Up to 0.16.0 the notice was sent at once with the statement's time, and a held row
 it covered could arrive after it — a row the server no longer had.
 
-(**Query-3, next train**) The other notices go through the hold too. A `truncated` notice drops every change the hold still holds for the
+The other notices go through the hold too. A `truncated` notice drops every change the hold still holds for the
 subscription, and is sent. A notice that **ends** the subscription (`loaded`, or a `horizon` or `range_delete` that carries `ended: true`)
 is sent even by a hold that releases nothing, with its time clamped to the earliest instant, since the hold has released no row and must
 show no time; nothing held is released after it.
 
 <a id="the-time-of-a-notice"></a>
-**Times.** (**Query-3, next train**) A notice's time is written as the rows carry the column. A `Timestamp` is ISO-8601 text in UTC with `Z` and
+**Times.** A notice's time is written as the rows carry the column. A `Timestamp` is ISO-8601 text in UTC with `Z` and
 the shortest fraction (`"2026-10-01T00:30:00.123Z"`; up to seven places, exact to the tick), and a `Date` is `yyyy-MM-dd`: **the first day at or
 after the cutoff**, so that a held row whose day is below the text is exactly a row whose midnight is below the cutoff. Rows carry the
 same forms ([Values in a subscription](#values-in-a-subscription)), so a client compares a row's value with a notice's time as the same
@@ -811,7 +811,7 @@ await foreach (var evt in client.GetTable("trades").SubscribeAsync())
 ```
 
 `@aouda/client`: the `subscribe` options take `onHorizon(event)`, `onRangeDelete(event)`, `onTruncated(event)` and `onLoaded(event)`
-(`SubscriptionHorizonEvent`, `SubscriptionRangeDeleteEvent`, and the two **Query-3, next train** notices); the async iterator yields the same
+(`SubscriptionHorizonEvent`, `SubscriptionRangeDeleteEvent`, and the two **Query-3** notices); the async iterator yields the same
 events (`type: "horizon"`, `"range_delete"`, `"truncated"`, `"loaded"`), and its snapshot
 event carries `horizon` and `horizonColumn` (and `horizonColumnType: "date"` on a `Date` column; the notices carry `columnType`).
 `applyNotice(rows, event)` returns the rows a notice keeps (none, for a `truncated`); `noticeRemoves(row, event)` answers for one row. Apply it to the
@@ -840,7 +840,7 @@ returns until it subscribes again. There is no compatibility shim: upgrade the c
 
 ### Values in a subscription
 
-(**Query-3, next train; breaking**) A `snapshot` page and a `change` carry the **same value forms as a query's answer** (HTTP API:
+(**breaking**) A `snapshot` page and a `change` carry the **same value forms as a query's answer** (HTTP API:
 [value forms](../reference/http-api.md#data-types)), in JSON and in MessagePack alike. A client reads each message by its own
 `column_types`, a map from a column's name (an output name, when the spec has a `select`) to its type, which names every type that the form of
 the value alone does not make clear:
@@ -875,14 +875,14 @@ values, which need no string. An array element stays finite: a `NaN` or an infin
 The SDKs read each message by these names and give typed values; a cell that is not its type's form ends the subscription with an error that
 names the column.
 
-- **`Aouda.Client`** (**Query-3, next train**): a `Timestamp` is a `DateTime` of kind `Utc`, exact to the tick, in the snapshot and in each
+- **`Aouda.Client`**: a `Timestamp` is a `DateTime` of kind `Utc`, exact to the tick, in the snapshot and in each
   change's `Row`, `PreviousRow` and a delete's `Key` — also after a reconnect, a resume or a fresh subscribe, and on a named subscription; a
   `Date` is a `DateOnly` (a typed `DateOnly`, `DateOnly?`, `DateTime` or `DateTimeOffset` property takes it, a `DateTime` at 00:00:00 UTC); a
   decimal is a `decimal` when `p ≤ 28` and a `Decimal128` otherwise (a typed property takes either: a narrowing that does not fit is an
   `OverflowException` naming the column); a non-finite float is `double.NaN` or `±double.PositiveInfinity` in a float column and nowhere else.
   A typed subscription (`GetTable<T>().SubscribeAsync()`) fills `DateTime`, `DateTime?` and `DateTimeOffset` (offset zero) properties from a
   `Timestamp`; a `long` property for a `Timestamp` column no longer reads, and a tick count is refused.
-- **`@aouda/client`** (**Query-3, next train**): a `Timestamp` and a `Date` are kept as **text** by default; a decimal is a string; a
+- **`@aouda/client`**: a `Timestamp` and a `Date` are kept as **text** by default; a decimal is a string; a
   non-finite float is `NaN` or `±Infinity`; an `Int64` or `UInt64` outside ±(2⁵³ − 1) is a `bigint` (when the message names the column, in both
   wire modes). An option, `dates: 'text' | 'date' | 'temporal'`, chooses the representation of a `Timestamp` and a `Date` alike for reads, frames
   and subscriptions. The helpers `applyNotice` and `noticeRemoves` compare times exactly (a `Date` at its millisecond: a row the server keeps
@@ -1040,7 +1040,7 @@ Configuration precedence and operational notes:
 
 ### .NET example
 
-(**Query-3, next train**) A table subscription is a query spec built with `Query.From(…)` (the builder `QueryAsync` takes), or a table handle's
+A table subscription is a query spec built with `Query.From(…)` (the builder `QueryAsync` takes), or a table handle's
 `SubscribeAsync()`, which sends the handle's `Where` calls as the spec's `where`.
 
 ```csharp
@@ -1158,7 +1158,7 @@ Sec-WebSocket-Key: <key>
 Fields: `user_id` (null for a key), `expires_at` (null when no expiry), `wire_mode` (the negotiated wire mode), `limits`, and
 `protocol.version` — the server's protocol version, the same number as the HTTP header's.
 
-**The protocol version**. `protocol_version` in `auth` names the version the client speaks, `4`. A server of
+**The protocol version**. `protocol_version` in `auth` names the version the client speaks, `5` (**MqConverge, next train**; `4` in 0.19.0). A server of
 another version answers `auth_error` `PROTOCOL_VERSION_UNSUPPORTED` with its own `protocol_version`, then closes the socket — before it
 looks at the database, the wire mode or the credential. Omitted, the handshake goes on. Both SDKs send it, end for good on that refusal
 (no reconnect, no fallback to long poll: long poll is the same server and carries the version in its header), and refuse an `auth_ok`
@@ -1219,7 +1219,7 @@ query result is; it was `"rows": [{…}]`. A `change` still carries one row, as 
 {"type":"change","id":"s1","op":"insert","row":{"id":105,"amount":"75.50"},"prev":null,"key":null,"version":457,"column_types":{"amount":"Decimal(18,2)"}}
 ```
 
-`op` values: `"insert"`, `"update"`, `"delete"`. For `update`, `prev` carries the previous row state — but only when the row was inside the subscription's rows (its filter and the reader's row policy) both before and after the write (**Query-3 XR1, next train**): an update that moves a row **into** them arrives as an `insert` of the new row, and one that moves it **out** as a `delete` keyed by the row, each only when the reader's rule admits the image it shows, so a reader never sees a row, a `prev` or a key its policy hides. For `delete`, `key` carries the primary-key payload and `row` is null.
+`op` values: `"insert"`, `"update"`, `"delete"`. For `update`, `prev` carries the previous row state — but only when the row was inside the subscription's rows (its filter and the reader's row policy) both before and after the write: an update that moves a row **into** them arrives as an `insert` of the new row, and one that moves it **out** as a `delete` keyed by the row, each only when the reader's rule admits the image it shows, so a reader never sees a row, a `prev` or a key its policy hides. For `delete`, `key` carries the primary-key payload and `row` is null.
 
 **A notice** names no row ([Notices](#notices-truncated-loaded-and-ended)):
 
@@ -1311,12 +1311,12 @@ Common mistake: sending `wireMode: "msgpack"` on long-poll; long-poll supports J
 
 | Capability | .NET API | TypeScript API | HTTP/Protocol | Status | Notes |
 |---|---|---|---|---|---|
-| Subscribe to a table (a query spec) | `AoudaClient.SubscribeAsync(QuerySpec)`; a table handle's `SubscribeAsync()` | `client.query(...).subscribe()` | `subscribe` message with `spec` over WS/long-poll | Implemented (**Query-3, next train**) | Snapshot then incremental; the `Live` restriction; admin listener |
+| Subscribe to a table (a query spec) | `AoudaClient.SubscribeAsync(QuerySpec)`; a table handle's `SubscribeAsync()` | `client.query(...).subscribe()` | `subscribe` message with `spec` over WS/long-poll | Implemented | Snapshot then incremental; the `Live` restriction; admin listener |
 | Subscribe to a named query | `NamedQueries.SubscribeAsync(name, args)` | `client.namedQueries.subscribe(name, args)` | `subscribe` message with `name`, `args` | Implemented | The browser tier's only subscription |
 | Typed subscriptions | `ITableOperations<T>.SubscribeAsync()` | Generic `client.query<T>(...).subscribe()` typing | Same protocol payload, typed client mapping only | Implemented | Type mapping is client-side |
 | Resume from version | Automatic in subscription implementation | Automatic re-subscribe with `resume_from` | `resume_from` + `resume_stream` in the subscribe message | Implemented | At-least-once replay semantics |
-| Notices: `truncated`, `loaded`, `ended` | `SubscriptionEvent.IsTruncated`, `IsLoaded`, `Ended` | `onTruncated`, `onLoaded`; event `type` | `truncated`, `loaded`; `ended` on a notice | Implemented (**Query-3, next train**) | An ended notice: the SDK subscribes again, fresh |
-| Subscribe across partitions (waive `PARTITION_FILTER_REQUIRED`) | table: the handle's `WithCrossPartitionAccess()` or `SubscribeOptions.CrossPartitionAccess`; named: `SubscribeOptions.CrossPartitionAccess` | table: `source(t).crossPartitionAccess()`; named: `NamedQuerySubscribeOptions.crossPartitionAccess` | table: `spec.from.crossPartitionAccess`; named: `cross_partition_access` in the subscribe message | Implemented (**BL-1227, 0.9.0**; the table form **Query-3, next train**) | A cost waiver, not a grant; ignored on the data-plane listener |
+| Notices: `truncated`, `loaded`, `ended` | `SubscriptionEvent.IsTruncated`, `IsLoaded`, `Ended` | `onTruncated`, `onLoaded`; event `type` | `truncated`, `loaded`; `ended` on a notice | Implemented | An ended notice: the SDK subscribes again, fresh |
+| Subscribe across partitions (waive `PARTITION_FILTER_REQUIRED`) | table: the handle's `WithCrossPartitionAccess()` or `SubscribeOptions.CrossPartitionAccess`; named: `SubscribeOptions.CrossPartitionAccess` | table: `source(t).crossPartitionAccess()`; named: `NamedQuerySubscribeOptions.crossPartitionAccess` | table: `spec.from.crossPartitionAccess`; named: `cross_partition_access` in the subscribe message | Implemented (**BL-1227, 0.9.0**; the table form **Query-3**) | A cost waiver, not a grant; ignored on the data-plane listener |
 | Open write stream | `OpenWriteStreamAsync(mode)` | `openWriteStream({ mode })` | `stream_open`, `stream_rows`, `stream_ack`, `stream_close` | Implemented | Insert/upsert supported |
 | MessagePack wire mode | `.NET WireMode.MessagePack` | `streaming.wireMode = "msgpack"` | auth `wire_mode` negotiation | Implemented | Long-poll is JSON-only |
 | Long-poll fallback | `.NET EnableLongPollFallback` | `streaming.enableLongPollFallback` | `/stream/longpoll/connect|send|poll|{id}` | Implemented | Fallback used when WS connect fails |
@@ -1384,8 +1384,6 @@ Expected result checks:
 - Long-poll session expiry and reconnect behavior are observable and recoverable.
 
 ### Scenario 4: A TRUNCATE or a bulk load while clients are subscribed
-
-(**Query-3, next train**)
 
 When to use:
 - You TRUNCATE a table or reload it with a [bulk load](bulk-load.md) while clients hold it open.
