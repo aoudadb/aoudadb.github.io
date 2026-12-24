@@ -193,11 +193,12 @@ Parameter 's' (String[] column 'S'): An array value holds at most 1,048,576 byte
 - a JSON request body is limited to 30,000,000 bytes (a body over it answers `413`); a `Double[]` of 65,536 numbers written in
   full precision is about 1.2 MB of JSON, so a batch of about 25 such rows reaches it;
 - a frame carries at most 1,000,000 rows and 4,096 columns, a string up to 16 MiB, and decodes to no more than 256 MiB;
-- an upsert's (a merge's) rows must fit one WAL segment. The segment size follows the disk's free space when the database opens:
-  64 MiB with about 10 GiB free or more, as little as 16 MiB on a small disk. An upsert over it is refused before anything is
-  written, and the table is untouched, but over HTTP the refusal is a `500 INTERNAL_ERROR` (BL-1264). An insert's rows are written
-  to the log as frames of at most 64 KiB and may span segments (**MemExact, next train**): a crash inside them replays none of the
-  insert. An HTTP insert usually meets the request-body limit first.
+- one row must fit one WAL segment. The segment size follows the disk's free space when the database opens:
+  64 MiB with about 10 GiB free or more, as little as 16 MiB on a small disk. A row over it is refused before anything is
+  written, and the table is untouched, but over HTTP the refusal is a `500 INTERNAL_ERROR` (BL-1264). An insert's, an update's and
+  an upsert's (a merge's) rows are written to the log as frames of at most 64 KiB and may span segments (**MemExact, next train**):
+  a crash inside them replays none of the write and keeps the rows it would have replaced. An HTTP write usually meets the
+  request-body limit first.
 - a WebSocket `stream_rows` message holds at most `Aouda:WebSocket:StreamingWrites:MaxBatchBytes` (1 MiB by default) of JSON, so
   one large array row can be refused there (`INVALID_STREAM_ROWS`); write it with an insert or a named mutation instead.
 
