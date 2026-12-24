@@ -151,6 +151,19 @@ with `401` (the readiness reason is `configured_key_inactive`), and `FailFast` t
 
 ---
 
+### The server's memory accounts (**MemExact, next train**) {#memory-accounts}
+
+```csharp
+ServerMemoryAccounts tree = await client.Memory.GetAccountsAsync();   // GET /api/server/memory/accounts
+```
+
+`client.Memory.GetAccountsAsync()` returns the server's memory as a tree of accounts: the process's readings, the page pool's root and
+every database, owner, grant, lease and consumer below it, each table's declared `residency`, the reserves, the admission queue's
+waiters and counters, the three reconciliations and the budget's source — field for field the TypeScript client's
+`admin.server.memoryAccounts()`. See [`GET /api/server/memory/accounts`](../reference/http-api.md#get-apiservermemoryaccounts-memexact-next-train).
+A table's residency is declared on its policy (`ResidencyPolicy.Hot`, `KeyMap`, `KeyCache`, `WriteBuffer`, `Table`: a
+`ResidencyDeclaration` of `Pin`, `Floor`, `Ceiling` and `Priority`); the removed `TargetMemoryBytes` is `Hot.Ceiling`.
+
 ## 3b) `AddAouda`: dependency injection and configuration (**0.15.0**) {#add-aouda}
 
 Every service that hand-wrote an options class and the same `Program.cs` block can register the client from configuration:

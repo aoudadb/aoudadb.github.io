@@ -507,7 +507,7 @@ Primary proving tests:
 3. Controller calls `engine.Catalog.CreateTableAsync` or `SetTablePolicyAsync` with the constructed `TablePolicy` (including the updated `Residency`).
 4. Inside `CatalogApi`, `ValidateResidencyPolicy(residency, columns)` runs before any snapshot mutation:
    - Parses `MemoryFilter` (if non-null) via `MemoryFilterGrammar.Parse(json, columnsByName)`. On failure, throws `MemoryFilterParseException`; the controller catches this (as `ArgumentException`, since `MemoryFilterParseException` derives from it) and returns `400 BadRequest` with `ErrorCodes.InvalidRequest` and the exception message.
-   - Validates `MemoryRowCap > 0` and `TargetMemoryBytes > 0` (zero or negative → `ArgumentOutOfRangeException` → controller catches → `400`).
+   - Validates `MemoryRowCap > 0` (zero or negative → `ArgumentOutOfRangeException` → controller catches → `400`) and (**MemExact, next train**) each tier's declaration under `residency` (`hot`, `keyMap`, `keyCache`, `writeBuffer`, `table`: its `pin`, `floor`, `ceiling` and `priority` hold together; a hot declaration on a `ColdPreferred` table is refused by name) → `400`. The hot tier's `ceiling` is what the removed per-table `TargetMemoryBytes` was.
 5. On success, the policy (including the three new fields) persists through `CatalogStore` like any other `TablePolicy` field. Round-trips across restart (serialised as part of `TableEntry`).
 6. `MapToPolicyDetailResponse` includes the three new fields in `ResidencyDetailResponse` (`memoryFilter`, `memoryRowCap`, `residency.hot.ceiling`) on all policy read paths.
 

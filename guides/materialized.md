@@ -2449,10 +2449,11 @@ What it costs is the caller's question, and visible:
   ceiling is refused the same way part-way through its pieces, where it used to gather them uncharged and, at 200 million rows on a
   1.5 GiB server, run the server out of heap. Page such a read with `orderBy` on the window column and a `limit`.
   (**MqConverge, next train**) What else the read keeps while a piece is folded — a `distinct` read's set of values, a group's or an
-  aggregate's running state, the rows of a `/query` page — is charged beside the piece, and a piece is cut to half of what is left
-  beside it, so the read is held to one ceiling for everything at once (embedded reads too, outside a request). A whole read of the
-  materialized-query endpoint whose rows pass `Aouda:Query:MaxResultRows` is refused `400 RESULT_TOO_LARGE` as soon as the rows it has
-  gathered pass the ceiling ("more than N rows"), not `503` part-way: a `Retry-After` would only repeat a read that can never be served.
+  aggregate's running state, the rows of a page — is charged beside the piece, and a piece is cut to half of what is left
+  beside it, so the read is held to one ceiling for everything at once (embedded reads too, outside a request). (**MemExact, next
+  train**) The materialized-query endpoint that read a result whole (`POST …/materialized-queries/{name}/query`) is retired (`404`):
+  read the result as a table, page by page with its cursor; a client's whole read is held to its byte bound and refused
+  `RESULT_TOO_LARGE` past it, never cut.
   (**MqConverge, next train**) The same holds for a whole read of an unwindowed result: its rows are charged as they are gathered, and
   the answer's arrays before they are built from them (the build holds the gathered rows and each built column at once), so a result
   that cannot fit is refused part-way, `400 STATEMENT_TOO_LARGE`. Before, such a read gathered its rows uncharged, and at 200 million rows
