@@ -1366,7 +1366,9 @@ type, `inner` to `anti`).
   (an answer, a refusal or a cancellation); what a killed process left is deleted when the engine opens. Their disk is reserved 2 MiB at a
   time before it is written, so a full disk refuses the query `507 DISK_FULL` (with `Retry-After`) at a reservation, never part-way
   through a write, and a spill leaves `Aouda:Spill:FloorBytes` (default the larger of 1 GiB and 5 % of the volume) free on a directory
-  that shares the database's volume, for the database's own writes. Only that query is refused; the server goes on.
+  that shares the database's volume, for the database's own writes. A symlink or a bind mount of the data volume keeps the floor;
+  a container's overlay root beside a volume on the same host disk reads as another volume and keeps none, so in such a layout point
+  `Aouda:Spill:Directories` at the data volume or set `Aouda:Spill:FloorBytes` yourself. Only that query is refused; the server goes on.
 - **`stats.spilledBytes`** in the answer is the bytes the query wrote to those files (whole pages); it is absent when nothing spilled.
   A query that reports it is paying I/O for a grant too small for its build side: narrow the build side (a `filter` on the joined
   source, a `where`, fewer `select` columns), or give the server more memory.

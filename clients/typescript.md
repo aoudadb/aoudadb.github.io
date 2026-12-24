@@ -2819,8 +2819,9 @@ driven by callbacks that is never iterated is not "behind": past that many unrea
 queuing, and iterating it afterwards throws.)
 
 (**MemExact, next train**) **A snapshot is held to `maxResultBytes`.** A subscription's snapshot is handed over whole (one `snapshot` event, which a shared
-subscription keeps for a late joiner), so its pages' data bytes are counted as they arrive — a fixed-width value its width, a string its
-UTF-8 length, as a column-batch frame carries them. Past `AoudaClientOptions.maxResultBytes` (default 67 108 864, 64 MiB; an integer of at
+subscription keeps for a late joiner), so its pages' data bytes are counted as they arrive — a number, a `bigint` or a date 8 bytes whatever its column's width (the
+client counts the JavaScript value; the C# client counts each column's width as a column-batch frame carries it, so the same
+snapshot can weigh less there), a string its UTF-8 length plus its 4-byte offset, a null nothing. Past `AoudaClientOptions.maxResultBytes` (default 67 108 864, 64 MiB; an integer of at
 least 1, refused at construction otherwise) the subscription ends with the new `AoudaResultTooLargeError` (`code: "RESULT_TOO_LARGE"`, with
 `held` and `bound`) on its iterator and `onError`, instead of buffering without end. Narrow the subscription (`where`, `limit`) or raise
 the option.
