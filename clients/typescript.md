@@ -1483,11 +1483,20 @@ fewer rows in one request, or have the operator raise the database's memory shar
 statement. Before, a write this large waited and was refused `503 MEMORY_BUDGET_EXCEEDED` with a `Retry-After`, every time, and a
 `retryPolicy` re-sent it to its bound. See the [error codes](../reference/http-api.md#request-validation-errors-4xx).
 
+**A read's spill refusals are not re-sent** (**MemExact, next train**). A query whose GROUP BY, DISTINCT or join spilled past the
+server's `Aouda:Query:MaxSpillBytes` is `400 QUERY_SPILL_LIMIT_EXCEEDED`, and one whose result passed `Aouda:Query:MaxResultRows`
+`400 RESULT_TOO_LARGE`: both are thrown as `AoudaValidationError` (they were a plain `AoudaApiError`) and never re-sent — narrow the
+query, or have the operator raise the bound. A query whose spill filled the server's spill directory is `507 DISK_FULL`, an
+`AoudaServerError` with `retryAfterSeconds` (30): a `retryPolicy` no longer re-sends it on its backoff, ignoring the `Retry-After`
+and filling the directory again at each attempt, and it does not count toward the circuit breaker. No `507` is re-sent, a read's or a
+write's; try again yourself once an operator has freed space. The C# client never re-sent a `507`. A `409 RESIDENCY_PIN_REFUSED` is
+an `AoudaConflictError` (it was a plain `AoudaApiError`).
+
 **A read whose materialized query's result was replaced while it was starting is `409 MQ_RESULT_REPLACED`**, thrown as
 `AoudaConflictError` and re-sent under a `retryPolicy`: nothing was read, and the next read is bound to the
 query's current result. The server answers it when the query was dropped and re-created with other columns during the read (or its
 result rebuilt more than four times during it); it was `500 INTERNAL_ERROR` on `/query` and `400 INVALID_REQUEST` on
-`materializedQueries.query`, which were not re-sent. A subscription whose subscribe is refused it subscribes again, fresh, as it does on
+`materializedQueries.query` (removed: (**MemExact, next train**)), which were not re-sent. A subscription whose subscribe is refused it subscribes again, fresh, as it does on
 `MQ_NOT_READY` — five times between two snapshots that land, after 250, 500, 1000, 2000 and 4000 ms, on a budget of its own — and the
 sixth refusal goes to `onError` (before, the first ended the subscription).
 
@@ -1781,8 +1790,8 @@ await client.table('readings').bulkLoad(rows, { shape: { at: 'Timestamp' } }); /
 `shape` is on `insert`, `insertMany` (and a `ColumnBatch` insert), `update`'s options, `openWriteStream`'s options and `bulkLoad`'s options. An insert with a shape is sent as JSON column arrays (a column-batch frame
 carries none). Only columns the write **adds** go in it: an entry for a column the table has, of another type, is `400 INVALID_REQUEST` (a type mismatch), and an array, vector or `Expression` type is refused — a write adds no
 array column. A shape that is not an object of non-empty type names is a `TypeError` before anything is sent, and a bulk load of several tables takes none. A write that needs a column on a `declarative` table rejects with an
-`AoudaConflictError` coded `SCHEMA_EVOLUTION_FORBIDDEN`. Adding a column by writing needs `write` on the table without a row condition (`403 AUTH_POLICY_DENIED` otherwise). A bulk load whose pinned column changed type
-before `:commit` rejects with an `AoudaConflictError` coded `BULK_LOAD_SCHEMA_CHANGED`: nothing was loaded, begin it again.
+`AoudaConflictError` coded `SCHEMA_EVOLUTION_FORBIDDEN`. Adding a column by writing needs `write` on the table without a row condition (`403 AUTH_POLICY_DENIED` otherwise). A bulk load whose pinned column changed type,
+or (**MqConverge, next train**) whose table's primary key changed, before `:commit` rejects with an `AoudaConflictError` coded `BULK_LOAD_SCHEMA_CHANGED`: nothing was loaded, begin it again.
 
 ### Several tables in one load, and operating a load
 
@@ -2043,14 +2052,30 @@ the column: its key, a filter, a group key, an aggregate's input, an order or ti
 retried, and the drop is refused again until the query is dropped or redefined. A column a result only carries is dropped from the result instead. Before, the same `409` was a
 plain `AoudaApiError` (its `code` was there already).
 
+(**MqConverge, next train**) Dropping one column of a composite primary key changes the key to the rest. When two rows share that rest, `dropColumn` rejects with an
+`AoudaConflictError` coded `SCHEMA_PK_DUPLICATES` (409): the message names one repeated key, nothing was changed, and it is not retried. Delete or update all but one
+row of each repeated key, or change the primary key, then drop the column again.
+
 **Residency and sealing**: `updatePolicy` sends every member that is set — `hotOnlyBackstop`,
-`memoryFilter`, `memoryRowCap`, `targetMemoryBytes` (before, the call dropped these four although the server took them) and the new
-`sealRows`, `sealBytes` and `memoryIntent` (`'Auto'`, `'Mutable'` or `'Immutable'`). A body that sets one of the last three may omit
-`storageTemperature`; **a body that changes only `memoryRowCap`, `targetMemoryBytes`, `memoryFilter` or `hotOnlyBackstop` must still name
-`storageTemperature`**, or the server answers `400 INVALID_REQUEST` (`updatePolicy` does not add it for you: read the table's current
-temperature, as `client.tables.get(name)` returns it, and send it back; a temperature changed by someone else in between is undone). See
-[the HTTP API](../reference/http-api.md#put-apidatabasesdbtablesnamepolicy). Omitted is unchanged; `0` clears a cap or budget and returns a seal threshold to its default; `''` clears the
-filter. The returned `TablePolicy` carries `memoryIntent`, `sealRows` and `sealBytes`.
+`memoryFilter`, `memoryRowCap`, `residency` and `sealRows`, `sealBytes` and `memoryIntent` (`'Auto'`, `'Mutable'` or `'Immutable'`). A body
+that sets any of them may omit `storageTemperature` (the temperature is kept). See
+[the HTTP API](../reference/http-api.md#put-apidatabasesdbtablesnamepolicy). Omitted is unchanged; `0` clears a cap and returns a seal
+threshold to its default; `''` clears the filter. The returned `TablePolicy` carries `memoryIntent`, `sealRows` and `sealBytes`.
+
+**Residency per tier** (**MemExact, next train**; aouda ADR 0083 `D-5`): `residency` is `{ hot?, keyMap?, keyCache?, writeBuffer?, table? }`, each a
+`ResidencyDeclaration` — `pin` (`'all'` or a number of bytes: a reservation in the server's memory tree), `floor` and `ceiling` (bytes, or
+`` `${n}%` `` of the database's memory budget) and `priority` (higher is released later). A tier given replaces its declaration, `{}` clears
+it, a tier not given is unchanged; `TablePolicy.residency.hot` (`.keyMap`, `.keyCache`) reads them back. A pin that does not fit is an
+`AoudaApiError` coded `RESIDENCY_PIN_REFUSED` (409), with the numbers in its message, and nothing was written. **`targetMemoryBytes` is
+removed**, with no alias: it is `residency.hot.ceiling`. `client.admin.server.memoryAccounts()` returns `residency`: per database, each
+table's tiers (`MemoryTierResidency`) with their exact bytes, the pin held (`minimumBytes`), a `state` (`pinned`, `pinnedAll`,
+`withinFloor`, `aboveFloor`, `atCeiling`, `refused`, `default`), the last release and the last refused pin. `writeBuffer` takes a `pin`
+(room its writes are admitted into) and a `ceiling` (where its flush starts); `table` takes a `pin` kept across all the table's tiers; a
+tier's `tier` is then `'writeBuffer'` or `'table'` in the explanation.
+
+```typescript
+await client.tables.updatePolicy('quotes', { residency: { hot: { pin: 256 * 1024 * 1024, floor: '10%', priority: 10 }, keyMap: { pin: 'all' } } });
+```
 
 ```typescript
 await client.tables.updatePolicy('events', { memoryRowCap: 100_000, sealRows: 10_000, memoryIntent: 'Immutable' });
@@ -2793,7 +2818,15 @@ per-subscription `consumerQueueCapacity` on `subscribe` (table and named query) 
 driven by callbacks that is never iterated is not "behind": past that many unread events it stops
 queuing, and iterating it afterwards throws.)
 
-**The protocol version**. The client speaks protocol version `4` (`PROTOCOL_VERSION`, exported with
+(**MemExact, next train**) **A snapshot is held to `maxResultBytes`.** A subscription's snapshot is handed over whole (one `snapshot` event, which a shared
+subscription keeps for a late joiner), so its pages' data bytes are counted as they arrive — a number, a `bigint` or a date 8 bytes whatever its column's width (the
+client counts the JavaScript value; the C# client counts each column's width as a column-batch frame carries it, so the same
+snapshot can weigh less there), a string its UTF-8 length plus its 4-byte offset, a null nothing. Past `AoudaClientOptions.maxResultBytes` (default 67 108 864, 64 MiB; an integer of at
+least 1, refused at construction otherwise) the subscription ends with the new `AoudaResultTooLargeError` (`code: "RESULT_TOO_LARGE"`, with
+`held` and `bound`) on its iterator and `onError`, instead of buffering without end. Narrow the subscription (`where`, `limit`) or raise
+the option.
+
+**The protocol version**. The client speaks protocol version `5` (**MqConverge, next train**; `4` in 0.19.0) (`PROTOCOL_VERSION`, exported with
 `PROTOCOL_VERSION_HEADER` and `PROTOCOL_VERSION_UNSUPPORTED`) and names it on every request — data, auth and long poll, set last so a
 `defaultHeaders` entry cannot override it — and in the realtime `auth` (`protocol_version`). `localNetworkFetch`, which an application
 may use for any URL, stamps nothing. A server of another version is refused by name: **`AoudaProtocolVersionError`** (an
@@ -3147,7 +3180,8 @@ try {
   default is none) the client re-sends `trigger`, `restore` and `prune` only after a refusal that proves "not applied" — `503`
   `MEMORY_BUDGET_EXCEEDED`, `WAL_CAPACITY_EXCEEDED`, `SERVER_STARTING`, `SETUP_REQUIRED`, `429 SERVER_AT_CAPACITY` — or a connection that
   never opened, so these two reach your code: retry after `Retry-After` yourself. `setSchedule` and `setRetention` replace the whole value,
-  so a repeat changes nothing, and they are re-sent after any transient failure, these two included.
+  so a repeat changes nothing, and they are re-sent after any transient failure, `WAL_FAILED` included — (**MemExact, next train**) not
+  `DISK_FULL`: no `507` is re-sent.
 - **A restore that succeeded clears the consistency tokens of the client that ran it**, for every database. A restore
   rewinds the node; a token from before it is ahead of the node, and every read carrying it answers `409 TOKEN_UNSATISFIED` — again and
   again — until it is discarded. A refused restore changes nothing; nor does one whose answer never came (a timeout, a lost connection):
@@ -3347,7 +3381,9 @@ await client.materializedQueries.create('filter',
     .build());
 ```
 
-The request body this sends (golden `mq-filter`; the answer is `204`):
+The request body this sends (golden `mq-filter`; the answer is `204`, or (**MqConverge, next train**) `202 {"status":"building"}` when
+the first build outlasts the server's window, `Aouda:MaterializedQueries:CreateAwaitTimeout`: `create()` resolves `"created"` or
+`"building"`, and a building query reads `Building` until it publishes or fails):
 
 <!-- golden: mq-filter -->
 ```json
@@ -3423,12 +3459,9 @@ const status = await client.materializedQueries.status('filter');
 // currentLagMs is not that number — under a steady insert stream it grows for as long as the
 // stream runs, however promptly each commit is applied.
 
-// Query results (returns all rows; options reserved for future use)
-const results = await client.materializedQueries.query('filter');
-// results.columns / results.data: the column arrays the server sends (Lead S14, 0.6.0); results.rowCount
-// results.data: the cells as the body carries them (a decimal's string, a Timestamp's text, "NaN" as a string)
-// results.rows: Record<string, unknown>[] — the cells as objects, each read by its column's type (see below)
-// results.columnTypes: the columns whose type a value does not say (Decimal(p,s), Timestamp, Date, Expression, arrays, a wide Int64, a non-finite float)
+// Query results: the result is a table — read it a page at a time (MemExact, next train: materializedQueries.query is removed)
+const page = await client.query('filter').limit(1000).execute();
+// page.rows, page.nextCursor; every page: for await (const p of client.query('filter').orderBy(fx.col('id')).pages()) { … }
 // results.stats: { rowsScanned, rowsReturned, executionMs }; results.token
 
 // Drop
@@ -3437,19 +3470,36 @@ await client.materializedQueries.drop('filter');
 // Refresh (BL-419, 0.1.22): refresh() now resolves the outcome instead of void.
 // "complete" (200) only reaches you with await: true; "scheduled" (202) means the rebuild is
 // still running — fire-and-forget, or the server's await window elapsed. Either way the rebuild
-// is never cancelled. A 202 with an empty body (an already-deployed server hitting the
-// ambient-timeout race this fix closes server-side) also resolves "scheduled" rather than
-// throwing; a 200 with an empty body still throws — that's a real protocol violation.
-const outcome = await client.materializedQueries.refresh('filter', { await: true });
-// outcome: "complete" | "scheduled"
+// is never cancelled. (MqConverge, next train) Every answer carries its token and refreshId: an
+// empty success (a 202 as a 200) or a body without either throws AoudaResponseError, from
+// refresh() and refreshMany() alike — it is never read as "scheduled".
+const answer = await client.materializedQueries.refresh('filter', { await: true });
+// answer.status: "complete" | "scheduled"; answer.token: the database's position when the refresh was accepted
+// (MqConverge, next train; breaking: refresh() resolved the bare string before); answer.refreshId: this refresh's own id
+// (MqConverge, next train), whose outcome is the status's `refreshes` record under it.
+// (MqConverge, next train) With await: true the call sends waitMs (default 120000, the server's default window; set it per call)
+// and its own deadline is that plus 30 s, so a refresh of 30–120 s answers "scheduled" with its token and id rather than timing out.
+
+// Wait for the token, not for every query to read `current` in one poll (MqConverge, next train): covered for a token
+// stays true while no hole opens and no committed bulk load is on its way into the result, however many writes arrive meanwhile,
+// and through a later :refresh (MqConverge CT1, next train). A `currency: "rebuild"` query is the exception: each commit to its
+// source uncovers it until a rebuild publishes with no commit during it, so give its wait a timeout.
+await client.materializedQueries.waitUntilCovered(['filter'], answer.token, { timeoutMs: 5 * 60_000, refreshId: answer.refreshId });
+const listed = await client.materializedQueries.list({ atLeast: answer.token });   // each status carries `covered`, and `coveredThrough`
 
 // refreshAndWait() (BL-419, 0.1.22) is the answer to "after a 202, how do I know it's done?"
-// — it issues the refresh and, on "scheduled", polls status() until the query leaves Rebuilding.
+// — it issues the refresh and, on "scheduled", waits until the query is covered for the refresh's token.
+// (MqConverge, next train) It always follows its own refresh's record and token, never the query's state alone: a query
+// serving its published result reads Ready while its rebuild is still queued.
 const finished = await client.materializedQueries.refreshAndWait('filter', {
   timeoutMs: 5 * 60_000,   // optional caller deadline; default: none
   pollIntervalMs: 2000,    // optional; default 2000, floor 250
 });
-// Throws if the query reaches state 3 (Error), or if timeoutMs elapses.
+// Throws if the refresh fails — (MqConverge, next train) by its own record: the answer's refreshId, listed in the status's
+// `refreshes` (pending, then complete / failed with its own error / refused). A query refreshed out of Error reads its old error
+// beside the record's "pending" until its rebuild starts; that is waited through, and another refresh's record says nothing about
+// this one — or if timeoutMs elapses. waitUntilCovered(names, token, { refreshId }) treats Error the same way; both throw
+// MaterializedQueryRefreshFailedError (its outcome "failed", "refused" or "error") — a refused refresh did not happen: refresh again.
 ```
 
 (**breaking**) **A result's rows are read by the body's `columnTypes`**, as a `/query` answer's are by its `types`: `results.rows` hold
@@ -3462,8 +3512,9 @@ list is fixed when the query is created: a source column added later never reach
 `409 MATERIALIZED_QUERY_RESULT_SCHEMA_STALE` until the rebuild publishes, so read again), and a drop of a column the query uses is refused with `COLUMN_DROP_REFERENCED`
 (see [Table Operations](#table-operations)).
 
-A result is read with `materializedQueries.query(name)`, or through the query builder with the result's name as the source,
-`client.query('filter')`.
+A result is read through the query builder with the result's name as the source, `client.query('filter')` — `execute()` for a
+page, `pages()` for every page. (**MemExact, next train**) `materializedQueries.query(name)`, which read the whole result in one body from a route that
+is retired, is removed with `MaterializedQueryExecuteResult` and `MaterializedQueryExecuteOptions` (no alias).
 
 **Windows** (**Horizon, 0.5.0**): `create`'s third argument, its options, takes `window: { keep, column? }` (`MaterializedQueryWindow`), for an aggregate with
 a time bucket or a top-N per group grouped by a time column; the result stores only its groups within `keep` of the server's clock, and
@@ -3491,6 +3542,9 @@ list of names; both, neither and `staleOnly` without `sourceTable` throw before 
 const done = await client.materializedQueries.refreshMany({ sourceTable: 'EquityTrade', staleOnly: true }, { await: true });
 done.status;         // 'complete' (200: the wait finished) | 'scheduled' (202: still running; a 202 never cancels the rebuild)
 done.sourceGroups;   // source tables traversed: results.length / sourceGroups is what the pooled call saved
+done.token;          // (MqConverge, next train) wait for it, following this refresh's own records:
+                     //   waitUntilCovered(done.results.map((r) => r.name), done.token!, { refreshId: done.refreshId })
+                     // with await: true the call sends waitMs (default 120000) and waits that plus 30 s for the answer
 for (const r of done.results) {
   // r.state is the raw MaterializedQueryState (0 Building, 1 Ready, 2 Rebuilding, 3 Error); r.error says why a query is not Ready
   if (r.error !== undefined) console.error(r.name, r.error);
@@ -3832,7 +3886,11 @@ cell goes through: it gives the value of [Values in an answer](#values-in-an-ans
 A query (`execute()`, `toColumnar()`, `namedQueries.execute()`) asks for the binary
 [column-batch frame](../reference/http-api.md#post-apidatabasesdbquery)
 (`Accept: application/vnd.aouda.column-batch-v2, application/json;q=0.5`) and reads whatever the server sends by its
-`Content-Type`. An older server, or a result a frame cannot carry, answers JSON as before.
+`Content-Type`. An older server, or a result a frame cannot carry, answers JSON as before. (**MemExact, next train**) A frame answer is read from the
+response's stream **a frame at a time** — each frame read and checked as soon as its bytes have arrived — never read into one buffer first
+(`arrayBuffer()`), so a cut or malformed body is refused at the frame it breaks. A platform whose `fetch` gives no body stream (React
+Native) reads the page whole. A stream that fails while it is read is a connection error (`AoudaConnectionError`, re-sent under a
+`retryPolicy` as before), not a malformed answer.
 
 (**Lead S09, 0.6.0; breaking**) The frames are `ACB2`: the body ends with an **end frame** that carries the row count, the
 `stats`, `totalMatches` and `warnings` (they were `X-Aouda-*` headers). A body without one — cut anywhere, between two frames
