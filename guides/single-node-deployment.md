@@ -54,8 +54,10 @@ them with the log segment. A point-in-time restore therefore brings back a `stri
 or refuses, naming the job (`PITR_BULK_LOAD_UNAVAILABLE`), when its files are gone. It does not depend on the replication mode.
 
 - An **`os` load** made after the backup is **not** restored by a point-in-time restore (BL-1717); an exact restore of a backup taken after it is.
-- **The cost is disk.** The store holds hard links (no extra bytes while a segment lives); a compacted load's bytes are kept until its WAL is reclaimed, and the archive
-  grows by each load's size ([Sizing](sizing.md)).
+- **The cost is disk.** The store holds hard links (no extra bytes while a segment lives). A merged, dropped or rebuilt segment's bytes are kept
+  until every WAL slot is past its load (**MqConverge, next train**): the last backup's point-in-time window, a replica's lag, the archive's
+  lag, or the hot tier's next flush. Before this train they were kept until the WAL segment naming the load was reclaimed. The archive
+  grows by each load's size ([Sizing](sizing.md#bulk-wal)).
 - A frameless multi-table load no longer exists: a load of several tables is all-or-nothing, and one a crash cut part-way is dropped whole at the next open and reported
   `lost`; load it again with the same idempotency key.
 

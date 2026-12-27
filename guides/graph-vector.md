@@ -501,7 +501,7 @@ no vector. Keep a graph's embeddings in a tabular table of their own, keyed by t
 |---|---|---|---|---|
 | `Dimensions` | `int` | Yes | `>0` | Fixed vector dimension; must match `queryEmbedding.Length` at search time |
 | `Distance` | `VectorDistance` | Yes | `Cosine`, `L2`, `DotProduct` | Distance metric used for IVF centroid assignment and ANN distance computation |
-| `Quantization` | `VectorQuantization` | Yes | `None`, `RaBitQ`, `PQ`, `SQ` | Cold-tier quantization. `None` keeps raw fp32 in cold segments. `SQ` defined in enum but encoding behavior not yet documented separately from source. |
+| `Quantization` | `VectorQuantization` | Yes | `None`, `RaBitQ`, `PQ`, `SQ` | Cold-tier quantization. `None` keeps raw fp32 in cold segments. `PQ` flushes an IVF cell of any size (**MemExact, next train**: a cell of fewer than 256 rows could not be flushed). `SQ` defined in enum but encoding behavior not yet documented separately from source. |
 | `IvfCells` | `int` | Yes | `>0` | Number of IVF cells. Use `1` for small corpora (<10K vectors). A common heuristic for larger corpora is `sqrt(N)`. |
 | `EmbeddingModel` | `string?` | No | Any string | Logical model name (e.g. `"openai/text-embedding-3-large"`); stored in catalog, not enforced by engine |
 | `EmbeddingModelVersion` | `string?` | No | Any string | Version suffix (e.g. `"v1"`); stored in catalog per-column; prefer passing per-insert via `InsertVectorsAsync` for segment-level tracking |

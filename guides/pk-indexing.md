@@ -197,7 +197,14 @@ Invariants:
   BL-1668.) A data directory an earlier release switched this way can still hold such a table: there the next DELETE or UPDATE of that
   key removes **every** live copy that existed when it committed, live and after a crash or a point-in-time restore. Under `BestEffort` an UPDATE or DELETE applies to **every** live copy its `where` matches — a
   `where` on the key alone matches all of them — in every tier, and a crash replays exactly that (**BL-557**, proved by
-  `Durability1S09BestEffortEveryCopyTests`; the rule above is unchanged).
+  `Durability1S09BestEffortEveryCopyTests`; the rule above is unchanged). Under `Recent` an UPDATE that matches several copies of one
+  key writes one row for them; since **MqConverge, next train** its change events carry each copy it collapsed as a `delete`, ahead of
+  the update (before, a subscriber and a materialized query never heard that those copies were gone). A `filter` or `topNPerGroup`
+  materialized query over a `Recent` or `BestEffort` table holds every copy its read returns ([Materialized queries](materialized.md)).
+- (**MqConverge, next train**) **`SCHEMA_PK_DUPLICATES` is also the answer of a drop of one of the key's columns** when two rows share the rest of the key: the key would
+  become that rest. Nothing is changed, and the remedy is the same. Over HTTP and embedded it is a `409`; in a schema apply, the drop's `Failed` entry. The
+  check covers a table in every key mode.
+- (**MqConverge, next train**) **`SCHEMA_PK_DUPLICATES` is also the answer of a change of a key column's type** in a `Strict` table when two rows' keys would be one key at the new type (an `Int64` past 2^53 as a `Double`, `"1"` and `"01"` as an `Int64`). Nothing is changed; delete or update all but one row of each such key, or keep the type.
 - **Changing a table's mode away from `Strict` is safe under writes**: the ALTER waits for the table's writes in
   flight (up to 60 s), flushes the table, then switches — and is refused (a retryable conflict, nothing changed) if the writes do not
   finish or the flush fails. A write that read the old mode while the change began is answered `409 WRITE_CONFLICT` ("… read its key
