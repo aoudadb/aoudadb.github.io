@@ -166,7 +166,7 @@ changed, counted, logged or sent to the table's queries.
 A row written with a time below the horizon — or with an explicit `null` in a nullable retention column — is **accepted, not stored,
 and counted**. It is left out at the write's entry, before any key check, log record, buffer or change event (one upsert case
 differs, below), and the response says how many: `expiredRows` on the insert response, the named mutation's insert and upsert
-results, and the bulk-load `:commit` response ([HTTP API](../reference/http-api.md#post-apidatabasesdbtablesnamerows)).
+results (with or without `returning`, **BL-1070, next train**), and the bulk-load `:commit` response ([HTTP API](../reference/http-api.md#post-apidatabasesdbtablesnamerows)).
 `expiredRows` is omitted when it is 0 — always, on a table without retention. A null in a `NOT NULL` time column is refused, as on
 any table. A row that **omits** a nullable retention column is not counted: it is stored, hidden by every read and dropped by the
 next flush.
@@ -178,7 +178,7 @@ next flush.
 Accepting rather than refusing keeps a history load with a few old rows from failing whole; the count is how the write tells you a
 row it acknowledged will never be read. `POST …/rows/batch` and the WebSocket write stream do not report `expiredRows`.
 
-Three cases worth knowing:
+Four cases worth knowing:
 
 - **An upsert that replaces a key a read returns** with a version whose time lies below the horizon (or is null) is **logged and
   buffered**, hidden by every read, and dropped by the next flush: the key is no longer returned (as after an `UPDATE` that moves
@@ -192,8 +192,22 @@ Three cases worth knowing:
   of the same primary key replaces the row. Freeing the key at once would mean deleting a row whose history the table's materialized
   queries keep.
 - **A table whose transforms are routes** stores no row of its own, so its retention does not judge a routed row — the target table's
-  horizon does. (A **tee** copy is the exception today: a row below the ingress table's horizon is left out before its tee copies are
-  planned — **Known limitation (BL-1070)**.)
+  horizon does. Each target counts the rows below its own horizon, and the response's `expiredRows` is their sum across the targets
+  (**BL-1070, next train**; before, a route to more than one target answered 0).
+- **A table whose transforms are tees** (**BL-1070, next train**) stores its rows *and* copies them, so its horizon judges only its own
+  write. A row below it is left out of the ingress table's write — no key check, log record, buffered row or change event on the
+  ingress table — and counted in `expiredRows`; its copy still lands in every tee target whose `when` selects it, judged by **that**
+  target's horizon (a target with no retention, or a shorter one, keeps it). `rowsInserted` counts the rows the ingress table stored.
+  When every row of the request is below the horizon, the ingress table stores nothing (`rowsInserted: 0`) and the copies still land.
+  Before, the expired rows were left out before the tees were planned, so their copies were lost.
+  - The copy is made from the processed row, so an expired row still goes through the ingress table's derived columns, its write
+    grant and row security and its `CHECK`s: an expired row that fails one **refuses the insert**, as any row does. Before, such a row
+    was accepted and dropped.
+  - A generated id (auto-increment) is allocated for every row, expired or not, and reported in `generatedValues` at the row's own
+    index in the request: for an expired row it is the id its copy holds, and the ingress table never hands it out again.
+- **An upsert into a table with no primary key** is an insert, so its rows below the horizon are left out by the insert's rule above:
+  its tees copy them and its routes land them, and `expiredRows` counts them (**BL-1070, next train**; before, the upsert left them
+  out first and the copies were lost). The upsert-specific case in the first bullet applies only to a table with a key.
 
 ### How the rows leave: whole segments
 
