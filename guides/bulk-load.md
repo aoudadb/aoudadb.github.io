@@ -566,6 +566,17 @@ The factories, the null and absent bitmaps, `ColumnBatchBuilder` and `ColumnBatc
 - **Checked before it is sent.** Each batch is validated before any of it is written: a malformed batch throws `ArgumentException`
   naming the column and row, and the load is not committed. Rows from earlier batches already appended stay in the open session
   until the server reclaims it.
+- **A string with an unpaired surrogate is refused, not changed** (**BL-855, next train**). A .NET `string` can hold half of a
+  surrogate pair (`"\uDC00"`), which UTF-8 cannot carry. `ColumnBatchBuilder.SetString` throws `ArgumentException` (*A string
+  value holds an unpaired UTF-16 surrogate, which is not valid Unicode text and cannot be stored as UTF-8.*) where it wrote U+FFFD,
+  and so does a row load the SDK sends as frames, before that body is sent; `FromStrings` and `FromDictionary` do not check their
+  strings, so give them valid text. Over HTTP the codes are unchanged: a JSON `"\ud800"` and a frame string cell that is not valid
+  UTF-8 are `400 INVALID_REQUEST`, and none of the frame's rows is applied. An **embedded** `BulkLoadAsync` of column batches now
+  refuses such a string in any batch — a dictionary array you reuse across batches is checked each time — with that
+  `ArgumentException`, and the job writes **none** of its rows, the batches it had already taken and sealed included, and ends: the
+  table's next load runs. The embedded `InsertBatchAsync` (a string column, and an object column's cells, inside lists and maps too)
+  and a `MergeAsync` of a column batch refuse it the same way and write nothing. Before, those paths stored the batch's strings as
+  they were, or U+FFFD in their place: a page's bounds could then skip a row that matched.
 - **A failed load with your own key keeps its table locked until you resume it or abort it.** When you pass an
   `IdempotencyKey`, both SDKs leave a load that fails part-way (a bad batch, a source that throws, an `:append` that fails four
   times) **open**, so that the same call with the same key resumes it. Until then the job holds the table's load lock: other loads

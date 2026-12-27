@@ -357,7 +357,7 @@ Key anchors:
 > applying an **older** copy of the file (a rollback, a stale artifact baked into a deploy image, a
 > second service applying its own version) is enough. The same holds for whole tables.
 > A document that would leave a table with no columns does not run that drop: it is `400 INVALID_REQUEST`
-> and applies nothing (**BL-1178, 0.9.0**).
+> and applies nothing (**BL-1178, 0.9.0**). Only a table whose columns the document changes is judged (**next train**).
 >
 > This matters most in pipelines that hard-set `allowDestructive: true` for an environment. Two
 > habits make it safe:
@@ -886,6 +886,12 @@ re-create the table. Other warnings are still notes: the apply goes on without t
 `400 INVALID_REQUEST`. The message says nothing was applied and names the table, and nothing in the document is applied, a dry run
 included. Dropping the table is not this refusal. Dropping every old column and adding one new column is allowed when
 `allowDestructive` is true.
+
+**Only a table whose columns the document changes is judged** (**next train**). A table counts when the
+document adds, drops or renames one of its columns. A table that already has no columns and that the document leaves alone — an
+edge table created with no property column through the .NET engine API, whose source and destination are not columns — no longer
+fails the apply. Before, every schema apply on a database that held such a table was refused `400 INVALID_REQUEST`, whatever the
+document said.
 
 A key's function may be spelled on its `partitionKey` entry, on its column (`partitionFunction`), or both, and `"None"` is the same as
 no function: the diff compares the function the table actually routes by, so re-applying an unchanged document has no partition-key

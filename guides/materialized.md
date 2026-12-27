@@ -265,6 +265,19 @@ keeps beside them. **An array column cannot be a key, an order, an aggregate inp
 columns change only when you redefine the query. A column added to the source later never reaches it. A declaration with no `select` is no
 change against its stored list. (What a type change or a drop of a column the result holds does: [2.7](#27-core-concepts-and-mental-model).)
 
+**An empty column list is refused; leave the list out to carry every column** (**next train**). A result carries at least one
+column. A spec whose `select` is `[]` is refused by the spec reader, as before: `POST …/materialized-queries` answers
+`400 INVALID_REQUEST` at `/spec/select` (*needs at least 1 item*), and a schema document's query is refused by the same reader at
+its own path. The .NET engine's typed creates —
+`CreateFilterQueryAsync`, `CreateLatestPerKeyAsync`, `CreateFirstPerKeyAsync` and `CreateTopNPerGroupAsync` with
+`selectColumns: []`, and `CreateMaterializedQueryAsync` with a spec built in code whose `Select` is empty — now throw
+`ArgumentException`: *Materialized query '&lt;name&gt;': selectColumns is empty, and a result carries at least one column. Leave it out
+to carry every column of the source.* Nothing is created. A registration or a replacement of a definition with an empty list
+throws `InvalidOperationException` (*… names an empty column list; a result carries at least one column.*), and a stored
+definition with one is refused when it is read, as one with no list at all already was. Before, the empty list was stored as given
+and read two ways: the result table held only the source's key, while the maintainers wrote every column, so the rows did not fit
+their result.
+
 #### What a spec may not be (`QUERY_SHAPE_NOT_MAINTAINABLE`)
 
 A spec that is none of the shapes above is refused `400 QUERY_SHAPE_NOT_MAINTAINABLE` at the member that breaks it, as `/spec/<stage>`,

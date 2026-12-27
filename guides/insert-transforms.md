@@ -301,6 +301,22 @@ the row (`TRANSFORM_ROUTE_UNMATCHED`) and a tee does not copy it; a `case when` 
 
 A `when`'s number is read exactly, and one a query would refuse is refused at schema apply, `400 QUERY_EXPR_TYPE` at `/tables/<t>/transforms/<i>/when/…` (the rules are those of [check constraints](#check-constraints)).
 
+**Generated ids come back at the request's rows** (**next train**). When the targets generate `autoIncrement` values, the insert's
+[`generatedValues`](../reference/http-api.md#post-apidatabasesdbtablesnamerows) answers each request row with the value its own
+target generated, whichever target that was: index *i* is row *i* of the request, as for a plain insert. `columns` is every
+generated column of the targets that took rows (a column named alike in two targets is one column), and a row's cell is `null` in a
+column its target does not have, or where the row gave its own value. Four rows, the first and third routed to `Small` and the
+second and fourth to `Large`, each target with an `autoIncrement` key `Id` that starts at 1, answer:
+
+```json
+"generatedValues": { "columns": ["Id"], "data": [[1, 1, 2, 2]] }
+```
+
+`Small`'s ids 1 and 2 at rows 0 and 2, `Large`'s ids 1 and 2 at rows 1 and 3. Before, a route
+whose rows landed in more than one target answered only the last target's ids, placed by that target's own row positions: the other
+targets' ids were missing, and the last's were reported against the wrong request rows. A route whose rows all land in one target
+was right before and is unchanged.
+
 ---
 
 ## Failure semantics: the batch fails, the row does not skip
