@@ -91,6 +91,14 @@ which reads the sealed and the still-buffered vectors, each with the embedding-m
 (before, it first flushed every edge and vector buffer of the database, and `load` flushed the target's
 between two versions of one partition). The server's declaration is exported beside the data (`declaration/`) with its notes.
 
+**Auto-increment counters** (**BL-2198, next train**): each `autoIncrement` column's high-water mark is in the dump (`dump.json` version 2,
+`autoIncrementHighWater` per table, read from [`GET …/tables/{name}/auto-increment`](../reference/http-api.md#get-apidatabasesdbtablesnameauto-increment)),
+and `load` raises the target's counter to it after the table's rows ([`POST …/auto-increment:raise`](../reference/http-api.md#post-apidatabasesdbtablesnameauto-incrementraise)).
+An id the source handed out is never handed out by the target — also one only an expired, deleted or truncated row, or a tee's copy, held
+before the dump. A dump of version 1 (no marks) is refused, `DUMP_VERSION_REFUSED: found=1 expected=2`: dump again with this release's
+`aouda`. Against a server older than this release (no such route) each mark is the highest id the dump holds, and the dump says so in a
+`DUMP_AUTOINCREMENT_FROM_ROWS` note: such a server's counter knew no more after a restart.
+
 **A dump of 0.18.0 or older does not load into this release's server**. Its schema holds materialized queries as a `type` with a typed config and named queries in the retired `from` / `where` / `select` shape, and the new server refuses both at the apply: `400 QUERY_FORM_RETIRED`, naming the member and protocol 4 (a materialized query is defined by a `spec`, a named query is a spec with holes). Dump and load carry no conversion of a query's definition: a database that has materialized or named queries is moved by writing each one again as a spec, in the schema the load applies; a database without them is not affected.
 
 **Not carried**:

@@ -4799,6 +4799,39 @@ it); a table it may not read is not named and not counted, and a caller who may 
 Each entry is the one-table route's answer. An operator who wants these numbers for every database calls this route per database
 (`GET /api/databases` lists them); `GET /api/server/memory` has the per-database budget, usage and pressure.
 
+#### `GET /api/databases/{db}/tables/{name}/auto-increment`
+
+(**BL-2198, next train**) Each `autoIncrement` column of the table with its **high-water mark**: every id its counter ever handed out is at
+or below it, also one no stored row holds (an expired, deleted or truncated row's, a tee's copy). `aouda dump` reads it. Needs `read` on the
+table. The table name is exact (case-sensitive).
+
+```json
+{ "table": "orders", "columns": [ { "column": "id", "highWater": 1042 } ] }
+```
+
+`columns` is empty for a table with no `autoIncrement` column; a mark is `0` for a counter that never handed out an id on an empty table.
+
+| Status | Code | Condition |
+|--------|------|-----------|
+| `404` | `TABLE_NOT_FOUND` | No table of that exact name |
+
+#### `POST /api/databases/{db}/tables/{name}/auto-increment:raise`
+
+(**BL-2198, next train**) Raises each named column's counter to **at least** its mark, durably, before the answer — the counter never hands
+out an id at or below it afterwards. Never lowers a counter (a mark below it changes nothing). `aouda load` sends the marks a dump carried.
+Needs `manage` on the table's database; refused on a node that cannot accept writes (`503 READ_ONLY`). Every column is checked before any
+counter moves. The answer is the `GET` route's, after the raise.
+
+```json
+{ "columns": [ { "column": "id", "highWater": 1042 } ] }
+```
+
+| Status | Code | Condition |
+|--------|------|-----------|
+| `400` | `INVALID_REQUEST` | No `columns`, or a mark below `0` or past the column type's largest value |
+| `400` | `INVALID_COLUMN` | A named column is not `autoIncrement` |
+| `404` | `TABLE_NOT_FOUND` / `COLUMN_NOT_FOUND` | No table, or no column, of that name |
+
 #### `POST /api/databases/{db}/tables/{name}:flush`
 
 Flushes the table's write buffer into segments **now**, whatever its flush thresholds — the whole
