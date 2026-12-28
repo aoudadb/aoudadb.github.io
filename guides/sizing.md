@@ -1480,6 +1480,10 @@ minute's worth), never below half the configured budget. So the ledger can no lo
 and pool scales with it. Nothing changes until a hard limit is bound and a compacting collection has been seen, so an embedded
 host without a heap limit is unaffected. `governedBudgetBytes` on `GET /api/server/memory` reports the capped value, and can
 therefore sit below the configured budget; the broker logs each change.
+(**BL-1007, next train**) Under an explicit ceiling the runtime's native memory above its planned share holds the budget down
+too: `runtimeReserveCutBytes` on the same response is that cut and `nominalGovernedBudgetBytes` the budget before either, so
+`governedBudgetBytes` ≤ `nominalGovernedBudgetBytes − runtimeReserveCutBytes` (exact JSON in the
+[HTTP API reference](../reference/http-api.md#the-governed-budget-follows-the-runtimes-reserve-bl-1007-next-train)).
 
 (**MqConverge, next train**) **Maintenance is held to the line itself.** The floor of half the configured budget is kept for
 client writes, reads and materialized-query applies. Background and maintenance work — rebuilds, compaction, merges, and a key map's
