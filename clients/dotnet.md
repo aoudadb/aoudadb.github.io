@@ -798,8 +798,10 @@ unpaired UTF-16 surrogate, …*
   upsert; the stream stays open), `BulkLoadAsync` of rows or column batches (the load is aborted before that row is sent), and a
   named mutation's arguments (*Argument 'name': …*). Before, the JSON writer sent `"\uFFFD"` in its place, so the same row was
   refused as a frame and silently changed as JSON. A value inside a list or a map is checked too, and so is a `char`.
-- Not checked: filter expressions and column names, and the properties of your own class nested inside a row value or a named
-  mutation's rows; give those valid text.
+- Every other string the SDK writes as JSON is refused as it is written, at any depth, with the message alone (no column or
+  row): a property of your own class nested inside a row value, a named mutation's rows given as your own class, a map's key, a
+  `char` property, a column name, and a filter's literal (which the server would refuse as `400 INVALID_REQUEST` anyway). Nothing
+  of that request is sent.
 
 Over the wire nothing changes, and the codes are the ones a server already gave: a JSON string with a lone surrogate escape
 (`"\ud800"`) and a frame string cell that is not valid UTF-8 are `400 INVALID_REQUEST`. In-process (the engine API, `Aouda.Embedded`),
