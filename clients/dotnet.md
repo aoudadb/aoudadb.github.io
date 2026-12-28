@@ -779,6 +779,22 @@ outside its dictionary or pointing at a `null` dictionary entry on a row that is
 `DateTime` cannot hold, a scale above 18, a double cell (or an object column's `double` / `float`) that is `NaN` or `±Infinity`
 on a row that is neither null nor absent. The SDK calls it before sending any batch; call it yourself to fail earlier.
 
+### A string must be valid text (**BL-855, next train**)
+
+A .NET `string` can hold an **unpaired UTF-16 surrogate** (`"\uDC00"`, or `"x\uD83D"`: half of an emoji's pair). UTF-8 has no
+form for it, so it cannot be stored. `ColumnBatchBuilder`'s `SetString` now throws `ArgumentException` (parameter `value`):
+*A string value holds an unpaired UTF-16 surrogate, which is not valid Unicode text and cannot be stored as UTF-8.* Before, it wrote
+U+FFFD in its place, text you never sent, without a word. A valid pair (`"\U0001F600"`) and `"\uFFFF"` are kept as they are.
+
+The SDK builds its own frames with the same builder, so the same `ArgumentException` comes from an `InsertAsync` of rows the SDK
+sends as a frame and from a row bulk load sent as frames, before that body is sent. `FromStrings` and `FromDictionary` take your
+strings as they are and do not check them: a lone surrogate there is sent as U+FFFD, so give them valid text.
+
+Over the wire nothing changes, and the codes are the ones a server already gave: a JSON string with a lone surrogate escape
+(`"\ud800"`) and a frame string cell that is not valid UTF-8 are `400 INVALID_REQUEST`. In-process (the engine API, `Aouda.Embedded`),
+the engine refuses such a string on every path, column batches included (see
+[Bulk load](../guides/bulk-load.md#column-batches-c-lead-s13-060)).
+
 ### The arrays are not copied
 
 A factory keeps your array as it is. The arrays are read when the batch is sent: by the time `InsertAsync` returns, or, in a
