@@ -1317,6 +1317,8 @@ Expected result:
 
 The auto-increment counter does **not** start at 1. On first server-managed insert after enabling, `AutoIncrementService` reads the MAX existing value in the column and resumes from `MAX + 1`. This means existing manually-inserted IDs are never overwritten.
 
+(**BL-2198, next train**) **An `autoIncrement` id is unique for the table's whole life**, as a PostgreSQL sequence or a SQL Server identity is: the server never hands out the same id twice — not after a restart, not after the row that held it was deleted, removed by `TRUNCATE`, left out or dropped below a [retention](retention.md) horizon, or only ever stored as a `tee`'s copy in another table. Ids may have **gaps**: an aborted write or a failed batch spends its ids, and the server reserves ids in blocks of 1,000 (a thousandth of a narrower type's range), so a crash can skip up to one block; a clean restart continues where the counter stopped. `TRUNCATE` does not restart the counter, and there is no reset. A replica promoted to primary, and a point-in-time restore, continue above every id the primary had reserved; an id handed out by a write the failover lost (one that never reached the replica) may be handed out again.
+
 **Disabling autoIncrement:**
 
 Set `autoIncrement: false` in the schema file and apply, or use the Studio toggle (direction will show "Auto → Manual"). After disabling, inserts must supply an explicit value for the column.
@@ -1452,7 +1454,7 @@ Expected result:
 - No HTTP `/schema/validate` endpoint (validate is currently a CLI composition over diff).
 - .NET CLI `schema seed` remains stubbed while server `schema/seed` endpoint exists.
 - C# high-level schema interface does not yet include seed and branch convenience wrappers.
-- IDENTITY seed configuration (starting value / increment knobs for the auto-increment counter) is not yet exposed; the counter always recovers from `MAX(column) + 1` on first use (ADR 0013). **Supplying explicit IDs** without a schema flip is available via identity-insert (BL-130 ordinary insert; BL-131 bulk-load) — do not confuse that with IDENTITY seed configuration.
+- IDENTITY seed configuration (starting value / increment knobs for the auto-increment counter) is not yet exposed; the counter recovers from `MAX(column) + 1` on first use, and (**BL-2198, next train**) never below an id it handed out before (ADR 0013, amended: an id is unique for the table's life; ids may have gaps). **Supplying explicit IDs** without a schema flip is available via identity-insert (BL-130 ordinary insert; BL-131 bulk-load) — do not confuse that with IDENTITY seed configuration.
 - Table `partitionKey` / `clusterColumns` / column `partitionFunction` evolution, non-PK `unique` constraints, declarative `PkUniquenessMode`, and Vector/MdVector type changes remain out of scope (see engine `docs/BACKLOG.md` BL-148+ / P36 overview §12).
 - Imperative `PATCH …/columns/{c}` does not yet carry `default` / `description` / PK (use declarative apply or Studio’s schema-apply dialogs).
 
