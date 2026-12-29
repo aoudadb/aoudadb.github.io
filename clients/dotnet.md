@@ -786,9 +786,22 @@ form for it, so it cannot be stored. `ColumnBatchBuilder`'s `SetString` now thro
 *A string value holds an unpaired UTF-16 surrogate, which is not valid Unicode text and cannot be stored as UTF-8.* Before, it wrote
 U+FFFD in its place, text you never sent, without a word. A valid pair (`"\U0001F600"`) and `"\uFFFF"` are kept as they are.
 
-The SDK builds its own frames with the same builder, so the same `ArgumentException` comes from an `InsertAsync` of rows the SDK
-sends as a frame and from a row bulk load sent as frames, before that body is sent. `FromStrings` and `FromDictionary` take your
-strings as they are and do not check them: a lone surrogate there is sent as U+FFFD, so give them valid text.
+**Every SDK write path refuses it before anything is sent** (**BL-855, next train**), whether the write goes as a frame or as JSON,
+with the same `ArgumentException` and message, prefixed with where the string was: *Column 'name' (row 1): A string value holds an
+unpaired UTF-16 surrogate, …*
+
+- `ColumnBatchColumn.FromStrings` checks each distinct value and names the row; `FromDictionary` checks every dictionary entry,
+  whether a row uses it or not, and names the entry (*Column 'name' (dictionary entry 1): …*). Before, they took the strings as
+  they were and the frame carried U+FFFD.
+- A write that goes as JSON checks the values it carries first: `InsertAsync` of rows, of a typed object and of a column batch's
+  object columns, `UpdateAsync`'s `set` (a dictionary or a typed object), `BatchAsync`'s updates, a write stream (insert and
+  upsert; the stream stays open), `BulkLoadAsync` of rows or column batches (the load is aborted before that row is sent), and a
+  named mutation's arguments (*Argument 'name': …*). Before, the JSON writer sent `"\uFFFD"` in its place, so the same row was
+  refused as a frame and silently changed as JSON. A value inside a list or a map is checked too, and so is a `char`.
+- Every other string the SDK writes as JSON is refused as it is written, at any depth, with the message alone (no column or
+  row): a property of your own class nested inside a row value, a named mutation's rows given as your own class, a map's key, a
+  `char` property, a column name, and a filter's literal (which the server would refuse as `400 INVALID_REQUEST` anyway). Nothing
+  of that request is sent.
 
 Over the wire nothing changes, and the codes are the ones a server already gave: a JSON string with a lone surrogate escape
 (`"\ud800"`) and a frame string cell that is not valid UTF-8 are `400 INVALID_REQUEST`. In-process (the engine API, `Aouda.Embedded`),

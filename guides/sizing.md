@@ -20,13 +20,18 @@ Aouda treats `MaxTotalRamBytes` as a **process RSS ceiling**, not an advisory su
 > lowering of the heap's limit is logged with the reading behind it. (**MqConverge, next train**) With materialized-query rebuilds
 > that memory is larger than under a load alone: 319 MiB at a 1 GiB ceiling and 367 MiB at 2.3 GiB in the 50-million-row Rates load
 > (the GC's bookkeeping, malloc arenas, thread stacks and the JIT). The server measures it and lowers the heap's limit, so nothing
-> needs setting, but count it when you size the host or the container around a small ceiling.
+> needs setting, but count it when you size the host or the container around a small ceiling. (**BL-1007, next train**) For an explicit
+> ceiling the page pool's budget is lowered by the same excess once it has held for 30 s (three 10 s readings), and given back
+> in 32 MiB steps every 10 s when the runtime shrinks, so the heap, the pool and the runtime together stay within
+> `MaxTotalRamBytes`. A lowered budget takes effect before the heap's limit is lowered, a raise after it is raised; over the
+> lowered budget the pool refuses new pages and releases its cheapest pages first. A derived budget is not cut.
 >
 > **What "outside the heap" is measured as (MemExact, next train).** The memory outside the GC heap is no longer read as
 > anonymous RSS less the GC's committed bytes — which would count Aouda's own page pool as overhead and lower the heap twice for
 > every page it commits. The server reads `/proc/self/smaps` every 10 s and adds up the runtime's own mappings by class (thread
 > stacks, JIT code, malloc arenas and the rest), leaving out the page pool's named mappings and the GC's two reservations (its regions range and its tables); the heap's limit is
-> the ceiling less that reading's high-water (plus slack) less the pool's committed bytes. Every 10 s anonymous RSS is reconciled
+> the ceiling less that reading's high-water (plus slack) less the pool's committed bytes. The governed budget also gives up that reading's excess over
+> its planned share `T33`, for an explicit ceiling once the excess has held 30 s (**BL-1007, next train**). Every 10 s anonymous RSS is reconciled
 > against the three — the GC's as the memory its regions and its card, brick and mark tables hold resident, read in the same walk (**MemExact, next train**)
 > (`reconciliation.process` on `GET /api/server/memory`): more than `max(16 MiB, 2 %)` of the ceiling unexplained
 > is counted as a breach and logged as a warning.
@@ -1475,6 +1480,10 @@ minute's worth), never below half the configured budget. So the ledger can no lo
 and pool scales with it. Nothing changes until a hard limit is bound and a compacting collection has been seen, so an embedded
 host without a heap limit is unaffected. `governedBudgetBytes` on `GET /api/server/memory` reports the capped value, and can
 therefore sit below the configured budget; the broker logs each change.
+(**BL-1007, next train**) Under an explicit ceiling the runtime's native memory above its planned share holds the budget down
+too: `runtimeReserveCutBytes` on the same response is that cut and `nominalGovernedBudgetBytes` the budget before either, so
+`governedBudgetBytes` ≤ `nominalGovernedBudgetBytes − runtimeReserveCutBytes` (exact JSON in the
+[HTTP API reference](../reference/http-api.md#the-governed-budget-follows-the-runtimes-reserve-bl-1007-next-train)).
 
 (**MqConverge, next train**) **Maintenance is held to the line itself.** The floor of half the configured budget is kept for
 client writes, reads and materialized-query applies. Background and maintenance work — rebuilds, compaction, merges, and a key map's
