@@ -6585,6 +6585,33 @@ the floored budget.
 | `minimumCeiling.materializedQueries` | top level | integer | The materialized queries the open databases hold. |
 | `minimumCeiling.below` | top level | boolean | `true` when an explicit ceiling is under `minimumBytes` and at least one materialized query is defined. The server then logs a warning at start and at every create of a materialized query; it refuses nothing. |
 
+#### The governed budget follows the runtime's reserve (**BL-1007, next train**)
+
+Under an explicit `MaxTotalRamBytes`, the runtime's own native memory (thread stacks, JIT code, malloc arenas, the GC's bookkeeping)
+has a planned share of the ceiling, `T33`. When its measured reserve (the reading's high-water plus slack, the reading behind
+`heapHardLimitBytes`) outgrows that share, the excess comes off the heap's limit and, since this change, off the page pool's
+governed budget too, so the runtime, the heap and the pool stay inside `MaxTotalRamBytes` together. The budget is cut only after
+the excess has held for 30 s (three 10 s ticks), by all of it at once. It comes back 32 MiB every 10 s once the runtime has stayed
+lower for 30 s. A cut below what the pool holds makes the server release cached and hot pages down to it, and refuse a page above
+it, which the work that asked for it spills or waits for. A derived budget (no `MaxTotalRamBytes`) takes no cut.
+
+```json
+{
+  "serverMaxBytes": 1073741824,
+  "governedBudgetBytes": 592445850,
+  "nominalGovernedBudgetBytes": 872415232,
+  "runtimeReserveCutBytes": 279969382
+}
+```
+
+| Field | Where | Type | Meaning |
+|---|---|---|---|
+| `nominalGovernedBudgetBytes` | top level | integer (bytes) | The governed budget `T3` before anything holds it down: the configured total less `T2`. |
+| `runtimeReserveCutBytes` | top level | integer (bytes) | What the runtime's measured reserve holds above `T33`, taken off the governed budget. `0` while the runtime fits its share, before an excess has held 30 s, and under a derived budget. |
+| `governedBudgetBytes` | top level | integer (bytes) | The budget in force: at most `nominalGovernedBudgetBytes − runtimeReserveCutBytes`, and at most the heap-fit ceiling (`heapFit.ceilingBytes`, above). |
+
+Both fields are absent from an older server: a missing `runtimeReserveCutBytes` means no cut, and a missing `nominalGovernedBudgetBytes` means the nominal budget is not reported.
+
 #### Grants, the queue and the held reserve (**WorkloadCore S06, 0.3.0**)
 
 Work asks for memory **before it starts**. A request that does not fit waits in its class's queue — first in, first out
