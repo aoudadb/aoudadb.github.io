@@ -317,6 +317,12 @@ whose rows landed in more than one target answered only the last target's ids, p
 targets' ids were missing, and the last's were reported against the wrong request rows. A route whose rows all land in one target
 was right before and is unchanged.
 
+**A tee's copy keeps its id spent** (**BL-2198, next train**). On an ingress with [retention](retention.md), a row below the horizon is
+not stored in the ingress, but a `tee` still copies it, generated id and all. The ingress's counter never hands that id out again, also
+after a restart, so a target keyed by the id never meets it twice; before, the counter recovered from the ingress's stored rows alone, and
+after a restart a keyed target could refuse the next row as a duplicate key. An `autoIncrement` id is unique for the table's life
+([Schema](schema.md#scenario-5-enable-autoincrement-on-an-existing-integer-column)).
+
 ---
 
 ## Failure semantics: the batch fails, the row does not skip

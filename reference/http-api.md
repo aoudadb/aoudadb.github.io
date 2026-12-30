@@ -4799,6 +4799,39 @@ it); a table it may not read is not named and not counted, and a caller who may 
 Each entry is the one-table route's answer. An operator who wants these numbers for every database calls this route per database
 (`GET /api/databases` lists them); `GET /api/server/memory` has the per-database budget, usage and pressure.
 
+#### `GET /api/databases/{db}/tables/{name}/auto-increment`
+
+(**BL-2198, next train**) Each `autoIncrement` column of the table with its **high-water mark**: every id its counter ever handed out is at
+or below it, also one no stored row holds (an expired, deleted or truncated row's, a tee's copy). `aouda dump` reads it. Needs `read` on the
+table. The table name is exact (case-sensitive).
+
+```json
+{ "table": "orders", "columns": [ { "column": "id", "highWater": 1042 } ] }
+```
+
+`columns` is empty for a table with no `autoIncrement` column; a mark is `0` for a counter that never handed out an id on an empty table.
+
+| Status | Code | Condition |
+|--------|------|-----------|
+| `404` | `TABLE_NOT_FOUND` | No table of that exact name |
+
+#### `POST /api/databases/{db}/tables/{name}/auto-increment:raise`
+
+(**BL-2198, next train**) Raises each named column's counter to **at least** its mark, durably, before the answer — the counter never hands
+out an id at or below it afterwards. Never lowers a counter (a mark below it changes nothing). `aouda load` sends the marks a dump carried.
+Needs `manage` on the table's database; refused on a node that cannot accept writes (`503 READ_ONLY`). Every column is checked before any
+counter moves. The answer is the `GET` route's, after the raise.
+
+```json
+{ "columns": [ { "column": "id", "highWater": 1042 } ] }
+```
+
+| Status | Code | Condition |
+|--------|------|-----------|
+| `400` | `INVALID_REQUEST` | No `columns`, or a mark below `0` or past the column type's largest value |
+| `400` | `INVALID_COLUMN` | A named column is not `autoIncrement` |
+| `404` | `TABLE_NOT_FOUND` / `COLUMN_NOT_FOUND` | No table, or no column, of that name |
+
 #### `POST /api/databases/{db}/tables/{name}:flush`
 
 Flushes the table's write buffer into segments **now**, whatever its flush thresholds — the whole
@@ -5483,7 +5516,7 @@ The `id` column (an `autoIncrement` key) is left out of `columns`, so both rows'
 |-------|------|-------------|
 | `rowsInserted` | number | Number of rows successfully inserted |
 | `executionMs` | number | Server-side execution time in milliseconds |
-| `generatedValues` | object? | Generated values for auto-increment columns, as column arrays (**Lead S12, 0.6.0; breaking**: it was an object keyed by row index, `{"0": {"id": 42}}`): `columns` names the generated columns and `data` holds one array per column with **one cell per request row** — the value generated for that row, or `null` where the row gave its own value. Row *i* of the request is index *i*. Only present when the server allocated IDs — so not under `identityInsert: true`, where client-supplied values are stored as-is. (**next train**) On a table whose `route` sends the rows to several targets, each request row carries the value **its own target** generated, and `columns` is every generated column of those targets (a row's cell is `null` in a column its target does not have); before, only the last target's values came back, placed by that target's own row positions ([Insert transforms](../guides/insert-transforms.md#route-and-tee)). |
+| `generatedValues` | object? | Generated values for auto-increment columns, as column arrays (**Lead S12, 0.6.0; breaking**: it was an object keyed by row index, `{"0": {"id": 42}}`): `columns` names the generated columns and `data` holds one array per column with **one cell per request row** — the value generated for that row, or `null` where the row gave its own value. Row *i* of the request is index *i*. Only present when the server allocated IDs — so not under `identityInsert: true`, where client-supplied values are stored as-is. (**BL-2198, next train**) A generated id is unique for the table's life: the server never returns it again, also after a restart and when the row that held it was deleted, truncated, expired below a retention horizon or stored only as a `tee`'s copy; ids may have gaps (ids are reserved in blocks of 1,000, so a crash can skip up to one block; a clean restart does not) ([Schema — counter recovery](../guides/schema.md#scenario-5-enable-autoincrement-on-an-existing-integer-column)). (**next train**) On a table whose `route` sends the rows to several targets, each request row carries the value **its own target** generated, and `columns` is every generated column of those targets (a row's cell is `null` in a column its target does not have); before, only the last target's values came back, placed by that target's own row positions ([Insert transforms](../guides/insert-transforms.md#route-and-tee)). |
 | `writeConcernStatus` | object? | Write-concern acknowledgement details. Null when `writeConcern` is `"one"` (no replication wait). See `WriteConcernStatus` below. |
 | `expiredRows` | number? | (**Horizon, 0.5.0**) Rows of the request accepted and left out because their time lay below the table's [retention](../guides/retention.md) horizon, or was an explicit `null` in a nullable time column — never stored, never returned, not in `rowsInserted`. A row that omits the column is not counted (it is stored, hidden by every read and dropped by the next flush). **Omitted when 0** (always, on a table without retention). Not reported by `POST …/rows/batch` or the WebSocket write stream. An insert or upsert whose every row expired writes nothing to its table (a [tee](../guides/retention.md#writes-below-the-horizon-expiredrows)'s copies still land in their targets, **BL-1070, next train**), and answers a token at the position the database had reached; on a replica-set member it waits for its write concern there. It answered a token at position 0 and waited for nothing. |
 

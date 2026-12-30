@@ -204,7 +204,11 @@ Four cases worth knowing:
     grant and row security and its `CHECK`s: an expired row that fails one **refuses the insert**, as any row does. Before, such a row
     was accepted and dropped.
   - A generated id (auto-increment) is allocated for every row, expired or not, and reported in `generatedValues` at the row's own
-    index in the request: for an expired row it is the id its copy holds, and the ingress table never hands it out again.
+    index in the request: for an expired row it is the id its copy holds, and the ingress table never hands it out again — also after a
+    restart (**BL-2198, next train**; before, the counter recovered at a restart from the ingress table's stored rows alone, so it could
+    hand out an id only an expired row's copy held, and a target keyed by the id refused the new copy as a duplicate). An
+    auto-increment id is unique for the table's life, whether its row is stored, deleted, expired or copied
+    ([Schema](schema.md#scenario-5-enable-autoincrement-on-an-existing-integer-column)).
 - **An upsert into a table with no primary key** is an insert, so its rows below the horizon are left out by the insert's rule above:
   its tees copy them and its routes land them, and `expiredRows` counts them (**BL-1070, next train**; before, the upsert left them
   out first and the copies were lost). The upsert-specific case in the first bullet applies only to a table with a key.
