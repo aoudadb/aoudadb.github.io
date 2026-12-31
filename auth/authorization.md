@@ -129,7 +129,9 @@ No publicly reachable statement may `manage`. `unrestricted` does not make `mana
 
 A statement of a `signup.oidc` entry, or of a role an entry names, is publicly reachable exactly as `signup`'s: an entry admits any subject of its issuer.
 
-Write the restricting statement and the public statement in an order the check can see: a plan reports `AUTH_PUBLIC_UNRESTRICTED` against the declaration as a whole, so both statements are visible together.
+Write the restricting statement and the public statement in an order the check can see: a plan reports `AUTH_PUBLIC_UNRESTRICTED` against the declaration as a whole, so both statements are visible together. A plan with no `--server` does not see this for a materialized result; the server does ([what a plan cannot know](../guides/plan.md#what-aouda-plan-cannot-know)).
+
+What this check covers and what needs a reviewer: [`aouda plan` as a merge gate](../ai/index.md#merge-gate).
 
 ## Grant only what you hold
 

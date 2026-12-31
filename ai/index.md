@@ -1,482 +1,332 @@
 ---
-title: "AI Agents"
+title: "Operating Aouda with an agent"
 nav_order: 6
 has_children: true
+description: "The loop an AI agent runs to operate Aouda: declare, plan, apply, check access, act on a refusal, read memory and materialized-query status"
 ---
 
-# Aouda Functionality: AI-Native Usage Model
+# Operating Aouda with an agent
 
-## Start Here
+An agent operates Aouda through files and a command line. What exists and who may read it is declared in files that go through review.
+`aouda plan` says what a change would do before anything is applied. A refusal carries a code, and an access refusal says what would fix
+it. This page is that loop, with commands that were run in order, as written, against Aouda 0.20.1.
 
-If your question is "How should an AI agent **build an application** on Aouda?", the answer is one page: **[How to build apps effortlessly with Aouda](../guides/build-apps.md)**, and specifically its [Rules for AI agents](../guides/build-apps.md#rules-for-ai-agents) section — reading order, hard do/never rules, the per-screen decision procedure, the structured error contract, and a self-verification checklist. Point your agent at that URL before it writes any code.
+Three other pages for agents:
 
-If your question is "How should an AI agent use Aouda today?", start with:
-- `2.3 Defaults and zero-config behavior`
-- `2.11 API and CLI coverage reference`
-- `2.12 Scenario playbooks`
-- [Local CLI testing (agents)](local-cli-testing.md) for a throwaway `aouda start` (unused ports, temp data-dir) and the traps that waste a session (`start -h`, data-plane `/query`, CorsOrigins shape, schema `where` / keys)
-- [Declare a server in one file](../guides/declaration.md) (**BL-1463, 0.16.0**) when the agent must produce a deployment (compose, principals, statements, schema files) that survives a wipe: one `aouda.json`, checked with `aouda plan`
-- [Named queries](../guides/named-queries.md) for generated browser apps (string names; a browser holds no key — give `anonymous` the statements it may run)
-- [Division of responsibility](../guides/division-of-responsibility.md) before moving logic into the schema
+- **No database running yet?** [Quick start for AI agents](quick-start.md).
+- **Writing an application?** [Rules for AI agents](../guides/build-apps.md#rules-for-ai-agents), in the build guide.
+- **Need a throwaway server beside another one?** [Local CLI testing](local-cli-testing.md).
 
-If your question is "What is implemented vs planned?", jump to:
-- `2.4 Availability status`
-- `2.6 Capability coverage matrix`
-- `2.11 API and CLI coverage reference` (including missing API matrix)
-- `2.18 Known gaps and undone work`
+{{ site.data.positioning.mcp }} Until then an agent uses the CLI, [HTTP](../reference/http-api.md) or an SDK.
 
----
+## The loop
 
-## 2.1 Why this functionality exists
-
-The AI-native usage model exists to make Aouda practical for agent-driven software work, where an AI assistant needs to:
-- stand up a working database quickly,
-- connect safely without DBA-level setup,
-- infer or read schema with minimal friction,
-- recover from errors using machine-readable hints,
-- evolve to stricter authorization without changing every app path.
-
-User outcomes:
-- Fast "first successful request" for local agents (`aouda start`, schema-on-write, simple HTTP/SDK paths).
-- Explicit connection and identity model for AI-generated apps (one credential: a key or a session).
-- One policy language that can be tightened incrementally: a principal's statements, each with an optional row condition.
-- Predictable error contracts (`error`, `message`, `requestId`, and `remedy` on an access refusal) suitable for retry/fix loops.
-
-Scope boundaries:
-- This document describes shipped AI-relevant usage surfaces in Aouda server/SDK/CLI.
-- It does not treat ADR 0017 intent (full MCP server + natural-language query stack) as shipped unless code/tests exist.
-- It does not claim managed cloud ephemeral provisioning as currently available in this repository.
-
-## 2.2 Discovery and navigation map
-
-### Question -> section map
-
-| If you need to know... | Go to section |
-|---|---|
-| What happens with zero setup? | `2.3 Defaults and zero-config behavior` |
-| What is available now vs planned/reserved? | `2.4 Availability status` |
-| Which capabilities are complete, partial, or missing? | `2.6 Capability coverage matrix` |
-| Core mental model for agent usage | `2.7 Core concepts and mental model` |
-| Runtime flow and enforcement internals | `2.8 How Aouda implements it` |
-| Full settings/config surface | `2.10 Configuration and settings reference` |
-| API surface and explicit gaps | `2.11 API and CLI coverage reference` |
-| Practical rollout recipes | `2.12 Scenario playbooks` |
-| Operational monitoring and incident handling | `2.13`, `2.14` |
-| What remains undone | `2.18 Known gaps and undone work` |
-
-### Role-based map
-
-| Role | Start with |
-|---|---|
-| AI app builder | `2.3`, `2.11`, `2.12` |
-| Backend/platform engineer | `2.7`, `2.8`, `2.10`, `2.13` |
-
-## 2.3 Defaults and zero-config behavior
-
-If you do nothing beyond starting local dev:
-
-- `aouda start` runs the foreground server (CLI flags `--port`, `--data-dir` override optional local `appsettings.json` — see [Server configuration](../guides/server-configuration.md)).
-- App auth is enabled by **HTTP**: `POST /api/databases` with `{ "auth": { "enabled": true } }` or `kind: "auth"`. The response has no key. A principal and its key are declared, or minted on the principal. See [Access](../auth/index.md) (**BL-1464, 0.16.0**).
-- Password reset and invite emails require a **configured email provider** on the server (`Aouda:Auth:Email` — `console` for local dev, `sendgrid` for production) — see [auth/notifications.md](../auth/notifications.md).
-- HTTP database creation with `{ "auth": { "enabled": true } }`:
-  - links to existing single app auth DB, or
-  - auto-creates default app auth DB if none exists, or
-  - returns explicit error if multiple auth DBs exist and none is specified.
-
-| Setting / behavior | Default | Practical impact |
+| Step | Command | What it answers |
 |---|---|---|
-| `DevServerOptions.Port` | `5433` | Predictable local endpoint for agent bootstrapping |
-| `DevServerOptions.DatabaseName` | `default` | Immediate target DB without extra setup |
-| `DevServerOptions.DataPath` | `null` | Ephemeral local run for quick experiments |
-| `DevServerOptions.EnableAuth` | `false` | Links the dev database to app auth and prints the auth database's name. Every dev server needs a first admin before any data call (**BL-1473, 0.13.1**), with or without this option: see the `Bind` row |
-| `DevServerOptions.Bind` | `null` (**BL-1473, 0.13.1**) | The dev server listens on **loopback only**, on `Port`. To listen on other interfaces set an address in the form `aouda start --bind` takes: `host:port` or `host`, an IP literal (IPv6 in brackets, `[::1]:5433`), `0.0.0.0` or `*` for every interface, e.g. `0.0.0.0:5433`. **Do not bind it beyond loopback on a network you do not trust:** it speaks plain HTTP (tokens and passwords cross the network in clear), allows every browser origin (CORS), and has no rate limiting, request timeouts or forwarded-header handling; use `aouda start` for that. **First admin:** like `aouda start`, a server with no admin yet answers only the setup calls, and only from the machine it runs on (`503 SETUP_REQUIRED` otherwise); create the admin with `curl -X POST http://localhost:5433/api/auth/setup -H "Content-Type: application/json" -d '{"email":"admin@example.com","password":"..."}'`, or start with `ASPNETCORE_ENVIRONMENT=Development` and `AOUDA_DEV_ADMIN=true`, which creates a throwaway admin and prints one `AOUDA-DEV-ADMIN` line. The setup route refuses a request that carries an `Origin` header (`403 SETUP_FROM_BROWSER_REFUSED`): call it from curl, not from a web page. There is no `aouda dev` command; the dev server is `DevServerHost` in `Aouda.Server`, used by `Aouda.Testing`'s `AoudaTestServer` (in-memory, no port, no setup mode) and by hosts that call `DevServerHost.RunAsync` |
-| `TokenOptions.AccessTokenLifetime` | `15m` | Short-lived user access tokens |
-| `TokenOptions.RefreshTokenLifetime` | `30d` | Long-lived sessions for app flows |
-| `TokenOptions.Issuer` | `"aouda"` | Issuer of the server auth database's tokens; an app database's tokens carry `{base}/api/databases/{db}`, and (**0.4.0**) only that issuer is accepted for them |
-| `AuthenticationMiddlewareOptions.ValidationMode` | `Hybrid` | Signature + revocation checking by default |
-| `PasswordPolicy` | Min `8`, Max `128` | NIST-aligned baseline policy |
-| App auth public routes (sign-up, sign-in, refresh, password reset) | No credential | A browser calls them with no key; `signup` is closed until `signup.enabled` |
-| `anonymous` and signed-up principals | No statements | They can do nothing until the application says what |
+| 1. Declare | edit `aouda.json` and the schema file | |
+| 2. Plan | `aouda plan` | Would a server refuse this? Runs with no server and no secrets |
+| 3. Plan against the server | `aouda plan --server` | What would change there? |
+| 4. Apply | `aouda reload` | Applies the server's own files, or refuses and changes nothing |
+| 5. Check access | `aouda policy explain`, `aouda whoami` | May this principal do this, and why? |
+| 6. Watch | memory and materialized-query status over HTTP | Is anything waiting, refused or behind? |
 
-## 2.4 Availability status (implementation honesty)
+Exit codes are the interface: `0` clean, `1` refused, `2` something would change (`plan --server`) or did change (`reload`). The full lists are
+in the [CLI reference](../reference/cli.md#plan).
 
-### Available now
+## 1. Declare
 
-- Agent-friendly local bootstrap:
-  - `aouda start --dev-admin`: one printed line with a throwaway admin's email, password and key.
-- One access model:
-  - a principal, its statements, and one credential (a key or a session),
-  - end users as principals of an application auth database, with the JWT session flow.
-- Acting for a user from a backend:
-  - the user's own session as the only credential, or a limited key minted from it.
-- Row conditions:
-  - a statement's `where`: a literal, `principal.id` / `principal.name`, or an attribute's values.
-- Typed access clients:
-  - `client.access` (TypeScript) and `client.Access` (.NET) for principals, roles, `signup` and credentials.
-- Structured auth errors with machine-usable fields:
-  - `error`, `message`, `requestId`, and `remedy`: what to do about it.
-- Access an agent can check before it calls: `GET /api/auth/whoami`, and `aouda policy explain` offline.
+The example is an app with tenants: a table of orders, a total for each tenant that the server keeps current, and a role that reads its own
+tenant's rows. You need the CLI ([how to get it](quick-start.md)); the commands are bash.
 
-### Planned / proposed
+Save the schema as `app.aouda.schema.json`:
 
-- Full MCP server surface described in ADR 0017 (`aouda_create_database`, `aouda_query`, auth tools, schema resources).
-- Natural-language query pipeline and validation/explain flow from ADR 0017.
-- Broader cross-SDK parity for auth helpers (password reset and MFA have no SDK wrapper).
-- Cloud ephemeral instance provisioning model in ADR 0017/ADR 0022 distribution direction.
-
-### Reserved / not yet wired
-
-- ADR 0017 `mcpTool` and `docs` fields in auth errors are not part of current runtime payload shape.
-- Dedicated first-class MCP package/runtime is not present in this repository (`**/*mcp*` file search returns no implementation files).
-- Natural-language query endpoint/tooling described in ADR 0017 is not wired as a public API in server/client code.
-
-## 2.6 Capability coverage matrix
-
-| Capability | Implemented | Partial | Missing | Primary evidence | Notes |
-|---|---|---|---|---|---|
-| Local dev host (`DevServerHost`; no `aouda dev` command) | Yes | No | No | `DevServerHost.cs`, `DevServerIntegrationTests.cs` | Loopback by default; needs a first admin before any data call (**BL-1473, 0.13.1**); banner + schema-on-write mode |
-| Auth-enabled local bootstrap (`EnableAuth`) | Yes | No | No | `DevServerHost.cs`, `DevServerOptions.cs`, CLI tests | Prints the auth database's name and where a key comes from; the first admin still comes first |
-| Auto-link/create auth DB during DB create | Yes | No | No | `DatabasesController.cs` | Handles 0/1/many auth DB shorthand rules |
-| Keyless sign-up and sign-in from a browser | Yes | No | No | `PublicRouteAllowlist.cs`, `AppAuthPublicEntryTests.cs` | `signup` must be enabled |
-| One credential per request, resolved to one principal | Yes | No | No | `CredentialResolver.cs` | A second credential header is refused `400` |
-| Row conditions on statements | Yes | No | No | `PolicyAuthorizer.cs`, `ReadRowPolicy.cs`, `WriteRowPolicy.cs` | Reads are filtered; a write outside the condition is `403 AUTH_ROW_DENIED` |
-| Access administration from code | Yes | No | No | `AccessAdminApi.cs`, `client.access` | Principals, roles, `signup`, credentials |
-| MCP server/tooling package | No | No | Yes | `docs/decisions/0017-ai-native-interface.md`, code search | Direction documented; implementation absent |
-| Natural-language query surface | No | No | Yes | ADR 0017 intent; no runtime endpoints | Requires translation + validation pipeline not present |
-| AI-enriched error payload (`mcpTool`, `docs`) | No | Yes | No | `AuthErrorResponses.cs` | `remedy` is emitted; `mcpTool/docs` fields are not |
-
-## 2.7 Core concepts and mental model
-
-- AI-native in current Aouda means "low-friction operational surfaces" rather than "LLM magic endpoint":
-  - fast bootstrap,
-  - explicit auth defaults,
-  - machine-readable errors,
-  - predictable schema and policy APIs.
-- One access model for generated apps:
-  - who: a principal, proved by a key or a session,
-  - what: its statements.
-- Progressive authorization maturity:
-  - start with a built-in role (`reader`, `writer`),
-  - write statements that name the tables and named queries,
-  - add a `where` for tenants, owners and lists of partitions.
-- Agent-safe failure model:
-  - stable error code + `remedy` allow deterministic retries/fixes.
-- SDK behavior:
-  - one credential per client: a key, or a session the client refreshes; `signIn` on a keyless client makes the session.
-
-Invariants:
-- The public app auth routes need no credential; every other route asks the principal's statements.
-- A request carries one credential. A retired second one is refused, not ignored.
-- A statement on a resource its auth database does not govern is refused when it is written.
-- Missing/invalid policy context fails closed.
-
-## 2.8 How Aouda implements it
-
-High-level runtime path:
-
-1. Bootstrap: `aouda start` (or HTTP DB create) starts DB and optional auth linkage.
-2. Connection: client sends a bearer (a key or a session token), or nothing on the data-plane listener.
-3. Middleware:
-   - passes the public auth routes,
-   - resolves the credential to one principal (a key by its id, a session by its issuer),
-   - checks revocation, expiry and `disabled`.
-4. Authorization:
-   - the principal's statements (its own, its roles', `signup`'s) decide the action on the resource; their `where`s become one row predicate.
-5. Response:
-   - structured error payload on failure,
-   - standard protocol payloads on success.
-
-Implementation anchors:
-- Bootstrap and key-print UX: `src/Aouda.Server/DevServer/DevServerHost.cs`
-- Auth DB linking: `src/Aouda.Server/Controllers/DatabasesController.cs`
-- Credentials and authorization: `src/Aouda.Server/Auth/AuthenticationMiddleware.cs`, `src/Aouda.Server/Auth/Policy/PolicyAuthorizer.cs`
-- Error contract: `src/Aouda.Server/Auth/AuthErrorResponses.cs`, `src/Aouda.Protocol/ErrorCodes.cs`
-- Statements: `src/Aouda.Engine.Auth/Policy/Statement.cs`, `src/Aouda.Engine.Auth/Policy/PolicyEvaluator.cs`
-- TS wrappers and options: `../aouda-client-ts/src/auth/auth-client.ts`, `../aouda-client-ts/src/auth/auth-types.ts`
-
-## 2.8.1 Critical path walk-throughs (implementation-level)
-
-### Walk-through A: Local agent bootstrap with auth
-
-1. A host starts the dev server (`DevServerHost.RunAsync()`, loopback unless `Bind` says otherwise); the first admin is created at `POST /api/auth/setup` or by `AOUDA_DEV_ADMIN=true` (**BL-1473, 0.13.1**). With `aouda start` instead, the agent creates the auth-enabled DB via API and captures keys.
-2. `DevServerHost.RunAsync()` starts app and calls `EnsureAppAuthEnabledAsync(...)`.
-3. Host resolves/creates app auth DB and links app DB.
-4. Host prints the auth database's name and that a credential is a key of a principal (`aouda keys new`, or minted on the principal). It prints no key.
-
-Primary evidence:
-- `src/Aouda.Server/DevServer/DevServerHost.cs`
-- `tests/Aouda.Cli.Tests/DevServerIntegrationTests.cs`
-
-### Walk-through B: App auth public entry (keyless)
-
-1. Request enters `AuthenticationMiddleware`.
-2. `PublicRouteAllowlist.IsAppAuthPublicEntry` matches POST signup/signin/refresh/password-reset (segment-aware `{db}` parse).
-3. Credential resolution is skipped — a missing, stale, or valid bearer does not change the outcome.
-4. Other `/auth/*` routes (e.g. `/mfa/enroll`, `/password`) need the principal's own session and fail closed with `AUTH_CREDENTIAL_MISSING` if no bearer.
-
-Primary evidence:
-- `src/Aouda.Server/Auth/PublicRouteAllowlist.cs`
-- `src/Aouda.Server/Auth/AuthenticationMiddleware.cs`
-- `tests/Aouda.Server.Tests/Auth/AppAuthPublicEntryTests.cs`
-
-### Walk-through C: A backend acts for a user
-
-1. The backend holds the user's session (it signed the user in, or the user's client sent it).
-2. It sends that session as the only bearer, or mints a limited key from it (`POST /api/auth/keys`) and sends the key.
-3. The server resolves either to the user's principal; a limited key's limit is intersected with the principal's policy on every row.
-4. A request that also carries the old second-token header is refused `400 INVALID_REQUEST`; its value is not read.
-
-Primary evidence:
-- `src/Aouda.Server/Auth/AuthenticationMiddleware.cs`
-- `src/Aouda.Server/Auth/Policy/CredentialLimits.cs`
-
-### Walk-through D: A query over the partitions an attribute lists
-
-1. A statement's `where` is `{ "and": [ { "column": "room", "op": "in", "principal": "attributes.rooms" } ] }`.
-2. The request's principal has the attribute `rooms`; its values are bound into the condition.
-3. The condition joins the query's own predicate, so it satisfies the partition filter and prunes to the listed partitions.
-4. Result set contains only rows from those partitions. A missing attribute matches no row.
-
-Primary evidence:
-- `src/Aouda.Server/Auth/Policy/ReadRowPolicy.cs`
-- `tests/Aouda.Server.Tests/Authorization/Principals/PrincipalsS04ReadTests.cs`
-
-## 2.9 Why Aouda is different (differentiators)
-
-| Capability question | Typical systems | Aouda approach | User impact |
-|---|---|---|---|
-| How quickly can an agent start a real DB? | Multi-step infra/bootstrap | `aouda start` + HTTP DB create and schema inference | Faster first successful action |
-| How do auth defaults work for generated apps? | Inconsistent app-specific patterns | Built-in sign-up and sign-in; nothing is allowed until a statement says so | Lower security misconfiguration risk |
-| Can a service act for a user? | Often custom proxy logic | The user's session, or a limited key minted from it, as the one credential | Easier secure backend mediation |
-| Can authorization evolve beyond fixed JWT claims? | Usually requires external policy service | Attributes and row conditions, read from the store on each request | Dynamic permissions without fat JWTs |
-| Are errors machine-actionable? | Generic text-only failures | Stable error codes + `remedy` + request id | Better agent retry/correction loops |
-
-## 2.10 Configuration and settings reference (complete surface)
-
-| Setting | Type | Default | Allowed values | Where set | Notes |
-|---|---|---|---|---|---|
-| `Aouda:Port` | int | `5000` (code); `5433` typical install | positive | CLI `--port` / `AOUDA_PORT` / optional appsettings | CLI wins |
-| `Aouda:DataPath` | string | `./data` | path | CLI `--data-dir` / `AOUDA_DATAPATH` / optional appsettings | CLI wins |
-| `Aouda:Auth:Email:*` | — | null | SendGrid or `console` settings | `AOUDA_*` env / optional server appsettings | Password reset + invite OTP email |
-| `Aouda:Auth:Sms:*` | — | null | GatewayAPI settings | `AOUDA_*` env / optional server appsettings | MFA phone OTP SMS |
-| `TokenOptions.AccessTokenLifetime` | timespan | `15m` | positive | Auth engine options | Access JWT lifetime |
-| `TokenOptions.RefreshTokenLifetime` | timespan | `30d` | positive | Auth engine options | Refresh token lifetime |
-| `TokenOptions.Issuer` | string | `"aouda"` | non-empty | Auth engine options | Issuer of the server auth database's tokens (app databases: their URL issuer) |
-| `AuthenticationMiddlewareOptions.ValidationMode` | enum | `Hybrid` | `SignatureOnly`, `Hybrid`, `Stateful` | Middleware options | Signature-only vs revocation/session enforcement |
-| `PasswordPolicy.MinLength` | int | `8` | `>=1` | Auth engine options | Password minimum length |
-| `PasswordPolicy.MaxLength` | int | `128` | `>= MinLength` | Auth engine options | Password maximum length |
-| `.NET AoudaCredential.Session(..., refreshThreshold)` | timespan | `2m` | positive | Client code | Proactive refresh threshold |
-| TS `session.refreshThresholdMs` | number | `120000` | positive | `@aouda/client` | Proactive refresh threshold |
-| `databases.<auth>.signup` | object | `{ "enabled": false, "roles": [], "statements": [] }` | ADR 0071 statements | `aouda.json` or `PUT /api/auth/{authDatabase}/signup` | What a signed-up principal may do |
-| A statement's `where` | object | none (every row) | the `where` grammar, plus `"principal"` | `aouda.json` or the access routes | [Row conditions](../auth/authorization.md#row-conditions) |
-
-Precedence and operational notes:
-- Host config precedence: code defaults → optional appsettings → env → `AOUDA_*` → CLI (see [Server configuration](../guides/server-configuration.md)).
-- Creating or linking an auth-enabled database mints no key.
-- Token validation mode changes are startup/middleware configuration behavior.
-- Auth route/admin policy changes are runtime dynamic.
-- Safety-gated behavior:
-  - a key or a session that does not resolve is refused (`401`), also on a route `anonymous` could have called;
-  - a second credential on the request is refused `400`.
-- Reserved/deferred:
-  - no runtime config surface for MCP server tooling or NL query engine in this repo.
-
-## 2.11 API and CLI coverage reference (complete + gap-aware)
-
-### .NET example (a user signs in)
-
-```csharp
-using Aouda.Client;
-using Aouda.Client.Auth;
-
-var client = new AoudaClient(new AoudaClientOptions
+<!-- snippet: operate file path=app.aouda.schema.json -->
+```json
 {
-    ServerUrl = "http://localhost:5433",
-    DatabaseName = "myapp",
-    Credential = AoudaCredential.SignIn("alice@example.com", "Pass123!"),
-});
-
-var me = await client.WhoAmIAsync();
-Console.WriteLine($"{me.Principal.Name} holds {me.Policy.Statements.Count} statements");
-```
-
-Expected result: the client signs in on the first request, and every call carries that user's session.
-
-Common mistake: looking for a second option beside `Credential`. There is one: `Key`, `Session`, `SignIn` or `OidcExchange`.
-
-### TypeScript example (an operator gives a user rows)
-
-```typescript
-import { createAoudaClient } from "@aouda/client";
-
-const client = createAoudaClient({
-  serverUrl: "http://localhost:5433",
-  database: "myapp",
-  apiKey: process.env.AOUDA_OPERATOR_KEY,
-});
-
-const access = client.access.authDatabase("auth");
-await access.principals.update("alice@example.com", {
-  attributes: { orgs: ["org-a"] },
-});
-```
-
-Expected result: the principal's attribute is replaced; statements whose `where` reads `attributes.orgs` admit those rows from Alice's next request.
-
-When more than one service changes a principal's attributes, add or remove values instead of replacing the object, so neither loses the other's write: `await access.principals.changeAttributeValues("alice@example.com", "orgs", { add: ["org-b"] })` (`PATCH …/principals/{name}/attributes/{attr}`, [Attribute values](../reference/http-api/access.md#attribute-values)).
-
-Common mistake: providing both `apiKey` and `session.token` (a key and a signed-in session are two credentials; the constructor refuses). Browser login needs neither.
-
-### HTTP/protocol examples
-
-```http
-POST /api/databases/myapp/auth/signin
-Content-Type: application/json
-
-{
-  "email": "alice@example.com",
-  "password": "Pass123!"
+  "$schema": "https://aoudadb.github.io/schemas/aouda-schema.v1.json",
+  "database": "app",
+  "tables": {
+    "orders": {
+      "columns": {
+        "id":     { "type": "Int64", "primaryKey": 1 },
+        "tenant": { "type": "String" },
+        "amount": { "type": "Int64" }
+      }
+    }
+  },
+  "materializedQueries": {
+    "orders_by_tenant": {
+      "spec": {
+        "from": { "table": "orders" },
+        "group": {
+          "by": [ { "expr": { "type": "colRef", "col": "tenant" } } ],
+          "aggregates": [
+            { "fn": "sum", "arg": { "type": "colRef", "col": "amount" }, "as": "total" }
+          ]
+        }
+      }
+    }
+  }
 }
 ```
 
-```http
-PATCH /api/auth/auth/principals/alice@example.com
-Authorization: Bearer <an operator's key or session>
-Content-Type: application/json
+Save the databases and the access rules as `aouda.json`. The role names the table **and** the maintained result: a result has access rules of its
+own and does not inherit its source's ([who may read a result](../guides/materialized.md#232-who-may-read-a-result-its-own-statements)).
 
+<!-- snippet: operate file path=aouda.json -->
+<!-- declaration-example -->
+```json
 {
-  "attributes": { "orgs": ["org-a"] }
+  "$schema": "https://aoudadb.github.io/schemas/aouda-declaration.v1.json",
+  "version": 1,
+  "databases": {
+    "auth": {
+      "kind": "auth",
+      "roles": {
+        "member": {
+          "description": "Reads its own tenant's orders and total",
+          "statements": [
+            {
+              "actions": ["read"],
+              "resources": ["app/table/orders", "app/table/orders_by_tenant"],
+              "where": { "and": [ { "column": "tenant", "op": "in", "principal": "attributes.tenant" } ] }
+            }
+          ]
+        }
+      },
+      "principals": {
+        "acme-dashboard": { "roles": ["member"], "attributes": { "tenant": ["acme"] } }
+      }
+    },
+    "app": { "kind": "data", "authDatabase": "auth", "schema": "app.aouda.schema.json" }
+  }
 }
 ```
 
-Expected result: the first call returns a token pair; the second replaces Alice's attribute and needs `manage` on `auth/principal/alice@example.com`.
+## 2. Plan
 
-Common mistake: sending an application user's session to an operator's route. It is refused `403 AUTH_POLICY_DENIED` with the statement to grant as its `remedy`.
+Install the CLI and plan the files. `--env dev` also reads an overlay, `aouda.dev.json`, once there is one:
 
-### A) API coverage matrix
+<!-- snippet: operate bash expect=SETUP_MODE_EXPECTED expect=STATEMENT_RESOURCE_UNKNOWN -->
+```bash
+dotnet tool install -g Aouda.Cli
+aouda plan --declaration aouda.json --env dev
+```
 
-| Capability | .NET API | TypeScript API | HTTP/Protocol | Status | Notes |
-|---|---|---|---|---|---|
-| Start local server | `aouda start` CLI | `aouda start` CLI | local HTTP service | Implemented | Auth via POST /api/databases |
-| Create DB linked to an auth database | HTTP call from .NET/transport | `client.databases.create` | `POST /api/databases` with `auth.enabled` | Implemented | Mints no key |
-| App auth sign-up/sign-in/refresh/password | `.NET` auth client | `client.auth.*` | `/api/databases/{db}/auth/*` | Implemented | Keyless public routes |
-| Act for a user | The user's session, or `client.Auth.CreateLimitedKeyAsync` | The user's session, or `client.auth.createLimitedKey` | `POST /api/auth/keys` | Implemented | One credential per request |
-| Principals, roles, `signup`, credentials | `client.Access` | `client.access.authDatabase(name)` | `/api/auth/{authDatabase}/…` | Implemented | [Access routes](../reference/http-api/access.md#access-routes) |
-| Who am I, what may I do | `client.WhoAmIAsync()` | `client.whoami()` | `GET /api/auth/whoami` | Implemented | Both listeners |
-| MCP auth tools | None | None | None | Missing | Planned in P12 Epic E / ADR 0017 intent |
-| Natural-language query interface | None | None | None | Missing | ADR 0017 proposed only |
+It exits `0`, says that the overlay does not exist yet, and gives two warnings. `SETUP_MODE_EXPECTED` says that no operator is declared; `--dev-admin` supplies one below, and a real
+deployment [declares one](../guides/declared-access.md#who-operates-the-server). `STATEMENT_RESOURCE_UNKNOWN` says that `orders_by_tenant` is not
+a declared table. It is a declared materialized query, which the offline plan does not look up; that matters for the gate
+([below](#what-the-gate-does-not-catch)).
 
-### B) Missing API matrix
+Start a development server on the same files:
 
-| Intended capability | Missing API surface | Current workaround | Planned source | Priority |
-|---|---|---|---|---|
-| First-class MCP server package and tools | No `@aouda/mcp-server` implementation in repo | Use CLI + HTTP/SDK directly | ADR 0017 + future tasking | High |
-| Natural-language query tool/API | No NL query endpoint/tool in server/client | Build queries through existing query APIs | ADR 0017 proposed component | High |
-| AI-oriented error fields (`mcpTool`, `docs`) | Not emitted by current `AuthErrorPayload` | Use `error` + `remedy` + `requestId` | P12 Epic E intent / future hardening | Medium |
-| Cloud ephemeral provisioning endpoint | No public cloud provisioning API in repo | Run local dev server or self-hosted server | ADR 0017/0022 direction | Medium |
+<!-- snippet: operate server ready=http://localhost:5433/ready -->
+```bash
+ASPNETCORE_ENVIRONMENT=Development aouda start --declaration aouda.json --env dev --port 5433 --data-dir ./data --dev-admin
+```
 
-## 2.12 Scenario playbooks (minimum three)
+It stays in the foreground and prints one line, `AOUDA-DEV-ADMIN email=… password=… key=aouda_…`. In a second shell, in the same directory:
 
-### Scenario 1: First-run AI local bootstrap
+<!-- snippet: operate bash expect=_serverauth/ -->
+```bash
+export AOUDA_SERVER=http://localhost:5433
+export AOUDA_TOKEN=<key>        # the key= value of the line above
+aouda whoami
+```
 
-When to use:
-- agent needs a working local database immediately.
+## `aouda plan` as a merge gate {#merge-gate}
 
-Steps:
-1. Run `aouda start --dev-admin` with `ASPNETCORE_ENVIRONMENT=Development`; read `key=` from the one printed line; configure email (`console` or `sendgrid`) if testing password reset.
-2. Create the auth database and the data database (`POST /api/databases`), or declare both in `aouda.json`; enable `signup` with the statements a user needs.
-3. Call app signup/signin via `/api/databases/{db}/auth/*`, with no credential.
-4. Create table and insert/query data via HTTP or SDK, with the dev admin's key.
+An agent is asked to show the orders on a public page. It gives `anonymous`, the principal of a caller with no credential, a `read` on the table and
+forgets the condition. Save that change as `aouda.dev.json`:
 
-Expected checks:
-- stdout contains the `AOUDA-DEV-ADMIN` line;
-- sign-up answers a token pair, and `whoami` with it shows `source: signup`;
-- data operations succeed with the key, and with the user's session where a statement allows them.
+<!-- snippet: operate file path=aouda.dev.json -->
+```json
+{
+  "databases": { "auth": { "principals": { "anonymous": {
+    "statements": [ { "actions": ["read"], "resources": ["app/table/orders"] } ]
+  } } } }
+}
+```
 
-### Scenario 2: Backend mediation with user-context enforcement
+<!-- snippet: operate bash expect=AUTH_PUBLIC_UNRESTRICTED expect=exit=1 -->
+```bash
+aouda plan --declaration aouda.json --env dev || echo "exit=$?"
+```
 
-When to use:
-- backend service performs operations for user while preserving row/partition controls.
+```text
+error    AUTH_PUBLIC_UNRESTRICTED  …/aouda.dev.json  /databases/auth/principals/anonymous/statements/0
+         principal:anonymous#0 would let unauthenticated or self-signed-up callers reach app/table/orders without a row condition, while role:member#0 restricts it with a where (ADR 0071 D-9).
+         also: …/aouda.json  /databases/auth/roles/member/statements/0
+         fix:  Give the public statement the same row condition, or mark it "unrestricted": true if every row is meant to be public; manage is never public (ADR 0071 C-11).
+```
 
-Steps:
-1. Sign the user in (or receive the user's session), and connect a client that holds that session.
-2. For one narrow call, mint a limited key from it instead (`createLimitedKey`).
-3. Execute data query/write on tables whose statements have a `where`.
-4. Verify results are scoped to the user's statements, not the backend's own.
+The finding names both statements and what to do. The server runs the same check, so a change that skips the gate still does not land:
 
-Expected checks:
-- the backend's own key sees what its own statements admit (with an unconditional `read`, every row);
-- the user's session or a limited key minted from it sees only the user's rows;
-- a revoked session yields `401 AUTH_CREDENTIAL_REVOKED`, and a limited key ends with its parent.
+<!-- snippet: operate bash expect=AUTH_PUBLIC_UNRESTRICTED expect=nothing expect=exit=1 -->
+```bash
+aouda reload --key-env AOUDA_TOKEN || echo "exit=$?"
+```
 
-### Scenario 3: Evolve from a single value to a list
+It ends `refused: 1 error; nothing was changed.` A start on these files is refused too, and so is the same statement written through the
+[access API](../reference/http-api/access.md#access-routes) (`400`, with the remedy `add-where`).
 
-When to use:
-- user needs access to multiple partition keys and one attribute value is insufficient.
+**In CI**, make the offline plan a required check. It needs the files and no secret:
 
-Steps:
-1. Change the statement's `where` from `"op": "eq"` to `"op": "in"` on the same attribute.
-2. Set each user's attribute to the list.
-3. Run the query without explicit partition filter.
-4. Validate only listed partitions are returned.
+```bash
+aouda plan --declaration deploy/aouda.json --env prod --skip-secrets
+```
 
-Expected checks:
-- `whoami` shows the statement with its `where` and the principal's attribute;
-- fan-out query returns only granted partitions;
-- a write outside the condition fails with `403 AUTH_ROW_DENIED`.
+A complete workflow, with the second plan against a running server, is in [A CI job](../guides/plan.md#a-ci-job-aouda-plan-on-every-pull-request).
 
-## 2.13 Operations and observability
+### What the gate does not catch
 
-Monitor first:
-- auth gate failures:
-  - `AUTH_CREDENTIAL_MISSING`,
-  - `AUTH_KEY_MALFORMED`,
-  - `AUTH_CREDENTIAL_INVALID`,
-  - `AUTH_CREDENTIAL_EXPIRED`,
-  - `AUTH_CREDENTIAL_REVOKED`.
-- dev bootstrap behavior:
-  - the `AOUDA-DEV-ADMIN` line on stdout (development only).
-- policy health:
-  - `AUTH_POLICY_DENIED` and `AUTH_ROW_DENIED` in the server log (each `403` is logged once with its remedy),
-  - `STATEMENT_RESOURCE_UNKNOWN` and `STATEMENT_COLUMN_UNKNOWN` warnings from `aouda plan`.
-- request-level diagnostics:
-  - response `requestId`,
-  - `X-Auth-Database` on relevant auth failures.
+The check answers one question: does a public statement reach a restricted table with no condition? Public means `anonymous`, `signup`
+and the roles they hold. Everything else about access needs a reader:
 
-Recovery expectations:
-- restart preserves auth metadata and policy state (auth DB tables persisted under normal server mode);
-- policy changes propagate on subsequent requests (the auth database's permission version);
-- token revocation behavior depends on selected validation mode (`Hybrid`/`Stateful` stronger than `SignatureOnly`).
-
-Recommended tuning sequence:
-1. Keep default `Hybrid` validation in most app flows.
-2. Keep short access tokens and rely on refresh workflow.
-3. Start from a built-in role and narrow it to statements per table and principal.
-
-| Question | Practical answer |
-|---|---|
-| What is the safest default for generated apps? | No key in the browser; sign-in; `signup` statements with a `where`; middleware in `Hybrid` mode |
-| How do I preserve user-level enforcement from backend jobs? | Send the user's session, or a limited key minted from it |
-| How do I debug denied operations quickly? | Read the refusal's `remedy`, then `whoami`, then `aouda policy explain` |
-
-## 2.14 Troubleshooting by symptom
-
-| Symptom | Likely cause | What to do |
+| The change | Offline plan | Plan with `--server` |
 |---|---|---|
-| `AUTH_CREDENTIAL_MISSING` on an app auth route | A non-public `/auth/*` path | Public signup/signin/refresh are keyless. `/password` and `/mfa/*` need a user's session. |
-| `400 INVALID_REQUEST`: the header is no longer supported | A second credential on the request | Send the user's own token as the credential, or mint a limited key |
-| A query returns too few rows | The statement's `where` admits fewer, or the attribute lacks a value | `whoami` shows both; add the value to the principal's attribute |
-| Write denied on a row the caller can read | The `read` and `write` statements differ | Add a `write` statement with the `where`; the refusal's `remedy` is that statement |
-| A row condition seems not applied | Another statement of the principal has no `where` (statements are a union), or the call is a named query, which reads its `execute` statement | `whoami` lists every statement with its origin (`from`) |
-| Where is the key of the database I created? | Creating a database mints none | Mint one on a principal: `POST /api/auth/{authDatabase}/principals/{name}/keys` |
+| A role or a signed-in principal is given more: a `where` removed, a statement added | exit `0`, says nothing | exit `2`, names the role or principal and the member that changes, not whether it widens access |
+| A public statement on a table that **no** statement restricts, or whose only restriction goes in the same change | exit `0` | exit `2`, names the change |
+| A public statement marked `"unrestricted": true` | exit `0` | exit `2`, names the change |
+| A public statement on a materialized **result** that is restricted, or on a named query over it | exit `0`; at most the warning `STATEMENT_RESOURCE_UNKNOWN` names the result | **exit `1`**, `AUTH_PUBLIC_UNRESTRICTED`; `reload` and `start` refuse it as well |
 
-## 2.18 Known gaps and undone work
+So use both plans, and keep a person on the diff of `aouda.json`: require a review for that file, and look for `unrestricted` and for a
+`where` that disappears. Give the operator's key to the CI job, not to the agent that writes the change. The embedded engine applies no
+access rules, so none of this applies to it.
 
-- MCP and NL query surfaces are still intent-level:
-  - ADR 0017 defines these capabilities, but no runtime package/endpoints are shipped in this repo.
-  - User impact: agents must use CLI/HTTP/SDK directly today.
-- AI-friendly error payload is useful but incomplete relative to P12 Epic E intent:
-  - current payload has `error/message/requestId/remedy`,
-  - fields like `mcpTool` and `docs` are not emitted.
-- Cloud ephemeral provisioning path is not present in current server:
-  - distribution direction exists in ADR 0022, not as shipped endpoint in this workspace.
+## 3. Correct it and apply
+
+The public page should show the demo tenant only. Replace `aouda.dev.json` with the same statement and its condition:
+
+<!-- snippet: operate file path=aouda.dev.json -->
+```json
+{
+  "databases": { "auth": { "principals": { "anonymous": {
+    "statements": [ {
+      "actions": ["read"], "resources": ["app/table/orders"],
+      "where": { "and": [ { "column": "tenant", "op": "eq", "value": "demo" } ] }
+    } ]
+  } } } }
+}
+```
+
+Ask the running server what it would change, then apply:
+
+<!-- snippet: operate bash expect=anonymous expect=exit=2 expect=applied: -->
+```bash
+aouda plan --declaration aouda.json --env dev --server "$AOUDA_SERVER" --key-env AOUDA_TOKEN || echo "exit=$?"
+aouda reload --key-env AOUDA_TOKEN || echo "exit=$?"
+```
+
+Both exit `2`: the plan lists `anonymous (auth): update [statements]`, and the reload says `applied: 1 change.` `aouda reload` reads the files
+the server was started with, not the ones in your directory, so on a remote server deploy the files first. What a reload applies and what
+needs a restart is in [Reload or restart](../guides/server-configuration.md#reload-or-restart).
+
+What the file declares is changed in the file. The API refuses to change a declared principal, role or schema with
+`409 DECLARED_IN_CONFIGURATION`, naming the file and the place in it, so an agent cannot drift from what was reviewed. (An operator can
+still disable a principal or revoke a credential at once.)
+
+## 4. Check who may do what
+
+`aouda policy explain` answers from the files, with no server. Exit `0` is allowed and `2` is refused. `--row` tests one row:
+
+<!-- snippet: operate bash expect=allowed: expect=admitted expect=exit=2 -->
+```bash
+aouda policy explain --declaration aouda.json --env dev --as auth/anonymous --action read \
+  --resource app/table/orders --row '{"tenant":"demo"}'
+aouda policy explain --declaration aouda.json --env dev --as auth/anonymous --action read \
+  --resource app/table/orders --row '{"tenant":"acme"}' || echo "exit=$?"
+```
+
+The first exits `0` and the second `2`. With `--row`, read the exit code or the line about the row: the first line says only that the action is
+allowed on some rows. Run it for one principal of each kind and keep the output with the change. It knows declared principals only, and it cannot test a row of a
+materialized result. For anything else ask the server: [`aouda whoami`](../auth/whoami.md) prints who a credential is and every statement it
+holds, and never what the credential is.
+
+## 5. When a call is refused
+
+Branch on the code, never on the message. An access refusal has a `remedy`:
+
+```json
+{
+  "error": "AUTH_POLICY_DENIED",
+  "message": "auth/acme-dashboard may not write app/table/orders.",
+  "remedy": {
+    "kind": "grant",
+    "principal": "auth/acme-dashboard",
+    "statement": { "actions": ["write"], "resources": ["app/table/orders"] },
+    "owner": "declaration"
+  }
+}
+```
+
+`owner: declaration` means the statement belongs in the file. **A remedy says what would make the call succeed, not that it should.** An
+agent that applies every `grant` it is offered has no access rules left, so propose the change and let the review decide.
+
+| The answer | What it means | What an agent does |
+|---|---|---|
+| `401` or `403` with a `remedy` | the credential or the policy ([every code](../auth/whoami.md#remedy)) | `whoami`, then the remedy: renew or fix the key, or propose the statement |
+| `404` for a named query that exists, on the data plane | the caller may not run it. The server does not say which | check with `policy explain` |
+| `409 DECLARED_IN_CONFIGURATION` | the object belongs to the declaration | change the file, then `aouda reload` |
+| `503 MEMORY_BUDGET_EXCEEDED` or `WAL_CAPACITY_EXCEEDED`, with `Retry-After` | the server is short of memory or log now | wait that many seconds, then send it again |
+| `400 STATEMENT_TOO_LARGE`, no `Retry-After` | this statement cannot fit even on an idle server | do not retry: narrow the `where`, lower the `limit`, or split the write |
+| `429 IDENTITY_QUOTA_EXCEEDED`, with `Retry-After` | one identity sent too many requests | wait, then batch |
+| `503 SERVER_STARTING`, with `Retry-After` | the databases are still opening | wait for `GET /ready` |
+| `503 SETUP_REQUIRED`, no `Retry-After` | nobody operates this server yet | stop and tell a person: [create the first operator](../guides/declared-access.md#who-operates-the-server) |
+
+A caller with no credential on the data plane gets no `remedy`. All codes are in the [error reference](../reference/http-api/error-codes.md).
+
+## 6. Memory and materialized-query status
+
+Memory asks for an operator's key (`manage` on `server`), a query's status for `read` on `<db>/table/*`. Reading them changes nothing.
+
+<!-- snippet: operate bash expect="effectiveBytes" expect="current":true -->
+```bash
+curl -s -H "Authorization: Bearer $AOUDA_TOKEN" "$AOUDA_SERVER/api/server/memory"
+curl -s -H "Authorization: Bearer $AOUDA_TOKEN" "$AOUDA_SERVER/api/databases/app/materialized-queries/orders_by_tenant"
+```
+
+**Memory** ([every field](../reference/http-api/health-and-metrics.md#get-apiservermemory)):
+
+| Read | It says |
+|---|---|
+| `budget.effectiveBytes`, `budget.source` | the ceiling in force and where it came from: `configured`, `derived`, or the container's `memory.max` or `memory.high` |
+| `admission.waiters` | the requests waiting for memory now. An empty list is healthy |
+| `admission.counters[].refusals` | the waits that ended in a `503`, for each class of work, since the start. A number that grows means the load does not fit |
+| `heapDegradedForSeconds` | how long the managed heap has been nearly full; `null` when it is not. Alert on this one |
+| `hotDrainStalled` | the server tried to move data out of memory and could not |
+
+When memory is short, look for a table [pinned in memory](../guides/sizing.md#pinning-a-table-in-memory-has-a-price-and-you-pay-it) first, then
+raise the ceiling (`aouda budget set`, or the container's limit). [Sizing](../guides/sizing.md) has the reasoning.
+
+**A materialized query** ([every field](../reference/http-api/materialized-queries.md)):
+
+| Read | It says |
+|---|---|
+| `current` | whether the result is current for a reader starting now. **Read this, not `state`**: `state: 1` (ready) means only that it can be read |
+| `isStale`, `staleReason` | present when it is behind, with the reason in a sentence |
+| `stalenessMs` | the age of the oldest change it does not show yet |
+| `errorMessage` | why a query in error stopped |
+
+A result that is behind catches up on its own, except after a bulk load that asked to skip its queries, or when the query is in error.
+`aouda mq refresh orders_by_tenant --database app` rebuilds it now, which reads the whole source, so read first
+[whether you need to](../guides/materialized.md#first-check-whether-you-need-to-refresh-at-all).
+
+`GET /health/detailed` gives one verdict for each part of the server, these two included, and `GET /ready` is the probe.
+
+## Give the agent its own principal
+
+Do not run an agent on an operator's key. Declare a principal for it with the statements its task needs, so that `whoami` and the server's log
+of refusals name it, and one line, `"disabled": true`, stops it:
+
+- **writing changes:** the files and `aouda plan`. It needs no server and no key;
+- **reading data:** a principal with `read` on the tables, or `execute` on the named queries, and a `where`
+  ([credentials](../auth/credentials.md));
+- **applying changes:** the deploy job, not the agent. `plan --server` and `reload` need `manage` on `server`.
+
+## Related
+
+- [Plan a declaration](../guides/plan.md) · [Declare a server in one file](../guides/declaration.md) · [Declared access](../guides/declared-access.md)
+- [Policy: statements and row conditions](../auth/authorization.md) · [whoami and remedy](../auth/whoami.md)
+- [Division of responsibility](../guides/division-of-responsibility.md): what belongs in the schema and what in a service
+- [llms.txt]({{ "/llms.txt" | relative_url }}), the index of this site for an agent

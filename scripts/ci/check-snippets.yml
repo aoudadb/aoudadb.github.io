@@ -1,8 +1,8 @@
 # The quick starts, run against the packages of the feed.
 # Prepared here for the maintainer to copy to .github/workflows/check-snippets.yml (an agent's token has no Workflows permission).
 #
-# What it does: scripts/check-snippets.py takes every `<!-- snippet: ... -->` block of index.md, ai/quick-start.md and
-# guides/build-apps.md, installs Aouda.Cli, Aouda.Client and Aouda.Embedded from the package feed, starts a server with `--dev-admin`,
+# What it does: scripts/check-snippets.py takes every `<!-- snippet: ... -->` block of the pages in its REQUIRED_PAGES (and any
+# other page that has one), installs Aouda.Cli, Aouda.Client and Aouda.Embedded from the package feed, starts a server with `--dev-admin`,
 # and runs the commands and code the way a reader copies them. A page that stops working fails this job, not an evaluator.
 #
 # Needs, in the repository's Settings -> Secrets and variables -> Actions:

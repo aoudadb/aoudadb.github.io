@@ -43,7 +43,7 @@ from dataclasses import dataclass, field
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-REQUIRED_PAGES = ["index.md", "ai/quick-start.md", "guides/build-apps.md"]
+REQUIRED_PAGES = ["index.md", "ai/quick-start.md", "ai/index.md", "ai/local-cli-testing.md", "guides/build-apps.md"]
 SKIP_DIRS = {".git", "_site", ".jekyll-cache", "vendor", "node_modules", ".bundle", ".claude", "__pycache__", "_drafts"}
 KINDS = {"server": ("ready", "timeout"), "bash": ("expect", "timeout"), "file": ("path",)}   # a kind and the options it knows
 DEV_ADMIN = re.compile(r"^AOUDA-DEV-ADMIN\s+(?P<fields>.*)$")
@@ -236,7 +236,7 @@ def nuget_config(feed: str, user: str | None, token: str | None) -> str:
 
 def base_env(home: str, work: str, state: str) -> dict:
     env = {k: v for k, v in os.environ.items() if not k.startswith(("AOUDA_", "ASPNETCORE_", "DOTNET_"))}
-    for keep in ("DOTNET_ROOT",):
+    for keep in ("DOTNET_ROOT", "DOTNET_EnableWriteXorExecute"):   # where .NET is, and a runtime switch some kernels need
         if keep in os.environ:
             env[keep] = os.environ[keep]
     env.update({

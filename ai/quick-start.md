@@ -1,6 +1,6 @@
 ---
 title: "Quick Start for AI Agents"
-parent: "AI Agents"
+parent: "Operating Aouda with an agent"
 nav_order: 1
 ---
 
@@ -245,7 +245,7 @@ Use `error` for programmatic retry/fix logic. Use [`remedy`](../auth/whoami.md#r
 | One access model: principals, statements, one credential; `whoami` and `policy explain` | Available |
 | MCP | {{ site.data.positioning.mcp }} `@aouda/client` carries tool definitions for cluster operations that a host can register itself; they are not a server |
 
-For full capability details see [AI Agents](index.md).
+How to run the server from here on, from a declared change to a refusal: [Operating Aouda with an agent](index.md).
 
 ---
 
@@ -256,7 +256,8 @@ For full capability details see [AI Agents](index.md).
 - [Local CLI testing (agents)](local-cli-testing.md) — throwaway server recipe + CLI/schema/data-plane traps
 - [Full Getting Started guide](../getting-started/index.md) — embedded mode, server mode, schema, auth, identity-insert
 - [Bulk Load](../guides/bulk-load.md) — high-throughput ingest + `options.identityInsert`
-- [Auth for AI agents](index.md#212-scenario-playbooks-minimum-three) — bootstrap, acting for a user, attributes and row conditions
+- [Operating Aouda with an agent](index.md) — declare, plan, apply, check access, act on a refusal, read status
+- [Policy](../auth/authorization.md) — statements, attributes and row conditions
 - [HTTP API reference](../reference/http-api.md) — all endpoints
 - [Named queries](../guides/named-queries.md) — execute by name; a browser does not compose ad-hoc queries
 - [Direct client access](../guides/direct-client-access.md) — data-plane vs admin. A hosted OAuth login page is not shipped.

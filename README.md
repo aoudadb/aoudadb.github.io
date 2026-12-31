@@ -30,7 +30,7 @@ https://aoudadb.github.io/llms.txt
 
 Browser-tier apps use [named queries](guides/named-queries.md) on the [data-plane listener](guides/direct-client-access.md) and send no key. OAuth authorization-code + PKCE is **not shipped**.
 
-Agents standing up a throwaway local engine: [Local CLI testing (agents)](ai/local-cli-testing.md) — do not run `aouda start -h`.
+Agents standing up a throwaway local engine: [Local CLI testing (agents)](ai/local-cli-testing.md).
 
 ## Generated and copied files
 
@@ -90,7 +90,7 @@ A `(**BL-NNN, next train**)` marker must be **removed** once the work ships (do 
 
 ## The quick starts are run, not just read
 
-`index.md`, `ai/quick-start.md` and `guides/build-apps.md` hold commands and files that a stranger copies. Each block that must work
+`index.md`, `ai/quick-start.md`, `ai/index.md`, `ai/local-cli-testing.md` and `guides/build-apps.md` hold commands and files that a stranger copies. Each block that must work
 carries a marker on the line before its fence, and `scripts/check-snippets.py` runs them in order against the packages
 of a feed (`Aouda.Cli`, `Aouda.Client`, `Aouda.Embedded`, and `@aouda/client` from npm), with a server started by `--dev-admin`:
 

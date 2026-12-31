@@ -214,6 +214,7 @@ A green plan is not more than it says. Every offline plan lists what it did not 
 6. **A node's replication role:** whether a follower would write is not planned.
 7. **Races:** anything that changes between the plan and the start or reload. `planHash` shows which declaration was planned; it is not a lock.
 8. **How long the start will take:** not estimated.
+9. **Declared materialized queries, offline.** The offline plan does not look up the schema file's `materializedQueries` when it reads statements. A statement that names a result gets the warning `STATEMENT_RESOURCE_UNKNOWN`, and a public statement on a restricted result, or on a named query over it, is **not** reported as `AUTH_PUBLIC_UNRESTRICTED`. `aouda plan --server` reports it, and `aouda reload` and `aouda start` refuse it (tracked as BL-2206).
 
 One consequence worth stating: a data directory that has been set up and has nobody who can manage the server refuses to start with `SERVER_HAS_NO_OPERATOR`. An offline plan cannot see the
 data directory, so for a declaration that declares no first administrator it exits `0` with the warning `SETUP_MODE_EXPECTED`. That is the one place the start refuses for a reason a plan cannot see.
