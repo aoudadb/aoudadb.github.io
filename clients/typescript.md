@@ -614,6 +614,27 @@ const { rows: [{ count }] } = await client.query('orders')
 The server counts and returns only the number. `agg.count(expression)` counts the rows where the expression is not null.
 (`POST …/query/count` answers `404 QUERY_FORM_RETIRED`.)
 
+### Nearest rows — `nearest(...)` (**Freeze-1, next train**)
+
+`nearest(table, column, vector, k, alias?)` is a source: the `k` rows of `table` nearest to `vector` under the metric the
+`Float32[]` column declares, with the distance as a `Double` column (`distance`, or `.distanceAs(name)`; smaller nearer). Its
+`.filter(...)` — and the caller's row conditions — decide the candidates before any distance; a `.where(...)` after it filters the
+`k` rows it answered. `vector` is a `number[]` or a `Float32Array` (sent as its elements' exact values). `.exact()` asks for the
+exact top-`k`; without it the server promises `min(k, candidates)` candidates with their true distances, not which ones.
+
+```typescript
+import { fx, nearest } from '@aouda/client';
+
+const similar = await client.query(nearest('docs', 'embedding', queryVector, 10).filter(fx.eq(fx.col('tenant'), fx.lit('acme'))))
+  .select(fx.col('id'), fx.col('title'), fx.col('distance'))
+  .orderBy(fx.col('distance'))
+  .execute();
+```
+
+It joins like any source (`.innerJoin(nearest(...), on(...))`). `Source` is `TableSource | NearestSourceSpec`: code that read
+`source.table` narrows it first. `.exact()` and `.distanceAs()` on a table source throw. A column with no `vector` declaration is
+refused `400 VECTOR_NOT_DECLARED` ([reference](../reference/http-api.md#nearest-sources)).
+
 ### Reading across partitions — `source(...).crossPartitionAccess()`
 
 A table with a partition key refuses a read that names no partition (`PARTITION_FILTER_REQUIRED`, with the `path` of the source),
