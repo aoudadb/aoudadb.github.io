@@ -2527,6 +2527,14 @@ The answer is a `QueryResult`: column arrays as JSON, or [column-batch frames](#
 
 A denied read — the caller's statements admit no row of a source — is an answer too: the `columns` and `types` of the spec, no `data` rows, `rowCount` 0 and zeroed `stats`.
 
+(**Freeze-1, next train**) A read under a **row condition** — a statement whose `where` admits some rows of a source and not others
+(on `/query`, a named query's call, a branch's query) — answers `stats` that are its answer's: `rowsScanned` is the rows returned
+(`rowsReturned`), `segmentsAccessed` is 0 and `windowCompletionRows` is omitted. The scan's own counts are taken over every row of the
+segments and row groups it reads, rows the caller may not read included, and the segments and row groups it reads are chosen by keys
+and values of those rows too — so they told a caller whether a key or a value it may not read exists (a read of a hidden key scanned
+rows, a read of a key no row has scanned none). A read with no row condition keeps the scan's counts. `executionMs` is the server's
+time to answer and is not masked: it remains a timing channel.
+
 `stats.spilledBytes` is the bytes the query's joins (and, **MemExact, next train**, its group or distinct) wrote to temporary files when memory was short; it is omitted when nothing spilled.
 
 (**BL-035, 0.9.0**) **An [array column](../guides/array-columns.md)** is named in `types` by its array type (`"Double[]"`), and
@@ -2863,7 +2871,7 @@ Export **every row of one table** as column-batch frames, streamed while the sca
 
 **The rows are the caller's.** The route needs `read` on the table, and exports the rows the caller's `read` statements admit ([row conditions](../auth/authorization.md#row-conditions)): a caller who may read none gets the columns it asked for and zero rows, built and never scanned. An unknown table is `404 TABLE_NOT_FOUND`.
 
-**It is streamed, not held.** The server writes the frames while it reads the table, a batch at a time (tens of MB, sized to a quarter of the read path's memory ceiling), and states the row count and the statistics in the end frame. Such a read is **not refused** at the read path's memory ceiling (`503 MEMORY_BUDGET_EXCEEDED`, or `400 STATEMENT_TOO_LARGE`) or at `Aouda:Query:MaxResultRows`: both bound a result the server holds. A batch is sized from what the rows' frames actually cost — the first is one row group, so long strings are measured before they are batched — and the size only grows with what it meets: a table whose rows become much wider partway through can still pass the ceiling in one batch, and the read then ends with an error end frame (`STATEMENT_TOO_LARGE`, status 400, when that batch alone exceeds the ceiling; `MEMORY_BUDGET_EXCEEDED`, status 503, when other work held the memory). Frames are cut per row group (at most 65 536 rows, never past half the reader's 256 MB frame budget). `stats.rowsScanned` in the end frame is the rows the scan read (the rows of the row groups no statistic ruled out) and `executionMs` the time to the last frame. A string value over 16 MB fails the streamed read with an error end frame. (**MemExact, next train**) An export is always streamed: a column a frame cannot carry is refused `400 INVALID_COLUMN` up front (`columns`, above), where it used to make the read **held** instead — the whole table, up to `Aouda:Query:MaxResultRows`, held on the server.
+**It is streamed, not held.** The server writes the frames while it reads the table, a batch at a time (tens of MB, sized to a quarter of the read path's memory ceiling), and states the row count and the statistics in the end frame. Such a read is **not refused** at the read path's memory ceiling (`503 MEMORY_BUDGET_EXCEEDED`, or `400 STATEMENT_TOO_LARGE`) or at `Aouda:Query:MaxResultRows`: both bound a result the server holds. A batch is sized from what the rows' frames actually cost — the first is one row group, so long strings are measured before they are batched — and the size only grows with what it meets: a table whose rows become much wider partway through can still pass the ceiling in one batch, and the read then ends with an error end frame (`STATEMENT_TOO_LARGE`, status 400, when that batch alone exceeds the ceiling; `MEMORY_BUDGET_EXCEEDED`, status 503, when other work held the memory). Frames are cut per row group (at most 65 536 rows, never past half the reader's 256 MB frame budget). `stats.rowsScanned` in the end frame is the rows the scan read (the rows of the row groups no statistic ruled out) and `executionMs` the time to the last frame; (**Freeze-1, next train**) under a row condition, `rowsScanned` is the rows exported and `segmentsAccessed` 0, as for [a query answer](#the-answer) (the scan's counts include rows the caller may not read). A string value over 16 MB fails the streamed read with an error end frame. (**MemExact, next train**) An export is always streamed: a column a frame cannot carry is refused `400 INVALID_COLUMN` up front (`columns`, above), where it used to make the read **held** instead — the whole table, up to `Aouda:Query:MaxResultRows`, held on the server.
 
 ---
 
@@ -5330,6 +5338,13 @@ in the catalog — derived expressions, checks, transforms, references — but n
 each, rename the column, then re-create them by the new name. Before, the rename went through: a `filter` query over the renamed column
 answered an **empty** result and reported itself current, a query selecting it (or holding the whole row) went to `Error`, every call of
 a named query or mutation naming it failed `COLUMN_NOT_FOUND`, and a statement on it granted no row of the table.
+
+(**Freeze-1, next train**) A statement written while a column or table rename runs is ordered against it: the rename holds the auth
+database's writes of roles, principals, keys and the signup setting from its check of the statements to its change of the name, so a
+statement is either written first — and the rename is refused, naming it — or written after the new name is in place, and a role's,
+principal's or signup setting's write of a statement on the table by name then answers the `AUTH_STATEMENT_COLUMN_UNKNOWN` warning
+for the old column name. Such a write waits for the rename's check and its change of the name. Before, a statement written in that
+window named a column the table no longer had, with no warning, and granted no row of the table.
 
 A `type` change that converts values (a Tier 2 change, such as `String` to `Int32`) is refused before anything changes when a **live** value does not convert, or a null sits in a `NOT NULL` column — *Column 'w' on table 't' cannot change from String to Int32: the value 'xyz' (hot segment 3, row 2) does not convert. Every live value converts or the change is refused; nothing was changed.* A deleted row's old value does not count. While a coalesce or a tier move of the table runs past 60 s the change is refused `409 WRITE_CONFLICT` and can be sent again. (**MqConverge, next train**) A `type` change of a **primary-key column** also waits for the table's writes and flush in flight, up to 60 s each, and is refused the same way; and a write that read any column's old type before the change is refused `409 WRITE_CONFLICT` (nothing applied; retry it). See [Schema: column type changes](../guides/schema.md#schemadiffresultwarnings--unsupported-modifications).
 
