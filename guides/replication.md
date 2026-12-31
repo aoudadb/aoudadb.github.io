@@ -455,8 +455,9 @@ never held then read `TOKEN_EPOCH_SUPERSEDED` by their root, and the old primary
 
 A replica set is its configuration: `Aouda:ReplicaSet`, identical on every member. There are no join, leave or drain calls
 (`POST /admin/cluster/join`, `DELETE /admin/cluster/leave` and `POST /admin/cluster/drain/{nodeAddress}` answer `404`,
-`PATCH /admin/cluster/config` `405`); `--join` and `--role` refuse the start (`SETTING_REMOVED`), and a cluster record an older build saved
-in `_settings` is not read (`CLUSTER_RECORD_IGNORED` is logged).
+`PATCH /admin/cluster/config` `405`); `--join` and `--role` refuse the start (`SETTING_REMOVED`). (**Freeze-1, next train**: a cluster
+record an older build saved in `_settings` can no longer be met — the data-directory format refuses every older directory — so nothing
+looks for it and `CLUSTER_RECORD_IGNORED` is no longer logged.)
 
 - **To change the members, the heartbeat interval or the election timeout**, change the configuration on every member and restart them.
 - **To replace a member** (a lost disk, a new host): start the new one on an **empty** data directory under the set's configuration; it
@@ -474,6 +475,26 @@ Every member runs the same Aouda build. The election protocol, the stream protoc
 a peer of another version is refused by name (`ELECTION_PROTOCOL_REFUSED`, `STREAM_PROTOCOL_REFUSED found=… expected=…`) and a data
 directory of another format refuses the start (`DATA_DIRECTORY_FORMAT_REFUSED`). There is no rolling upgrade: upgrade every member
 together, and an existing data directory as [Upgrading](upgrading.md) says.
+
+**Version ranges (Freeze-1, next train).** From this release a member names, for every number the two replication ports compare, the
+lowest and highest version it speaks: on the stream port (protocol 11) the stream protocol, the WAL segment header and the data-directory
+format; on the election port (protocol 3) the election protocol. The other side answers with the highest version both speak, or refuses
+naming both ranges as `<min>-<max>`:
+
+```text
+STREAM_PROTOCOL_REFUSED found=12-13 expected=11-11
+ELECTION_PROTOCOL_REFUSED found=4 range=4-5 expected=3-3
+```
+
+In this release every range holds one value, so the behaviour is still exact match: **upgrade every member together**. What changes is
+that a later release can tell this one which versions it speaks, so a release after it *can* be rolled through a set one member at a
+time — if its notes and the [compatibility policy](../clients/compatibility.md) say it is. A member of 0.20.x is refused at its first
+message on either port: `STREAM_PROTOCOL_REFUSED found=10 expected=11-11` here (`found=11 expected=10` on the 0.20.x side), and
+`ELECTION_PROTOCOL_REFUSED found=2 expected=3-3`.
+
+**The root budget is a 1.0 limit.** A member holds at most **256** replicated databases, live and dropped (the status route's
+`rootBudget`): every election message carries each one, and the largest message at that budget fits the election port's frame. Raising
+it needs a new election protocol version, which the version range lets a later release take one member at a time.
 
 ## What a member reports
 
