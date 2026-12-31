@@ -45,8 +45,7 @@ Distribution and licensing in Aouda are product behavior, not packaging trivia.
 | Full capability completeness | `2.6 Capability coverage matrix` |
 | Current package/license metadata | `2.10 Configuration and settings reference` |
 | Install/run examples across SDKs and CLI | `2.11 API and CLI coverage reference`, `2.12 Scenario playbooks` |
-| Operational checks for packaging/distribution | `2.13 Operations and observability`, `2.15 Verification ledger` |
-| Known release/licensing gaps | `2.17 Testing gaps and proposed tests`, `2.18 Known gaps and undone work` |
+| Known release/licensing gaps | `2.18 Known gaps and undone work` |
 
 ### Role-based map
 
@@ -492,37 +491,6 @@ Suggested tuning sequence:
 | NuGet pack license warning/error | Mismatch between `PackageLicense*` and packaged file path | Verify `PackageLicenseFile` and packed file existence |
 | Local package consume fails missing dependencies | Feed missing transitive package or payload assumptions incorrect | Ensure required packages are in same feed; inspect nupkg contents |
 | Expecting unified auto client API but symbol missing | Code snapshot lacks `CreateClient` surface | Use explicit `AoudaEmbedded` / `AoudaClient` paths; track follow-up |
-
-## 2.15 Verification ledger
-
-Last verification date (UTC): `2026-04-01` (documentation evidence audit), with implementation command evidence from phase reports (`2026-03-22` to `2026-03-31`).
-
-| Verification scope | Command | Result | Date (UTC) | Notes |
-|---|---|---|---|---|
-| Embedded package packability and metadata | `dotnet pack src/Aouda.Embedded/Aouda.Embedded.csproj -c Release` | Pass (report evidence) | 2026-03-22 | P11 A/C reports include artifact verification |
-| CLI dev command integration behavior | `dotnet test tests/Aouda.Cli.Tests --verbosity minimal` | Pass (report evidence) | 2026-03-22 | Includes `DevServerIntegrationTests` |
-| Server compatibility after DevServerHost move | `dotnet test tests/Aouda.Server.Tests --verbosity minimal` | Pass (report evidence) | 2026-03-22 | Referenced in P13 report block |
-| Testing package build/distribution baseline | `dotnet build src/Aouda.Testing/Aouda.Testing.csproj` | Pass (report evidence) | 2026-03-22 | P13 report indicates clean build |
-| TypeScript package buildability | `npm run build` (in `aouda-client-ts`) | Pass (report evidence) | 2026-03-22 | From MIT licensing task report |
-
-## 2.16 Test coverage matrix
-
-| Capability | Test files / suites | Current status | Coverage strength | Notes |
-|---|---|---|---|---|
-| CLI dev distribution path | `tests/Aouda.Cli.Tests/DevServerIntegrationTests.cs` | Pass (historical report evidence) | Strong | Covers startup, API access, options, banner |
-| Embedded distribution open/create path | `tests/Aouda.Embedded.Tests/OpenDatabaseTests.cs`, `AoudaFactoryTests.cs`, `EmbeddedLifecycleTests.cs` | Pass with known skips in persistence area | Medium/Strong | Good for startup/runtime, persistence gap tracked |
-| Package metadata stability (C# artifacts) | Build/pack command evidence in P11 reports | Pass | Medium | Mostly command-level verification rather than manifest diff tests |
-| Testing package consumption | `tests/Aouda.Testing.Tests/*` | Pass (report evidence) | Medium/Strong | Validates in-process server test ergonomics |
-| TypeScript package baseline | `aouda-client-ts/tests/*` + build scripts | Pass (report evidence) | Medium | Strong functional tests in TS repo, no publish-contract test matrix yet |
-
-## 2.17 Testing gaps and proposed tests
-
-| Gap | Why it matters | Proposed test | Priority |
-|---|---|---|---|
-| No automated test asserting package license metadata parity against policy matrix | Prevents silent license drift across artifacts | Add metadata snapshot test that parses generated nuspec/package.json and compares expected license mode per artifact | High |
-| No CI assertion for "unified auto client mode intentionally absent/present" | Avoids doc/code drift around B.3/D.2 capability | Add symbol-presence contract test on `Aouda.Embedded` public API and fail on unexpected disappearance/appearance without doc update | Medium |
-| No packaged-footprint regression test for Abstractions | BL-032 is high-impact for dependency hygiene | Add nupkg content test to track size and DLL inventory; gate on expected minimal set after BL-032 | High |
-| No end-to-end release rehearsal test across NuGet + npm + tool | Distribution failures often cross artifact boundaries | Add release-candidate pipeline that packs all artifacts and runs smoke install in sample apps | Medium |
 
 ## 2.18 Known gaps and undone work
 

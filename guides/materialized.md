@@ -92,7 +92,6 @@ What is different in Aouda vs many systems:
   - Unified table semantics: materialized results are regular catalog tables.
 - Scope boundaries:
   - This functionality does not currently provide JOIN-based materialized queries: a spec with `joins` is refused `400 QUERY_SHAPE_NOT_MAINTAINABLE` at `/spec/joins` (BL-010).
-  - This functionality does not currently resolve the known MQ result-table duplicate-row bug after flush (P11 handoff).
 
 ### 2.1.3 Defining a materialized query: a spec, and the kind the server derives {#defining-a-materialized-query}
 
@@ -326,7 +325,6 @@ read whole too: its part below the horizon is computed from the source ([2.11e](
 | Engine internals and critical paths | `2.8 How Aouda implements it` |
 | Full settings and defaults | `2.10 Configuration and settings reference` |
 | API parity and missing surfaces | `2.11 API and CLI coverage reference` |
-| What is verified now | `2.15 Verification ledger`, `2.16 Test coverage matrix` |
 | Current known limits and backlog items | `2.18 Known gaps and undone work` |
 | How do I keep only the recent candles, and what does a read of older ones do? | [`2.11e Windows`](#windows) (**Horizon, 0.5.0**) |
 
@@ -674,7 +672,6 @@ the source answers it.
 | FirstPerKey maintainer/runtime | Yes | No | No | BL-187; a `pick` of one row ordered ascending | The least order value per key, not chronological first-arrival |
 | TopNPerGroup maintainer/runtime | Yes | No | No | BL-187; a `pick` of `n` rows; working set in memory | Query the result table by name; no planner auto-route. Source must have a PK. |
 | HTTP/TS API for MQ lifecycle management | Yes | No | No | `MaterializedQueriesController`; P16 SH2; C# `MaterializedQueriesApi.CreateAsync`; TS `materializedQueries.create(name, spec, options)` | Create from a spec, drop, list, status, refresh |
-| Correct no-duplicate result-table reads after flush | No | Yes | No | P11 R8 handoff report | Known engine bug |
 | `first` / `last` aggregate functions with ordering | Yes | No | No | P28 S2, `AggregateMaintainer` | Enables OHLC candle patterns; an `orderBy` of one column; the source's key breaks an order tie ([2.7](#27-core-concepts-and-mental-model)) |
 | Derived time-bucket group-by expressions | Yes | No | No | P28 S2, `TimeBucketTruncator` | `dateTrunc` of a column: `minute`, `hour`, `day`, `week`, `month`, `year`; a bucket's output is a `Timestamp` |
 | Explicit on-demand MQ rebuild | Yes | No | No | P31 S1, `engine.RefreshMaterializedQueryAsync(name, ct)` | Shadow-build; result readable with stale data throughout; state `Rebuilding` → `Ready` |
@@ -2805,7 +2802,6 @@ Suggested tuning sequence:
 | A filter MQ does not answer a read whose constant looks the same | A filter result answers a read only when the read's constant **is** the filter's, as a value of the column's type: a `Double` as doubles (`0.3` is not `0.30000000000000004`, `0` is not `1e-40`), an integer, `Timestamp` or `Date` as exact 64-bit integers (a filter written `1e18` is not an integer and does not route), a `Bool`, a `String` (by `eq`) or a `Guid` by value; any other column type does not route | Write the filter's constant as the reads write it. Up to 0.17.1 the two were compared as decimals: a result `d eq 0` answered `d eq 1e-40` with no row, `d lt 0.3` answered `d lt 0.30000000000000004` without a row, and `d gt 1e29` answered `500` |
 | Base query does not auto-route | No compatible MQ, MQ not ready, or predicate/shape mismatch ([the rules](#routing-a-read-to-a-maintained-result): one source, no `joins`, no row rule on the caller, a source without retention, not a windowed or a top-N result) — or (**ColumnarRead S18, 0.3.0**) the MQ is stale, has updates queued, or has not yet incorporated the newest writes (under a continuous write load it often has not), or the database has no WAL | Use `ExplainRoutingAsync` and inspect the router's conditions; `stats.routedTo` says when a read was routed. A read that goes to the table returns the same answer |
 | MQ result update lag spikes | Async queue pressure or maintainer exceptions | Check queue/lag/error counters and consider `Sync` for critical flows |
-| Duplicate rows after compaction/flush on MQ result table | Known unresolved engine bug from P11 R8 | Track/fix through P11 handoff; do not relax correctness assertions |
 | A create is refused `400 QUERY_SHAPE_NOT_MAINTAINABLE` | The spec is none of the shapes a result maintains (a `joins`, `having`, `distinct`, `orderBy`, `limit`, `params`, an aggregate with no `group.by`, a pick ordered by two columns, …); the error's `path` names the stage, `/spec/<stage>` | Write the query as one of the five shapes ([2.1.3](#defining-a-materialized-query)); read the result with the `orderBy` and the page you want |
 | A create is refused `400 QUERY_FORM_RETIRED` naming `sourceTable`, `type`, `config`, `configJson` or `version` | The body is the earlier shape (a type and a config) | Send `{name, spec, window?, currency?}`; the server derives the type |
 | Subscription loops or floods unexpectedly | Incorrect result-table re-routing would cause loops, but guard prevents this | Confirm `_catalog.Exists(tableName)` guard remains intact and unmodified |
@@ -2815,45 +2811,8 @@ Suggested tuning sequence:
 | A result's `storageTemperature` reverted after a schema change | Changing a definition at the same name is a **destructive replace** — drop then create | Re-apply the table policy, or declare the temperature in `storage` where the schema carries it |
 | `writeAmplification` well above `1.0` on an `aggregate` | Bucket too fine for the arrival rate, or a rebuild firing repeatedly | Coarsen the bucket, or check `rebuildSourceRowsScanned` for a rebuild loop. [2.11d](#amplification) |
 
-## 2.15 Verification ledger
-
-Last verification date (UTC): `2026-03-31`.
-
-| Verification scope | Command | Result | Date (UTC) | Notes |
-|---|---|---|---|---|
-| Engine API MQ feature suites | `dotnet test tests/Aouda.Engine.Api.Tests --no-build --filter "FullyQualifiedName~MaterializedQueryApiTests|FullyQualifiedName~LatestPerKeyApiTests|FullyQualifiedName~AggregateApiTests|FullyQualifiedName~FilterApiTests|FullyQualifiedName~MaterializedQueryAutoRoutingTests|FullyQualifiedName~IncrementalUpdateSubscriptionTests" --verbosity minimal` | Pass (`99/99`) | 2026-03-31 | Covers create/build/update/routing flows |
-| Storage-layer MQ tests | `dotnet test tests/Aouda.Engine.Storage.Tests --no-build --filter "FullyQualifiedName~Materialized" --verbosity minimal` | Pass (`267/267`) | 2026-03-31 | Covers maintainers/catalog/store/subscription manager internals |
-| Query matcher/routing logic | `dotnet test tests/Aouda.Engine.Query.Tests --no-build --filter "FullyQualifiedName~MaterializedQueryMatcherTests" --verbosity minimal` | Pass (`21/21`) | 2026-03-31 | Confirms matcher contract and routing eligibility logic |
-| .NET client streaming MQ subscription tests | `dotnet test tests/Aouda.Client.Tests --no-build --filter "FullyQualifiedName~MaterializedQuerySubscriptionApiTests" --verbosity minimal` | Pass (`2/2`) | 2026-03-31 | Confirms standard table subscription path for MQ result names |
-| TypeScript streaming subscription tests | `npm test -- tests/streaming/subscription.test.ts` (in `../aouda-client-ts`) | Pass (`5/5`) | 2026-03-31 | Confirms TS subscribe flow behavior and message handling |
-| Known unresolved correctness issue | `tests/Aouda.Engine.Api.Materialized.Tests/MaterializedQueryFlushIntegrationTests.cs` (tracked via P11 report) | Fail (known bug) | 2026-03-31 | Duplicate-row bug after flush; engine fix pending |
-
-## 2.16 Test coverage matrix
-
-| Capability | Test files / suites | Current status | Coverage strength | Notes |
-|---|---|---|---|---|
-| Core lifecycle (create/drop/status/list) | `MaterializedQueryApiTests.cs`, `CompactionIntegrationTests.cs` | Pass | Strong | Includes restart/drop and status behavior |
-| Latest-per-key pattern | `LatestPerKeyApiTests.cs`, `LatestPerKeyMaintainerTests.cs` | Pass | Strong | Includes incremental behavior and rebuild-related checks |
-| Aggregate pattern | `AggregateApiTests.cs`, `AggregateMaintainerTests.cs` | Pass | Medium/Strong | Strong on core behavior; BL-019 signals deeper grouping edge cases |
-| Filter pattern | `FilterApiTests.cs`, `FilterMaintainerTests.cs` | Pass | Strong | Includes insert/update/delete maintenance paths |
-| Subscription manager queue/routing | `IncrementalUpdateSubscriptionTests.cs`, `MaterializedQuerySubscriptionManager*.cs`, `MaterializedQueryUpdateQueueTests.cs` | Pass | Strong | Includes sync/async routing and queue mechanics |
-| Auto-routing and matcher | `MaterializedQueryAutoRoutingTests.cs`, `MaterializedQueryMatcherTests.cs` | Pass | Strong | Includes route/miss conditions and bypass behavior |
-| Streaming subscription to MQ result | `MaterializedQuerySubscriptionApiTests.cs`, `../aouda-client-ts/tests/streaming/subscription.test.ts` | Pass | Medium | Good protocol-path coverage; TS tests are transport-level, not full server E2E |
-| Flush correctness (no duplicates) | `MaterializedQueryFlushIntegrationTests.cs` | Fail (known bug) | Weak (currently red) | P11 handoff explicitly tracks unresolved engine issue |
-
-## 2.17 Testing gaps and proposed tests
-
-| Gap | Why it matters | Proposed test | Priority |
-|---|---|---|---|
-| No passing guardrail test for "no duplicate rows after flush" | Correctness regression risk on production read paths | Keep strict `MaterializedQueryFlushIntegrationTests` assertions and fix engine path | High |
-| No HTTP API contract tests for MQ lifecycle endpoints | Management API gap remains opaque | Add server contract tests when endpoints are implemented | Medium |
-| Limited long-run stress tests for async queue saturation | Backpressure behavior can regress under bursty writes | Add deterministic load test asserting queue/lag/drop/error counters | Medium |
-
 ## 2.18 Known gaps and undone work
 
-- BL-019 (open):
-  - MQ result-table query path can return duplicate rows after flush/compaction in specific scenarios.
-  - User impact: strict correctness expectations for some flush-integration scenarios are not yet met.
 - BL-010 (open):
   - JOIN-based materialized queries are not supported: a spec with `joins` is refused `QUERY_SHAPE_NOT_MAINTAINABLE` at `/spec/joins`.
   - User impact: multi-table precomputation requires manual denormalized source table or other workarounds.

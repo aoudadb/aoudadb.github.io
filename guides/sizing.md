@@ -469,18 +469,6 @@ materialized query stays in `Error` until it is refreshed. Start the host with `
 An insert is cheap; what it costs you is the materialized queries over its table, which are brought
 up to date with every commit. Size for the queries, not for the insert.
 
-Measured on the reference benchmark — four cores, insert-many into a trade table in batches of 2,000,
-nine queries over it (six aggregates, a latest-per-key, two top-Ns over an aggregate's result):
-
-| Offered rate | Held | CPU per million rows | Query lag / staleness p99 |
-|---|---|---|---|
-| 10,000 rows/s | yes | ~80 CPU-s | < 0.1 s |
-| 50,000 rows/s | in one of two runs (~40,000 rows/s achieved otherwise) | 67–73 CPU-s | ~0.1 s |
-
-The 50,000 rows/s row is **ColumnarMerge S11 / S11b (0.2.0)**; before it, the same rate was accepted while the
-queries fell ~34 s behind during the burst. (**WorkloadCore S09, 0.3.0**) Both rows were measured with the insert maintaining its queries
-inside its own commit, which is removed (next bullet).
-
 - **The queries follow the insert, off its commit (**WorkloadCore S09, 0.3.0**).** An insert hands its change batch to its
   queries' maintainers at the commit and returns; they apply it in the background, so right after an insert its
   queries may be a moment behind (read with its consistency token to wait for them). A rate above what the queries

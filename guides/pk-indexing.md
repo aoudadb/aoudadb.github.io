@@ -37,7 +37,6 @@ If your question is "What is implemented vs missing?", jump to:
 | Operational playbooks | 2.12 |
 | Monitoring and diagnostics | 2.13 |
 | Symptom-based troubleshooting | 2.14 |
-| Verification and test coverage | 2.15, 2.16 |
 | Known gaps and backlog pointers | 2.18 |
 
 ---
@@ -411,37 +410,6 @@ Recovery expectations:
 | Strict table has `L3Keymap.Built = false` | No sealed segments yet, or keymap load/build failed | Flush data, verify `pk_keymap.dat/.idx` files, inspect warnings. |
 | Large RAM use in PK structures | L2/L1 fractions too high for deployment budget | Tune `MaxHotKeyCacheFraction` / `MaxSparsePkIndexFraction`. |
 | Unexpected in-batch duplicate exception in BestEffort | BestEffort does not bypass within-batch duplicate check | Deduplicate batch before insert. |
-
----
-
-## 2.15 Verification ledger
-
-| Verification scope | Command | Result | Date (UTC) | Notes |
-|---|---|---|---|---|
-| Pk uniqueness engine integration | `dotnet test tests/Aouda.Engine.Api.Tests --filter "FullyQualifiedName~PkUniquenessIntegrationTests" --verbosity minimal` | Pass | 2026-05-19 | Policy behavior and diagnostics shape. |
-| Migration gate behavior | `dotnet test tests/Aouda.Engine.Api.Tests --filter "FullyQualifiedName~PkUniquenessMigrationGateTests" --verbosity minimal` | Pass | 2026-05-19 | Phase gate strict/log behavior. |
-| L3 keymap storage/index behavior | `dotnet test tests/Aouda.Engine.Storage.Tests --filter "FullyQualifiedName~L3KeyMapTests" --verbosity minimal` | Pass | 2026-05-19 | File format, lookup behavior, seal policy. |
-
----
-
-## 2.16 Test coverage matrix
-
-| Capability | Test files / suites | Current status | Coverage strength | Notes |
-|---|---|---|---|---|
-| Policy enforcement paths | `tests/Aouda.Engine.Api.Tests/PkUniquenessIntegrationTests.cs` | Pass | Strong | Covers strict/recent/best-effort behavior. |
-| Migration strict gate behavior | `tests/Aouda.Engine.Api.Tests/PkUniquenessMigrationGateTests.cs` | Pass | Strong | Covers phase gate semantics. |
-| L2 frozen/batch pin semantics | `tests/Aouda.Engine.Storage.Tests/Index/PkUniquenessRegressionTests.cs` | Pass | Strong | Freeze-window and eviction safety behavior. |
-| L1 sparse index including EF | `tests/Aouda.Engine.Storage.Tests/Index/SparsePkIndexTests.cs`, `SparsePkIndexEliasFanoTests.cs` | Pass | Strong | Includes the refusal of v1 / v2 files (**BL-980, 0.4.0**). |
-| L3 keymap files and lookup | `tests/Aouda.Engine.Storage.Tests/Index/L3KeyMapTests.cs` | Pass | Strong | Includes corruption and truncation guards. |
-
----
-
-## 2.17 Testing gaps and proposed tests
-
-| Gap | Why it matters | Proposed test | Priority |
-|---|---|---|---|
-| End-to-end HTTP/admin diagnostics path | PK diagnostics are engine-level; operational users often consume HTTP | Add server integration tests once diagnostics endpoint is defined | Medium |
-| Large-scale preload latency characterization | Startup behavior at very large PK tables needs explicit SLA evidence | Add benchmark/integration test for preload time and memory at target scales | Medium |
 
 ---
 

@@ -66,7 +66,6 @@ Partitioning and multitenancy exist to make a single Aouda deployment practical 
 |---|---|
 | App developer | `2.3`, `2.11`, `2.12` |
 | Platform operator / DBA | `2.10`, `2.13`, `2.14`, `2.18` |
-| SDK maintainer (.NET/TS) | `2.11`, `2.16`, `2.17` |
 
 ## 2.3 Defaults and zero-config behavior
 
@@ -957,30 +956,6 @@ Suggested tuning sequence:
 | A named artifact returns `404 NOT_FOUND` to a user token, but exists in the catalog export | On the data-plane listener a permission denial is deliberately masked as "not found", so callers cannot enumerate artifacts | Read the **server** log: it records the real denial reason, code and subject for every masked 404. Grant the caller access — re-deploying the artifact will not change it |
 | A named query deploys fine, then every `subscribe` fails with `PARTITION_FILTER_REQUIRED` — but a backend's key works | The table is partitioned and the definition binds no partition key (the caller's `execute` statement does not count). The backend's own call sets the waiver (`cross_partition_access` on a named subscribe), which waives the guard, so it hides the gap; the browser tier cannot send the flag | First ask whether the table clears [the partitioning rule](#should-this-table-have-a-partition-key-p45) — on a membership or roster table it usually does not, and dropping `partitionKey` removes the guard outright. Otherwise bind the key in the definition as a parameter, with an `execute` statement whose `where` pins it to the caller (a statement alone does not satisfy the guard since Query-3). See [live subscriptions on a partitioned table](#live-subscriptions-on-a-partitioned-table) |
 | An unconditional read is not in the audit log | The table is not row-scoped (no statement of the auth database restricts it), the caller's statement has a `where`, the request was refused first, or the audit write failed (best-effort; check the server log) | Read the action `unconditional_access` in the governing auth database's `_audit_log`; a conditional statement, or a table nothing restricts, writes none |
-
-## 2.15 Verification ledger
-
-Last verification date (UTC): `2026-09-10`.
-
-| Verification scope | Command | Result | Date (UTC) | Notes |
-|---|---|---|---|---|
-| Partition query enforcement behavior | N/A (test evidence referenced) | Not run in this doc pass | 2026-03-31 | Covered by `TableQueryPartitionTests` and `PartitionEnforcementIntegrationTests` |
-| Multi-database lifecycle/isolation scenarios | N/A (test evidence referenced) | Not run in this doc pass | 2026-03-31 | Covered by P7 scenario report and multi-db testing suites |
-
-## 2.16 Test coverage matrix
-
-| Capability | Test files / suites | Current status | Coverage strength | Notes |
-|---|---|---|---|---|
-| Partition key filter enforcement and the cross-partition flag | `tests/Aouda.Engine.Api.Read.Tests/TableQueryPartitionTests.cs`, `tests/Aouda.Server.Tests/PartitionEnforcementIntegrationTests.cs` | Pass (historical/phase evidence) | Strong | Covers required-filter and cross-partition execution paths |
-| Partition storage path behavior (including nested paths) | `tests/Aouda.Server.Tests/NestedPartitionIntegrationTests.cs` | Pass (historical/phase evidence) | Medium/Strong | Validates nested partition routing semantics |
-| Multi-database lifecycle and isolation scenarios | `tests/Aouda.Testing.Tests/AoudaTestServer_MultiDatabase.cs` + P7 scenario report | Pass (historical/phase evidence) | Medium/Strong | Covers create/list/drop/isolation/recovery classes of behavior |
-| Protocol serialization for database-scoped messages | `tests/Aouda.Protocol.Tests/SerializationTests.cs` | Pass (historical/phase evidence) | Medium | Verifies DTO field serialization contracts |
-
-## 2.17 Testing gaps and proposed tests
-
-| Gap | Why it matters | Proposed test | Priority |
-|---|---|---|---|
-| Retrospective migration phase-2 strategy behavior not covered end-to-end | Operators may assume Eager/Blocking are fully active | Add strategy-specific integration tests once those paths are fully wired | Medium |
 
 ## 2.18 Known gaps and undone work
 

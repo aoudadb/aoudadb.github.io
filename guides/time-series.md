@@ -473,38 +473,6 @@ Suggested tuning sequence:
 | Rows under a table's `data/_delta/` are missing after upgrading | An older build left them there; delta segments are removed and that directory is no longer read (**ColumnarRead, 0.3.0**) | Before upgrading, check each table for a non-empty `data/_delta/`: this build does not read it |
 | TS createTable cannot set partition storage | Type surface gap | Use HTTP or .NET path for now; track parity follow-up |
 
-## 2.15 Verification ledger
-
-Last verification date (UTC): `2026-03-31`.
-
-| Verification scope | Command | Result | Date (UTC) | Notes |
-|---|---|---|---|---|
-| Server API cluster and partition function integration | `dotnet test tests/Aouda.Server.Tests --no-build --filter "FullyQualifiedName~ClusterColumnIntegrationTests|FullyQualifiedName~PartitionFunctionIntegrationTests" --verbosity minimal` | Pass (`40/40`) | 2026-03-31 | Covers create-table validation and protocol path |
-| Storage engine clustering/time-series core | `dotnet test tests/Aouda.Engine.Storage.Tests --no-build --filter "FullyQualifiedName~ClusterSorterTests|FullyQualifiedName~SortOnSealIntegrationTests|FullyQualifiedName~ManifestSerializerTests|FullyQualifiedName~RetrospectivePartitioningTests" --verbosity minimal` | Pass (2026-03-31 run, which also included since-deleted delta/routing suites) | 2026-03-31 | Covers sorter, manifests, migration |
-| Engine API partition query integration | `dotnet test tests/Aouda.Engine.Api.Tests --no-build --filter "FullyQualifiedName~PartitionKeyExtractorTests|FullyQualifiedName~TableQueryPartitionTests" --verbosity minimal` | Pass (2026-03-31 run, which also included since-deleted delta/flush-routing suites) | 2026-03-31 | Covers partition key extraction and partitioned queries |
-| Catalog persistence for cluster/function metadata | `dotnet test tests/Aouda.Engine.Catalog.Tests --no-build --filter "FullyQualifiedName~CatalogPersistenceTests|FullyQualifiedName~PartitionFunctionTests|FullyQualifiedName~ClusterColumnTests" --verbosity minimal` | Pass (`43/43`) | 2026-03-31 | Ensures persisted metadata survives read/write cycle |
-| TypeScript client table/schema surface | `npm test -- tests/tables.test.ts tests/schema/snapshots.test.ts` (in `../aouda-client-ts`) | Pass (`48/48`) | 2026-03-31 | Confirms TS table API and schema snapshots |
-
-## 2.16 Test coverage matrix
-
-| Capability | Test files / suites | Current status | Coverage strength | Notes |
-|---|---|---|---|---|
-| Cluster order declaration and validation | `ClusterColumnIntegrationTests.cs`, `ClusterColumnTests.cs` | Pass | Strong | Covers schema and API validation paths |
-| Partition function extraction/compatibility | `PartitionFunctionIntegrationTests.cs`, `PartitionFunctionTests.cs`, `PartitionKeyExtractorTests.cs` | Pass | Strong | Covers function parsing and key generation |
-| Sort-on-seal behavior | `SortOnSealIntegrationTests.cs`, `ClusterSorterTests.cs` | Pass | Strong | Includes row reordering and conditions |
-| Segment manifest serialization | `ManifestSerializerTests.cs`, `CatalogPersistenceTests.cs` | Pass | Medium/Strong | Focused on metadata correctness and compatibility |
-| Segment / row-group skipping from statistics | `ColumnarRead/ReadRuleOracle*Tests.cs`, `ColumnarRead/ReadFuzzTests.cs`, `HotSegmentClusterStatsTests.cs` (`SegmentPrunerTests.cs` is deleted (**ColumnarRead, 0.3.0**)) | Pass (existing) | Strong | Every skipping rule has an oracle case against an unpruned read |
-| Retrospective partitioning (manual route) | `RetrospectivePartitioningTests.cs` | Pass | Medium | The migration workers and `EagerBlockingMigrationTests.cs` were removed (**WorkloadCore S17, 0.3.0**) |
-| Schema apply/export handling for cluster/partition functions | `SchemaApplyEngineTests.cs`, `SchemaExporterTests.cs`, `SchemaDiffEngineTests.cs` | Pass (existing) | Medium | Confirms schema model handling boundaries |
-
-## 2.17 Testing gaps and proposed tests
-
-| Gap | Why it matters | Proposed test | Priority |
-|---|---|---|---|
-| No end-to-end HTTP contract test for advanced partition options absence | Prevents accidental assumption that sort/cache/migration knobs are public | Add server contract test asserting unknown fields are ignored/rejected as intended | High |
-| Limited explicit tests around metadata cache policy switching by table policy | Cache policy drift can impact performance and memory | Add integration test toggling `MetadataCaching` and asserting cache behavior counters | Medium |
-| Missing cross-surface parity test (.NET create with advanced options -> API readback expectations) | Users need clarity on what is and is not visible through API | Add parity test verifying advanced options behavior while API omits unsupported fields | Medium |
-
 ## 2.18 Known gaps and undone work
 
 - Public surface gaps:

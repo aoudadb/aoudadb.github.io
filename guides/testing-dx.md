@@ -18,7 +18,6 @@ If your question is "What is implemented vs missing?", jump to:
 - `2.4 Availability status`
 - `2.6 Capability coverage matrix`
 - `2.11 API and CLI coverage reference` (including missing API matrix)
-- `2.15 Verification ledger`
 - `2.18 Known gaps and undone work`
 
 ---
@@ -52,7 +51,6 @@ Aouda treats developer testing flow as product surface, not only internal engine
 | Every option/setting and where set | `2.10 Configuration and settings reference` |
 | API and CLI surfaces (and gaps) | `2.11 API and CLI coverage reference` |
 | Practical workflows | `2.12 Scenario playbooks` |
-| What was actually verified recently | `2.15 Verification ledger` |
 | Current limitations and deferred work | `2.18 Known gaps and undone work` |
 
 ### Role-based map
@@ -60,7 +58,6 @@ Aouda treats developer testing flow as product surface, not only internal engine
 | Role | Start with |
 |---|---|
 | App developer (.NET) | `2.11 API and CLI coverage reference`, `2.12 Scenario playbooks` |
-| App developer (TypeScript) | `2.11 API and CLI coverage reference`, `2.17 Testing gaps and proposed tests` |
 | CI/operator | `2.10 Configuration and settings reference`, `2.13 Operations and observability` |
 | SDK maintainer | `2.6 Capability coverage matrix`, `2.11 API and CLI coverage reference`, `2.18 Known gaps and undone work` |
 
@@ -490,39 +487,6 @@ Suggested tuning sequence:
 | `aouda-test` exits `2` | Infrastructure/startup error | Validate server path/port/data dir, then rerun with `--verbose` |
 | Benchmark compare fails unexpectedly | Baseline stale or different machine profile | Rebaseline intentionally and keep environment consistent |
 | TS tests cannot spin in-process Aouda server | No TS equivalent of `Aouda.Testing` | Use external `aouda start` in test lifecycle or .NET bridge harness |
-
-## 2.15 Verification ledger
-
-Last verification date (UTC): `2026-04-01` (package tests); supplementary source audit `2026-05-22`.
-
-| Verification scope | Command | Result | Date (UTC) | Notes |
-|---|---|---|---|---|
-| `Aouda.Testing` package suite | `dotnet test tests/Aouda.Testing.Tests/Aouda.Testing.Tests.csproj --no-build --verbosity minimal` | Pass (`31/31`) | 2026-04-01 | Confirms lifecycle, auth, ephemerality, fixture paths |
-| `Aouda.TestHarness` suite | `dotnet test tests/Aouda.TestHarness.Tests/Aouda.TestHarness.Tests.csproj --no-build --verbosity minimal` | Fail (multiple) | 2026-04-01 | Repeated `SETUP_REQUIRED` and CLI/assert failures in current branch; run eventually hung after failures |
-| TypeScript client package test surface (documentation/code evidence) | `npm run test` (repo command; not rerun in this verification pass) | Not run in this pass | 2026-04-01 | Existing tests in `aouda-client-ts/tests/*.test.ts` provide broad API contract coverage |
-
-## 2.16 Test coverage matrix
-
-| Capability | Test files / suites | Current status | Coverage strength | Notes |
-|---|---|---|---|---|
-| In-process server lifecycle and health | `tests/Aouda.Testing.Tests/AoudaTestServer_BasicLifecycle.cs` | Pass | Strong | Includes start/stop, base URL, zero-db validation |
-| Auth bootstrap keys and OIDC authority | `AoudaTestServer_AuthEnabled.cs` | Pass | Strong | Includes success and error paths |
-| Engine-direct auth helper correctness | `AoudaTestServer_AuthHelpers.cs` | Pass | Strong | Includes invalid credential and protected endpoint acceptance |
-| Ephemeral/persistent data path semantics | `AoudaTestServer_Ephemerality.cs` | Pass | Strong | Confirms auto-delete and persistent-path retention |
-| Multi-database test server behavior | `AoudaTestServer_MultiDatabase.cs` | Pass | Medium/Strong | Includes mixed auth/no-auth paths |
-| xUnit fixture adapter contract | `AoudaTestFixture_xUnit.cs` | Pass | Medium | Validates inherited lifecycle pattern |
-| Harness CLI/run orchestration | `tests/Aouda.TestHarness.Tests/*` | Failing in current run | Medium | Substantial test set exists; branch currently has setup-mode related failures |
-| TS client admin/table contract calls | `../aouda-client-ts/tests/admin.test.ts`, `tables.test.ts`, others | Not run in this pass | Medium/Strong | Extensive mocked transport contract tests |
-
-## 2.17 Testing gaps and proposed tests
-
-| Gap | Why it matters | Proposed test | Priority |
-|---|---|---|---|
-| No TypeScript equivalent integration helper for in-process Aouda server | Limits parity for TS-first apps; extra CI friction | Create TS test utility package or documented harness script wrapper around `aouda start` with auto lifecycle | High |
-| Harness suite currently sensitive to setup-mode state in branch validation runs | Can hide true regressions behind infra/auth gating noise | Add explicit setup-mode fixture bootstrap in harness tests and dedicated guard test asserting non-setup mode before scenario run | High |
-| No explicit cross-SDK end-to-end test using same live server fixture (.NET + TS) | Protocol parity drift can go unnoticed | Add CI scenario: start server once, run targeted .NET and TS API smoke tests against same DB | Medium |
-| Fixture adapter surface lacks direct compile-time xUnit interface implementation in base package | New users can misread pattern and misconfigure fixtures | Add analyzer/doc test that enforces "derived fixture must implement `IAsyncLifetime`" with sample package template | Medium |
-| Verification ledger partly manual and branch-dependent | Risk of stale docs and false confidence | Add scripted doc-verification command set and CI artifact publication | Medium |
 
 ## 2.18 Known gaps and undone work
 

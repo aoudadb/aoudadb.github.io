@@ -723,45 +723,6 @@ Suggested tuning sequence:
 | Open refused with a `JsonException` loading an empty `wal/slots.json` after a clean close, or over an empty materialized-query `definition.json` after two coalescing-window changes at once or a cancelled one | Fixed (**BL-933, BL-935, 0.3.0**): two writers' saves of one file could overlap through a shared temp file and leave it empty. Every file an open reads is now written whole (its own temp file, fsync, rename, directory fsync), one writer at a time | Upgrade. A database already left that way: restore from a backup. An empty or unreadable slot file is still refused at open — it is a bug if it happens, not a state to tolerate |
 | PITR target fails | Window closed (write volume since last backup, or archive gap); backup not PITR-eligible (`walPosition` 0); or target at/before backup `createdUtc` | Take a newer backup, enable archiving, or pick a later `targetTime`. Exact restore (no `targetTime`) is unaffected |
 
-## 2.15 Verification ledger
-
-Last verification date (UTC): `2026-03-31` (doc synthesis pass uses task-report command evidence plus code/test cross-check).
-
-| Verification scope | Command | Result | Date (UTC) | Notes |
-|---|---|---|---|---|
-| Hot segment persistence + restart semantics | `dotnet test tests/Aouda.Engine.Storage.Tests --filter "FullyQualifiedName~HotSegmentPersistenceTests" --verbosity minimal` | Pass (per P3 Task7 report) | 2026-01-xx | Covers restart + file integrity path |
-| Backup manifest engine package | `dotnet test tests/Aouda.Engine.Storage.Tests --filter "FullyQualifiedName~BackupManifest" --verbosity minimal` | Pass (per Task D1 report) | 2026-01-28 | Manifest/hash coverage |
-| Incremental backup orchestration | `dotnet test tests/Aouda.Engine.Storage.Tests --filter "FullyQualifiedName~BackupEngine" --verbosity minimal` | Pass (35 tests in report) | 2026-01-29 | Includes parallel and integration paths |
-| Backup lifecycle retention/GC | `dotnet test tests/Aouda.Engine.Storage.Tests --filter "FullyQualifiedName~Lifecycle" --verbosity minimal` | Pass (42 tests in report) | 2026-01-29 | Dry-run/execute + safety checks |
-| WAL archive worker | `dotnet test tests/Aouda.Engine.Storage.Tests --filter "FullyQualifiedName~WalArchiveWorker" --verbosity minimal` | Pass (report indicates 66+ coverage) | 2026-02-02 | Archive cycle, cleanup, slot update |
-| Per-database WAL replication | `dotnet test tests/Aouda.Engine.Replication.Tests --verbosity minimal` | Pass (`497/497` per report) | 2026-02-17 | Includes v2 per-db protocol tests |
-| Server config + DB create options | `dotnet test tests/Aouda.Server.Tests --filter "FullyQualifiedName~ConfigurationIntegrationTests" --verbosity minimal` | Pass (suite targeted in phase work) | 2026-02-xx | Confirms config binding/validation paths |
-| TS database API bindings | `npm test -- tests/databases.test.ts` (in `../aouda-client-ts`) | Pass (phase-level client coverage) | 2026-02-xx | Confirms create/list/get/drop API contracts |
-
-## 2.16 Test coverage matrix
-
-| Capability | Test files / suites | Current status | Coverage strength | Notes |
-|---|---|---|---|---|
-| Catalog persistence round-trip | `CatalogPersistenceTests.cs`, `CatalogWalTests.cs` | Pass | Strong | Snapshot + catalog WAL paths |
-| Restart + WAL replay correctness | `EndToEndRestartTests.cs`, `WalReplayDriverTests.cs`, `WalCheckpointIntegrationTests.cs` | Pass | Strong | Core durability behavior |
-| WAL retention and lifecycle | `WalRetentionTests.cs`, slot/lifecycle tests from P4/P6 packages | Pass | Medium/Strong | Good functional coverage |
-| Table-name directory storage | P6 Task4 report-linked tests + `TablePathValidatorTests.cs` | Pass | Strong | Path validation and directory lookup |
-| Per-table durability control | `TableDurabilityTests.cs`, `TableDurabilityPersistenceTests.cs` | Pass | Strong | Override + inheritance + persistence |
-| Backup engine | `BackupEngineTests.cs`, `BackupEngineParallelTests.cs`, `BackupEngineIntegrationTests.cs`, `BackupEngineSlotTests.cs` | Pass | Strong | Full/incremental/slot semantics |
-| Restore + PITR | `RestoreIntegrationTests.cs`, `Bl186S06PitrRecoveryPathTests.cs`, `Bl186S07PitrHttpTests.cs` | Pass | Strong | Exact restore + recovery-path PITR over HTTP |
-| Backup retention/GC | `Durability1S12RetentionTests.cs` | Pass | Strong | Whole-set keep/delete, incremental bases kept, dry-run safety, archived WAL and a blob younger than the cutoff never collected |
-| Server persistence config path | `ConfigurationIntegrationTests.cs` | Pass | Medium | Validation and startup config behavior |
-| TS persistence-adjacent API contracts | `../aouda-client-ts/tests/databases.test.ts`, `../aouda-client-ts/tests/admin.test.ts` | Pass | Medium | Client HTTP contract coverage |
-
-## 2.17 Testing gaps and proposed tests
-
-| Gap | Why it matters | Proposed test | Priority |
-|---|---|---|---|
-| Limited cross-surface test: engine backup completion reflected through server metrics in realistic host wiring | Confirms observability parity and avoids stale assumptions | Add integration harness that runs backup engine in host context and asserts `/api/admin/metrics` backup counters | Medium |
-| Per-database checkpoint sync limitation not guarded by dedicated regression test | Future changes could silently regress or mislead | Add replication integration test documenting and asserting current first-db checkpoint behavior until upgraded | Medium |
-| No TS SDK tests for table durability override APIs (because surface missing) | API parity gap can drift unnoticed | Add TODO contract tests when table durability endpoints are introduced | Medium |
-| No doc-driven automated verification artifact for this domain | Manual ledger can become stale | Add CI job summary artifact for storage/persistence verification suites | Medium |
-
 ## 2.18 Known gaps and undone work
 
 - Public backup/restore orchestration surface:

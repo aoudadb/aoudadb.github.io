@@ -54,7 +54,7 @@ Aouda's schema lifecycle combines both worlds:
 | Which configs, flags, and env vars exist | `2.10 Configuration and settings reference` |
 | Full API surface and current gaps | `2.11 API and CLI coverage reference` |
 | Practical rollout patterns | `2.12 Scenario playbooks` |
-| What still needs work | `2.17 Testing gaps and proposed tests`, `2.18 Known gaps and undone work` |
+| What still needs work | `2.18 Known gaps and undone work` |
 
 ### Role-based map
 
@@ -1352,44 +1352,6 @@ Expected result:
 | CLI says no schema file found | discovery path mismatch | run from repo root or pass `--file` |
 | Branch merge returns conflict | parent and branch changed overlapping schema | resolve plan, re-run merge, or use force only with review |
 | New column reads appear misaligned in old datasets | stale build or regression around add-column fixes | verify P7 add-column backfill tests and runtime version |
-
----
-
-## 2.15 Verification ledger
-
-| Claim | Verification type | Evidence |
-|---|---|---|
-| Declarative diff/apply/export/history endpoints are shipped | Code + integration tests | `SchemaController.cs`, `SchemaControllerIntegrationTests.cs` |
-| .NET CLI schema commands work for diff/apply/export/validate/history | Code + unit tests | `Program.cs`, `SchemaCommandHandlerTests.cs` |
-| C# client wrappers exist for diff/apply/export/history | Code + unit tests | `ISchemaOperations.cs`, `SchemaOperations.cs`, `SchemaApiTests.cs` |
-| Destructive guard defaults to opt-in behavior | Code | `SchemaApplyEngine.cs`, `SchemaCommandHandler.cs` |
-| Add-column no-rewrite + alignment behavior is implemented | ADR + report + tests | ADR 0018, `BL025-Fix2-AddColumnColdBackfill-Report.md`, `ColdColumnBackfillTests.cs` |
-| Branch schema lifecycle and COW sharing are implemented | Task reports + tests | F.2/F.3/F.4 reports, branch test suites |
-| `UpdateColumnAutoIncrement` toggle is a first-class schema change | Code + tests | `AutoIncrementService.cs`, `SchemaDiffEngine.cs`, `SchemaDiffEngineTests.cs`, `AutoIncrementServiceTests.cs`, BL-126 |
-
----
-
-## 2.16 Test coverage matrix
-
-| Area | Tests | Coverage depth |
-|---|---|---|
-| Schema diff engine | `SchemaDiffEngineTests.cs` | change classification, summary, comparison behavior, `UpdateColumnAutoIncrement` detection |
-| Schema apply engine | `SchemaApplyEngineTests.cs` | destructive handling, dry-run, execution outcomes |
-| AutoIncrement toggle | `AutoIncrementServiceTests.cs` | counter invalidation on toggle, integer-type enforcement |
-| Schema REST endpoints | `SchemaControllerIntegrationTests.cs` | 200/400/404 paths, apply/history behavior |
-| C# schema API client | `SchemaApiTests.cs` | endpoint path mapping and response contracts |
-| CLI schema command handling | `SchemaCommandHandlerTests.cs` | command behavior, exit semantics, output modes |
-| Add-column cold backfill | `ColdColumnBackfillTests.cs` | aligned page creation, idempotence, recovery |
-| Branch lifecycle | `BranchCatalogTests.cs`, `BranchMergeTests.cs`, `BranchSegmentSharingTests.cs` | branch create/diff/merge/isolation/COW/read-through |
-
----
-
-## 2.17 Testing gaps and proposed tests
-
-- Add explicit integration tests for schema apply + branch merge interaction in one workflow.
-- Add end-to-end tests for auth metadata fields inside declarative schema apply/diff/export paths.
-- Add regression test ensuring .NET CLI seed command remains intentionally stubbed until endpoint wiring lands (to avoid silent behavior changes).
-- Add performance tests around large schema plans and large history pages.
 
 ---
 

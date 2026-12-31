@@ -470,32 +470,6 @@ Recommended tuning sequence:
 | A row condition seems not applied | Another statement of the principal has no `where` (statements are a union), or the call is a named query, which reads its `execute` statement | `whoami` lists every statement with its origin (`from`) |
 | Where is the key of the database I created? | Creating a database mints none | Mint one on a principal: `POST /api/auth/{authDatabase}/principals/{name}/keys` |
 
-## 2.15 Verification ledger
-
-Last verification date (UTC): `2026-04-01`.
-
-| Verification scope | Command | Result | Date (UTC) | Notes |
-|---|---|---|---|---|
-| Dev server auth output tests | `dotnet test tests/Aouda.Cli.Tests --no-build --filter "FullyQualifiedName~DevServerIntegrationTests" --verbosity minimal` | Pass (`2/2`) | 2026-04-01 | Verifies the dev-admin line |
-| TypeScript auth client/handler/integration | `npm test -- tests/auth-client.test.ts tests/auth-handler.test.ts tests/auth-integration.test.ts` (in `../aouda-client-ts`) | Pass (`72/72`) | 2026-04-01 | Confirms app/server auth client lifecycle and transport behavior |
-
-## 2.16 Test coverage matrix
-
-| Capability | Test files / suites | Current status | Coverage strength | Notes |
-|---|---|---|---|---|
-| Dev bootstrap auth output UX | `tests/Aouda.Cli.Tests/DevServerIntegrationTests.cs` | Pass | Medium/Strong | Covers the dev-admin line |
-| Public auth routes and statements | `tests/Aouda.Server.Tests/Auth/AppAuthPublicEntryTests.cs`, `tests/Aouda.Server.Tests/Authorization/Principals/` | Pass | Strong | Reads, writes, named artifacts, realtime |
-| TS auth client lifecycle and wrappers | `../aouda-client-ts/tests/auth-client.test.ts`, `auth-handler.test.ts`, `auth-integration.test.ts` | Pass | Medium/Strong | Covers token lifecycle and auth API usage |
-
-## 2.17 Testing gaps and proposed tests
-
-| Gap | Why it matters | Proposed test | Priority |
-|---|---|---|---|
-| No end-to-end agent flow test chaining sign-up -> attribute -> scoped query in one script | Cross-surface regressions can hide between suites | Add a scenario test that declares an auth database and executes the full bootstrap flow | High |
-| Limited explicit tests for error payload contract stability as an AI interface | Agents rely on stable fields for remediation loops | Add contract tests for `error/message/remedy/requestId` across auth failure types | High |
-| No tests for future MCP compatibility adapters | Migration to MCP surface risks drift | Add adapter-contract tests once MCP layer exists | Medium |
-| No dedicated test asserting absence/presence of `mcpTool`/`docs` fields by version | Prevents accidental undocumented contract changes | Add explicit payload schema version tests | Medium |
-
 ## 2.18 Known gaps and undone work
 
 - MCP and NL query surfaces are still intent-level:

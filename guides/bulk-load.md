@@ -31,7 +31,6 @@ If your question is "How replication behaves for bulk load?", jump to:
 | API/CLI and protocol coverage | `2.11` |
 | Operational checks and recovery | `2.13` |
 | Troubleshooting by symptom | `2.14` |
-| Verification/test evidence | `2.15`, `2.16` |
 | Known gaps and backlog links | `2.18` |
 
 ---
@@ -1439,39 +1438,6 @@ Both thresholds are configurable (`Aouda:BulkLoad:JobShapeWarnSegmentThreshold`,
 | `503` on `:commit` (`MEMORY_BUDGET_EXCEEDED` / `WAL_CAPACITY_EXCEEDED`) | The commit was refused for capacity — (**BL-831, BL-928, 0.3.0**) its spill merge running out of heap included; nothing was applied | Wait `Retry-After`, then run the load again from `:begin`. A `500` that says the load committed is the opposite case: do not resend. |
 | Commit reports timed-out write concern | The replica barrier was not achieved within the **table's or database's** write-concern timeout (default 5 s) — not the `writeConcernTimeoutMs` the request names, which is not read (BL-2096) | The load is committed and its subscribers were already notified (`loaded`). Inspect replica lag, then decide retry/read policy; to wait longer, raise the table's or the database's timeout. |
 | A table's subscribers all receive `loaded` and subscribe again, and some meet `SUBSCRIBE_RATE_EXCEEDED` | Every subscription of a loaded table ends with the job, and each client takes a fresh snapshot | Retry after `retry_after_ms` (the SDKs do); load in fewer, longer jobs |
-
----
-
-## 2.15 Verification ledger
-
-| Verification scope | Command | Result | Date (UTC) | Notes |
-|---|---|---|---|---|
-| Watchdog lifecycle | `dotnet test tests/Aouda.Engine.Api.Tests --filter BulkLoadWatchdogLifecycleTests` | Not run in S2 session | 2026-05-19 | Source evidence reviewed from test file. |
-| HTTP begin/commit/list/force-abort | `dotnet test tests/Aouda.Server.Tests --filter "BulkLoadControllerBeginTests|BulkLoadControllerCommitTests|BulkLoadListRouteTests"` | Not run in S2 session | 2026-05-19 | Integration tests exist and were inspected. |
-| Replica coordinator state machine | `dotnet test tests/Aouda.Engine.Replication.Tests --filter BulkLoadReplicaCoordinatorTests` | Not run in S2 session | 2026-05-19 | Concurrency and cancellation behavior covered. |
-
----
-
-## 2.16 Test coverage matrix
-
-| Capability | Test files / suites | Current status | Coverage strength | Notes |
-|---|---|---|---|---|
-| HTTP begin validation and idempotency | `tests/Aouda.Server.Tests/BulkLoad/BulkLoadControllerBeginTests.cs` | Not run in S2 session | Strong | Covers empty tables, duplicates, idempotency, mode validation. |
-| HTTP commit semantics | `tests/Aouda.Server.Tests/BulkLoad/BulkLoadControllerCommitTests.cs` | Not run in S2 session | Strong | Covers success, duplicate commit, invalid write concern, jobId mismatch. |
-| Admin list and force-abort routes | `tests/Aouda.Server.Tests/BulkLoad/BulkLoadListRouteTests.cs` | Not run in S2 session | Strong | Covers list snapshots and terminal-state force-abort behavior. |
-| Replica state machine and fetch concurrency | `tests/Aouda.Engine.Replication.Tests/Replay/BulkLoadReplicaCoordinatorTests.cs` | Not run in S2 session | Strong | Covers staged/committed transitions, concurrency, dedup, cancellation. |
-| Watchdog lifecycle integration | `tests/Aouda.Engine.Api.Durability.Tests/BulkLoad/BulkLoadWatchdogLifecycleTests.cs` | Not run in S2 session | Medium | Verifies registration/clear/dispose paths. |
-| Client protocol orchestration and error mapping | `tests/Aouda.Client.Tests/BulkLoad/BulkLoadCoordinatorTests.cs` | Not run in S2 session | Medium | Covers the append content type, cursor mismatch, deferred polling. |
-
----
-
-## 2.17 Testing gaps and proposed tests
-
-| Gap | Why it matters | Proposed test | Priority |
-|---|---|---|---|
-| Server append-time durable cursor progression | Cursor contract is currently commit-centric in session registry | End-to-end test asserting non-zero `rowsDurablyCommitted` progression during append | High |
-| Admin .NET convenience surface | Routes exist but public client helper not evident | Client API tests for typed list/force-abort helper methods once added | Medium |
-| Restart resume adoption flow | `AdoptInFlight` not implemented | Crash/restart integration test for idempotency resume from WAL-reconstructed in-flight job | High |
 
 ---
 

@@ -45,7 +45,6 @@ If your question is "What do the reserved frozen-tier manifest fields mean?", ju
 | Scenario playbooks | §2.12 |
 | Monitoring and operations | §2.13 |
 | Troubleshooting | §2.14 |
-| Test coverage | §2.16 |
 | Known gaps and open backlog items | §2.18 |
 
 ---
@@ -863,49 +862,6 @@ await engine.InsertVectorsAsync("docs", "embedding", newRowKeys, newEmbeddings,
 | ANN recall is low | Too few IVF cells probed relative to corpus distribution | Increase `IvfCells` (requires recreating column config); or verify `partitionKey` is not too restrictive |
 | Edge traversal returns unexpected nodes | Cross-partition traversal not supported in Stage 1; edges from other partitions not reachable from a cross-partition query | Ensure the start node's partition is accessible and edges are routed to the same partition as their source |
 | Traversal or `:nearest` returns nothing | The caller's `read` statement has a `where` that admits no edge or vector row: a missing attribute, a value of another partition | `whoami` shows the statement and the principal's attributes. No statement at all is `403 AUTH_POLICY_DENIED`, not an empty `200` |
-
----
-
-## 2.15 Verification ledger
-
-| Verification scope | Command | Result | Date (UTC) | Notes |
-|---|---|---|---|---|
-| Edge write/flush/traverse path (all tests) | `dotnet test tests/Aouda.Engine.Storage.Tests --filter "FullyQualifiedName~Edge" --no-build --verbosity minimal` | Pass | 2026-05-19 | Covers `EdgeHraBufferTests`, `SealedEdgeSegmentTests`, `EdgeDeltaMergeTests` |
-| Vector write/flush/ANN path (all tests) | `dotnet test tests/Aouda.Engine.Storage.Tests --filter "FullyQualifiedName~Vector" --no-build --verbosity minimal` | Pass | 2026-05-19 | Covers `VectorHraBufferTests`, `SealedVectorSegmentTests`, `IvfCentroidStoreTests`, `VectorDeltaMergeTests`, `MdVectorStorageTests`, `RaBitQEncoderTests` |
-| Query operator tests | `dotnet test tests/Aouda.Engine.Query.Tests --filter "FullyQualifiedName~Operators" --no-build --verbosity minimal` | Pass | 2026-05-19 | Covers `TraverseOperatorTests`, `KHopNeighborhoodOperatorTests`, `ShortestPathOperatorTests`, `NearestNeighborsOperatorTests` |
-| Engine API integration (edge insert) | `dotnet test tests/Aouda.Engine.Api.Tests --filter "InsertEdgesApiTests" --no-build --verbosity minimal` | Pass | 2026-05-19 | — |
-| Stage-4 manifest fields serialized correctly | Manual inspection of `SegmentManifest` in `ManifestSerializer.cs` | Fields present, round-trip to zero/null defaults | 2026-05-19 | No dedicated test for reservation fields; behavior matches ADR 0031 Decision-6 |
-
----
-
-## 2.16 Test coverage matrix
-
-| Capability | Test files / suites | Current status | Coverage strength | Notes |
-|---|---|---|---|---|
-| `EdgeHraBuffer` insert/delete/replay | `tests/Aouda.Engine.Storage.Tests/Hra/EdgeHraBufferTests.cs` | Pass | Strong | — |
-| Edge sealed CSR segments | `tests/Aouda.Engine.Storage.Tests/Edge/SealedEdgeSegmentTests.cs` | Pass | Strong | — |
-| `VectorHraBuffer` insert/delete | `tests/Aouda.Engine.Storage.Tests/Vector/VectorHraBufferTests.cs` | Pass | Strong | — |
-| Sealed vector segments per IVF cell | `tests/Aouda.Engine.Storage.Tests/Vector/SealedVectorSegmentTests.cs` | Pass | Strong | — |
-| IVF centroid store | `tests/Aouda.Engine.Storage.Tests/Vector/IvfCentroidStoreTests.cs` | Pass | Strong | — |
-| RaBitQ encoder | `tests/Aouda.Engine.Storage.Tests/Vector/RaBitQEncoderTests.cs` | Pass | Strong | — |
-| MdVector column storage format | `tests/Aouda.Engine.Storage.Tests/Vector/MdVectorStorageTests.cs` | Pass | Strong | Storage format only; no retrieval test |
-| k-means helper for IVF centroid training | `tests/Aouda.Engine.Storage.Tests/Vector/KMeansHelperTests.cs` | Pass | Medium | Unit-level; end-to-end centroid drift not tested |
-| `TraverseAsync` BFS | `tests/Aouda.Engine.Query.Tests/Operators/TraverseOperatorTests.cs` | Pass | Strong | — |
-| `KHopNeighborhoodAsync` BFS with hop distances | `tests/Aouda.Engine.Query.Tests/Operators/KHopNeighborhoodOperatorTests.cs` | Pass | Strong | — |
-| `ShortestPathAsync` bidirectional BFS | `tests/Aouda.Engine.Query.Tests/Operators/ShortestPathOperatorTests.cs` | Pass | Strong | Both CSC and non-CSC paths covered |
-| `NearestNeighborsAsync` IVF-pruned brute-force | `tests/Aouda.Engine.Query.Tests/Operators/NearestNeighborsOperatorTests.cs` | Pass | Strong | — |
-| `InsertEdgesAsync` engine API (round-trip) | `tests/Aouda.Engine.Api.Tests/InsertEdgesApiTests.cs` | Pass | Medium | Insert + traverse; CSC path not directly tested at API level |
-| Stage-4 manifest reservation field round-trip | No dedicated test | Not run | Weak | Fields confirmed in `ManifestSerializer.cs` by code inspection; propose test below |
-
----
-
-## 2.17 Testing gaps and proposed tests
-
-| Gap | Why it matters | Proposed test | Priority |
-|---|---|---|---|
-| Stage-4 manifest field serialization round-trip | Ensures reserved fields survive `ManifestSerializer` write→read without data loss | `tests/Aouda.Engine.Storage.Tests/Manifest/SegmentManifestStage4ReservationTests.cs`: write manifest with non-default field values (once P23 populates them); verify round-trip | Medium |
-| MdVector FDE companion column slot (Stage 2 readiness) | Ensure catalog correctly stores `Fde: true` and column slot is reserved | `tests/Aouda.Engine.Api.Tests/MdVectorFdeSlotTests.cs`: create table with `MdVectorColumnConfig`; confirm `Fde` value persists in catalog | Low |
-| Bidirectional BFS path correctness with CSC | `ShortestPathAsync` correctness for asymmetric graphs (directed edges) | Add directed-graph test case in `ShortestPathOperatorTests.cs` where CSR-only path would differ from bidirectional BFS | Medium |
 
 ---
 
