@@ -6,10 +6,6 @@ parent: "Guides"
 
 # Aouda Functionality: Real-Time Streaming
 
-Document status: Approved baseline
-Primary owner: Aouda maintainers
-Last updated: 2026-12-08
-
 ## Start Here
 
 If your question is "How do I use streaming now?", start with:
@@ -19,7 +15,7 @@ If your question is "How do I use streaming now?", start with:
 - `2.10 Configuration and settings reference`
 - `2.11 API and CLI coverage reference`
 - `2.12 Scenario playbooks`
-- **P37 (current):** [HTTP API WebSocket](../reference/http-api.md#websocket-streaming-protocol) — path is `/api/databases/{db}/ws`; snapshots page then `snapshot_complete`; overflow is a server `gap` (`last_seq`, `discarded`), not client `seq > last + 1`; opt-in `conflate` sets `values_skipped` (distinct from `gap`) **on value updates only** — it is a no-op on insert-only streams; `re_auth` keeps subscriptions through token refresh. Browser-tier callers subscribe **by named-query name**. See [Named queries](named-queries.md#subscribe-by-name), [Direct client access](direct-client-access.md), and [browser-tier read limits](browser-tier-read-limits.md).
+- **P37 (current):** [HTTP API WebSocket](../reference/http-api/websocket.md#websocket-streaming-protocol) — path is `/api/databases/{db}/ws`; snapshots page then `snapshot_complete`; overflow is a server `gap` (`last_seq`, `discarded`), not client `seq > last + 1`; opt-in `conflate` sets `values_skipped` (distinct from `gap`) **on value updates only** — it is a no-op on insert-only streams; `re_auth` keeps subscriptions through token refresh. Browser-tier callers subscribe **by named-query name**. See [Named queries](named-queries.md#subscribe-by-name), [Direct client access](direct-client-access.md), and [browser-tier read limits](browser-tier-read-limits.md).
 - (**breaking**) **A table subscription carries a query spec**, not a `target` and a `filter`: the `subscribe` message's `spec` is the object `POST /query` takes, held to the `Live` restriction ([2.5](#25-subscribing-the-spec-the-live-restriction-and-the-membership-predicate)). A TRUNCATE and a bulk load are announced to subscribers (`truncated`, `loaded`), and a notice can end a subscription (`ended`) ([Notices](#notices-truncated-loaded-and-ended)). A `Timestamp`, a `Date` and a decimal are text on the stream ([Values in a subscription](#values-in-a-subscription)).
 
 (**ADR 0072, 0.14.0**) **Subscribing to a formula table.** A table with a [formula column](formulas.md#live-subscriptions) is subscribed to like any table, with a `where` on its own columns: no new message. After an input edit the subscription receives the input's change and then each formula row that changed, once, at its final value; a recompute that left a value unchanged sends nothing. A row's formula is its JSON object in `row`, `prev` and a snapshot page (a map in MessagePack). A change event's `token` never claims an input the event's values do not reflect; tokens are not ordered across events, so keep the highest. A subscribe with `at_least` on a formula table waits for the formulas, as a read does.
@@ -87,14 +83,13 @@ If you do nothing:
 | Server `Aouda:WebSocket:EnableCompression` | `true` | Accepts permessage-deflate on WebSocket upgrades |
 | Server `Aouda:WebSocket:EnableMessagePack` | `true` | Allows auth-time `wire_mode=msgpack` negotiation |
 | Server `Aouda:WebSocket:MaxConnections` | `10000` | Global concurrent streaming connection cap |
-| Server `Aouda:WebSocket:HeartbeatInterval` | `20s` | Server heartbeat cadence; also the longest an open session outlives a credential that expired or whose user was disabled (a key revoked on the node ends its sessions there at once; **BL-1001, 0.14.0**, see [Realtime authorization](../reference/http-api.md#realtime-revoked-credential)) |
+| Server `Aouda:WebSocket:HeartbeatInterval` | `20s` | Server heartbeat cadence; also the longest an open session outlives a credential that expired or whose user was disabled (a key revoked on the node ends its sessions there at once; **BL-1001, 0.14.0**, see [Realtime authorization](../reference/http-api/websocket.md#realtime-revoked-credential)) |
 | Server `Aouda:WebSocket:IdleTimeout` | `5m` | Idle WebSocket auto-close threshold |
 | Server `Aouda:WebSocket:LongPollWaitTimeout` | `25s` | Default long-poll wait horizon |
 | Server `Aouda:WebSocket:LongPollSessionIdleTimeout` | `2m` | Long-poll session expiry window: a session no request has touched for this long is removed, with its connection slot, its identity's slot and its subscriptions, within a quarter of the window more (at most 30 s); a poll in flight holds it. Its next request is `404` |
-| Server `Aouda:WebSocket:LongPollMaxQueuedMessages` | `1000` | Queue bound per long-poll session. A message that finds it full is not queued: the session ends with `SLOW_CONSUMER` after everything already queued, and the poll after it is `404`; the client reconnects and subscribes fresh. Up to 0.17 the oldest queued message was dropped without a word. A snapshot's pages and its `snapshot_complete` are counted apart, against `MaxSubscriptionsPerConnection` × (`MaxSnapshotRows` / `SnapshotPageSize`, rounded up, + 1) messages, so resubscribing every subscription after a reconnect does not fill it. (**MemExact, next train**) The rest is held to `SlowConsumerMaxBufferedBytes` too, below |
-| Server `Aouda:WebSocket:SlowConsumerMaxBufferedBytes` | `1048576` (1 MiB) | The bytes a session may hold for a client that has not taken them: on a WebSocket the bytes pending behind a send, on long-poll (**MemExact, next train**) the queued changes, acks and errors (a snapshot's pages are counted apart). On a WebSocket a message that would take them past it ends the session with `SLOW_CONSUMER`. On long-poll it waits for a poll to take messages — a client that polls is not cut by one large commit — and the session ends with `SLOW_CONSUMER`, as when `LongPollMaxQueuedMessages` is full, only when no poll takes anything for `LongPollWaitTimeout`. (**MemExact, next train**) The messages waiting for room count with the queued ones against `LongPollMaxQueuedMessages`: a client that keeps sending without polling ends `SLOW_CONSUMER` once queued and waiting reach it. With nothing pending a message of any size is sent. `0` turns the byte check off. Before, long-poll was bounded by the count alone, whatever each change's row weighed |
+| Server `Aouda:WebSocket:LongPollMaxQueuedMessages` | `1000` | Queue bound per long-poll session. A message that finds it full is not queued: the session ends with `SLOW_CONSUMER` after everything already queued, and the poll after it is `404`; the client reconnects and subscribes fresh. Up to 0.17 the oldest queued message was dropped without a word. A snapshot's pages and its `snapshot_complete` are counted apart, against `MaxSubscriptionsPerConnection` × (`MaxSnapshotRows` / `SnapshotPageSize`, rounded up, + 1) messages, so resubscribing every subscription after a reconnect does not fill it. The rest is held to `SlowConsumerMaxBufferedBytes` too, below |
+| Server `Aouda:WebSocket:SlowConsumerMaxBufferedBytes` | `1048576` (1 MiB) | The bytes a session may hold for a client that has not taken them: on a WebSocket the bytes pending behind a send, on long-poll the queued changes, acks and errors (a snapshot's pages are counted apart). On a WebSocket a message that would take them past it ends the session with `SLOW_CONSUMER`. On long-poll it waits for a poll to take messages — a client that polls is not cut by one large commit — and the session ends with `SLOW_CONSUMER`, as when `LongPollMaxQueuedMessages` is full, only when no poll takes anything for `LongPollWaitTimeout`. The messages waiting for room count with the queued ones against `LongPollMaxQueuedMessages`: a client that keeps sending without polling ends `SLOW_CONSUMER` once queued and waiting reach it. With nothing pending a message of any size is sent. `0` turns the byte check off. Before, long-poll was bounded by the count alone, whatever each change's row weighed |
 | Server `Aouda:WebSocket:LongPollMaxBatchSize` | `128` | Max messages returned per long-poll poll response |
-| Server `Aouda:WebSocket:StreamingWrites:AckInterval` | `500ms` | Periodic write-stream ack cadence |
 | Server `Aouda:WebSocket:StreamingWrites:SoftPendingRows` | `5000` | Above this threshold, rows can be rejected as `STREAM_PAUSED` |
 | Server `Aouda:WebSocket:StreamingWrites:HardPendingRows` | `10000` | Above this threshold, stream is closed |
 | .NET `WebSocketTransportOptions.WireMode` | `Json` | Starts in text JSON unless negotiated otherwise |
@@ -119,7 +114,7 @@ If you do nothing:
   - Connection manager/session state with per-connection subscriptions and write streams.
 - Subscription behavior:
   - Snapshot + incremental delivery.
-  - A table subscription is a [query spec](../reference/http-api.md#post-apidatabasesdbquery) under the `Live` restriction: one source, `from.filter` and `where` as **one membership predicate**, `select` shaping the snapshot and every change, `orderBy` and `limit` shaping the snapshot ([2.5](#25-subscribing-the-spec-the-live-restriction-and-the-membership-predicate)). A named query is subscribed by `name` and `args`.
+  - A table subscription is a [query spec](../reference/http-api/databases-and-queries.md#post-apidatabasesdbquery) under the `Live` restriction: one source, `from.filter` and `where` as **one membership predicate**, `select` shaping the snapshot and every change, `orderBy` and `limit` shaping the snapshot ([2.5](#25-subscribing-the-spec-the-live-restriction-and-the-membership-predicate)). A named query is subscribed by `name` and `args`.
   - Row filtering of snapshots and events by the caller's `read` statements, and a re-read of the statements on every subscribe and resume (**BL-1227, 0.9.0**: see [Who may subscribe, and what a subscription sees](#who-may-subscribe-and-what-a-subscription-sees)).
   - Resume semantics with `resume_from` and change-buffer replay/fallback.
   - Change notices that name no row: `truncated` and `loaded` beside `horizon` and `range_delete`, each sequenced against the token, replayed on a resume and never conflated away; `ended` says the notice ended the subscription ([Notices](#notices-truncated-loaded-and-ended)).
@@ -156,7 +151,7 @@ Documented intent that is not currently fully productized:
 ## 2.5 Subscribing: the spec, the `Live` restriction and the membership predicate
 
 (**breaking**) A **table subscription is a query spec**: the `subscribe` message's `spec` is the object
-[`POST …/query`](../reference/http-api.md#post-apidatabasesdbquery) takes, and the server reads and binds it with the same reader and
+[`POST …/query`](../reference/http-api/databases-and-queries.md#post-apidatabasesdbquery) takes, and the server reads and binds it with the same reader and
 binder a query uses. A **named subscription** carries `name`, `args` and `orderByIndex` instead and runs the definition the schema declared
 ([Named queries](named-queries.md#subscribe-by-name)). A `subscribe` names one of the two: with neither it is `INVALID_REQUEST`, with both
 `NAMED_QUERY_SUBSCRIBE_FILTER` at `/spec`, and a name that is a named mutation `NAMED_QUERY_SUBSCRIBE_MUTATION` at `/name`.
@@ -176,7 +171,7 @@ A table subscription is accepted on the **admin listener**. The data-plane liste
 | `at_least`, `wait_ms`, `on_exceeded` | A consistency token the snapshot must reach, and what to do when it cannot ([Freshness](freshness.md)) |
 | `cross_partition_access` | **A named subscription only.** A table subscription's waiver is `spec.from.crossPartitionAccess` |
 
-The wire reference for every member is [HTTP API: WebSocket Streaming Protocol](../reference/http-api.md#websocket-streaming-protocol).
+The wire reference for every member is [HTTP API: WebSocket Streaming Protocol](../reference/http-api/websocket.md#websocket-streaming-protocol).
 
 <!-- golden: subscribe-table, the request -->
 ```json
@@ -236,7 +231,7 @@ own `read` statements.
 
 With no `limit` the snapshot is every member row, up to `Aouda:WebSocket:MaxSnapshotRows` (default 100 000); more is `SNAPSHOT_TOO_LARGE`, the
 message naming `limit` and `orderBy`. A `limit` above `MaxSnapshotRows` is `SNAPSHOT_TOO_LARGE` before anything is read. A snapshot is paged
-(`Aouda:WebSocket:SnapshotPageSize` rows a `snapshot` message), and `snapshot_complete.row_count` is the total. (**MemExact, next train**) The server
+(`Aouda:WebSocket:SnapshotPageSize` rows a `snapshot` message), and `snapshot_complete.row_count` is the total. The server
 reads it a page at a time from one snapshot of the table, each next page only once the one before was sent, so it holds a page of it, not the
 whole snapshot; the rows are those one read gives (a write between two pages follows as a `change`). Over long-poll a page is sent when
 a poll takes it: each next page is made only once a poll has taken the one before, and the subscribe's `/send` is answered `202` as soon as
@@ -250,7 +245,7 @@ default, the subscription ends with `RESULT_TOO_LARGE` instead of buffering with
 A standing subscription cannot hold every stage a query can. The server refuses each of these `QUERY_STAGE_NOT_SUBSCRIBABLE`, at the stage's
 pointer into the `subscribe` message (`/spec/group`), the message naming the stage. The same list is checked for a **named** subscription's
 stored definition (`path` is `/name`), and a materialized query is the way to subscribe to an aggregate. The list is generated from the server's
-own ([Restrictions per surface](../reference/http-api.md#restrictions-per-surface)):
+own ([Restrictions per surface](../reference/http-api/databases-and-queries.md#restrictions-per-surface)):
 
 <!-- generated from the server's Live list: docs/generated/query-spec-restrictions.generated.md -->
 
@@ -346,7 +341,7 @@ The answer is the snapshot the definition's `select`, `orderBy` and `limit` desc
 `target` and `filter` are not members of a `subscribe` any more, and neither is `cross_partition_access` beside a `spec`. A `subscribe` that
 still carries one is refused `QUERY_FORM_RETIRED`, naming the member, its replacement and protocol 4, at the member's pointer; nothing is
 subscribed. A `subscribe` with none of `spec`, `name` is `INVALID_REQUEST`. There is no alias for the old shape
-([the retired members](../reference/http-api.md#subscribe-retired-members)).
+([the retired members](../reference/http-api/websocket.md#subscribe-retired-members)).
 
 <!-- golden: refuse-form-retired-subscribe-target, the answer to a subscribe with only `target` -->
 ```json
@@ -960,7 +955,7 @@ subscribes again fresh ([Notices](#ended-the-server-ended-the-subscription)).
 
 1. The client's fallback transport calls `POST /api/databases/{db}/stream/longpoll/connect`.
 2. The server authenticates as it does for a WebSocket handshake and creates a long-poll session.
-3. The client sends streaming messages to `/send`; the server routes them as it routes a socket's. (**MemExact, next train**) A `subscribe`'s
+3. The client sends streaming messages to `/send`; the server routes them as it routes a socket's. A `subscribe`'s
    `/send` is answered once its snapshot waits for a poll to take a page; the rest of the snapshot comes through polls, a page at a time.
    Every `/send` is answered once a message it makes waits for a poll (a resume's missed changes past `SlowConsumerMaxBufferedBytes`, an
    ack): a client that awaits a `/send` before it polls again is not cut `SLOW_CONSUMER`. An `unsubscribe` sent while its subscription's
@@ -989,8 +984,8 @@ subscribes again fresh ([Notices](#ended-the-server-ended-the-subscription)).
 | `Aouda:WebSocket:IdleTimeout` | timespan | `00:05:00` | positive | server config | Idle close threshold |
 | `Aouda:WebSocket:LongPollWaitTimeout` | timespan | `00:00:25` | positive | server config | Max long-poll block |
 | `Aouda:WebSocket:LongPollSessionIdleTimeout` | timespan | `00:02:00` | positive | server config | Session expiry threshold; an abandoned session is swept |
-| `Aouda:WebSocket:LongPollMaxQueuedMessages` | int | `1000` | `>=1` | server config | Queue size per long-poll session; past it `SLOW_CONSUMER` and the session ends. Snapshot pages are not counted in it. (**MemExact, next train**) Also bounded by bytes: `SlowConsumerMaxBufferedBytes` |
-| `Aouda:WebSocket:SlowConsumerMaxBufferedBytes` | int | `1048576` | `0` (off) or more | server config | Bytes held per session for a client that has not taken them — a WebSocket's pending sends; long-poll's queued changes, acks and errors (**MemExact, next train**), snapshot pages apart; past it `SLOW_CONSUMER` and the session ends (on long-poll once no poll has taken anything for `LongPollWaitTimeout`; until then the message waits); a single message larger than it is sent when nothing is pending |
+| `Aouda:WebSocket:LongPollMaxQueuedMessages` | int | `1000` | `>=1` | server config | Queue size per long-poll session; past it `SLOW_CONSUMER` and the session ends. Snapshot pages are not counted in it. Also bounded by bytes: `SlowConsumerMaxBufferedBytes` |
+| `Aouda:WebSocket:SlowConsumerMaxBufferedBytes` | int | `1048576` | `0` (off) or more | server config | Bytes held per session for a client that has not taken them — a WebSocket's pending sends; long-poll's queued changes, acks and errors, snapshot pages apart; past it `SLOW_CONSUMER` and the session ends (on long-poll once no poll has taken anything for `LongPollWaitTimeout`; until then the message waits); a single message larger than it is sent when nothing is pending |
 | `Aouda:WebSocket:LongPollMaxBatchSize` | int | `128` | `>=1` | server config | Max messages per poll response |
 | `Aouda:WebSocket:StreamingWrites:SoftPendingRows` | int | `5000` | positive | server config | Soft row backpressure threshold |
 | `Aouda:WebSocket:StreamingWrites:ResumePendingRows` | int | `2500` | positive | server config | Unpause row threshold |
@@ -1003,7 +998,6 @@ subscribes again fresh ([Notices](#ended-the-server-ended-the-subscription)).
 | `Aouda:WebSocket:MaxMessageBytes` | int | `4194304` | `>=65536` | server config | Max bytes of one client message after authentication (a WebSocket message, a long-poll `/send` body); past it `MESSAGE_TOO_LARGE`, never read. Before authentication the bound is 64 KiB, fixed. Raise it with `MaxBatchBytes` |
 | `Aouda:WebSocket:StreamingWrites:MaxBatchRows` | int | `1000` | positive | server config | Max rows per `stream_rows` |
 | `Aouda:WebSocket:StreamingWrites:MaxBatchBytes` | int | `1048576` | positive | server config | Max payload bytes per `stream_rows` |
-| `Aouda:WebSocket:StreamingWrites:AckInterval` | timespan | `00:00:00.500` | positive | server config | Ack interval |
 | `.NET WebSocketTransportOptions.WireMode` | enum | `Json` | `Json`,`MessagePack` | client options | Preferred mode in auth handshake |
 | `.NET WebSocketTransportOptions.EnableCompression` | bool | `true` | `true/false` | client options | Client compression request behavior |
 | `.NET WebSocketTransportOptions.EnableLongPollFallback` | bool | `true` | `true/false` | client options | Fallback enabled |
@@ -1158,7 +1152,7 @@ Sec-WebSocket-Key: <key>
 Fields: `user_id` (null for a key), `expires_at` (null when no expiry), `wire_mode` (the negotiated wire mode), `limits`, and
 `protocol.version` — the server's protocol version, the same number as the HTTP header's.
 
-**The protocol version**. `protocol_version` in `auth` names the version the client speaks, `5` (**MqConverge, next train**; `4` in 0.19.0). A server of
+**The protocol version**. `protocol_version` in `auth` names the version the client speaks, `5` (since 0.20.0; `4` in 0.19.0). A server of
 another version answers `auth_error` `PROTOCOL_VERSION_UNSUPPORTED` with its own `protocol_version`, then closes the socket — before it
 looks at the database, the wire mode or the credential. Omitted, the handshake goes on. Both SDKs send it, end for good on that refusal
 (no reconnect, no fallback to long poll: long poll is the same server and carries the version in its header), and refuse an `auth_ok`
@@ -1255,7 +1249,7 @@ Server acknowledges with `stream_ready` before the client may send rows:
 
 (**Lead S12, 0.6.0; breaking**) A `stream_rows` batch is column arrays (`columns`, `data`, and `absent` for a cell that is not
 given), the same body as an HTTP insert; it was `"rows": [{…}]`, which is now answered with an `error` coded
-`ROW_OBJECTS_UNSUPPORTED`. See the [HTTP reference](../reference/http-api.md#column-arrays-the-write-body).
+`ROW_OBJECTS_UNSUPPORTED`. See the [HTTP reference](../reference/http-api/data-mutation.md#column-arrays-the-write-body).
 
 ```json
 {"type":"stream_ack","id":"stream-1","through":1,"errors":null}
@@ -1465,14 +1459,14 @@ Suggested tuning sequence:
   - User impact: applications must implement version-based dedup/idempotent state transitions.
 - Distinct materialized-query "not ready" error code is not yet surfaced as a dedicated protocol contract.
   - User impact: client error handling for MQ-not-ready vs not-found remains coarse.
-- Long-poll fallback uses a bounded outbox — a count, `LongPollMaxQueuedMessages`, and (**MemExact, next train**) bytes, `SlowConsumerMaxBufferedBytes`: when it is full the session ends with `SLOW_CONSUMER`; WebSocket overflow is `gap` then unregister (or `SLOW_CONSUMER` on the send-path HWM).
+- Long-poll fallback uses a bounded outbox — a count, `LongPollMaxQueuedMessages`, and bytes, `SlowConsumerMaxBufferedBytes`: when it is full the session ends with `SLOW_CONSUMER`; WebSocket overflow is `gap` then unregister (or `SLOW_CONSUMER` on the send-path HWM).
 - A subscription holds one source: a join, an aggregate and a `distinct` set are refused (`Live`, BL-170); subscribe to a materialized query for an aggregate.
   - User impact: a client that needs joined rows joins them itself, from two subscriptions.
 
 
 ## 2.16 Related pages
 
-- [HTTP API: WebSocket Streaming Protocol](../reference/http-api.md#websocket-streaming-protocol): every message, member and code.
+- [HTTP API: WebSocket Streaming Protocol](../reference/http-api/websocket.md#websocket-streaming-protocol): every message, member and code.
 - [Named queries: Subscribe by name](named-queries.md#subscribe-by-name) and [browser-tier read limits](browser-tier-read-limits.md).
 - [Materialized queries](materialized.md): subscribe to an aggregate, a result's rebuilds, windows.
 - [Bulk load](bulk-load.md): the load that ends its tables' subscriptions with `loaded`.

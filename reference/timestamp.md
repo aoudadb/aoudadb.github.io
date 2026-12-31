@@ -118,7 +118,7 @@ as the day before.
   `{"type": "literal", "value": "2026-03-01T00:00:00"}` is `2026-03-01T00:00:00Z`.
 - **Column-batch frames:** a `Timestamp` column is 100-ns ticks counted from the **Unix epoch** (`1970-01-01T00:00:00Z`) —
   the stored value minus `621355968000000000`. Both SDKs read it into the same values as from JSON. See
-  [HTTP API — column kinds](http-api.md#post-apidatabasesdbquery).
+  [HTTP API — column kinds](http-api/databases-and-queries.md#post-apidatabasesdbquery).
 - **A time bucket** (`dateTrunc`, `dateBin`): the value is the bucket's start, a `Timestamp` like any other, so text in a JSON answer.
 
 ### In an answer {#in-an-answer-query-3-next-train}
@@ -195,10 +195,5 @@ clock (full tick precision, one reading per write request) and refuses any calle
 
 - [HTTP API reference](./http-api.md) — the wire forms of every type.
 - [Query-spec values](./http-api.md#data-types) — the value forms in an answer (ADR 0076 wire appendix §2.5).
-- `src/Aouda.Engine.Core/Schema/Types.cs` — `DataType.Timestamp` (`Int64` = .NET `DateTime.Ticks`, UTC).
-- `src/Aouda.Engine.Core/Util/TimestampConversion.cs` — the shared conversion helpers.
-- `src/Aouda.Engine.Core/Util/DateConversion.cs` — the same for a `Date` (the day on the value, **BL-1225**).
-- `src/Aouda.Engine.Storage/Query/Scan/RowGroupClassifier.cs` — exact timestamp range pruning (**ColumnarRead, 0.3.0**;
-  `SegmentPruner.cs` is deleted).
 - `guides/market-data.md` — stock-quote schema design using `Timestamp` columns.
 - `guides/time-series.md` — time-series clustering and range queries.

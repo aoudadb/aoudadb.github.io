@@ -6,8 +6,9 @@ parent: "Deployment"
 
 # Kubernetes Helm Deployment Guide
 
-{: .warning }
-**Replication is not supported in any release of Aouda yet.** A replica cannot catch up after a disconnect, keeps streamed rows only in memory, and a primary's election and failover are not proven; run one node per database and protect data with [backups](../guides/backup.md). This page describes the code as it stands.
+{: .note }
+**Replication is supported**: three data members, or two and a tie-breaker, elect a primary and fail over by themselves without losing an acknowledged `w:majority` write, and every table replicates — tables without a primary key included. See [Replication and failover](../guides/replication.md).
+The chart of 0.20.1 still prints a warning that replication is not supported; that text is out of date.
 
 This guide describes how to deploy Aouda to Kubernetes using the official chart at `charts/aouda-cluster/`.
 
@@ -41,7 +42,7 @@ kubectl get pods,svc -n aouda
 
 ## Probes and the first start
 
-(**BL-1462, 0.14.0**) The chart's probes follow the [three probe meanings](../reference/http-api.md#the-probes-one-meaning-each):
+(**BL-1462, 0.14.0**) The chart's probes follow the [three probe meanings](../reference/http-api/health-and-metrics.md#the-probes-one-meaning-each):
 
 | Probe | Path | `200` when |
 |---|---|---|
@@ -117,24 +118,49 @@ helm uninstall aouda --namespace aouda
 
 ### Cluster Size and Storage
 
-Keep `replicaCount=1`, the default: more than one replica is not supported, and is not a way to get high availability. The example below shows the chart value for reference only.
+`replicaCount=1`, the default, runs one standalone node; `replicaCount=3` a replica set of three data members.
+
+**First, the replication certificates.** The members of a set authenticate each other with mutual TLS. With `replicaCount` above 1, or
+the witness, the chart renders nothing until `replicationTls.secretName` names a Secret holding the set's CA (`ca.crt`) and, for each
+member, `<host>.crt` and `<host>.key`, where `<host>` is the pod's stable DNS name. In `bash`, for the release `aouda` in the namespace
+`aouda`, with the `aouda` CLI:
+
+```bash
+SVC=aouda-aouda-cluster-headless.aouda.svc.cluster.local
+HOSTS="aouda-aouda-cluster-0.$SVC aouda-aouda-cluster-1.$SVC aouda-aouda-cluster-2.$SVC"
+
+aouda replication certs $(printf -- '--member %s:5433 ' $HOSTS) --out ./replication-tls
+
+kubectl create namespace aouda
+kubectl create secret generic aouda-replication-tls -n aouda \
+  --from-file=ca.crt=replication-tls/ca.crt \
+  $(for h in $HOSTS; do printf -- '--from-file=%s.crt=replication-tls/%s/node.crt --from-file=%s.key=replication-tls/%s/node.key ' $h $h $h $h; done)
+```
+
+The port is the chart's `config.replicationPort` (`5433`). Keep `replication-tls/ca-private/` out of the cluster. The certificates are
+valid 90 days, and `/health` degrades 14 days before they expire. The pods read a
+changed Secret without a restart.
 
 ```bash
 helm upgrade --install aouda ./charts/aouda-cluster \
   --namespace aouda --create-namespace \
   --set replicaCount=3 \
+  --set replicationTls.secretName=aouda-replication-tls \
   --set persistence.size=50Gi \
   --set persistence.storageClass=fast-ssd
 ```
 
 ### Enable Witness (Arbiter)
 
-Chart reference only: a witness only matters with more than one replica, which is not supported.
+A witness (the set's arbiter) is for two data members. It is a member with a certificate of its own: make the Secret as
+[above](#cluster-size-and-storage), with the hosts of the two pods and of the witness's Service
+(`aouda-aouda-cluster-witness.aouda.svc.cluster.local`).
 
 ```bash
 helm upgrade --install aouda ./charts/aouda-cluster \
   --namespace aouda --create-namespace \
   --set replicaCount=2 \
+  --set replicationTls.secretName=aouda-replication-tls \
   --set witness.enabled=true
 ```
 
@@ -231,7 +257,7 @@ Validate chart syntax and render output:
 ```bash
 helm lint charts/aouda-cluster
 helm template aouda charts/aouda-cluster
-helm template aouda charts/aouda-cluster --set replicaCount=2 --set witness.enabled=true --set studio.enabled=true
+helm template aouda charts/aouda-cluster --set replicaCount=2 --set witness.enabled=true --set replicationTls.secretName=aouda-replication-tls --set studio.enabled=true
 ```
 
 ## Troubleshooting Studio Connectivity
@@ -243,6 +269,6 @@ helm template aouda charts/aouda-cluster --set replicaCount=2 --set witness.enab
 
 ## Notes
 
-- `replicaCount=1` runs Aouda in standalone mode (no replica-set env vars). This is the only supported setting, and it is the chart's default (it was `3`). A larger value starts a replica set, which is not supported: `helm install` prints a warning, and `values.yaml` and `docker-compose.cluster.yml` say so at the top.
+- `replicaCount=1` runs Aouda in standalone mode (no replica-set env vars). It is the chart's default (it was `3`). A larger value starts a replica set ([Replication and failover](../guides/replication.md)).
 - Witness is for election quorum and stores no data; it has no purpose on a single node.
 - Ingress/TLS/cert-manager are intentionally out of scope for this chart version. If you add an Ingress or cloud load balancer in front of the Service, configure [trusted proxies](reverse-proxy.md) on Aouda — otherwise per-IP rate limits, lockout attribution, and audit-log client IPs are the proxy's address.

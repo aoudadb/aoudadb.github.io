@@ -81,14 +81,14 @@ application.
 | `ServerUrl` | (required) | The server's base URL. |
 | `DatabaseName` | (required) | Every data and schema call is scoped to this database. |
 | `Timeout` | 30 s | Deadline for one request. Bulk load uses its own, `BulkLoadOptions.RequestTimeout` (§7). |
-| `RefreshAwaitTimeout` (**MqConverge, next train**) | 120 s | How long an awaited materialized-query refresh (`RefreshAsync(name, awaitCompletion: true)`, `RefreshManyAsync`, `RefreshTableAsync`, `RefreshAndWaitAsync`) waits on the server. Sent as the request's `waitMs` — the server waits the shorter of it and its own `RefreshAwaitTimeout` — and the call's deadline is this plus 30 s, not `Timeout`. Until this train the client cut an awaited refresh at `Timeout` (30 s) while the server waited 120 s, and threw `AoudaTimeoutException` although the refresh went on. Must be positive. A caller-supplied `HttpClient`'s own `Timeout` caps every call (100 s by default), so with one the window sent is held under that `Timeout` less 30 s (none left: the server answers `Scheduled` at once, with the refresh's id). |
+| `RefreshAwaitTimeout` | 120 s | How long an awaited materialized-query refresh (`RefreshAsync(name, awaitCompletion: true)`, `RefreshManyAsync`, `RefreshTableAsync`, `RefreshAndWaitAsync`) waits on the server. Sent as the request's `waitMs` — the server waits the shorter of it and its own `RefreshAwaitTimeout` — and the call's deadline is this plus 30 s, not `Timeout`. Before 0.20.0 the client cut an awaited refresh at `Timeout` (30 s) while the server waited 120 s, and threw `AoudaTimeoutException` although the refresh went on. Must be positive. A caller-supplied `HttpClient`'s own `Timeout` caps every call (100 s by default), so with one the window sent is held under that `Timeout` less 30 s (none left: the server answers `Scheduled` at once, with the refresh's id). |
 | `RetryPolicy` | `RetryPolicy.Default` (3 retries, exponential backoff; `Aouda.Client.Resilience`) | Retries of transient failures; see §8 for what a write may and may not repeat. `RetryPolicy.None` turns retries off. |
 | `CircuitBreakerPolicy` | `CircuitBreakerPolicy.Default` (opens after 5 failures in 30 s) | While open, calls fail at once with `CircuitBreakerOpenException`. `CircuitBreakerPolicy.Disabled` turns it off. |
 | `AuthFailurePolicy` (**BL-1386, 0.11.0**) | nothing happens | Opt-in: `FailFast` throws `AoudaAuthenticationFatalException` for a rejected key instead of a failure a caller may retry later; `OnSustained` is called once after `SustainedAfter` (default 3) failures in a row. See [Getting Started](../getting-started/index.md#a-rejected-key-is-not-a-retry-bl-1386-0110). |
 | `SubscriptionConsumerQueueCapacity` (**BL-1421, 0.12.0**) | `10_000` | The unread-event bound of every subscription consumer on this client (table and named-query subscribes, typed tables too). Validated `>= 1` when the client is built (`ArgumentOutOfRangeException`-style refusal at construction). `SubscribeOptions.ConsumerQueueCapacity` overrides it for one subscription. See §8a. |
 | `AutoCreateSchema` | `false` | Typed inserts create a missing table from the type, `inferred`. The client changes no table otherwise: the `AutoReconcileSchema` and `ReconcilePolicy` options are deleted (a configuration that still names them is ignored). A typed insert or update tells the server the types of the columns the table lacks (the write's `shape`), and the server adds them to an `inferred` or `open` table; a `declarative` table answers `409 SCHEMA_EVOLUTION_FORBIDDEN`. See [Schema § Writes add columns](../guides/schema.md#writes-add-columns). |
 | `TreatMissingAsEmpty` | `false` | A query on a missing table returns no rows instead of an error. |
-| `MaxResultBytes` (**MemExact, next train**) | `67_108_864` (64 MiB) | The most data bytes a result the client holds **whole** may hold: a table handle's `ToListAsync()` / `ToColumnarAsync()` with no `Limit` (it follows the query's cursor page by page, counts each page's bytes as it arrives and fails `RESULT_TOO_LARGE` past this, naming the bytes and the bound, before it asks the next page — never a silent cut, never a silent buffer), and a subscription's snapshot (handed over as one event: past this the subscription ends `RESULT_TOO_LARGE`). Bytes are counted as a column-batch frame carries them: a fixed-width value its width, a string its UTF-8 length, a null nothing — the same count whether the page arrived as JSON or as frames. `StreamAsync()`, `QueryAsync` and `QueryPagesAsync` hold one page and never reach it. It replaces `MaxResultRows`, a row count that bounded nothing a client could size (removed, no alias). See §4. |
+| `MaxResultBytes` | `67_108_864` (64 MiB) | The most data bytes a result the client holds **whole** may hold: a table handle's `ToListAsync()` / `ToColumnarAsync()` with no `Limit` (it follows the query's cursor page by page, counts each page's bytes as it arrives and fails `RESULT_TOO_LARGE` past this, naming the bytes and the bound, before it asks the next page — never a silent cut, never a silent buffer), and a subscription's snapshot (handed over as one event: past this the subscription ends `RESULT_TOO_LARGE`). Bytes are counted as a column-batch frame carries them: a fixed-width value its width, a string its UTF-8 length, a null nothing — the same count whether the page arrived as JSON or as frames. `StreamAsync()`, `QueryAsync` and `QueryPagesAsync` hold one page and never reach it. It replaces `MaxResultRows`, a row count that bounded nothing a client could size (removed, no alias). See §4. |
 | `ConsistencyTokenStore` | in-memory, per client | Holds the read-your-writes token. Share one store between clients that must see each other's writes. See [Freshness](../guides/freshness.md). |
 
 ```csharp
@@ -132,7 +132,7 @@ await client.WaitUntilReadyAsync(TimeSpan.FromMinutes(3));       // longer, for 
 | `Task WaitUntilReadyAsync(TimeSpan? timeout = null, CancellationToken ct = default)` | Polls `GET /ready` until it answers `200` |
 | `Task<ReadinessStatus> GetReadinessAsync(CancellationToken ct = default)` | One request to `GET /ready`: the answer whether it is `200` or a `503` with a body. The counterpart of the TypeScript client's `admin.health.ready()` |
 | `record ReadinessStatus(bool Ready, IReadOnlyList<ReadinessIssue> Issues)` | |
-| `record ReadinessIssue(string Code, string Message, string? Subject, int? Done, int? Total)` | One reason the server is not ready: `Code` (`schema_applying`, `database_pending`, `server_starting`, `configured_key_inactive`, ...: [the list](../reference/http-api.md#get-ready)), `Subject` (the database), `Done` / `Total` (progress) |
+| `record ReadinessIssue(string Code, string Message, string? Subject, int? Done, int? Total)` | One reason the server is not ready: `Code` (`schema_applying`, `database_pending`, `server_starting`, `configured_key_inactive`, ...: [the list](../reference/http-api/health-and-metrics.md#get-ready)), `Subject` (the database), `Done` / `Total` (progress) |
 | `AoudaNotReadyException : AoudaException` | `ErrorCode` `CLIENT_SERVER_NOT_READY`; `Waited`, `Issues`, `LastFailure`; `InnerException` is the last connection error |
 
 How the wait behaves:
@@ -151,7 +151,7 @@ with `401` (the readiness reason is `configured_key_inactive`), and `FailFast` t
 
 ---
 
-### The server's memory accounts (**MemExact, next train**) {#memory-accounts}
+### The server's memory accounts {#memory-accounts}
 
 ```csharp
 ServerMemoryAccounts tree = await client.Memory.GetAccountsAsync();   // GET /api/server/memory/accounts
@@ -160,7 +160,7 @@ ServerMemoryAccounts tree = await client.Memory.GetAccountsAsync();   // GET /ap
 `client.Memory.GetAccountsAsync()` returns the server's memory as a tree of accounts: the process's readings, the page pool's root and
 every database, owner, grant, lease and consumer below it, each table's declared `residency`, the reserves, the admission queue's
 waiters and counters, the three reconciliations and the budget's source — field for field the TypeScript client's
-`admin.server.memoryAccounts()`. See [`GET /api/server/memory/accounts`](../reference/http-api.md#get-apiservermemoryaccounts-memexact-next-train).
+`admin.server.memoryAccounts()`. See [`GET /api/server/memory/accounts`](../reference/http-api/health-and-metrics.md#get-apiservermemoryaccounts).
 A table's residency is declared on its policy (`ResidencyPolicy.Hot`, `KeyMap`, `KeyCache`, `WriteBuffer`, `Table`: a
 `ResidencyDeclaration` of `Pin`, `Floor`, `Ceiling` and `Priority`); the removed `TargetMemoryBytes` is `Hot.Ceiling`.
 
@@ -239,7 +239,7 @@ public sealed class QuoteReader(AoudaClient aouda)
 | `ApiKey` | string | none | A key; surrounding white space is removed. Not together with `ApiKeyFile` |
 | `ApiKeyFile` | string | none | A file holding the key (a Docker or Kubernetes secret). Read **when the client is first resolved**, not when `AddAouda` runs, so a secret mounted late is found; leading and trailing white space (a trailing newline above all) is removed. A missing, unreadable or empty file is an `InvalidOperationException` that names the path and never the content |
 | `Timeout` | `hh:mm:ss` | the client's 30 s | `AoudaClientOptions.Timeout` |
-| `RefreshAwaitTimeout` (**MqConverge, next train**) | `hh:mm:ss` | the client's 120 s | `AoudaClientOptions.RefreshAwaitTimeout` |
+| `RefreshAwaitTimeout` | `hh:mm:ss` | the client's 120 s | `AoudaClientOptions.RefreshAwaitTimeout` |
 | `ApplicationName` | string | none | Sent in the `User-Agent`, so the server's log names this service |
 | `AutoCreateSchema` | bool | the client's `false` | `AoudaClientOptions.AutoCreateSchema` |
 | `TreatMissingAsEmpty` | bool | the client's `false` | `AoudaClientOptions.TreatMissingAsEmpty` |
@@ -266,7 +266,7 @@ What it registers and what it refuses:
 ## 4) Queries
 
 A read is one request, a **query spec**: the source, the joins, the filter, the groups and aggregates, the outputs, the order and the page
-(see [the query reference](../reference/http-api.md#post-apidatabasesdbquery) for every member). `Aouda.Abstractions.Query` builds it in
+(see [the query reference](../reference/http-api/databases-and-queries.md#post-apidatabasesdbquery) for every member). `Aouda.Abstractions.Query` builds it in
 code, and **the same builder serves `Aouda.Client` and `Aouda.Embedded`**: `Query.From(…)` starts it, `Ex` writes the expressions, `Agg`
 the aggregates. The builder is immutable (every call returns a new one), refuses nothing the server would refuse, and `Build()` makes the
 spec. `client.QueryAsync(spec)` sends it.
@@ -400,7 +400,7 @@ is refused (`QUERY_STAGE_INVALID`, `Path` `/offset`).
 `GetTable(name)` returns a `RemoteTableQuery`, a handle for the rows of one table: `Select`, `OrderBy`, `ThenBy`, `Skip`, `Limit`,
 `ToListAsync()`, `FirstOrDefaultAsync()`, `CountAsync()`, the inserts of §5 and the writes of [Writes take an expression](#writes-take-an-expression). It has no filter: to read some of a table's rows, send a spec. A
 read **with a `Limit` is one page** of at most that many rows. A read **with no `Limit` returns every row**: the handle follows the cursor
-page by page (10 000 rows a page) and holds them all, so it is bounded: (**MemExact, next train**) past `AoudaClientOptions.MaxResultBytes` of data (64 MiB by
+page by page (10 000 rows a page) and holds them all, so it is bounded: past `AoudaClientOptions.MaxResultBytes` of data (64 MiB by
 default) it fails with `RESULT_TOO_LARGE`, naming the bytes and the bound, rather than cut the answer or buffer without end. To read a result of
 any size, **stream it**: `StreamAsync()` (rows as dictionaries) or `StreamAsync<T>()` yields every row once, in order, holding one page, and asks
 the server for the next page only when you have taken the last row of the one before. A query with no unique order that does not fit one page
@@ -468,7 +468,7 @@ kind (a filter, an aggregate, the latest or first row per key, the top rows per 
 current, `QUERY_SHAPE_NOT_MAINTAINABLE` at `/spec/…`. `window` is a `MaterializedQueryWindow(keep, column)`; `currency` is `"current"`
 (the default) or `"rebuild"`. See [Materialized queries](../guides/materialized.md).
 
-(**MqConverge, next train**) **A create may answer before its query is built.** The server builds the query's first result on its own, not
+**A create may answer before its query is built.** The server builds the query's first result on its own, not
 under the request, and waits for it up to its window (`Aouda:MaterializedQueries:CreateAwaitTimeout`, 20 s): `CreateAsync` returns
 `MaterializedQueryCreateOutcome.Created` when the query was built in that time (`204`), or `Building` when its build goes on (`202`) — the
 query exists and reads `MaterializedQueryState.Building` until it is `Ready`. `CreateAndWaitAsync(name, spec, window, currency, timeout,
@@ -486,16 +486,16 @@ await client.MaterializedQueries.CreateAndWaitAsync("aggregate", daily, timeout:
 var rowsOfIt = await client.QueryAsync(Query.From("aggregate").OrderBy(Col("day"), Col("customerId")).Build());   // a result reads as a table
 ```
 
-(**MqConverge, next train**) **A refresh returns a token; wait for it.** `RefreshAsync(name)` returns a `MaterializedQueryRefreshResult`
+**A refresh returns a token; wait for it.** `RefreshAsync(name)` returns a `MaterializedQueryRefreshResult`
 (`Outcome`, `Token`; it returned the bare outcome before), and `RefreshTableAsync` / `RefreshManyAsync`'s result carries `Token` and each
 entry's `Covered`. `WaitUntilCoveredAsync(names, token)` waits until every named query is covered for the token — `Ready`, no hole, its
 `CoveredThrough` at or past it — which, once true, stays true while no hole opens and no committed bulk load into its sources is still
-on its way into the result, and through a later `:refresh` of the query (**MqConverge CT1, next train**). A `currency: "rebuild"` query
+on its way into the result, and through a later `:refresh` of the query. A `currency: "rebuild"` query
 is the exception: each commit to its source makes it covered for no token until a rebuild publishes with no commit during it, so under
 live writes the wait for it ends only once the writers pause (give the wait a timeout). Under live writes wait for the token, not for every
 query to read `Current` at once. `ListAsync(atLeast: token)` gives each `MaterializedQueryInfo` its `Covered`.
 Covered is not "the rebuild finished": a query that covered the token before the refresh stays covered while its rebuild runs.
-(**MqConverge, next train**) So a refresh carries its own id — `MaterializedQueryRefreshResult.RefreshId`,
+So a refresh carries its own id — `MaterializedQueryRefreshResult.RefreshId`,
 `MaterializedQueryBulkRefreshResult.RefreshId` — and each query's status lists its recent refreshes by id
 (`MaterializedQueryInfo.Refreshes`, `RefreshOf(id)`: `Pending`, then `Complete`, `Failed` with that refresh's own failure, or `Refused`).
 Pass the id to `WaitUntilCoveredAsync(names, token, refreshId: …)` and the wait follows **your** refresh: while its record is `Pending`
@@ -505,9 +505,9 @@ query are doing — `Refused` throws `AoudaCapacityException`, and once it is `C
 `Error` then throws: a later refresh failed, and nothing of yours will rebuild it). Without a `refreshId` (a write's token) any `Error`
 throws. `RefreshAndWaitAsync(name)` does this for you, on a `200` and a `202` alike: it returns once its own refresh is `Complete` and
 the query covered — possibly `Rebuilding` again for a later refresh — and throws its own failure, inside the server's await window or
-after it. (**MqConverge, next train**) An awaited refresh waits on the server for `AoudaClientOptions.RefreshAwaitTimeout` (120 s, or the
+after it. An awaited refresh waits on the server for `AoudaClientOptions.RefreshAwaitTimeout` (120 s, or the
 server's window when that is shorter) and then answers `Complete` or `Scheduled` with its token and id: it is no longer cut at the client's
-30 s request timeout. (**MqConverge, next train**) An answer without its `token` or `refreshId` throws — an empty success
+30 s request timeout. An answer without its `token` or `refreshId` throws — an empty success
 `AoudaEmptyResponseException` (a `202` as a `200`), a body without either `AoudaException` naming the field — so `Token` and `RefreshId`
 are never null.
 
@@ -573,7 +573,7 @@ query's result replaced while the read was starting; nothing was read) is read a
 written against it runs on either. The answer of the embedded one is the engine's `ColumnarResult` (`Columns`, `Types`, one array per column in
 `Data`, `RowCount`, `NextCursor`); `QueryAsync<T>` maps it to rows. A refusal is the same `AoudaException` with `ErrorCode` and `Path` — and the same type and status as the remote client's (`AoudaRequestException` for a 400 or 409, `AoudaNotFoundException` for a 404) — and a spec that names another
 database is `DATABASE_NOT_FOUND`. The table handle of the embedded database reads and writes as the remote one does (`Select`, `OrderBy`, `Skip`,
-`Limit`, `ToListAsync()` — every row up to `MaxResultBytes` of data on the embedded options (64 MiB), then `RESULT_TOO_LARGE` (**MemExact, next train**) — `StreamAsync()`, `UpdateAsync(where, …)`,
+`Limit`, `ToListAsync()` — every row up to `MaxResultBytes` of data on the embedded options (64 MiB), then `RESULT_TOO_LARGE` — `StreamAsync()`, `UpdateAsync(where, …)`,
 `DeleteAsync(where, …)`), and the typed `Where(expression)` is the same expression. **The engine's own read builders are gone**: `engine.Table(…)`
 with `Where(column, op, value)`, `Count()`, `GroupBy(…)`, `Join(…)` and the aggregate terminals is not public (`TableQuery` is internal); an embedded read
 is a spec through `QueryAsync`. A literal takes the type of its context on both surfaces (`"2026-11-30T00:00:00Z"` against a `Timestamp` column is that instant, `"12.50"` against a `Decimal(18,2)` column is that decimal), and what the column cannot hold is refused with the server's text.
@@ -585,7 +585,7 @@ await using IAoudaDatabase db = await AoudaEmbedded.OpenDatabaseAsync();
 var rows = await db.QueryAsync<OrderRow>(Query.From("orders").Where(Gte(Col("total"), Literal(100))).OrderBy(Col("id")).Limit(10).Build());
 ```
 
-Over HTTP the same question is `POST /api/databases/{db}/query` with the spec as its body ([HTTP API](../reference/http-api.md#post-apidatabasesdbquery)).
+Over HTTP the same question is `POST /api/databases/{db}/query` with the spec as its body ([HTTP API](../reference/http-api/databases-and-queries.md#post-apidatabasesdbquery)).
 
 **What an old caller gets.** A client of an earlier protocol that sends the old body (`table`, a `where` with `and` / `or`, `aggregates`, `groupBy`) is answered `400 QUERY_FORM_RETIRED`
 naming the member and its replacement. The handle's string `Where(column, op, value)`, `WhereAnd` / `WhereOr` / `WhereGroup`, `SelectExpr`, `Distinct`,
@@ -623,7 +623,7 @@ Every `InsertAsync` takes `identityInsert: true` to store explicit `autoIncremen
 default, and an explicit `null` is stored as null.
 
 Rows go to the server as one binary column-batch frame once the server has advertised that it reads one, and as JSON column
-arrays before that (see [the insert endpoint](../reference/http-api.md#post-apidatabasesdbtablesnamerows)). Nothing about the call
+arrays before that (see [the insert endpoint](../reference/http-api/data-mutation.md#post-apidatabasesdbtablesnamerows)). Nothing about the call
 changes. A `decimal`, a `Decimal128` or a decimal's string is accepted for a decimal column and goes **exactly**: a frame's decimal column is kind 8
 (`ScaledDecimal`, a 64-bit integer at one scale) while every value fits, and kind 10 (`ScaledDecimal128`, 16 bytes a row, up to 38 digits, scale 0–18) past that. A value that no common scale holds
 within 38 digits is declined by the frame and its rows go as JSON, where the server binds it exactly: it is never rounded and never goes through a `double`.
@@ -779,14 +779,14 @@ outside its dictionary or pointing at a `null` dictionary entry on a row that is
 `DateTime` cannot hold, a scale above 18, a double cell (or an object column's `double` / `float`) that is `NaN` or `±Infinity`
 on a row that is neither null nor absent. The SDK calls it before sending any batch; call it yourself to fail earlier.
 
-### A string must be valid text (**BL-855, next train**)
+### A string must be valid text
 
 A .NET `string` can hold an **unpaired UTF-16 surrogate** (`"\uDC00"`, or `"x\uD83D"`: half of an emoji's pair). UTF-8 has no
 form for it, so it cannot be stored. `ColumnBatchBuilder`'s `SetString` now throws `ArgumentException` (parameter `value`):
 *A string value holds an unpaired UTF-16 surrogate, which is not valid Unicode text and cannot be stored as UTF-8.* Before, it wrote
 U+FFFD in its place, text you never sent, without a word. A valid pair (`"\U0001F600"`) and `"\uFFFF"` are kept as they are.
 
-**Every SDK write path refuses it before anything is sent** (**BL-855, next train**), whether the write goes as a frame or as JSON,
+**Every SDK write path refuses it before anything is sent**, whether the write goes as a frame or as JSON,
 with the same `ArgumentException` and message, prefixed with where the string was: *Column 'name' (row 1): A string value holds an
 unpaired UTF-16 surrogate, …*
 
@@ -1180,7 +1180,7 @@ The table handles subscribe too: `client.GetTable("orders").SubscribeAsync()` is
 A table subscription sent to the data-plane listener fails with `NAMED_QUERY_SUBSCRIBE_REQUIRED`
 (`AoudaRequestException.ErrorCode`). The fix is not a different filter: subscribe **by name** (see
 [Named queries](../guides/named-queries.md#subscribe-by-name)), or point a trusted backend, with its key, at the admin listener.
-The wire contract is in the [HTTP API reference](../reference/http-api.md#websocket-streaming-protocol).
+The wire contract is in the [HTTP API reference](../reference/http-api/websocket.md#websocket-streaming-protocol).
 
 **What a subscription sees** (**BL-1227, 0.9.0**). A subscription's snapshot and events hold the rows the caller's `read` statements
 admit, as an HTTP query by the same credential does. `SubscribeAsync` is authorized as that query is (`read` on the table; for a named
@@ -1359,7 +1359,7 @@ Console.WriteLine($"{client.ActiveConsumers} consumers on {client.ActiveServerSu
   and the recovery: `The subscription consumer fell behind: <capacity> events were queued unread. It was removed from the shared subscription; the
   other consumers are unaffected. There is no resume: subscribe again to get a fresh snapshot. To tolerate a longer stall, raise
   AoudaClientOptions.SubscriptionConsumerQueueCapacity (client-wide) or SubscribeOptions.ConsumerQueueCapacity (this subscription); or read faster.`
-- (**MemExact, next train**) **A snapshot is held to `MaxResultBytes`.** It is handed over whole (one `Snapshot` event, which the shared subscription keeps for a
+- **A snapshot is held to `MaxResultBytes`.** It is handed over whole (one `Snapshot` event, which the shared subscription keeps for a
   joiner), so its pages' data bytes are counted as they arrive; past the bound the subscription ends with an `AoudaException` whose
   `ErrorCode` is `RESULT_TOO_LARGE`, naming the bytes and the bound, instead of buffering without end. Narrow the subscription (`where`,
   `limit`) or raise the option.
@@ -1421,7 +1421,7 @@ Console.WriteLine($"{client.ActiveConsumers} consumers on {client.ActiveServerSu
   there. Before, that resubscribe waited for a reconnect only the waiting transport could make, and every subscription and write stream on
   it waited until the client was disposed.
 - **`client.ServerLimits`** holds what the server sent in `auth_ok`: `MaxSubscriptionsPerConnection`, `MaxSubscriptionsPerIdentity`,
-  `MaxConnectionsPerIdentity`, `SubscribeBurst`, `SubscribeRefillPerSecond`, `ProtocolVersion` (`5`, **MqConverge, next train**; `4` in 0.19.0 — the same number as the HTTP header's;
+  `MaxConnectionsPerIdentity`, `SubscribeBurst`, `SubscribeRefillPerSecond`, `ProtocolVersion` (`5`, **0.20.0**; `4` in 0.19.0 — the same number as the HTTP header's;
   an `auth_ok` of another version, or none, ends the connect with `AoudaProtocolVersionException`) and `Capabilities`. It is `null` before the
   first WebSocket connection, over long-poll, and against a server that does not send them. `SUBSCRIPTION_LIMIT_EXCEEDED` reaches you
   as an `AoudaSubscriptionLimitException` (an `AoudaRequestException`, not a connection error) with the server's message, which names the cap
@@ -1504,9 +1504,9 @@ await client.Auth.SignInAsync("alice@example.com", password, deviceInfo: "Alice'
 A token used at a database outside its allowance is `403 AUTH_POLICY_DENIED` with remedy `none` and `reason: credential-limit` (**BL-1464, 0.16.0**). `AUTH_DATABASE_NOT_IN_ALLOWANCE` is not produced. A **refresh** refused for that limit ends
 the client's session like `AUTH_REFRESH_TOKEN_INVALID`: the SDK clears its tokens and raises `TokensChanged` with `SignedOut`, and the
 realtime transports stop reconnecting — sign in again for that database. See
-[Sessions](../reference/http-api.md#sessions).
+[Sessions](../reference/http-api/access.md#sessions).
 
-### MFA and password reset (**Hub-1, next train**)
+### MFA and password reset
 
 A password sign-in of an account that holds an active factor answers an `aal1` session with `MfaRequired = true` and `MfaFactors`
 (`MfaFactor(Id, Type, MaskedPhone, Status, CreatedAt)`). Step it up with a challenge and a code; `VerifyFactorAsync` adopts the new
@@ -1617,11 +1617,11 @@ catching it:
 | `FORMULA_TOKEN_REQUIRES_PRIMARY` (421) | `AoudaFormulaTokenRequiresPrimaryException` (an `AoudaMisdirectedRequestException`): read from the primary |
 | `FORMULA_NOT_MAINTAINED` (503) | `AoudaFormulaNotMaintainedException` (an `AoudaServiceUnavailableException`): **not retried** and not counted against the circuit breaker; it is the node's state, not overload. Also what a replica answers to an evaluation |
 
-### What-if evaluation {#what-if-evaluation-bl-2063-next-train}
+### What-if evaluation {#what-if-evaluation}
 
 `client.EvaluateAsync(…)` answers *what would change if these cells held these values?* and **writes nothing** — no row, no event, no
 consistency token moves ([the guide](../guides/formulas.md#what-if-evaluate-without-writing); the route and every field:
-[HTTP reference](../reference/http-api.md#evaluate-a-what-if-formula-cells)). It is a call of the database client, not of a table, because an
+[HTTP reference](../reference/http-api/formulas.md#evaluate-a-what-if-formula-cells)). It is a call of the database client, not of a table, because an
 override may name any table. On the `pnl` model above:
 
 ```csharp
@@ -1671,11 +1671,11 @@ var tax = both.Sets.Single(s => s.Name == "typed").Changed.Single();   // Tax: 8
   a row the caller may not read is `OverrideInvalid`, exactly as a missing row is; an override naming a **table** the caller may not read is that
   table's policy refusal (`403 AUTH_POLICY_DENIED`), as a read of it is.
 
-### Stored scenarios {#stored-scenarios-bl-2063-next-train}
+### Stored scenarios {#stored-scenarios}
 
 `client.Scenario(table, name)` is a draft the database keeps — the rows of a **scenario table** that carry one scenario's name — with four calls
 that map one to one onto the routes ([the guide](../guides/formulas.md#scenarios-a-draft-the-database-keeps); every field:
-[HTTP reference](../reference/http-api.md#scenarios-set-evaluate-discard-and-keep)). It is a name, not a connection: nothing is sent until you call
+[HTTP reference](../reference/http-api/formulas.md#scenarios-set-evaluate-discard-and-keep)). It is a name, not a connection: nothing is sent until you call
 one of them. The scenario table is declared with `Scenarios = true` on the `CreateTableRequest` and the seven fixed columns (`scenario`, `key`,
 `table`, `column`, `value`, `basedOn`, `basedOnKnown`):
 
@@ -1729,7 +1729,7 @@ await client.Scenario("drafts", "low").DiscardAsync();     // deletes that scena
 - **`SetAsync`** takes `FormulaOverride`s **without** `WithBasedOn` (an `ArgumentException` before anything is sent: the server records the stored
   value, so the draft knows what it started from). One call is one write: any refused override writes nothing. Setting a cell again re-bases it
   and replaces its row. It answers a `ScenarioSetResponse`: each override with its `BasedOn` (`null` is a stored null) and `FormulaCell`.
-- **`EvaluateAsync`** is the [what-if](#what-if-evaluation-bl-2063-next-train) of the stored scenario: `FromScenario` marks the stored overrides, `Stale`
+- **`EvaluateAsync`** is the [what-if](#what-if-evaluation) of the stored scenario: `FromScenario` marks the stored overrides, `Stale`
   follows the recorded `basedOn`, `Invalid` lists stored overrides that name no cell today (`null` when none). `FormulaSet.OfScenario(table,
   scenario, unsaved, name)` is the several-scenarios form for `client.EvaluateAsync(sets)`.
 - **`KeepAsync` is not atomic.** There is no transaction: each override is its own conditional write, answered on its own in a
@@ -1749,10 +1749,10 @@ await client.Scenario("drafts", "low").DiscardAsync();     // deletes that scena
   (name private drafts apart); a table that is not a scenario table is `AoudaFormulaRefusedException` with `Kind` `ScenarioTableInvalid` from
   `SetAsync`, `DiscardAsync` and `KeepAsync`, and `OverrideInvalid` from `EvaluateAsync` (the evaluation's refusal of a set).
 
-### Live scenarios {#live-scenarios-bl-2063-next-train}
+### Live scenarios {#live-scenarios}
 
 A **live** scenario table is one whose scenarios the formula maintainer keeps **computed**, in a values table you read and subscribe to like any table
-([the guide](../guides/formulas.md#live-scenarios-the-values-table); every wire fact is in the [HTTP reference](../reference/http-api.md#live-scenario-tables)). The handle above is
+([the guide](../guides/formulas.md#live-scenarios-the-values-table); every wire fact is in the [HTTP reference](../reference/http-api/formulas.md#live-scenario-tables)). The handle above is
 unchanged — `SetAsync`, `EvaluateAsync`, `DiscardAsync`, `KeepAsync` — and the SDK adds the declaration, the values table's typed row and one typed refusal. Create the values table first, then
 declare the scenario table live with it:
 
@@ -1900,7 +1900,7 @@ handles (namespace `Aouda.Client` unless noted):
 | `AoudaAuthenticationFatalException` | A subtype of `AoudaAuthenticationException`, thrown only with `AuthFailurePolicy.FailFast` (**BL-1386, 0.11.0**): a `401`, or a `403` that refuses the credential itself. The original failure is the `InnerException`. A batch writer faults on it even with `ContinueOnError`. |
 | `AoudaCapacityException` | The server is short of capacity (`503 MEMORY_BUDGET_EXCEEDED` / `WAL_CAPACITY_EXCEEDED`, `429 SERVER_AT_CAPACITY`); `RetryAfter` says when to come back. Retried by the policy first (§8). A subclass of `AoudaServiceUnavailableException`, which is any other `503`. |
 | `AoudaServerStartingException` (**0.15.0**) | `503 SERVER_STARTING` or `503 SETUP_REQUIRED`: the server is up and not ready. A subclass of `AoudaServiceUnavailableException`; `RetryAfter` is the server's wait (`null` for `SETUP_REQUIRED`). Retried first, waiting `Retry-After` (§3a), and never counted by the circuit breaker or `AuthFailurePolicy`. |
-| `AoudaProtocolVersionException` | The server speaks another protocol version (`400 PROTOCOL_VERSION_UNSUPPORTED`, or the realtime `auth_error` of that code), or its `auth_ok` named another version or none. `ServerVersion` (null when it named none) and `ClientVersion` (`5`; **MqConverge, next train**, `4` in 0.19.0). **Terminal**: never retried, not counted by the circuit breaker or `AuthFailurePolicy`, no reconnect and no fallback to long poll; a live subscription or write stream ends with it. From a data call, any auth call, `GetReadinessAsync` / `WaitUntilReadyAsync` (the server's sentence, not "check the server URL"), a WebSocket connect and long poll. Use the client release published with the server ([compatibility](compatibility.md#the-protocol-version-one-rule)). The client names `X-Aouda-Protocol-Version: 5` on every request, its auth calls, long poll and the readiness probe included, and `protocol_version: 5` in the realtime `auth`. |
+| `AoudaProtocolVersionException` | The server speaks another protocol version (`400 PROTOCOL_VERSION_UNSUPPORTED`, or the realtime `auth_error` of that code), or its `auth_ok` named another version or none. `ServerVersion` (null when it named none) and `ClientVersion` (`5`; **0.20.0**, `4` in 0.19.0). **Terminal**: never retried, not counted by the circuit breaker or `AuthFailurePolicy`, no reconnect and no fallback to long poll; a live subscription or write stream ends with it. From a data call, any auth call, `GetReadinessAsync` / `WaitUntilReadyAsync` (the server's sentence, not "check the server URL"), a WebSocket connect and long poll. Use the client release published with the server ([compatibility](compatibility.md#the-protocol-version-one-rule)). The client names `X-Aouda-Protocol-Version: 5` on every request, its auth calls, long poll and the readiness probe included, and `protocol_version: 5` in the realtime `auth`. |
 | `AoudaNotReadyException` (**0.15.0**) | `WaitUntilReadyAsync` reached its deadline; `ErrorCode` `CLIENT_SERVER_NOT_READY`, with `Waited`, `Issues`, `LastFailure` (§3a). |
 | `AoudaConnectionException` / `AoudaTimeoutException` | The connection failed, or the request timed out (a `504` too). For an insert, the rows may or may not have been written (§8). |
 | `AoudaException` | Any other status — a `500`, a `413`, a `429` other than `SERVER_AT_CAPACITY`, a `507 DISK_FULL` (the write was not applied; the client does not re-send it) — with `StatusCode` set. |
@@ -1928,7 +1928,7 @@ Bulk load adds its own (namespace `Aouda.Client.Exceptions`):
 
 - [Getting Started](../getting-started/index.md): server mode, embedded mode, schema, auth
 - [Bulk Load guide](../guides/bulk-load.md): sessions, sizing, materialized queries, recovery
-- [HTTP API reference](../reference/http-api.md): the wire contract, [column arrays](../reference/http-api.md#column-arrays-the-write-body)
-  and [the column-batch frame](../reference/http-api.md#the-column-batch-frame-acb2)
+- [HTTP API reference](../reference/http-api.md): the wire contract, [column arrays](../reference/http-api/data-mutation.md#column-arrays-the-write-body)
+  and [the column-batch frame](../reference/http-api/bulk-load.md#the-column-batch-frame-acb2)
 - [TypeScript Client](./typescript.md): the same server from TypeScript
 - [SDK Compatibility](./compatibility.md): which client goes with which server

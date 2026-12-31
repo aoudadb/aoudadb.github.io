@@ -192,9 +192,9 @@ if (restoreResult is RestoreBackupResult.Success s)
 > `@aouda/client` `restore({ backupId, targetTime })`, or `aouda backup restore --target-time`). Replay stops at the last transaction commit
 > at or before that instant — a commit boundary, nothing finer. The local window is write volume since the last backup, not a number
 > of days — enable `Archive` to keep WAL beyond that. A backup of a database without a WAL (`unlogged`, `memory`) is
-> exact-restore-only. The MCP `aouda_backup_restore` tool restores exactly only. See
+> exact-restore-only. The `aouda_backup_restore` tool definition in `@aouda/client` restores exactly only. See
 > [Backup and Restore](../guides/backup.md#4-what-a-point-in-time-restore-returns)
-> and [HTTP API](../reference/http-api.md#post-adminbackuprestoreid).
+> and [HTTP API](../reference/http-api/backup-and-cluster.md#post-adminbackuprestoreid).
 
 > **Restore with the build that took the backup.** A backup carries its own format (version 4 now). A build restores one version: a backup of
 > another version is listed but refused at restore, before anything is written. A set taken before this release has no set record, so the
@@ -343,4 +343,3 @@ The test suite creates a fresh bucket per test run, exercises the full `IArchive
 
 - [Functionality-Backup-And-Restore.md](../guides/backup.md) — full architecture, gap tracking, and test ledger.
 - [Getting-Started.md](index.md) — general Aouda getting-started guide.
-- [P24-B task spec](https://github.com/aoudadb/aouda/blob/main/docs/tasks/P24/P24-B-S3BackupProvider.md) — full S3 provider implementation spec.

@@ -138,7 +138,7 @@ HEALTHCHECK --interval=10s --timeout=3s --start-period=60s --retries=6
 
 ⚠️ **`--start-period=60s` is doing real work**: WAL recovery on a large database can legitimately take minutes, and a probe that starts immediately will kill a server that is recovering correctly.
 
-**Which probe for what** (**BL-1462, 0.14.0**; the full table is in the [HTTP API reference](../reference/http-api.md#the-probes-one-meaning-each)):
+**Which probe for what** (**BL-1462, 0.14.0**; the full table is in the [HTTP API reference](../reference/http-api/health-and-metrics.md#the-probes-one-meaning-each)):
 
 | Probe | Answers | `200` when |
 |---|---|---|

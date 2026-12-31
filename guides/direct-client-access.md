@@ -6,9 +6,6 @@ parent: "Guides"
 
 # Direct client access and listeners
 
-Document status: Complete (P40 S09)  
-Last updated: 2026-08-21
-
 Aouda serves **two browser populations with different trust**. The distinction is a property of the **listener** a client connects to — not of a route, an origin header, or a credential negotiated per request.
 
 | Population | Who | Listener | Surface |
@@ -16,7 +13,7 @@ Aouda serves **two browser populations with different trust**. The distinction i
 | **Operators** | Studio, DBAs | **Admin** (default bind/port) | Everything, including ad-hoc query and `admin/*` |
 | **Application end users** | Your product's browsers | **Data plane** (optional second bind) | Auth + named query + named mutation + subscribe. Everything else is **404**. |
 
-Wire-level matrix and routes: [HTTP API — Listeners](../reference/http-api.md#listeners). Named artifacts: [Named queries](named-queries.md).
+Wire-level matrix and routes: [HTTP API — Listeners](../reference/http-api/access.md#listeners). Named artifacts: [Named queries](named-queries.md).
 
 ---
 
@@ -262,7 +259,7 @@ curl -i -X POST https://data.example.com/api/databases/trading/query \
 
 - Bare internet exposure (no edge).
 - A hosted OAuth authorization server (login page, social login, consent) / token introspection. (Native sign-in through the
-  browser with a PKCE code ships in the 0.4.0 — **NativeClients**.)
+  browser with a PKCE code ships in 0.4.0 — **NativeClients**.)
 - Per-identity quotas on the admin listener (operators use the existing global concurrency limiter).
 - Subscriptions and named-query batches with no credential (`anonymous` runs named queries and mutations over HTTP, one per request).
 

@@ -63,7 +63,7 @@ There is no converter. A `{ "hash": "sha256:<hex>" }` secret has no counterpart:
 
 ### Counting refused keys (**BL-1428, BL-1430, 0.12.0**) {#counting-refused-keys}
 
-`aouda.auth.rejected_keys_total` on [`GET /api/admin/metrics`](../reference/http-api.md#admin-metrics) (`manage` on `server`) counts the credentials refused since the server
+`aouda.auth.rejected_keys_total` on [`GET /api/admin/metrics`](../reference/http-api/health-and-metrics.md#admin-metrics) (`manage` on `server`) counts the credentials refused since the server
 started, once per refusal, by `transport` (`http`, `websocket`, `longpoll`) and `reason` (`credential`, `malformed`, `retired_format`): nine
 points, always all of them (it was `rejectedApiKeysByTransport` and `rejectedApiKeysByReason` on `GET /api/server/metrics`,
 which is gone; **BL-1464, 0.16.0**: the reasons; there is no count by kind of key).
@@ -97,5 +97,5 @@ An import API that accepts a key you supply, and a runtime API that adds a crede
 
 - [Defaults reference](defaults-reference.md#configured-api-keys) - the refused key settings and their replacements
 - [Declared access](declared-access.md) and [The declaration file](../reference/declaration.md) - principals and `credentials`
-- [HTTP API: credential types](../reference/http-api.md#credentials-in-a-request)
+- [HTTP API: credential types](../reference/http-api/access.md#credentials-in-a-request)
 - [Server configuration](server-configuration.md)

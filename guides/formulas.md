@@ -6,8 +6,7 @@ parent: "Guides"
 
 # Formulas: computed cells in ordinary tables (**ADR 0072, 0.14.0**)
 
-Document status: written for the 0.14.0. Everything on this page is **new** and marked **(ADR 0072, 0.14.0)**; none of it is in a
-released build.
+Everything on this page arrived in 0.14.0 and is marked **(ADR 0072, 0.14.0)**.
 
 A table may declare an **`Expression` column** that drives another column of the same table. In a row whose formula is null the driven
 column is an ordinary **input**, written like any value. In a row with a **formula** — an expression that may read other rows, of this
@@ -24,7 +23,7 @@ any other.
 [Limits](#limits-and-what-is-not-there) · [Known issues](#known-issues) · [Troubleshooting](#troubleshooting)
 
 Related: [Build a live financial model](financial-model.md) (a walk-through of everything here) ·
-[HTTP API: explain](../reference/http-api.md#explain-a-formula-cell) · [HTTP API: what-if](../reference/http-api.md#evaluate-a-what-if-formula-cells) · [HTTP API: scenarios](../reference/http-api.md#scenarios-set-evaluate-discard-and-keep) · [Expression nodes](../reference/http-api.md#expression-node-format) ·
+[HTTP API: explain](../reference/http-api/formulas.md#explain-a-formula-cell) · [HTTP API: what-if](../reference/http-api/formulas.md#evaluate-a-what-if-formula-cells) · [HTTP API: scenarios](../reference/http-api/formulas.md#scenarios-set-evaluate-discard-and-keep) · [Expression nodes](../reference/http-api/data-mutation.md#expression-node-format) ·
 [Freshness](freshness.md) · [Real-time streaming](real-time.md) · [Materialized queries](materialized.md) · [.NET client](../clients/dotnet.md#8c-formula-tables-adr-0072-0140) ·
 [TypeScript client](../clients/typescript.md#13a-formula-tables-adr-0072-0140).
 
@@ -205,7 +204,7 @@ as `"table": ""`); it is resolved again when the row's key changes.
 
 ## What a formula may contain
 
-(**ADR 0072, 0.14.0**) The [expression nodes](../reference/http-api.md#expression-node-format) of `setExpr`, with `cellRef`:
+(**ADR 0072, 0.14.0**) The [expression nodes](../reference/http-api/data-mutation.md#expression-node-format) of `setExpr`, with `cellRef`:
 
 | Node | Use |
 |---|---|
@@ -336,7 +335,7 @@ access to the table and shows only what the caller may read: a row the caller ma
 reference to a row the caller may not read keeps its address and `readable: false`, with `value`, `isFormulaCell` and `error` null, and the
 `reason` is then `"withheld: the formula reads a row you may not read."` (the reason can print a value it read); readers the caller may
 not read are left out. `explain` takes no consistency token: `value` is computed now, and `storedValue` may not yet show a
-write you just made. The full contract is in the [HTTP reference](../reference/http-api.md#explain-a-formula-cell); the SDKs have `ExplainAsync`
+write you just made. The full contract is in the [HTTP reference](../reference/http-api/formulas.md#explain-a-formula-cell); the SDKs have `ExplainAsync`
 (C#) and `table.explain(key, column)` (TypeScript). A grid that wants Excel's `#DIV/0!` calls `explain` for a null formula cell.
 
 ---
@@ -376,7 +375,7 @@ column's scale** — `"900.00"`, and every digit of a `Decimal(38,4)` — a numb
 `basedOn` or a key part you send may be a JSON number or that same string, so a value or a key read from an answer can be sent back as it is. The scenario answers below
 (set, evaluate, Keep) write their values the same way. The override says what it replaces
 (`stored`) and, because the call gave `basedOn`, whether that is still the value you started from (`stale`). The route and every field are in
-the [HTTP reference](../reference/http-api.md#evaluate-a-what-if-formula-cells); the SDKs' calls are below.
+the [HTTP reference](../reference/http-api/formulas.md#evaluate-a-what-if-formula-cells); the SDKs' calls are below.
 
 ### The rules
 
@@ -450,7 +449,7 @@ change reaches, hidden ones included, shows through the cells bound and the time
 ### From the SDKs
 
 C# `AoudaClient.EvaluateAsync` and TypeScript `client.evaluate` take the overrides as typed values and answer the same fields; see the
-[.NET](../clients/dotnet.md#what-if-evaluation-bl-2063-next-train) and [TypeScript](../clients/typescript.md#what-if-evaluation-bl-2063-next-train) client pages.
+[.NET](../clients/dotnet.md#what-if-evaluation) and [TypeScript](../clients/typescript.md#what-if-evaluation) client pages.
 
 ---
 
@@ -668,8 +667,8 @@ A scenario is **the rows of the table you may read**; the table's statements dec
 
 C# `client.Scenario("drafts", "plan")` and TypeScript `client.scenario("drafts", "plan")` give the scenario `set`, `evaluate`, `discard` and `keep`;
 the scenario's table is declared with `scenarios: true` in `createTable`. Neither SDK re-sends a scenario write after an outcome that proves
-nothing — a timeout, a plain 503: call it again, which for Keep is safe. See the [.NET](../clients/dotnet.md#stored-scenarios-bl-2063-next-train) and
-[TypeScript](../clients/typescript.md#stored-scenarios-bl-2063-next-train) client pages.
+nothing — a timeout, a plain 503: call it again, which for Keep is safe. See the [.NET](../clients/dotnet.md#stored-scenarios) and
+[TypeScript](../clients/typescript.md#stored-scenarios) client pages.
 A scenario table declared **live** adds nothing to those calls: the SDKs declare it (`ScenariosDeclaration.LiveInto` in C#, `scenarios: { live: true, values }` in
 TypeScript), type the values table's row (`ScenarioValueRow`) and type its one new refusal, `SCENARIO_LIVE_LIMIT`; [live scenarios](#live-scenarios-the-values-table) below says the rest.
 
@@ -950,7 +949,7 @@ a query a formula reads.
   cells the open takes several seconds longer — 7 to 21 s measured on 8 vCPUs, plus about 5 s of recompute (see [Sizing](sizing.md#formula-tables-what-they-cost)).
 - A **replica** applies the primary's computed values as ordinary rows and computes none. It serves reads without a token; a token read of a
   formula table is refused `421 FORMULA_TOKEN_REQUIRES_PRIMARY`. A replica refuses
-  [`explain`](../reference/http-api.md#explain-a-formula-cell) with `503 FORMULA_NOT_MAINTAINED`: it would read the replica's own tables,
+  [`explain`](../reference/http-api/formulas.md#explain-a-formula-cell) with `503 FORMULA_NOT_MAINTAINED`: it would read the replica's own tables,
   which do not hold the replicated rows, and an index replication never updates (**BL-1511, 0.15.0**). Explain on the primary.
 - A node whose formula maintainer is not running refuses a wait for it with **`503 FORMULA_NOT_MAINTAINED`**: a branch, a server in the
   moment before its replication role is resolved, and a promoted node until BL-1441 is fixed. Read there; wait on the primary. The SDKs do

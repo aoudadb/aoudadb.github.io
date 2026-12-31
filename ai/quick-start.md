@@ -239,13 +239,11 @@ Use `error` for programmatic retry/fix logic. Use [`remedy`](../auth/whoami.md#r
 |---|---|
 | `aouda start` local server bootstrap | Available |
 | Password reset / invite email (server email provider) | Available — configure `Aouda:Auth:Email` (`console` or `sendgrid`) — see [auth/notifications.md](../auth/notifications.md) |
-| Schema-on-write (no DDL needed) | Available |
+| Schema on first insert (no DDL needed) | Available when the server's `Aouda:Schema:InferenceMode` is `Inferred` or `Open`; it is `Off` by default, and an insert into a missing table is then `404 TABLE_NOT_FOUND` |
 | Identity-insert (`identityInsert: true` on insert / bulk-load) | Available — seed reserved autoIncrement IDs without schema flip; see [Getting Started](../getting-started/index.md) |
 | Structured errors with a `remedy` | Available |
 | One access model: principals, statements, one credential; `whoami` and `policy explain` | Available |
-| MCP cluster tools in `@aouda/client` | Available |
-| Full MCP server package (`@aouda/mcp-server`) | Planned |
-| Natural-language query interface | Planned |
+| MCP | {{ site.data.positioning.mcp }} `@aouda/client` carries tool definitions for cluster operations that a host can register itself; they are not a server |
 
 For full capability details see [AI Agents](index.md).
 

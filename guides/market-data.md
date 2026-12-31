@@ -6,10 +6,6 @@ parent: "Guides"
 
 # Market Data and Stock Quotes
 
-Document status: Approved baseline  
-Primary owner: Aouda maintainers  
-Last updated: 2026-12-08
-
 This guide walks through a complete financial market-data workload on Aouda: quote ticks, OHLC candles, a paged screener, and real-time ranking — all from a **browser-tier caller** on the data-plane listener, holding no key. Every recipe in §§2–8 is executable against the published conformance fixture.
 
 **Related guides:**
@@ -50,7 +46,7 @@ All tables, materialized queries, and named queries for the market-data fixture 
 
 ```json
 {
-  "$schema": "https://aouda.io/schema/v1.json",
+  "$schema": "https://aoudadb.github.io/schemas/aouda-schema.v1.json",
   "database": "finance",
   "tables": {
     "quotes": {
@@ -254,7 +250,7 @@ All tables, materialized queries, and named queries for the market-data fixture 
 }
 ```
 
-A materialized query and a named query are each a `spec`: the same [query spec](../reference/http-api.md#post-apidatabasesdbquery) an ad-hoc read takes, with no `database` (the declaring database's). A materialized query's spec is held to its `Maintainable` shapes (here a pick of one per key, and two aggregates over a time bucket or a ticker), and the engine derives its type from the spec: `latest_quote` is a LatestPerKey, the other two are Aggregates. A named query's spec has holes: a `param` node stands for a value, `ifParam` makes a conjunct optional, and `limit` / `offset` are `{"type": "param"}` nodes whose declaration has a `max`. A body of the retired shape (a `type` / `sourceTable` / `groupBy` / `computed` MQ, a named query with a top-level `table` / `where`, `whenParamPresent`, `limitParam` / `offsetParam`) is refused `400 QUERY_FORM_RETIRED`, naming the member.
+A materialized query and a named query are each a `spec`: the same [query spec](../reference/http-api/databases-and-queries.md#post-apidatabasesdbquery) an ad-hoc read takes, with no `database` (the declaring database's). A materialized query's spec is held to its `Maintainable` shapes (here a pick of one per key, and two aggregates over a time bucket or a ticker), and the engine derives its type from the spec: `latest_quote` is a LatestPerKey, the other two are Aggregates. A named query's spec has holes: a `param` node stands for a value, `ifParam` makes a conjunct optional, and `limit` / `offset` are `{"type": "param"}` nodes whose declaration has a `max`. A body of the retired shape (a `type` / `sourceTable` / `groupBy` / `computed` MQ, a named query with a top-level `table` / `where`, `whenParamPresent`, `limitParam` / `offsetParam`) is refused `400 QUERY_FORM_RETIRED`, naming the member.
 
 Key design decisions:
 
@@ -300,7 +296,7 @@ Authorization: Bearer <service-key>
 ```
 
 The rows travel as column arrays — one array per column (**Lead S12, 0.6.0**: `"rows": [{…}]` is refused
-`400 ROW_OBJECTS_UNSUPPORTED`; see [the write body](../reference/http-api.md#column-arrays-the-write-body)).
+`400 ROW_OBJECTS_UNSUPPORTED`; see [the write body](../reference/http-api/data-mutation.md#column-arrays-the-write-body)).
 
 No `updateMode` makes an insert wait for its queries (**WorkloadCore S09, 0.3.0**): `sync` and `async` queries alike are applied by
 their maintainer after the commit, so read with the insert's consistency token to see its rows in them. For bulk loads, `updateMode: "async"` + an explicit refresh call after the load completes is more efficient (see [§11 — Bulk loading historical data](#bulk-loading-historical-data)).
@@ -855,7 +851,7 @@ Bulk-loaded rows bypass **incremental** MQ maintenance by design. What happens i
 records a pending job and the table's pass brings its queries current right after the commit, from the load's segments;
 before S10 the queries accumulated during the load's own pass and were published after the commit. `:commit` waits
 for that up to `mqWaitMs` and says in `mqStatus` whether it finished (**WorkloadCore S09, 0.3.0**; the default wait was 30 s in
-0.3.0 and is **0 — no wait — from the 0.4.0**, LoadSpeed M.2: send `mqWaitMs`, or read with the commit's `token`); wait for it; **do not also call `:refresh`.** A `:refresh` either runs the pass
+0.3.0 and is **0 — no wait — from 0.4.0**, LoadSpeed M.2: send `mqWaitMs`, or read with the commit's `token`); wait for it; **do not also call `:refresh`.** A `:refresh` either runs the pass
 that was starting anyway or, once it has run, re-scans the whole source table, so it buys nothing and can cost a
 second full pass.
 
@@ -905,5 +901,4 @@ than a bulk-load setting. (Graph and vector bulk loads are a separate case — t
 
 - Conformance fixture: `examples/p40-browser-tier/` — `aouda.schema.json`, `seed.json`, `expected.json`
 - ADRs: [0040 direct-client-access and trust boundary](https://github.com/aoudadb/aouda/blob/main/docs/decisions/0040-direct-client-access-and-the-trust-boundary.md) (D-3, D-5, D-15, D-20, D-30–D-36), [0015 materialized queries](https://github.com/aoudadb/aouda/blob/main/docs/decisions/0015-materialized-queries.md), [0009 partitioning](https://github.com/aoudadb/aouda/blob/main/docs/decisions/0009-partitioning-multitenancy.md)
-- Engine tests: `tests/Aouda.Server.Tests/P40/P40BrowserTierConformanceTests.cs`, `tests/Aouda.Server.Tests/P40/PartitionFilterRuleDataPlaneTests.cs`
 - Memory and residency: [Materialized queries §2.3.1](materialized.md#where-a-materialized-querys-result-lives) (where a result lives), [§2.11d](materialized.md#amplification) (what a query costs), [Sizing](sizing.md#mq-result-residency) (the hot tier and the reclaim ladder), [Hot/Cold Storage](hot-cold.md) (per-table residency policy), [Defaults Reference](defaults-reference.md#hot-tier-and-ingest-admission) (every `Aouda:Memory:` key)

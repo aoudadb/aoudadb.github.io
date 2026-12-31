@@ -173,7 +173,6 @@ For the embedded / in-process path (no server): [Section 3](#3-embedded-mode--in
 12. [Branches](#12-branches)
 13. [Backup and Restore](backup.md)
 14. [What's Next](#14-whats-next)
-15. [Contributor / Internal Developer Workflows](https://github.com/aoudadb/aouda/blob/main/docs/dev/Aouda-Developer.md)
 16. [Native Production Hosting (Windows + Linux)](#16-native-production-hosting-windows--linux) — including Aouda.Setup interactive installer (§16.9)
 
 ---
@@ -186,8 +185,8 @@ Key characteristics:
 
 - **Columnar storage** — Data is stored column-by-column, not row-by-row. This makes analytical queries (filtering, aggregation, projection) significantly faster because the engine only reads the columns needed.
 - **Configurable memory residency** — You control what stays in memory. Hot data can live in uncompressed arrays (`int[]`, `double[]`, `string[]`) for sub-millisecond access. Cold data is encoded per 2,048-row vector — frame-of-reference and delta bit-packing, run-length, ALP for doubles, sorted dictionaries for strings (**ColumnarRead, 0.3.0**) and can remain on disk, loaded on demand. For large datasets like time-series or logs, only a small working set needs to be in memory.
-- **Schema-on-write** — Tables and columns are created automatically when you first insert data. No upfront schema design required, though explicit schemas are supported.
-- **Zero index management** — The engine automatically maintains zone maps, bloom filters, and sparse primary indexes. You never create, tune, or rebuild an index.
+- **Schema on first insert, when you turn it on** — In embedded mode (`AutoCreateSchema`, on by default) the first typed insert (a C# class) into a missing table creates it. A server does so only when `Aouda:Schema:InferenceMode` is `Inferred` or `Open`; it is `Off` by default, and an insert into a missing table is then `404 TABLE_NOT_FOUND`. Explicit schemas are always supported.
+- **Zero index management** — The engine maintains zone maps on every column's pages and, for primary-key lookups, sparse key indexes and page blooms. There is no index DDL: you never create, tune, or rebuild an index.
 - **Dual deployment** — Run it embedded in your process (like SQLite) or as a standalone server (like PostgreSQL).
 
 Aouda is **not** a key-value store. It supports typed columns (Int32, Int64, Double, Decimal, String, Boolean, Timestamp, Guid), predicates (`=`, `!=`, `>`, `>=`, `<`, `<=`, `Between`, `In`, `IsNull`), projections, aggregations (SUM, COUNT, MIN, MAX), ordering, and pagination.
@@ -267,7 +266,7 @@ Aouda runs as a **standalone HTTP server** built on ASP.NET Core. Clients connec
 | Multiple clients | No (single process) | Yes |
 | Languages | .NET only | .NET, TypeScript, HTTP |
 | Authentication | Not needed | Available |
-| Replication | No | Not supported yet |
+| Replication | Yes | [Replication and failover](../guides/replication.md) |
 | Aouda Studio | No | Yes |
 | Setup complexity | Zero | Minimal |
 | Performance | Fastest (no serialization) | Fast (HTTP overhead) |
@@ -296,7 +295,7 @@ using static Aouda.Abstractions.Query.Ex;       // Col, Literal, Eq, Gte, And, �
 // Open an ephemeral database — data goes to a temp directory and is cleaned up on dispose
 await using IAoudaDatabase db = await AoudaEmbedded.OpenDatabaseAsync();
 
-// Insert data — table "orders" is created automatically (schema-on-write)
+// Insert data — an embedded database creates the table "orders" on first insert (AutoCreateSchema is on)
 await db.GetTable("orders").InsertAsync(new Dictionary<string, object?>
 {
     ["id"] = 1,
@@ -521,9 +520,7 @@ Then create an auth database and link your app database explicitly (see [Authent
 
 For development environments that mirror production server auth (without app auth), bootstrap an admin and use server API keys. See [Section 8: Server Authentication](#8-server-authentication--securing-database-access).
 
-> **Tip for AI Agents**: Use explicit startup + API flows (`aouda start`, `POST /api/databases`, auth setup endpoints). For managed or production instances, prefer the HTTP admin API and future MCP tools over shelling out to the server executable.
-
-> **Internal/source workflows:** If you are developing Aouda itself (running from `src/`, local tool packaging, IDE task wiring, AppHost setup), use [Aouda-Developer.md](https://github.com/aoudadb/aouda/blob/main/docs/dev/Aouda-Developer.md). This user guide intentionally stays product-facing.
+> **Tip for AI Agents**: Use explicit startup + API flows (`aouda start`, `POST /api/databases`, auth setup endpoints). For managed or production instances, prefer the HTTP admin API over shelling out to the server executable. {{ site.data.positioning.mcp }}
 
 #### Option B: Configuration File (local development)
 
@@ -623,7 +620,7 @@ Studio connects to Aouda automatically. No additional configuration needed — o
 
 The compose file sets `stop_grace_period: 130s` on the server so Docker waits longer than the host's 120 s `Aouda:ShutdownTimeout`. If you copy the file, keep those two numbers paired — a shorter grace SIGKILLs the process before shutdown has finished. See [Server configuration §8](../guides/server-configuration.md#8-startup-shutdown-and-slow-opens).
 
-Replication is not supported yet, so run one node; see [Single-node deployment](../guides/single-node-deployment.md).
+Start with one node ([Single-node deployment](../guides/single-node-deployment.md)); for failover, a [replica set](../guides/replication.md).
 
 ### Creating Databases via API
 
@@ -670,7 +667,7 @@ using static Aouda.Abstractions.Query.Ex;       // Col, Literal, Eq, Lt, …
 // Connect to the server and target a specific database
 var client = new AoudaClient("http://localhost:5433", "myapp");
 
-// Insert data — table is auto-created if schema-on-write is enabled
+// Insert data — the table must exist (create it with `aouda schema apply`), or set AutoCreateSchema = true on the client
 await client.GetTable("products").InsertAsync(new Dictionary<string, object?>
 {
     ["id"] = 1,
@@ -888,7 +885,7 @@ await db.GetTable<Order>().InsertAsync(new Order
 
 A read is a **query spec**: `from` (a table, an alias, a source filter), `where` (an expression), `select`, `orderBy`, `offset`,
 `limit` and, for aggregates and joins, `group` and `joins`. The C# builder (`Query.From(…)`, with `Ex` for expressions) is shared by the embedded database and the
-client, and `@aouda/client` has the same one (`client.query(…)` with `fx`). Every builder writes the JSON of the [HTTP API](../reference/http-api.md#post-apidatabasesdbquery).
+client, and `@aouda/client` has the same one (`client.query(…)` with `fx`). Every builder writes the JSON of the [HTTP API](../reference/http-api/databases-and-queries.md#post-apidatabasesdbquery).
 
 ```csharp
 // Filter + select + order + limit
@@ -943,7 +940,7 @@ Content-Type: application/json
 ```
 
 A query with no `limit` answers at most 1 000 rows (`limit` is 1 to 10 000). A page that can be continued names its `nextCursor`; send it back as `after` for the next one
-([HTTP API](../reference/http-api.md#post-apidatabasesdbquery)).
+([HTTP API](../reference/http-api/databases-and-queries.md#post-apidatabasesdbquery)).
 
 ### Common Data Operation Errors
 
@@ -1151,7 +1148,7 @@ The same question over HTTP (`POST /api/databases/shop/query`), and its answer; 
 ```
 
 In TypeScript the same query is `client.query("orders").groupBy(fx.col("customerId")).aggregate(agg.count().as("orders"), agg.sum(fx.col("amount")).as("total")).having(…)`
-(`import { agg, fx } from "@aouda/client"`). Joins, `distinct` and `pick` are parts of the same spec; see the [HTTP API](../reference/http-api.md#post-apidatabasesdbquery).
+(`import { agg, fx } from "@aouda/client"`). Joins, `distinct` and `pick` are parts of the same spec; see the [HTTP API](../reference/http-api/databases-and-queries.md#post-apidatabasesdbquery).
 
 ---
 
@@ -1334,7 +1331,7 @@ Content-Type: application/json
 ```
 
 Over HTTP the rows are column arrays: `columns`, and `data` with one array per column (**Lead S12, 0.6.0**: a `rows` array of
-objects is refused `400 ROW_OBJECTS_UNSUPPORTED`; see [the write body](../reference/http-api.md#column-arrays-the-write-body)).
+objects is refused `400 ROW_OBJECTS_UNSUPPORTED`; see [the write body](../reference/http-api/data-mutation.md#column-arrays-the-write-body)).
 The SDK calls above still take rows.
 
 Rules of thumb:
@@ -1545,7 +1542,7 @@ server from the first start, with no human admin, and a first admin named by an 
 first-admin and keys-file settings, and the systemd credentials `aouda-server-key` and
 `aouda-admin-password`, are refused at start (`SETTING_REMOVED`, exit status `78`).
 
-Every other request gets `503 SETUP_REQUIRED` with **no `Retry-After`**: setup mode ends when you create the first admin, not after a wait. While the server is still starting (before setup mode or normal service), requests get `503 SERVER_STARTING`, which (**BL-944, 0.4.0**) carries `Retry-After: 5`. The health probes answer in setup mode too: `/health` and `/startup` are `200`, `/ready` is `503` with `setup_required` (**BL-1462, 0.14.0**; see [the probes](../reference/http-api.md#the-probes-one-meaning-each)).
+Every other request gets `503 SETUP_REQUIRED` with **no `Retry-After`**: setup mode ends when you create the first admin, not after a wait. While the server is still starting (before setup mode or normal service), requests get `503 SERVER_STARTING`, which (**BL-944, 0.4.0**) carries `Retry-After: 5`. The health probes answer in setup mode too: `/health` and `/startup` are `200`, `/ready` is `503` with `setup_required` (**BL-1462, 0.14.0**; see [the probes](../reference/http-api/health-and-metrics.md#the-probes-one-meaning-each)).
 
 You can inspect first-run state in a machine-readable way:
 
@@ -1710,17 +1707,17 @@ All server auth endpoints are under `/api/auth/...` and resolve to the internal 
 | `/api/auth/setup` | POST | No (setup mode only) | Bootstrap first admin |
 | `/api/auth/signin` | POST | No | Sign in, get JWT |
 | `/api/auth/refresh` | POST | No | Refresh access token |
-| `/api/auth/reset-password` | POST | No | Redeem an invite's code: `{ email, otp, newPassword }` → `204`, then sign in ([Redeem an invite](../reference/http-api.md#redeem-an-invite)) |
+| `/api/auth/reset-password` | POST | No | Redeem an invite's code: `{ email, otp, newPassword }` → `204`, then sign in ([Redeem an invite](../reference/http-api/access.md#redeem-an-invite)) |
 | `/api/auth/signout` | POST | Yes | End this session (`scope`: `others`, `global` for more) |
 | `/api/auth/whoami` | GET | A credential, or `anonymous` on the data plane | Who this credential is and what it may do |
 | `/api/databases/{db}/auth/me` | PATCH | Yes | Update the signed-in profile. `GET …/auth/me` is not a route |
 | `/api/auth/password` | PUT | Yes | Change password |
-| `/api/auth/_serverauth/principals/{name}/sessions` | GET/DELETE | `manage` on the principal (to end: and coverage of all it holds) | List a page of its sessions / end every one ([Sessions of a principal](../reference/http-api.md#principal-sessions)) |
+| `/api/auth/_serverauth/principals/{name}/sessions` | GET/DELETE | `manage` on the principal (to end: and coverage of all it holds) | List a page of its sessions / end every one ([Sessions of a principal](../reference/http-api/access.md#principal-sessions)) |
 | `/api/auth/_serverauth/principals/{name}/sessions/{id}` | DELETE | `manage` on the principal, and coverage of all it holds | End one session |
-| `/api/auth/_serverauth/principals/{name}/password` | PUT | `manage` on the principal, and coverage of all it holds | Set an operator's password; its sessions end ([Administering a principal's account](../reference/http-api.md#principal-account)) |
+| `/api/auth/_serverauth/principals/{name}/password` | PUT | `manage` on the principal, and coverage of all it holds | Set an operator's password; its sessions end ([Administering a principal's account](../reference/http-api/access.md#principal-account)) |
 | `/api/auth/_serverauth/principals/{name}/invite` | POST | `manage` on the principal, and coverage of all it holds | Email an operator a code to set its password |
-| `/api/auth/_serverauth/audit-log` | GET | `manage` on `_serverauth/principal/*` (with `principal=`: on that principal) | Read a page of the server auth database's audit rows ([Audit log](../reference/http-api.md#audit-log)) |
-| `/api/auth/_serverauth/principals` | GET/POST | `manage` on `_serverauth/principal/*` | List a page of principals ([filters and cursor](../reference/http-api.md#principal-list)) / create one |
+| `/api/auth/_serverauth/audit-log` | GET | `manage` on `_serverauth/principal/*` (with `principal=`: on that principal) | Read a page of the server auth database's audit rows ([Audit log](../reference/http-api/access.md#audit-log)) |
+| `/api/auth/_serverauth/principals` | GET/POST | `manage` on `_serverauth/principal/*` | List a page of principals ([filters and cursor](../reference/http-api/access.md#principal-list)) / create one |
 | `/api/auth/_serverauth/principals/{name}` | GET/PATCH/DELETE | `manage` on the principal | Get, update (roles, statements, `disabled`) or delete one |
 | `/api/auth/_serverauth/principals/{name}/keys` | POST | `manage` on the principal | Mint a key |
 | `/api/auth/_serverauth/credentials/{id}` | DELETE | `manage` on its owner | Delete a credential |
@@ -2029,7 +2026,7 @@ await client.branches.delete("feature-x");
 
 ### Backup and Restore
 
-- **[Backup and Restore](backup.md)** — Incremental backups to local filesystem or S3 (including S3-compatible services such as MinIO and LocalStack). One set per backup (every database, no quiesce), exact and point-in-time restore, a retention policy and prune (none by default), the `aouda backup` CLI, and both SDKs. Replication is not supported yet: run one node and rely on backups ([Restore to a new host](../guides/restore-to-a-new-host.md)).
+- **[Backup and Restore](backup.md)** — Incremental backups to local filesystem or S3 (including S3-compatible services such as MinIO and LocalStack). One set per backup (every database, no quiesce), exact and point-in-time restore, a retention policy and prune (none by default), the `aouda backup` CLI, and both SDKs. A backup is needed beside [replication](../guides/replication.md) too: a replica copies a mistaken delete as faithfully as any other write ([Restore to a new host](../guides/restore-to-a-new-host.md)).
 
 ### Authentication & Authorization
 
@@ -2040,20 +2037,11 @@ await client.branches.delete("feature-x");
 
 - **[.NET Client](../clients/dotnet.md)** — `Aouda.Client`: connecting, queries, inserts, column batches, bulk load, retries and errors.
 - **[Testing with Aouda.Testing](testing.md)** — In-process integration tests, including Application Auth, xUnit/NUnit/MSTest fixtures, and CI-friendly `dotnet test` workflows.
-- **[Architecture](https://github.com/aoudadb/aouda/blob/main/docs/ARCHITECTURE.md)** — Deep dive into Aouda's technical design.
-- **[ADR Index](https://github.com/aoudadb/aouda/tree/main/docs/decisions)** — All architecture decision records.
 - **[HTTP API](../reference/http-api.md)** — Wire contract, including authentication headers and error codes.
 - **[Aouda Studio](https://github.com/aouda/aouda-studio)** — Web management console.
 
 ---
 
-## 15. Contributor / Internal Developer Workflows
-
-Internal contributor workflows (running Aouda from source, local `.nupkg` tool distribution, IDE task wiring, AppHost orchestration, and source-build setup) are documented in [Aouda-Developer.md](https://github.com/aoudadb/aouda/blob/main/docs/dev/Aouda-Developer.md).
-
-This guide intentionally stays focused on Aouda users and production-facing usage.
-
----
 
 ## 16. Native Production Hosting (Windows + Linux)
 

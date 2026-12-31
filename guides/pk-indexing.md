@@ -6,15 +6,6 @@ parent: "Guides"
 
 # Aouda Functionality: Primary-Key Indexing and Memory
 
-Document status: Complete
-Primary owner: Engineering
-Last updated: 2026-05-19
-
-Coverage phases: PreP4, P17, P18
-Primary task folders: `docs/tasks/PreP4-COMPLETION.md`, `docs/tasks/P17-COMPLETION.md`, `docs/tasks/P18-COMPLETION.md`
-Primary ADRs: `docs/decisions/0028-pk-indexing-memory-model.md`, `docs/decisions/0008-indexing-strategy.md`, `docs/decisions/0021-hra-flush-freeze-and-swap.md`
-Related functionality docs: `docs/dev/Functionality-HotCold-And-Memory.md`, `docs/dev/Functionality-Storage-And-Persistence.md`, `docs/dev/Functionality-Write-Path-Durability.md`
-
 ---
 
 ## Start Here
@@ -27,11 +18,9 @@ If your question is "How does Aouda enforce PK uniqueness?", start with:
 If your question is "What gets stored on disk for PK lookup?", start with:
 - 2.8 Architecture overview
 - 2.10 Configuration and settings reference
-- 2.19 References (code paths)
 
 If your question is "What is implemented vs missing?", jump to:
 - 2.4 Availability status
-- 2.5 Phase coverage matrix
 - 2.6 Capability coverage matrix
 
 | If you need to know... | Go to section |
@@ -48,7 +37,6 @@ If your question is "What is implemented vs missing?", jump to:
 | Operational playbooks | 2.12 |
 | Monitoring and diagnostics | 2.13 |
 | Symptom-based troubleshooting | 2.14 |
-| Verification and test coverage | 2.15, 2.16 |
 | Known gaps and backlog pointers | 2.18 |
 
 ---
@@ -76,20 +64,6 @@ Out of scope for this functionality:
 |---|---|
 | Application developer | 2.11 API coverage and policy examples |
 | Operator | 2.10 configuration + 2.13 observability |
-| Storage contributor | 2.8 architecture + 2.8.1 critical paths |
-| Reliability reviewer | 2.5 phase matrix + 2.16 test matrix + 2.18 known gaps |
-
-| Source area | Location |
-|---|---|
-| Completion evidence | `docs/tasks/P18-COMPLETION.md`, `docs/tasks/P17-COMPLETION.md`, `docs/tasks/PreP4-COMPLETION.md` |
-| Design authority | `docs/decisions/0028-pk-indexing-memory-model.md` |
-| Operator migration workflow | `docs/dev/PkUniqueness-Migration-Playbook.md` |
-| Insert-path enforcement | `src/Aouda.Engine.Api/AoudaEngine.cs` |
-| L2 cache / key encoding | `src/Aouda.Engine.Storage/Index/L2KeyCache.cs`, `src/Aouda.Engine.Storage/Index/KeyStruct.cs` |
-| L1 sparse index | `src/Aouda.Engine.Storage/Index/SparsePkIndex.cs`, `SparsePkIndexFile.cs` |
-| L3 keymap | `src/Aouda.Engine.Storage/Index/L3KeyMap.cs`, `L3KeyMapFile.cs` |
-| Seal-time build pipeline | `src/Aouda.Engine.Storage/Hra/HraCompactor.cs` |
-| Diagnostics shape | `src/Aouda.Engine.Storage/Index/PkStructuresDiagnostics.cs` |
 
 ---
 
@@ -126,7 +100,7 @@ Out of scope for this functionality:
 | Planned capability | Source |
 |---|---|
 | Further L3/L1 memory and lookup micro-optimizations | ADR 0028 consequence notes |
-| Additional automation around migration gates and remediation | `docs/dev/PkUniqueness-Migration-Playbook.md` (operator-run today) |
+| Additional automation around migration gates and remediation | Operator-run today |
 
 ### Reserved / not yet wired
 
@@ -134,16 +108,6 @@ Out of scope for this functionality:
 |---|---|
 | User-facing PK index DDL or index knobs | Intentionally absent (ADR 0008 model). |
 | Automatic duplicate-remediation engine workflow | Not implemented; operator playbook only. |
-
----
-
-## 2.5 Phase coverage matrix
-
-| Phase | Tasks / reports | Delivered capability | Undone / deferred | Backlog link |
-|---|---|---|---|---|
-| PreP4 | `docs/tasks/PreP4-COMPLETION.md` | `MemoryBudgetOptions` base surface including PK fractions | PK tier model not yet wired | N/A |
-| P17 | `docs/tasks/P17-COMPLETION.md` | `PreloadPrimaryKeyIndexes` moved rebuild to open path | Disk-persisted PK structures not yet present | N/A |
-| P18 | `docs/tasks/P18-COMPLETION.md` | Full layered PK model (L0-L4), policy modes, L1/L3 persistence, diagnostics, migration gates | No user-facing index DDL | `BL-061` resolved (see P18 completion) |
 
 ---
 
@@ -198,13 +162,13 @@ Invariants:
   key removes **every** live copy that existed when it committed, live and after a crash or a point-in-time restore. Under `BestEffort` an UPDATE or DELETE applies to **every** live copy its `where` matches — a
   `where` on the key alone matches all of them — in every tier, and a crash replays exactly that (**BL-557**, proved by
   `Durability1S09BestEffortEveryCopyTests`; the rule above is unchanged). Under `Recent` an UPDATE that matches several copies of one
-  key writes one row for them; since **MqConverge, next train** its change events carry each copy it collapsed as a `delete`, ahead of
+  key writes one row for them; since **0.20.0** its change events carry each copy it collapsed as a `delete`, ahead of
   the update (before, a subscriber and a materialized query never heard that those copies were gone). A `filter` or `topNPerGroup`
   materialized query over a `Recent` or `BestEffort` table holds every copy its read returns ([Materialized queries](materialized.md)).
-- (**MqConverge, next train**) **`SCHEMA_PK_DUPLICATES` is also the answer of a drop of one of the key's columns** when two rows share the rest of the key: the key would
+- **`SCHEMA_PK_DUPLICATES` is also the answer of a drop of one of the key's columns** when two rows share the rest of the key: the key would
   become that rest. Nothing is changed, and the remedy is the same. Over HTTP and embedded it is a `409`; in a schema apply, the drop's `Failed` entry. The
   check covers a table in every key mode.
-- (**MqConverge, next train**) **`SCHEMA_PK_DUPLICATES` is also the answer of a change of a key column's type** in a `Strict` table when two rows' keys would be one key at the new type (an `Int64` past 2^53 as a `Double`, `"1"` and `"01"` as an `Int64`). Nothing is changed; delete or update all but one row of each such key, or keep the type.
+- **`SCHEMA_PK_DUPLICATES` is also the answer of a change of a key column's type** in a `Strict` table when two rows' keys would be one key at the new type (an `Int64` past 2^53 as a `Double`, `"1"` and `"01"` as an `Int64`). Nothing is changed; delete or update all but one row of each such key, or keep the type.
 - **Changing a table's mode away from `Strict` is safe under writes**: the ALTER waits for the table's writes in
   flight (up to 60 s), flushes the table, then switches — and is refused (a retryable conflict, nothing changed) if the writes do not
   finish or the flush fails. A write that read the old mode while the change began is answered `409 WRITE_CONFLICT` ("… read its key
@@ -339,7 +303,7 @@ Precedence notes:
 
 | Intended capability | Missing API surface | Current workaround | Planned source | Priority |
 |---|---|---|---|---|
-| Automated duplicate remediation command | No built-in API command | Use operator playbook and explicit update/delete workflows | `docs/dev/PkUniqueness-Migration-Playbook.md` | Medium |
+| Automated duplicate remediation command | No built-in API command | Use explicit update/delete workflows | — | Medium |
 | Public admin endpoint for PK diagnostics | No dedicated HTTP route documented here | Call engine API directly in host process | Not documented | Medium |
 
 ### `.NET` examples
@@ -449,42 +413,11 @@ Recovery expectations:
 
 ---
 
-## 2.15 Verification ledger
-
-| Verification scope | Command | Result | Date (UTC) | Notes |
-|---|---|---|---|---|
-| Pk uniqueness engine integration | `dotnet test tests/Aouda.Engine.Api.Tests --filter "FullyQualifiedName~PkUniquenessIntegrationTests" --verbosity minimal` | Pass | 2026-05-19 | Policy behavior and diagnostics shape. |
-| Migration gate behavior | `dotnet test tests/Aouda.Engine.Api.Tests --filter "FullyQualifiedName~PkUniquenessMigrationGateTests" --verbosity minimal` | Pass | 2026-05-19 | Phase gate strict/log behavior. |
-| L3 keymap storage/index behavior | `dotnet test tests/Aouda.Engine.Storage.Tests --filter "FullyQualifiedName~L3KeyMapTests" --verbosity minimal` | Pass | 2026-05-19 | File format, lookup behavior, seal policy. |
-
----
-
-## 2.16 Test coverage matrix
-
-| Capability | Test files / suites | Current status | Coverage strength | Notes |
-|---|---|---|---|---|
-| Policy enforcement paths | `tests/Aouda.Engine.Api.Tests/PkUniquenessIntegrationTests.cs` | Pass | Strong | Covers strict/recent/best-effort behavior. |
-| Migration strict gate behavior | `tests/Aouda.Engine.Api.Tests/PkUniquenessMigrationGateTests.cs` | Pass | Strong | Covers phase gate semantics. |
-| L2 frozen/batch pin semantics | `tests/Aouda.Engine.Storage.Tests/Index/PkUniquenessRegressionTests.cs` | Pass | Strong | Freeze-window and eviction safety behavior. |
-| L1 sparse index including EF | `tests/Aouda.Engine.Storage.Tests/Index/SparsePkIndexTests.cs`, `SparsePkIndexEliasFanoTests.cs` | Pass | Strong | Includes the refusal of v1 / v2 files (**BL-980, 0.4.0**). |
-| L3 keymap files and lookup | `tests/Aouda.Engine.Storage.Tests/Index/L3KeyMapTests.cs` | Pass | Strong | Includes corruption and truncation guards. |
-
----
-
-## 2.17 Testing gaps and proposed tests
-
-| Gap | Why it matters | Proposed test | Priority |
-|---|---|---|---|
-| End-to-end HTTP/admin diagnostics path | PK diagnostics are engine-level; operational users often consume HTTP | Add server integration tests once diagnostics endpoint is defined | Medium |
-| Large-scale preload latency characterization | Startup behavior at very large PK tables needs explicit SLA evidence | Add benchmark/integration test for preload time and memory at target scales | Medium |
-
----
-
 ## 2.18 Known gaps and undone work
 
 | Gap | Impact | Source |
 |---|---|---|
-| Automatic duplicate-remediation workflow is not built-in | Operators must execute remediation manually | `docs/dev/PkUniqueness-Migration-Playbook.md` |
+| Automatic duplicate-remediation workflow is not built-in | Operators must execute remediation manually | — |
 | Public HTTP surface for PK diagnostics is not documented in this functionality | Operational access pattern outside embedded/host usage is unclear | Source materials in this session |
 | Additional optimization/backfill tooling for old segments remains outside current baseline | Some large historical datasets may rely on fallback/rebuild paths | ADR 0028 consequence notes |
 
@@ -492,41 +425,3 @@ Backlog status note:
 - P18 source indicates `BL-061` is complete; no unresolved P18-specific backlog item is documented in source materials used for this doc.
 
 ---
-
-## 2.19 References
-
-### ADRs and docs
-- `docs/decisions/0028-pk-indexing-memory-model.md`
-- `docs/tasks/P18-COMPLETION.md`
-- `docs/tasks/P17-COMPLETION.md`
-- `docs/tasks/PreP4-COMPLETION.md`
-- `docs/dev/PkUniqueness-Migration-Playbook.md`
-
-### Code paths
-- `src/Aouda.Engine.Core/Schema/Types.cs`
-- `src/Aouda.Engine.Storage/Memory/MemoryBudgetOptions.cs`
-- `src/Aouda.Engine.Storage/Index/KeyStruct.cs`
-- `src/Aouda.Engine.Storage/Index/L2KeyCache.cs`
-- `src/Aouda.Engine.Storage/Index/SparsePkIndex.cs`
-- `src/Aouda.Engine.Storage/Index/SparsePkIndexFile.cs`
-- `src/Aouda.Engine.Storage/Index/L3KeyMap.cs`
-- `src/Aouda.Engine.Storage/Index/L3KeyMapFile.cs`
-- `src/Aouda.Engine.Storage/Index/PkStructuresDiagnostics.cs`
-- `src/Aouda.Engine.Storage/Hra/HraCompactor.cs`
-- `src/Aouda.Engine.Api/AoudaEngine.cs`
-- `src/Aouda.Engine.Diagnostics/Perf.cs`
-
-### Test paths
-- `tests/Aouda.Engine.Api.Tests/PkUniquenessIntegrationTests.cs`
-- `tests/Aouda.Engine.Api.Tests/PkUniquenessMigrationGateTests.cs`
-- `tests/Aouda.Engine.Storage.Tests/Index/PkUniquenessRegressionTests.cs`
-- `tests/Aouda.Engine.Storage.Tests/Index/SparsePkIndexTests.cs`
-- `tests/Aouda.Engine.Storage.Tests/Index/SparsePkIndexEliasFanoTests.cs`
-- `tests/Aouda.Engine.Storage.Tests/Index/L3KeyMapTests.cs`
-
----
-
-## 2.20 What is missing from this document?
-
-1. The source materials in this session do not provide a confirmed public HTTP endpoint for `GetPkStructuresDiagnosticsAsync`; the functionality is verified at engine API level.
-2. This document does not include measured latency/throughput numbers for billion-row datasets; ADR 0028 provides modeling and qualitative bounds, but not benchmark artifacts in the current sources.
