@@ -41,26 +41,86 @@ description: "The application database an AI agent can build on and run without 
 
 ## Install and run in 60 seconds
 
-**Option A — CLI + .NET client:**
+You need the .NET 10 SDK for the CLI and the C# client, and Node 22 or newer for the TypeScript client. The commands are bash; in PowerShell set a variable with `$env:NAME = "value"`. The `Aouda.*` packages come with [early access](#aouda); without it, step one finds no package. The TypeScript client is on npm.
 
+**Option A — a server, the CLI, and a .NET or TypeScript client**
+
+<!-- snippet: quickstart bash -->
 ```bash
-# Install the CLI and client
 dotnet tool install -g Aouda.Cli
-dotnet add package Aouda.Client
+```
 
-# Start a server
-aouda start --port 5433
-# Then in a new terminal: create a database
+The installer prints how to put `~/.dotnet/tools` on your `PATH` if it is not there. Start a server with a throwaway admin. `--dev-admin` is for development: it needs `ASPNETCORE_ENVIRONMENT=Development`, and the server refuses it in production.
+
+<!-- snippet: quickstart server ready=http://localhost:5433/ready -->
+```bash
+ASPNETCORE_ENVIRONMENT=Development aouda start --port 5433 --data-dir ./data --dev-admin
+```
+
+It prints one line on standard output and keeps running:
+
+```text
+AOUDA-DEV-ADMIN email=admin@aouda.local password=… key=aouda_…
+```
+
+The `key=` value is the admin's key; it is new at every start. Without `--dev-admin` (and without an operator in a [declaration file](reference/declaration.md)) a new data directory waits in setup mode and answers `503 SETUP_REQUIRED`: see [Development admin](guides/development-admin.md) and [Authentication](getting-started/auth.md). In a second terminal, in the same directory, give the CLI the server and the key, and create a database:
+
+<!-- snippet: quickstart bash -->
+```bash
+export AOUDA_SERVER=http://localhost:5433
+export AOUDA_TOKEN=<key>        # the key= value of the line above
 aouda databases create --name myapp
 ```
 
+Declare a table. Save this as `aouda.schema.json`:
+
+<!-- snippet: quickstart file path=aouda.schema.json -->
+```json
+{
+  "tables": {
+    "events": {
+      "columns": {
+        "id":          { "type": "Int64", "primaryKey": 1 },
+        "name":        { "type": "String" },
+        "duration_ms": { "type": "Int64" }
+      }
+    }
+  }
+}
+```
+
+Apply it to the database:
+
+<!-- snippet: quickstart bash expect=Applied -->
+```bash
+aouda schema apply --file aouda.schema.json --database myapp
+```
+
+A table is declared first: with the default settings an insert into a table that does not exist is `404 TABLE_NOT_FOUND`. To let the first insert create the table instead, start the server with `AOUDA_SCHEMA_INFERENCE_MODE=Inferred` ([Schema evolution](guides/schema.md#schema-evolution)).
+
+Now a .NET client:
+
+<!-- snippet: quickstart bash -->
+```bash
+dotnet new console -o client
+dotnet add client package Aouda.Client
+```
+
+Replace `client/Program.cs` with this. It reads the key from `AOUDA_TOKEN`:
+
+<!-- snippet: quickstart file path=client/Program.cs -->
 ```csharp
-// Connect, insert, and query
 using Aouda.Client;
+using Aouda.Client.Auth;
 using Aouda.Abstractions.Query;
 using static Aouda.Abstractions.Query.Ex;
 
-var client = new AoudaClient("http://localhost:5433", "myapp");
+using var client = new AoudaClient(new AoudaClientOptions
+{
+    ServerUrl = "http://localhost:5433",
+    DatabaseName = "myapp",
+    Credential = AoudaCredential.Key(Environment.GetEnvironmentVariable("AOUDA_TOKEN")!),
+});
 
 await client.GetTable("events").InsertAsync(new Dictionary<string, object?>
 {
@@ -70,15 +130,27 @@ await client.GetTable("events").InsertAsync(new Dictionary<string, object?>
 var rows = (await client.QueryAsync(Query.From("events")
     .Where(Gte(Col("duration_ms"), Literal(100)))
     .Build())).ToRows();
-// rows[0]["name"] == "page_view"
+Console.WriteLine(rows[0]["name"]);   // page_view
 ```
 
-**Option B — Embedded (.NET only, no server needed):**
-
+<!-- snippet: quickstart bash expect=page_view -->
 ```bash
-dotnet add package Aouda.Embedded
+dotnet run --project client
 ```
 
+**Option B — embedded (.NET only, no server)**
+
+The database runs in your process. Describe a row as a type, and the first insert creates the table from it (an insert of a dictionary does not: it needs the table to exist):
+
+<!-- snippet: embedded bash -->
+```bash
+dotnet new console -o embedded
+dotnet add embedded package Aouda.Embedded
+```
+
+Replace `embedded/Program.cs` with this:
+
+<!-- snippet: embedded file path=embedded/Program.cs -->
 ```csharp
 using Aouda.Abstractions;
 using Aouda.Abstractions.Query;
@@ -87,39 +159,58 @@ using static Aouda.Abstractions.Query.Ex;
 
 await using IAoudaDatabase db = await AoudaEmbedded.OpenDatabaseAsync();
 
-await db.GetTable("events").InsertAsync(new Dictionary<string, object?>
-{
-    ["id"] = 1, ["name"] = "page_view", ["duration_ms"] = 123
-});
+await db.GetTable<PageEvent>().InsertAsync(new PageEvent(1, "page_view", 123));
 
-var result = await db.QueryAsync(Query.From("events")
-    .Where(Gte(Col("duration_ms"), Literal(100)))
-    .Build());
-// result.Columns, result.Data: one array per column; "page_view" is in the "name" column
-// Database is automatically cleaned up when disposed
+List<PageEvent> slow = await db.GetTable<PageEvent>()
+    .Where(Gte(Col("DurationMs"), Literal(100)))
+    .ToListAsync();
+Console.WriteLine(slow[0].Name);   // page_view; the database is removed when it is disposed
+
+public sealed record PageEvent(long Id, string Name, long DurationMs);
 ```
 
-**Option C — TypeScript client:**
-
+<!-- snippet: embedded bash expect=page_view -->
 ```bash
-npm install @aouda/client
+dotnet run --project embedded
 ```
 
+**Option C — the TypeScript client**
+
+With the server and the database of option A running, in the terminal where `AOUDA_TOKEN` is set. It is an ES module, so top-level `await` works:
+
+<!-- snippet: quickstart bash -->
+```bash
+mkdir ts-client
+cd ts-client
+npm init -y
+npm pkg set type=module
+npm install @aouda/client tsx
+```
+
+Save this as `client.ts` in that directory:
+
+<!-- snippet: quickstart file path=client.ts -->
 ```typescript
 import { createAoudaClient, fx } from "@aouda/client";
 
 const client = createAoudaClient({
   serverUrl: "http://localhost:5433",
   database: "myapp",
+  apiKey: process.env.AOUDA_TOKEN,
 });
 await client.connect();
 
-await client.table("events").insert({ id: 1, name: "page_view", duration_ms: 123 });
+await client.table("events").insert({ id: 2, name: "click", duration_ms: 250 });
 
 const results = await client.query("events")
-  .where(fx.gte(fx.col("duration_ms"), fx.lit(100)))
+  .where(fx.gte(fx.col("duration_ms"), fx.lit(200)))
   .execute();
-console.log(results.rows[0].name); // "page_view"
+console.log(results.rows[0].name); // "click"
+```
+
+<!-- snippet: quickstart bash expect=click -->
+```bash
+npx tsx client.ts
 ```
 
 In all three, a read is one **query spec**: `from`, `where`, `select`, `orderBy`, and for joins and aggregates `joins` and `group`. The builders (`Query.From(…)` in C#, `client.query(…)` in TypeScript) write it, and [Getting Started](getting-started/index.md#query-with-predicates) shows the JSON.
@@ -183,4 +274,4 @@ Three concepts decide every request to a server ([Access](auth/index.md)):
 - **Policy** — what that principal may do: statements of an action, a resource and an optional row condition
 - **Credential** — the proof of who is acting; it can narrow the policy and never widen it
 
-**Tables are declared.** A schema file says which tables exist and `aouda plan` checks it. The embedded engine also creates a table from its first insert by default; a server does so only when [inference is turned on](guides/schema.md#23-defaults-and-zero-config-behavior).
+**Tables are declared.** A schema file says which tables exist and `aouda plan` checks it. The embedded engine also creates a table from the first insert of a typed row by default; a server does so only when [inference is turned on](guides/schema.md#23-defaults-and-zero-config-behavior).
