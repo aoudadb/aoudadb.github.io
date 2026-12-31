@@ -138,6 +138,32 @@ The generators know the types: `GET /api/databases/{db}/schema/typescript` write
 plain array (`Float64Array | number[]`, `BigInt64Array | bigint[] | number[]`); the C# named-client generator writes `double[]`,
 `float[]`, `int[]`, `long[]`, `byte[]` and `string[]`.
 
+### A vector: a `Float32[]` column with a `vector` declaration
+
+(**Freeze-1, next train**) An embedding is a `Float32[]` column that declares itself a vector — the length of every value and the
+distance a nearest-neighbour search ranks it by:
+
+```json
+{ "embedding": { "type": "Float32[]", "nullable": true, "vector": { "dimensions": 768, "metric": "cosine" } } }
+```
+
+- **`dimensions`**, 1 to 65,536, and **`metric`** — `l2` (squared Euclidean), `cosine` (1 − cos) or `dot` (the negated inner
+  product); smaller is nearer — are both required, and nothing else is a member of the declaration.
+- **Declared wherever a column is**: a schema document, `POST …/tables`, `POST …/tables/{name}/columns`. A schema export writes it back,
+  and table describe answers it as the column's `vector`.
+- **Fixed at create.** A schema document that declares another one, or none, is reported by `schema diff` as a warning and never
+  applied; a declared column's type cannot be changed. To change it, add a new column.
+- **Refused**: a declaration on any other type, `dimensions` outside 1–65,536, a metric spelled otherwise (`"L2"`, `"Cosine"`,
+  `"DotProduct"` are not metrics) or given as a number, and a member the declaration does not have — `400`, naming what it refused,
+  nothing changed.
+- **Every write checks the value**: one of another length is `400 VECTOR_DIMENSION_MISMATCH` (naming the row, the column and both
+  lengths), and an all-zero value under `cosine`, which has no direction, is `400 VECTOR_ZERO_UNDER_COSINE` — on `POST …/rows`,
+  `PATCH …/rows`, a batch, an upsert, a named mutation, a realtime `stream_rows` frame (the `error` frame's code) and a bulk load (at
+  `:append`, the frame whole). Nothing of the call is written.
+  A `null` is a row with no vector; an all-zero value is fine under `l2` and `dot`.
+
+Otherwise the column is an ordinary `Float32[]` column: written, read, subscribed to, backed up and dumped with its row.
+
 ---
 
 ## Values

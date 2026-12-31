@@ -1102,6 +1102,8 @@ What a [query spec](#post-apidatabasesdbquery) — on `POST …/query`, the bran
 | Code | HTTP Status | Description |
 |------|-------------|-------------|
 | `VECTOR_COLUMN_UNSUPPORTED` | 400 | A `Vector` or `MdVector` column is declared where no vector call could use it: on an edge table (an edge-table create, or `POST …/tables/{name}/columns` on one — once an edge was buffered, every read of such a table failed), by `POST …/tables/{name}/columns` on any table (no add-column carries a vector configuration), or by `POST …/tables` (whose request carries none either). The `error` starts with the code and names the table and the column. Nothing is changed. Create a vector column with its table and its configuration: [`POST …/tables/{name}:create-vector-column`](#post-apidatabasesdbtablesnamecreate-vector-column), or a schema document's `vector` / `mdVector`. Before, each was accepted and made a column that could hold no vector. |
+| `VECTOR_DIMENSION_MISMATCH` | 400 | (**Freeze-1, next train**) A value written to a `Float32[]` column with a `vector` declaration has another number of elements than its `dimensions`. The `error` starts with the code and names the row, the column and both lengths. Every write refuses it: `POST …/rows`, `PATCH …/rows`, a batch, an upsert, a named mutation, a `stream_rows` frame (its `error` frame's `code`), a bulk load's `:append` (the frame whole). Nothing is written. Send exactly `dimensions` elements, or `null` for a row with no vector. |
+| `VECTOR_ZERO_UNDER_COSINE` | 400 | (**Freeze-1, next train**) An all-zero value written to a column whose `vector` declaration's metric is `cosine`: it has no direction, so no cosine distance. Refused by every write, as `VECTOR_DIMENSION_MISMATCH`; nothing is written. Write `null` for a row with no vector. |
 | `TABLE_NOT_FOUND` | 404 | The specified table does not exist — a join's table included. Also a read whose table was dropped after its name was resolved and before it was read, on every read route — `/query`, a named query, the graph and vector routes and a subscribe's snapshot (an `error` message with this code) — with `details` "The table was dropped while this read was starting; nothing was read.". A read that had already started reads the table to its end: a `DROP TABLE` keeps the files a running read holds until it is done, on the primary and on a replica that replays the drop |
 | `COLUMN_NOT_FOUND` | 404 / 400 | The specified column does not exist: `404` on a column route (`PATCH` / `DELETE …/tables/{name}/columns/{column}`), `400` when a read (`/query`, a join's key, a named query's column — execute, batch and a batch slot alike) or a `rows/batch` operation names a column the table does not have (a column found missing while a batch operation runs, with the `failedOperation` line) |
 | `FILE_FORMAT_REFUSED` | 503 | A table cannot be read or written because one of its files is of another version or is damaged: the answer names the file (`Table <id> cannot be read: FILE_FORMAT_REFUSED: found=<n> expected=<m> file=<name>.`; the path is not shown), is `503` with **no `Retry-After`** (a retry meets the same file), and stays until the directory is restored from a backup or opened by the build that wrote it ([Upgrading](../guides/upgrading.md#other-refusals)). The server has not changed anything. Before, such a table answered `500 INTERNAL_ERROR` with the refusal in `details` |
@@ -4529,6 +4531,7 @@ from a database since reopened at `memory` reads `unlogged`. `policy.residency.d
 | `partitionFunction` | string? | Function to derive partition key (TruncateToDay, TruncateToHour, etc.) |
 | `reference` | object? | Reference to another table's column (see below) |
 | `precision` / `scale` | number? | A `Decimal(p,s)` column's declaration; omitted for every other column (**ColumnarCore S13, 0.2.0**) |
+| `vector` | object? | A `Float32[]` column's vector declaration, `{ "dimensions": 768, "metric": "cosine" }` (`metric` is `l2`, `cosine` or `dot`); omitted for every other column (**Freeze-1, next train**) |
 | `holds` | string? | `"principal"` when the column holds a principal id of the database's governing auth database: a column declared [`"holds": "principal"`](../guides/schema.md#a-column-that-holds-a-principal) in the schema file, or a `derived: { identity: "subject" }` column (which holds one without the marker, `String` or `Guid`). Metadata only — nothing is checked against it. Omitted otherwise |
 
 **Reference Info:**
@@ -5004,6 +5007,16 @@ A `Vector` or `MdVector` column is refused `400 VECTOR_COLUMN_UNSUPPORTED`, noth
 no vector configuration, and such a column could hold no vector. Make a vector table with `POST …/tables/{name}:create-vector-column`, or a
 schema document's `vector` / `mdVector`.
 
+(**Freeze-1, next train**) **A vector is a `Float32[]` column with a `vector` declaration**: `{ "name": "embedding", "type": "Float32[]",
+"isNullable": true, "vector": { "dimensions": 768, "metric": "cosine" } }`. `dimensions` (1 to 65,536) is the length of every value of
+the column; `metric` — `l2` (squared Euclidean), `cosine` (1 − cos) or `dot` (the negated inner product), spelled exactly — is the
+distance a nearest-neighbour search ranks it by. Both are required and fixed at create. A declaration on any other type, `dimensions`
+outside 1–65,536, a `metric` this server does not know (`"L2"` is not `"l2"`; a number is not a name) or a member it does not have is
+`400 INVALID_REQUEST`, naming what it refused; nothing is created. Every write of the column — `POST …/rows`, `PATCH …/rows`, a batch, an
+upsert, a named mutation, a `stream_rows` frame, the bulk load — refuses a value of another length (`400 VECTOR_DIMENSION_MISMATCH`, naming the column, the row
+and both lengths) and an all-zero value under `cosine`, which has no direction (`400 VECTOR_ZERO_UNDER_COSINE`); a `null` is a row with
+no vector. The column is read as any `Float32[]` column, and the table's description answers the declaration as the column's `vector`.
+
 **A table carries no security (**BL-1464, 0.16.0**).** `POST …/tables`, `PUT …/tables/{name}/options`, edge-table create, vector-column create and materialized-query create refuse a body that sends a security member with `400 REQUEST_MEMBER_UNKNOWN` (`SCHEMA_UNKNOWN_MEMBER` up to 0.17), naming the member and what replaces it, whatever its value. `PUT …/options` sets `culture` only. Who may read or write the table is a statement. See [Policy](../auth/authorization.md).
 
 ```json
@@ -5245,6 +5258,11 @@ A `Vector` or `MdVector` column is refused `400 VECTOR_COLUMN_UNSUPPORTED` on ev
 add-column carries a vector configuration, so the column could hold no vector (and on an edge table every read of a buffered edge failed).
 A vector column is declared with its table (`POST …/tables/{name}:create-vector-column`, or a schema document, whose add-column of a vector
 column is a failed entry). Before, it was added.
+
+(**Freeze-1, next train**) An added `Float32[]` column may carry a `vector` declaration, `{ "database": "markets", "name": "embedding",
+"type": "Float32[]", "vector": { "dimensions": 768, "metric": "cosine" } }`, as at a [table's create](#post-apidatabasesdbtables) and
+refused as there (`400 INVALID_REQUEST`, nothing added); the response's column carries it. It is fixed from then on: a declared column's
+type cannot be changed (`PATCH …/columns/{column}` is refused), and a schema document that declares another is a warning, never applied.
 
 **No two columns of a table are equal without case.** A write matches column names without case, and so does
 an access-policy statement's `where`, so a second column `region` beside `Region` would be the same column to them and another to the
