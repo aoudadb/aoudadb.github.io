@@ -1931,7 +1931,7 @@ A server whose `Aouda:Query:MaxResultRows` is set to a positive value below 1000
 
 | Member | Type | Required | Rule | Refusal |
 |---|---|---|---|---|
-| `table` | string | yes | A table or a materialized result, by its exact name | `404 TABLE_NOT_FOUND` at `/…/nearest/table`; a result being rebuilt `409 MATERIALIZED_QUERY_RESULT_SCHEMA_STALE`, one in `Building` / `Error` `409 MQ_NOT_READY`, at the same path |
+| `table` | string | yes | A table, by its exact name. A materialized result's columns carry no `vector` declaration, so a `nearest` over a result is `400 VECTOR_NOT_DECLARED` (at `/…/nearest/column`) | `404 TABLE_NOT_FOUND` at `/…/nearest/table`; a result being rebuilt `409 MATERIALIZED_QUERY_RESULT_SCHEMA_STALE`, one in `Building` / `Error` `409 MQ_NOT_READY`, at the same path |
 | `column` | string | yes | A `Float32[]` column with a `vector` declaration, by its exact name | `400 COLUMN_NOT_FOUND`; any other column (another type, or a `Float32[]` with no declaration) `400 VECTOR_NOT_DECLARED`, at `/…/nearest/column` |
 | `vector` | array of numbers, at least one | yes | Exactly the declaration's `dimensions` elements, each rounded **once** from its JSON text to the nearest `Float32` (as a written value is); not all zero under `cosine` | another length `400 VECTOR_DIMENSION_MISMATCH` at `/…/nearest/vector` (naming both lengths); an element past `Float32`'s range `400 QUERY_EXPR_TYPE` at `/…/nearest/vector/<i>`; all zero under `cosine` `400 VECTOR_ZERO_UNDER_COSINE`; a `param` node `400 INVALID_REQUEST` |
 | `k` | integer | yes | 1 … 10 000; refused outside it, never capped | `400 QUERY_LIMIT_OUT_OF_RANGE` at `/…/nearest/k` |
@@ -1954,10 +1954,11 @@ Any other member is `400 REQUEST_MEMBER_UNKNOWN` at it — `metric` included: th
   read of its own top-`k`: a row inserted nearer between two pages is not shown later and takes a place of the top-`k`.
 - **Surfaces.** `/query`, the embedded engine and [named queries](../guides/named-queries.md) (a literal `vector` and `k`; a definition
   with `count` over it is refused `NAMED_QUERY_COUNT_UNBOUNDED`). A subscription refuses it `QUERY_STAGE_NOT_SUBSCRIBABLE`, a materialized
-  query `400 QUERY_SHAPE_NOT_MAINTAINABLE`, the branch route `400 QUERY_STAGE_INVALID` — each at `/…/from/nearest`. It is never routed
+  query `400 QUERY_SHAPE_NOT_MAINTAINABLE`, the branch route `400 QUERY_STAGE_INVALID` — each at `/…/from/nearest` (a subscription to a named query over it, at `/name`). It is never routed
   to a materialized result.
 - **Stored definitions.** While a named query searches a column, renaming the column, or renaming another column **to** its
-  distance's name (or adding a column so named, any case), is refused `409 COLUMN_RENAME_REFERENCED`, naming the query.
+  distance's name (or adding a column so named, any case), is refused `409 COLUMN_RENAME_REFERENCED`, naming the query. Dropping the
+  column is not refused, as dropping a column a named query's expression names is not: the query then answers `400 COLUMN_NOT_FOUND`.
 
 Example — the five documents nearest to a query vector, among tenant `acme`'s:
 
@@ -1976,7 +1977,7 @@ Example — the five documents nearest to a query vector, among tenant `acme`'s:
 **The partition guard.**
 {: #the-partition-guard}
 
-A source that is a partitioned table needs every partition-key column constrained by `eq` or `in` in the source's own predicates — its `filter`, and the `where` conjuncts that name that source alone — or `"crossPartitionAccess": true` on that source (the caller's row rule is not a filter the caller wrote and does not satisfy it): without either, the read is refused `400 PARTITION_FILTER_REQUIRED` with `path` at the source (`/from`, `/joins/0/source`). The guard is applied **per source** — a joined source is guarded as the first one is ([partition-filter rule](../guides/partitioning.md#partition-filter-rule-p40)). It is a **cost waiver and nothing else**: it never widens what the caller sees. A caller whose `read` statement has a `where` sees exactly the rows it admits, with the flag or without; one with no `read` statement on the table is still refused. The flag is honoured on the admin listener only; the data-plane listener serves no ad hoc spec, and on a named query's call it is ignored there (**BL-1227, 0.9.0**; [browser-tier rule](../guides/browser-tier-read-limits.md#crosspartitionaccess-on-the-data-plane-listener)).
+A source that is a partitioned table needs every partition-key column constrained by `eq` or `in` in the source's own predicates — its `filter`, and the `where` conjuncts that name that source alone (a [`nearest` source](#nearest-sources): its `filter` alone, since `where` runs after it) — or `"crossPartitionAccess": true` on that source (the caller's row rule is not a filter the caller wrote and does not satisfy it): without either, the read is refused `400 PARTITION_FILTER_REQUIRED` with `path` at the source (`/from`, `/joins/0/source`). The guard is applied **per source** — a joined source is guarded as the first one is ([partition-filter rule](../guides/partitioning.md#partition-filter-rule-p40)). It is a **cost waiver and nothing else**: it never widens what the caller sees. A caller whose `read` statement has a `where` sees exactly the rows it admits, with the flag or without; one with no `read` statement on the table is still refused. The flag is honoured on the admin listener only; the data-plane listener serves no ad hoc spec, and on a named query's call it is ignored there (**BL-1227, 0.9.0**; [browser-tier rule](../guides/browser-tier-read-limits.md#crosspartitionaccess-on-the-data-plane-listener)).
 
 <!-- golden: cross-partition-access -->
 ```json
