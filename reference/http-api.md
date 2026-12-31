@@ -2638,6 +2638,22 @@ a browser read `Retry-After` as `null` on every 429 / 503).
 (ADR 0077 `D-3`, `D-4`) **A decimal goes out at its output's type, never by its values** (the answer's `types` and `X-Aouda-Column-Types` name it): kind 8 at the scale `s` for an output typed `Decimal(p ≤ 18, s)`, kind 10 at `s` for one typed `Decimal(p > 18, s)` — a wide column, and **every computed decimal**: a `sum` and every decimal arithmetic result is `Decimal(38,s)`, so kind 10 — and a table export writes a wide column as kind 10. A decimal answer never falls back to JSON. A frame reader must therefore read kind 10 (a reader that knows only kind 8 meets it for every `sum`). (**LoadSpeed S13, 0.4.0**) The 128-bit `System.Decimal` kind (6) is retired and never sent; up to 0.3.x a decimal column's kind was chosen from the values it held, and an empty or all-null `Decimal(p,s)` column, or an undeclared `Decimal`, could come as kind 6; up to this train a computed decimal went at its largest value's scale, or as JSON when no 64-bit integer held it.
 
 `X-Aouda-Column-Types` tells a reader how to narrow a cell back to its type: `Int32`, `UInt64`, `Float32`, `Date`, `Guid`, and a decimal as `Decimal(p,s)` in full (the frame itself carries the scale only). A frame carries IEEE values for a non-finite float, and no text form: the JSON body's `"NaN"` strings and ISO text belong to JSON. (**BL-035, 0.9.0**) It names an array column by its array type (`["Int64","Double[]","String[]"]`).
+
+**After 1.0: which kinds a response may carry** (**Freeze-1, next train**; ADR 0092 `D-3`). The set a reader can rely on is
+[the frozen set](#what-acb2-freezes-at-10): column kinds `{0, 1, 2, 3, 4, 5, 8, 9, 10}`, element kinds `{1 … 6}`, flag bits `{0, 1, 2}`, frame kinds
+`{0, 1}`. A later 1.x release may add a column kind, an element kind, a flag bit or a frame kind, or raise a reader limit (a narrower integer kind, a
+16-byte `Guid`, a zoned timestamp). The server sends one **only to a request that names a protocol version whose frame defines it**:
+
+- A request that names **no** protocol version (no `X-Aouda-Protocol-Version`) gets the 1.0 set. A frame reader written against this page keeps
+  working.
+- A column the request's set cannot carry is answered as **JSON** on a route that has a JSON form — the rule above, "a result the frame cannot
+  carry answers JSON" — and refused `406` naming the column on [`POST …/tables/{name}/export`](#post-apidatabasesdbtablesnameexport), which answers frames only.
+  A client branching on the response's `Content-Type` reads either.
+- On a write, a kind a server does not know is refused by number (an unknown kind, element kind or flag), as above: loud, never misread.
+- The version gates the kinds because it already moves with every wire change; there is no second version axis and no media-type parameter. A server
+  serving a version below its own is the compatibility policy's rule for 1.x ([Client compatibility](../clients/compatibility.md)): **today a server speaks
+  one protocol version and refuses a request that names another** ([Protocol Version](#protocol-version)), so there is no kind outside the 1.0 set to send yet.
+
 `GET /admin/capabilities` lists `queryColumnBatch: true`.
 
 #### Who reads which rows
@@ -9707,6 +9723,34 @@ S:  09 00      06   00000000 02000000 02000000   00000000 01000000 02000000   78
   `POST …/tables/{name}/rows` — is refused `400`: `Column '<name>': kind 6, the 128-bit Decimal, is retired
   (LoadSpeed S13); send a decimal as ScaledDecimal (kind 8).` Send decimals as `ScaledDecimal`: 64-bit
   unscaled integers and one scale per column.
+
+<a id="what-acb2-freezes-at-10"></a>
+**What 1.0 freezes** (**Freeze-1, next train**; ADR 0092 `D-2`). At 1.0 the column-batch frame is the one binary encoding of rows on HTTP:
+the default of both SDKs, the body of every frame write and the row format of `aouda dump`. Its layout is frozen as it is written above,
+and **nothing in this list changes within 1.x**:
+
+| Frozen | At 1.0 |
+|---|---|
+| The head | `"ACB2"`, `kind:u8`, `seq:u64` — 13 bytes; frame kinds `0` (data) and `1` (end) |
+| The column layout | Exactly the grammar above: name, kind, flags, the null bitmap (**a set bit means null**), the absent bitmap, the values. A column's values carry no byte length, so a reader finds the next column only by knowing the kind's layout |
+| Column kinds | `{0, 1, 2, 3, 4, 5, 8, 9, 10}` — `Null`, `Int64`, `Double`, `Bool`, `String`, `Timestamp`, `ScaledDecimal`, `Array`, `ScaledDecimal128`. `6` is retired and refused by name; `7` is never on the wire |
+| Array element kinds | `{1, 2, 3, 4, 5, 6}` — `Int32`, `Int64`, `Float32`, `Double`, `Byte`, `String` |
+| Flag bits | `{0, 1, 2}` — nulls, absent, unsigned; a reader refuses any other bit by number (*unknown flags 8*) |
+| The end frame | Its required fields `rowCount`, `status` and, when `status` is `"error"`, `error.code` and `error.message`; `status` is `"ok"` or `"error"`, and a reader refuses any other value. **A reader keeps every other field and ignores one it does not know**, so the end frame can gain a field and never one an older reader must refuse |
+| The reader's limits | 1,000,000 rows and 4,096 columns a frame; a column name of 1 to 1,024 UTF-8 bytes; a string value up to 16 MB; 256 MB decoded a frame, checked before any allocation; an end frame payload up to 1 MiB; an array value up to 65,536 elements and 1,048,576 bytes of elements; a timestamp within what a `DateTime` holds. **A writer never exceeds them**, and raising one is gated as a new kind is ([below](#column-batch-frame-response)) |
+| The refusals | An unknown column kind, element kind, flag bit or frame kind is refused naming the number; an `ACB1` body is refused `415 FRAME_VERSION_UNSUPPORTED` |
+| Names | The media type `application/vnd.aouda.column-batch-v2` and the format name `column-batch-v2` (`:begin`'s `acceptedAppendFormats`) |
+| Logical types | `X-Aouda-Column-Types` carries them, and the logical type → frame kind table under [the frame response](#column-batch-frame-response) is part of the freeze |
+
+**Not frozen:** the 65,536-row bound of one *response* frame. A response is cut into frames at or below it, which is below the reader's
+1,000,000, so it may move within the reader's limit.
+
+**Every reader keeps reading `ACB2` for the life of 1.x.** A dump written by `aouda dump` holds `ACB2` bytes, and a dump exists to outlive
+the data directory's format, so a later `aouda load` reads it. A third frame version, if one is ever wanted, is an addition beside `ACB2`
+chosen by its own media type — never a replacement that refuses `ACB2`.
+
+**A frame reader written against this page can rely on the set above:** a server sends a kind outside it only under the rule in
+[the frame response](#column-batch-frame-response).
 
 **A frame loads the same values as the JSON column-array body of the same rows** (the NDJSON body, until **Lead S12, 0.6.0**). Decimals travel as the `ScaledDecimal` kind (8) — what a `Decimal(p ≤ 18, s)` column stores (**ColumnarCore S13, 0.2.0**) — or, (ADR 0077 `D-3`) for a `Decimal(p > 18, s)` column, as `ScaledDecimal128` (kind 10: `scale:u8`, then 16 bytes a row, little-endian two's complement). (**LoadSpeed S13, 0.4.0**) These are the only decimal kinds: up to 0.3.x a decimal could also travel as the 16-byte `Decimal` kind (6), which the C# SDK sent for a .NET `decimal`. **A `Decimal(p > 18, s)` column takes kinds 1 (an integer), 4 (a string of digits), 8 and 10**; kind 8 and 10 values are rescaled exactly — a value with more places than the column's scale, or more integer digits than its precision allows, is refused as in JSON. Both SDKs send a decimal column that fits 64 bits at its largest scale as `ScaledDecimal`, and the C# SDK, like the server's JSON reader, reads a JSON fraction's text straight into that kind at the scale it is written with. A column one of whose values does not fit goes as `ScaledDecimal128` (kind 10), every row widened exactly — never as a double (`Aouda.Client`'s writer; `@aouda/client`'s `column.decimal` picks kind 8 or 10 the same way); only a value whose scale would take the column past 38 digits goes as JSON (before this train, every column that did not fit 64 bits went as JSON; NDJSON before **Lead S12**). A frame carries **one scale per decimal column**, its largest: a value at a smaller scale is scaled up exactly, and a value with more places than the target column's scale is refused, as in JSON. A scaled decimal a frame sends into a `String` column is stored as its shortest text, as a JSON column array's number is stored as written (`1.50` is `"1.5"` from a frame and `"1.50"` from JSON; up to this train a frame gave the frame column's scale, `"1.50"`, and `3` beside `2.50` became `"3.00"`). A caller building a `ColumnBatch` can add a scaled column directly (`ColumnBatchBuilder.SetScaledDecimal`). The C# SDK sends frames to a server that advertises them and NDJSON otherwise; the TypeScript SDK does the same from its next release (earlier releases send NDJSON). (**Lead S12, 0.6.0**) Both SDKs of this train send what a frame cannot carry as a JSON column-array body instead of NDJSON (`@aouda/client` from **Lead S14**); an older client's NDJSON is refused by this server. The C# SDK gives every number the kind its JSON text would take on the server (an integral number is an integer, a fractional one a decimal, one past decimal's range a double), sends a `DateTime` that is not UTC and every `DateTimeOffset` as its JSON text, and sends a row as JSON (NDJSON before **Lead S12**) rather than put in a frame a value the frame would change (an integer past 2^53 in a column that has become double) (**BatchFirst S03, 0.1.40** — before, a double loaded into a decimal column rounded to 15 digits, a `float` was widened, and a timestamp loaded into a text column took the server's culture format). The TypeScript SDK's frame writer follows the same rule: a JavaScript number goes as the kind its JSON text takes (an integer as an integer, a fraction as a decimal, digit for digit), and a batch holding one it cannot write that way (exponent notation, an integer only an unsigned 64-bit value holds) goes as NDJSON — from **Lead S14, 0.6.0**, as a JSON column-array body, since a server of **Lead S12** onwards refuses NDJSON (**BL-704, 0.2.0** — before, a fraction went as a double, which a decimal column could store differently).
 
