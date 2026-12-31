@@ -245,7 +245,7 @@ release's `aouda load` against the new one ([Dump and load](dump-load.md)); this
 ## What every release's notes carry
 
 Each changelog entry that bumps the format quotes the line a server prints when it meets the previous version, with the real numbers, says what
-an old directory now gets, and says the data must be dumped from the server that wrote it (`aouda dump`) and loaded into the new one (`aouda load`). If a release's notes do not quote the line, the
+an old directory now gets, and says the data must be dumped from the server that wrote it (`aouda dump`) and loaded into the new one (`aouda load`), where the new release reads the old one's dump version (0.20.x does not read 0.19.0's: see the top of this page). If a release's notes do not quote the line, the
 format did not change.
 
 ## See also

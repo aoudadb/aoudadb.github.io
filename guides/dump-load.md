@@ -7,7 +7,7 @@ parent: "Guides"
 # Dump and load
 
 `aouda dump` writes a server's data to a directory in a format that **no data-directory format version
-touches**; `aouda load` reads it into a server of this or another version. It is how you keep your data across a release that changes
+touches**; `aouda load` reads it into a server whose release reads that dump version. It is how you keep your data across a release that changes
 the data-directory format (see [Upgrading](upgrading.md)), and how you copy databases to a new server. A release loads one dump version only:
 0.20.x loads version 2, which 0.20.x writes, so **a dump of 0.19.0 or earlier (version 1) does not load into 0.20.x**.
 

@@ -291,7 +291,7 @@ touches; [`aouda load`](#load) reads it. A dump is **not a backup** and holds se
 
 ## `load`
 
-`aouda load` loads a directory `aouda dump` wrote into a server of this or another version: databases, schema, rows
+`aouda load` loads a directory `aouda dump` wrote into a server whose release reads that dump's version (0.20.x reads version 2 only; [Dump and load](../guides/dump-load.md)): databases, schema, rows
 (each table verified by row count and digest), materialized queries, then the dump's declaration planned against the server. Run it again to resume:
 a table already loaded is skipped. Exit `0` done, `2` done with the declaration left to adopt, `1` refused or failed, `64` misuse (a key that is not an Aouda key included), `69` unreachable, `77` the key
 refused (and a table with a stamp column needs the server operator's key, `LOAD_RESTORE_REQUIRES_OPERATOR`). When the data is loaded and only the
