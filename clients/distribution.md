@@ -76,7 +76,7 @@ If you do nothing except install artifacts:
 | Database name | from API / config | Create via `POST /api/databases` or appsettings `Databases` |
 | `aouda start --data-dir` | `./data` typical | Persistent server data |
 | App auth | via HTTP API | Enable with `auth.enabled` on create-database; keys in response |
-| `Aouda.Abstractions` package version | `0.1.0` (current csproj) | Stable explicit package identity while pre-1.0 |
+| `Aouda.Abstractions` package version | the release's version (the project's `<Version>`) | Set by the release that ships it |
 | `@aouda/client` license | `MIT` | No extra licensing friction for npm consumption |
 
 ## 2.4 Availability status (implementation honesty)
@@ -263,7 +263,7 @@ This section includes both runtime distribution settings and package/build metad
 | Setting | Type | Default | Allowed values | Where set | Notes |
 |---|---|---|---|---|---|
 | `PackageId` | string | per project | non-empty | packable `.csproj` | Artifact identity on NuGet |
-| `Version` | string | `0.1.0` (current) | semver-like | packable `.csproj` | Overridable at pack time |
+| `Version` | string | the release's version | semver-like | packable `.csproj` | Overridable at pack time |
 | `PackageLicenseExpression` | string | varies | SPDX expression | `.csproj` | Used by MIT packages (`Aouda.Abstractions`, `Aouda.Client`, `Aouda.Cli`, `Aouda.Testing`) |
 | `PackageLicenseFile` | string | varies | package-relative file | `.csproj` | Used by BSL-oriented packages (`Aouda.Embedded`, server metadata) |
 | `PackageReadmeFile` | string | varies | package-relative file | `.csproj` | Enables NuGet package README |

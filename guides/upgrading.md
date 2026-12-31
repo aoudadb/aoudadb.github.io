@@ -73,6 +73,8 @@ The last column is the first line a server that **reads that version and carries
 | 26 | 0.19.0 development | a table's catalog entry says whether it is a **scenario table** (rows validated at commit), and the catalog log has an op for it | `DATA_DIRECTORY_FORMAT_REFUSED: found=25 expected=26 path=<root file>` |
 | 27 | 0.19.0 development | every tabular and edge table keeps each row's **identity** in its segments (a storage column no read returns), and a keyless table's delete names its rows by it (WAL tags 82 and 84; 72, 77 and 83 retired) — what lets keyless tables replicate; the election state is version 3 | `DATA_DIRECTORY_FORMAT_REFUSED: found=26 expected=27 path=<root file>` (a directory of the release before: `found=23 expected=27`) |
 | 28 | 0.19.0 | a column's catalog entry can carry the [`holds: "principal"`](schema.md#a-column-that-holds-a-principal) marker, and the catalog log has an op for it; every auth database's `_audit_log` has the `actor` column | `DATA_DIRECTORY_FORMAT_REFUSED: found=27 expected=28 path=<root file>` |
+| 29 | 0.20.0 development builds only (never shipped alone; folded into 30) | a table's policy carries a **residency declaration for each tier** (`hot`, `keyMap`, `keyCache`, and `writeBuffer` and `table` with fewer members): a pin, a floor, a ceiling, a priority; the per-table hot-byte target `targetMemoryBytes` is gone, its two meanings are `residency.hot.ceiling` | `found=28 expected=29` |
+| 30 | 0.20.0 (and 0.20.1) | a table's catalog entry carries the **auto-increment high-water mark** of each `autoIncrement` column, so an id is never handed out twice in the table's life; the catalog log has an op for it. A format-29 directory has no mark and is refused whole, and every older build refuses a format-30 directory. Dump it with the old build and load it into the new one (dump version 2; a version-1 dump is refused) | `DATA_DIRECTORY_FORMAT_REFUSED: found=29 expected=30 path=<root file>` |
 
 In the shortened rows the line is the same as in the first two, with `path=<root file>`. Formats 1 to 5 (0.2.x and earlier) are not listed: a build
 with the code refuses a root declaring 2 to 5 under the same line with that `found`, and the format-1 flat catalog and an interrupted format-1
@@ -133,7 +135,7 @@ healthcheck is `/ready`). Full table: [HTTP API: the probes](../reference/http-a
 | `POST /api/admin/reload` with a body | `400 INVALID_REQUEST` | without `dryRun=true`: `400 RELOAD_CANDIDATE_NOT_APPLIED` (a posted declaration is only ever planned); a `dryRun` other than `true` / `false` is `400 INVALID_REQUEST` | a client that matched the old code |
 | Realtime sessions | an open WebSocket or long-poll session was never re-checked for an API key | ends when the key is revoked, expires or is retracted (`AUTH_CREDENTIAL_REVOKED`, or `AUTH_CREDENTIAL_EXPIRED` when it expires) | a service that kept a stream open on a revoked key must reconnect with a live one |
 
-**After 0.14.0: on `main`, not yet released** (**0.15.0**). Nothing here is breaking.
+**In 0.15.0.** Nothing here is breaking.
 
 - **A table's `description` is accepted** in a schema file (documentation in the file only; not stored, not diffed, not exported; a change is never drift and needs no migration). An overlay file still refuses it. A column's `description` is unchanged.
 - **A table carries no security members**, and neither does a materialized query. Access is statements on a principal or a role ([Access](../auth/index.md), **BL-1464, 0.16.0**).
