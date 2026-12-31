@@ -124,7 +124,7 @@ server's mode, and the engine enforces it, so the HTTP routes, a write stream, a
   - Read back: `GET …/tables/{name}` returns `schemaEvolution`.
 - **The setting is replicated and logged** with the table's create (a replica and a point-in-time restore hold it). The data directory's
   catalog format moved with it: a directory written by an earlier build is refused at start (`DATA_DIRECTORY_FORMAT_REFUSED`); dump it with the
-  old build and load it into the new one.
+  old build and load it into the new one when the new build reads that dump version ([Dump and load](dump-load.md)).
 
 ### Writes add columns
 

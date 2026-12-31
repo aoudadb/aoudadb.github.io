@@ -161,7 +161,7 @@ choose_something_else:
         quote: "supports offline data persistence"
   - id: settled-contracts
     when: "You need settled contracts, or packages you can install today without asking"
-    why: "Aouda is before 1.0 and in early access. A release may change an API or the data format, and data then moves by a dump and a load."
+    why: "Aouda is before 1.0 and in early access. A release may change an API or the data format, and data then moves by a dump and a load between releases that share the dump version (0.20 does not read 0.19's dump)."
     url: /guides/upgrading/
     instead:
       - product: postgresql
