@@ -1014,9 +1014,45 @@ answers
 (A policy's `where`, a check and a transform's `when` keep the `and` / `column` / `op` form; this applies to queries and writes.)
 
 **Reserved.** The spec has places for features that are not built: `window`, `with`, `union`, a subquery source
-(`from.query`), `nearest`, `search` and `traverse` sources, an `asof` join, a non-equi join (`on[].op`), `exists`, `in` over a
-query, `any` / `all`, array functions and the zone argument of the date functions. They parse, and are refused
+(`from.query`), `search` and `traverse` sources, an `asof` join, a non-equi join (`on[].op`), `exists`, `in` over a
+query, `any` / `all`, array functions, `textMatch` and the zone argument of the date functions ((**Freeze-1, next train**): `nearest` is built,
+[below](#nearest-rows); `search` takes its reserved `k`, `match` and `scoreAs`). They parse, and are refused
 `400 QUERY_FEATURE_RESERVED` with `path` at the member, so a client written today does not change when one is built.
+
+## Nearest rows
+{: #nearest-rows}
+
+(**Freeze-1, next train**) A `nearest` source reads the `k` rows of a table nearest to a vector, by the metric its `Float32[]` column
+[declares](../reference/http-api.md#a-float32-columns-vector-declaration) (`l2`, `cosine` or `dot`), with the distance as a column:
+
+```json
+{
+  "database": "shop",
+  "from": {
+    "nearest": { "table": "docs", "column": "embedding", "vector": [0.12, -0.4, 0.33], "k": 10 },
+    "filter": { "type": "call", "fn": "eq", "args": [{ "type": "colRef", "col": "tenant" }, { "type": "literal", "value": "acme" }] }
+  },
+  "select": [{ "expr": { "type": "colRef", "col": "id" } }, { "expr": { "type": "colRef", "col": "distance" } }],
+  "orderBy": [{ "expr": { "type": "colRef", "col": "distance" } }]
+}
+```
+
+- **Filter first, or after.** The source's `filter` — and the caller's row conditions — decide the **candidates** before any distance
+  is computed: the answer has `k` rows whenever `k` candidates exist. A `where` after the source filters the `k` rows it answered,
+  so it can leave fewer. Put a condition in `filter` when it should narrow the search, in `where` when it should only drop rows from
+  the answer. A row whose vector is null is no candidate.
+- **The distance** is a `Double`, smaller nearer: `l2` is the **squared** Euclidean distance, `cosine` is `1 − cos`, `dot` is the
+  **negated** inner product. It is named `distance`, or `distanceAs`.
+- **`exact`.** `exact: true` asks for the exact top-`k`. The default, `false`, promises `min(k, candidates)` candidates, each with its
+  true distance, but not which ones: a later release may answer it approximately. Today both answer the exact top-`k`.
+- **No order of its own.** Order by the distance. Ties at the `k`-th place are decided by the table's key.
+- **Pages.** It pages with `after` like any ordered spec over a `Strict`-keyed table. Each page is its own read: a nearer row inserted
+  between two pages takes a place of the top-`k` and is not shown on a later page.
+- **Joins and groups.** It is a source like any other: join it, group it, select from it.
+- **Where it runs.** `/query`, the embedded engine and [named queries](named-queries.md). A subscription, a materialized query and
+  the branch route refuse it.
+
+The full contract — members, codes, paths — is in the [reference](../reference/http-api.md#nearest-sources).
 
 ## How a query runs
 

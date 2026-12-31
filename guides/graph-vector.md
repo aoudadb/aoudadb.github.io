@@ -27,6 +27,8 @@ If your question is "How do I store and query graph edges?", start with:
 If your question is "How do I do this over HTTP, from a language without the .NET engine?", start with:
 - §2.11 [REST endpoints](#rest-endpoints)
 
+(**Freeze-1, next train**) **To search vectors, use a `nearest` source in a query** ([guide](query.md#nearest-rows)): a `Float32[]` column with a `vector` declaration, searched by `/query`, the embedded engine and named queries, pre-filtered by the caller's row conditions and a `filter`. The `Vector` column and its `:nearest` route below are removed before 1.0.
+
 If your question is "How do I store embeddings and run nearest-neighbor search?", start with:
 - §2.7 Core concepts (vector column primitive)
 - §2.11 API coverage: `.NET` vector examples
