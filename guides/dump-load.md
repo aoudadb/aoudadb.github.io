@@ -8,7 +8,8 @@ parent: "Guides"
 
 `aouda dump` writes a server's data to a directory in a format that **no data-directory format version
 touches**; `aouda load` reads it into a server of this or another version. It is how you keep your data across a release that changes
-the data-directory format (see [Upgrading](upgrading.md)), and how you copy databases to a new server.
+the data-directory format (see [Upgrading](upgrading.md)), and how you copy databases to a new server. A release loads one dump version only:
+0.20.x loads version 2, which 0.20.x writes, so **a dump of 0.19.0 or earlier (version 1) does not load into 0.20.x**.
 
 **A dump is not a backup.** It is one read of the data at one moment: no point in time, no point-in-time restore, no cut across
 databases, no branches. To protect data from a failed disk use [backups](backup.md).
@@ -95,9 +96,8 @@ between two versions of one partition). The server's declaration is exported bes
 `autoIncrementHighWater` per table, read from [`GET …/tables/{name}/auto-increment`](../reference/http-api/tables.md#get-apidatabasesdbtablesnameauto-increment)),
 and `load` raises the target's counter to it after the table's rows ([`POST …/auto-increment:raise`](../reference/http-api/tables.md#post-apidatabasesdbtablesnameauto-incrementraise)).
 An id the source handed out is never handed out by the target — also one only an expired, deleted or truncated row, or a tee's copy, held
-before the dump. A dump of version 1 (no marks) is refused, `DUMP_VERSION_REFUSED: found=1 expected=2`: dump again with this release's
-`aouda`. Against a server older than this release (no such route) each mark is the highest id the dump holds, and the dump says so in a
-`DUMP_AUTOINCREMENT_FROM_ROWS` note: such a server's counter knew no more after a restart.
+before the dump. A dump of version 1 (no marks) is refused, `DUMP_VERSION_REFUSED: found=1 expected=2`. Dumping
+again with the 0.20.x `aouda` is no way round it: a 0.19.0 server refuses that `aouda` by its protocol version.
 
 **A dump of 0.18.0 or older does not load into this release's server**. Its schema holds materialized queries as a `type` with a typed config and named queries in the retired `from` / `where` / `select` shape, and the new server refuses both at the apply: `400 QUERY_FORM_RETIRED`, naming the member and protocol 4 (a materialized query is defined by a `spec`, a named query is a spec with holes). Dump and load carry no conversion of a query's definition: a database that has materialized or named queries is moved by writing each one again as a spec, in the schema the load applies; a database without them is not affected.
 
