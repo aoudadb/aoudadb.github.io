@@ -362,7 +362,7 @@ aouda backup retention --keep-last 5 --pitr-window 7d
 
 Every verb takes `--json`, and `--timeout` (default one hour for `create`, `restore` and `prune`, 30 seconds otherwise). The full option
 list is in the [CLI reference](../reference/cli.md#backup). The routes, fields and error codes are in the
-[HTTP API](../reference/http-api.md#backup-and-restore-admin-routes).
+[HTTP API](../reference/http-api/backup-and-cluster.md#backup-and-restore-admin-routes).
 
 ### HTTP
 

@@ -312,7 +312,7 @@ session's `aal`. Recipes: [Native apps](../auth/setup.md#native-apps-sign-in-thr
 An empty list, a blank name, or a name the auth database does not govern is `400 INVALID_REQUEST`.
 A token used elsewhere is `403 AUTH_POLICY_DENIED` with remedy `none` and `reason: credential-limit` (**BL-1464, 0.16.0**). `AUTH_DATABASE_NOT_IN_ALLOWANCE` is not produced. A refresh refused for that limit ends the session
 like `AUTH_REFRESH_TOKEN_INVALID` — the client clears its tokens, reports `"signedOut"` and does not retry, and the realtime transports
-stop reconnecting. See [Sessions](../reference/http-api.md#sessions).
+stop reconnecting. See [Sessions](../reference/http-api/access.md#sessions).
 
 **One credential (BL-1464, 0.16.0, breaking).** `apiKey` takes a key of any kind (stored, derived or limited; all have the one format
 `aouda_<id>_<secret>`), `session` a signed-in session. The 0.15 options for a user's session, a server user's session and a second user token
@@ -360,7 +360,7 @@ stop on `AoudaAuthenticationFatalError`.
 [`remedy`](../auth/whoami.md#remedy) as a typed value on the error. The error's `message` is the server's, then the remedy as a sentence, and for
 `sign-in` and `fix-key` the option to set (`apiKey` or `session`) with the
 kind of credential the client was sending, a key by its public id. `code`, `statusCode` and `requestId` are unchanged; a data error (404, 400, ...) keeps the
-server's message exactly. The `/ready` reason codes `schema_pending` and `schema_drift` are documented in the [HTTP API](../reference/http-api.md#get-ready).
+server's message exactly. The `/ready` reason codes `schema_pending` and `schema_drift` are documented in the [HTTP API](../reference/http-api/health-and-metrics.md#get-ready).
 
 **Named queries and mutations need an `execute` statement (BL-1464, 0.16.0).** The client sends named-artifact calls as before. A `403
 AUTH_POLICY_DENIED` (admin listener) or a data-plane `404 NAMED_QUERY_NOT_FOUND` / `NAMED_MUTATION_NOT_FOUND` on a call that worked before
@@ -369,7 +369,7 @@ means the caller's statements do not `execute` that artifact; a batch answers `N
 
 ### Managing access — `client.access` (**BL-1464, 0.16.0**)
 
-`client.access` calls the [access routes](../reference/http-api.md#access-routes): principals, roles, the `signup` setting and credentials
+`client.access` calls the [access routes](../reference/http-api/access.md#access-routes): principals, roles, the `signup` setting and credentials
 of one auth database. The caller needs `manage` on what it changes and must itself hold every statement it grants
 ([Grant only what you hold](../auth/authorization.md#grant-only-what-you-hold)). What a user may reach is an attribute of the principal that a
 statement's `where` reads, where 0.13 to 0.15 had calls for per-user rows of their own on `client.auth` (gone).
@@ -400,15 +400,15 @@ await access.credentials.revoke(id);
 
 | Call | Route |
 |---|---|
-| `principals.list(options?)` / `get` / `create` / `update` / `delete` | `/api/auth/{authDatabase}/principals[/{name}]`. `list` answers one page, `{ principals, total, nextCursor }`, and takes `q`, `ids`, `role`, `source`, `disabled`, `limit` and `cursor` ([Principal list](../reference/http-api.md#principal-list)) |
+| `principals.list(options?)` / `get` / `create` / `update` / `delete` | `/api/auth/{authDatabase}/principals[/{name}]`. `list` answers one page, `{ principals, total, nextCursor }`, and takes `q`, `ids`, `role`, `source`, `disabled`, `limit` and `cursor` ([Principal list](../reference/http-api/access.md#principal-list)) |
 | `roles.list` / `get` / `create` / `update` / `delete` | `/api/auth/{authDatabase}/roles[/{name}]` |
 | `signup.get` / `set` | `/api/auth/{authDatabase}/signup` |
 | `credentials(name).list` / `mintKey` / `addOidcTrust` | `…/principals/{name}/credentials`, `/keys`, `/oidc` |
 | `credentials.delete(id)` / `revoke(id)` | `…/credentials/{id}`, `…/credentials/{id}/revoke` |
-| `principals.changeAttributeValues(name, attribute, { add?, remove? })` | `PATCH …/principals/{name}/attributes/{attribute}`: one attribute's values, applied to the stored value, so concurrent writers both land; answers `{ attributes }` ([Attribute values](../reference/http-api.md#attribute-values)). .NET: `client.Access.ChangeAttributeValuesAsync` |
-| `principals.sessions(name).list(options?)` / `end(id)` / `endAll()` | `GET` / `DELETE …/principals/{name}/sessions[/{id}]`, for `_serverauth` and an application auth database: one page of the principal's sessions (`{ sessions, nextCursor }`, `limit` and `cursor`), one session ended (its refresh family and its live access tokens) or all ([Sessions of a principal](../reference/http-api.md#principal-sessions)) |
-| `auditLog.list(options?)` | `GET …/audit-log`: one page, newest first, `{ entries, nextCursor }`, filtered by `principal`, `actor`, `action`, `from`, `to` ([Audit log](../reference/http-api.md#audit-log)) |
-| `principals.setPassword(name, { password, forcePasswordChange? })` / `invite(name)` | `PUT …/principals/{name}/password` (every session of the principal ends) and `POST …/principals/{name}/invite` (a reset code by email), for `_serverauth` and an application auth database; the caller's own principal is `400 AUTH_SELF_SERVICE_REQUIRED` ([Administering a principal's account](../reference/http-api.md#principal-account)) |
+| `principals.changeAttributeValues(name, attribute, { add?, remove? })` | `PATCH …/principals/{name}/attributes/{attribute}`: one attribute's values, applied to the stored value, so concurrent writers both land; answers `{ attributes }` ([Attribute values](../reference/http-api/access.md#attribute-values)). .NET: `client.Access.ChangeAttributeValuesAsync` |
+| `principals.sessions(name).list(options?)` / `end(id)` / `endAll()` | `GET` / `DELETE …/principals/{name}/sessions[/{id}]`, for `_serverauth` and an application auth database: one page of the principal's sessions (`{ sessions, nextCursor }`, `limit` and `cursor`), one session ended (its refresh family and its live access tokens) or all ([Sessions of a principal](../reference/http-api/access.md#principal-sessions)) |
+| `auditLog.list(options?)` | `GET …/audit-log`: one page, newest first, `{ entries, nextCursor }`, filtered by `principal`, `actor`, `action`, `from`, `to` ([Audit log](../reference/http-api/access.md#audit-log)) |
+| `principals.setPassword(name, { password, forcePasswordChange? })` / `invite(name)` | `PUT …/principals/{name}/password` (every session of the principal ends) and `POST …/principals/{name}/invite` (a reset code by email), for `_serverauth` and an application auth database; the caller's own principal is `400 AUTH_SELF_SERVICE_REQUIRED` ([Administering a principal's account](../reference/http-api/access.md#principal-account)) |
 | `principals.mfa(name).enrollPhone(phone)` / `list()` / `delete(factorId)` | `POST …/principals/{name}/mfa/enroll`, `GET` / `DELETE …/principals/{name}/mfa/factors[/{factorId}]`, on an application auth database (`_serverauth`: `400 AUTH_MFA_UNSUPPORTED`; `enrollPhone` and `delete` on the caller's own principal: `400 AUTH_SELF_SERVICE_REQUIRED`) |
 
 A write to an object the declaration file owns is refused `409 DECLARED_IN_CONFIGURATION`. In .NET the same calls are on `client.Access` (the sessions and the audit log: `ListSessionsAsync`, `EndSessionAsync`, `EndSessionsAsync`, `ListAuditLogAsync`; a principal's account: `SetPasswordAsync`, `InviteAsync`, `EnrollMfaPhoneAsync`, `ListMfaFactorsAsync`, `DeleteMfaFactorAsync`).
@@ -422,7 +422,7 @@ A write to an object the declaration file owns is refused `409 DECLARED_IN_CONFI
 every page, `subscribe()` opens a live view ([Real-Time Streaming](#10-real-time-streaming)). A builder is **immutable**: every method
 returns a new builder, so a base query can be branched, and `build()` gives the spec it would send. Nothing is evaluated in the client.
 The server validates the spec and refuses what it will not run with a code and the `path` of the member at fault (`error.path`; `error.errors`
-when it found more than one). Every member, rule and code of the spec: [HTTP API: `POST …/query`](../reference/http-api.md#post-apidatabasesdbquery)
+when it found more than one). Every member, rule and code of the spec: [HTTP API: `POST …/query`](../reference/http-api/databases-and-queries.md#post-apidatabasesdbquery)
 and the [query guide](../guides/query.md).
 
 ```typescript
@@ -671,7 +671,7 @@ order (one call is written as itself). The comparison and logic functions:
 There is no `between`: write `fx.and(fx.gte(c, lo), fx.lte(c, hi))`. Arithmetic is `fx.add`, `sub`, `mul`, `div`; the other functions are
 `fx.coalesce`, `cond`, `upper`, `lower`, `trim`, `concat`, `substring`, `round`, `roundTo`, `cast`, `min`, `max`, `abs` and the date
 functions `dateTrunc`, `dateBin`, `datePart`, `dateAdd`, `dateDiff` and `now`. The function list, each one's argument kinds and types:
-[HTTP API: `POST …/query`](../reference/http-api.md#post-apidatabasesdbquery).
+[HTTP API: `POST …/query`](../reference/http-api/databases-and-queries.md#post-apidatabasesdbquery).
 
 **Nulls are three-valued.** A comparison with a null operand is unknown, and a `where` keeps only the rows where it is true, so
 `fx.not(fx.eq(fx.col('tier'), fx.lit('gold')))` does not keep a row whose `tier` is null. **A comparison with a `null` literal is refused**
@@ -1217,7 +1217,7 @@ The functions are `agg.count`, `countDistinct`, `sum`, `avg`, `min`, `max`, `med
 `percentileDisc(e, fraction)`, and `first(e, ...orderBy)` / `last(e, ...orderBy)`, which take the value in the first (last) row of the
 group in the order they are given. An aggregate's argument is any expression (`agg.sum(fx.mul(fx.col('price'), fx.col('qty')))`); an
 exact sum of integers or decimals that does not fit its type is refused `QUERY_AGGREGATE_OVERFLOW`. Result types and null rules:
-[HTTP API: aggregates](../reference/http-api.md#post-apidatabasesdbquery). Golden `aggregates-every-function` runs every one.
+[HTTP API: aggregates](../reference/http-api/databases-and-queries.md#post-apidatabasesdbquery). Golden `aggregates-every-function` runs every one.
 
 ### Group By
 
@@ -1421,7 +1421,7 @@ await client.table('events').insertMany([
 **A key a row leaves out is absent, not null** (**Lead S12, 0.6.0**): an absent `autoIncrement` column is generated
 (as `0` is), and an absent column that has a default takes it; an explicit `null` is a null. So a row may leave its
 `autoIncrement` id out (until Lead S12 that was `400 INVALID_REQUEST`, `Missing required column`; BL-429). See
-[column arrays](../reference/http-api.md#column-arrays-the-write-body).
+[column arrays](../reference/http-api/data-mutation.md#column-arrays-the-write-body).
 
 **`generatedValues`** (**Lead S14, 0.6.0; breaking**: it was an object keyed by row index, `{ "0": { id: 42 } }`) holds
 the generated ids as column arrays, one cell per inserted row, `null` where the row gave its own value; `forRow(i)` gives row
@@ -1437,7 +1437,7 @@ result.generatedValues?.data;      // [[42, null]]
 **On the wire** (**ColumnarCore S06, 0.2.0**): `insert` and `insertMany` send the rows as a binary column-batch
 frame once the server has advertised that it reads one (`Accept-Post` on an earlier insert's response), and JSON
 otherwise — so the first insert on a client, and every insert to an older server, is JSON. (**Lead S14, 0.6.0**)
-The JSON body is [column arrays](../reference/http-api.md#column-arrays-the-write-body) (`{database, columns, data,
+The JSON body is [column arrays](../reference/http-api/data-mutation.md#column-arrays-the-write-body) (`{database, columns, data,
 absent?}`), as this server requires (a body of row objects is refused `400 ROW_OBJECTS_UNSUPPORTED`). `insert` and
 `insertMany` also take a [`ColumnBatch`](#column-batches-lead-s14-060). Rows holding an object, an
 array, a column whose rows disagree on type, a number in exponent notation (`1e21`), or more than the frame holds (4,096
@@ -1453,7 +1453,7 @@ S13, 0.4.0**) A batch of row objects whose decimals do not fit that way goes as 
 A [`ColumnBatch`](#column-batches-lead-s14-060) decimal column that holds a value of more than 64 bits goes as the `ScaledDecimal128` kind (10: 16 bytes a row, up to 38 digits, scale 0–18,
 what a `Decimal(p > 18, s)` column stores), and a decimal sent as JSON column arrays (before frames are advertised, a bulk load's JSON plan, a named mutation's batch argument) is its string at the scale
 once it is past 64 bits, read exactly. A frame carries one scale per decimal column, and a decimal cell stored into a **`String`** column is the value's **shortest text** (`2.50` is stored `2.5`, `3` beside `2.50` is `3` and `2.5`); a number in a JSON
-column array stores as it was written. See [HTTP API insert](../reference/http-api.md#post-apidatabasesdbtablesnamerows).
+column array stores as it was written. See [HTTP API insert](../reference/http-api/data-mutation.md#post-apidatabasesdbtablesnamerows).
 
 **A write is re-sent only when the server provably did not apply it** (**Lead S14, 0.6.0**): under a `retryPolicy`, an
 insert is sent again only after one of two failures — a **capacity refusal** (`503 MEMORY_BUDGET_EXCEEDED` /
@@ -1465,7 +1465,7 @@ twice (it was retried like a read). (**Lead group 3 review, 0.6.0**) The rule no
 read. A capacity refusal is re-sent no sooner than its `Retry-After`. **Any other `503` is not re-sent, `Retry-After` or not** —
 until this train one with a `Retry-After` was; a proxy may answer it after forwarding the request, and the server answers
 `503 BATCH_PARTIALLY_APPLIED` and `500 WRITE_APPLIED_RESPONSE_FAILED` for writes it applied at least in part (see the
-[error codes](../reference/http-api.md#server-errors-5xx)). This is the C# SDK's rule. Reads — `GET`s, and the queries, counts and
+[error codes](../reference/http-api/error-codes.md#server-errors-5xx)). This is the C# SDK's rule. Reads — `GET`s, and the queries, counts and
 diffs sent as a `POST` — are re-sent after any transient failure, as before; a bulk load's `:append` is never re-sent by the retry
 policy — the bulk loader recovers it itself, after asking the server where the job is (below).
 
@@ -1481,7 +1481,7 @@ client's list is the same. `FILE_FORMAT_REFUSED` is typed `AoudaServerError` and
 was a plain `AoudaApiError`) and never re-sent: the same request is refused the same way. `details` says what to do — a write: send
 fewer rows in one request, or have the operator raise the database's memory share or the server's memory budget; a read: narrow the
 statement. Before, a write this large waited and was refused `503 MEMORY_BUDGET_EXCEEDED` with a `Retry-After`, every time, and a
-`retryPolicy` re-sent it to its bound. See the [error codes](../reference/http-api.md#request-validation-errors-4xx).
+`retryPolicy` re-sent it to its bound. See the [error codes](../reference/http-api/error-codes.md#request-validation-errors-4xx).
 
 **A read's spill refusals are not re-sent**. A query whose GROUP BY, DISTINCT or join spilled past the
 server's `Aouda:Query:MaxSpillBytes` is `400 QUERY_SPILL_LIMIT_EXCEEDED`, and one whose result passed `Aouda:Query:MaxResultRows`
@@ -1704,7 +1704,7 @@ arrays, a `Byte[]` as base64 text and `Int64[]` elements past 2^53 rounded. Use 
 - **A table another load holds**. `conflictPolicy: "block"` (the default) waits for it, at most 30 s;
   `"failFast"` does not wait. A load that cannot have it rejects with an `AoudaConflictError` whose `code` is
   `BULK_LOAD_TABLE_LOCKED`; `JSON.parse(error.details)` names the table (`table`) and the job that holds it (`activeJobId`) — every
-  member is in [the HTTP reference](../reference/http-api.md#a-table-another-load-holds-bulk_load_table_locked) — and
+  member is in [the HTTP reference](../reference/http-api/bulk-load.md#a-table-another-load-holds-bulk_load_table_locked) — and
   `error.retryAfterSeconds` says when to call again. Nothing was committed, and neither `bulkLoad` nor `bulkLoadJobs` sends it again
   by itself. (It was a `500` from the commit.)
 - **A load whose job ended for capacity** — its memory wait ran out after `:begin` — rejects with the
@@ -1716,7 +1716,7 @@ arrays, a `Byte[]` as base64 text and `Int64[]` elements past 2^53 rounded. Use 
   `409 BULK_LOAD_INVALID_STATE`). Only while the job's rows can be there: after the database is dropped and
   created again, restored to before the job, or the job's table dropped, the same key loads again. A key whose job loaded several
   tables, some of them dropped since, rejects with an `AoudaConflictError` coded `BULK_LOAD_JOB_EXISTS` and loads nothing — load
-  what is missing under a new key ([idempotency keys](../reference/http-api.md#idempotency-keys)).
+  what is missing under a new key ([idempotency keys](../reference/http-api/bulk-load.md#idempotency-keys)).
 - **A bulk load refuses a column its table does not have and a missing key** (**Lead S27a, 0.6.0**; BL-1130, BL-1129). With
   `validation: "strict"` it also refuses a null in any NOT NULL column, and a key the job holds twice or the table already holds
   fails the job (`409 BULK_LOAD_DUPLICATE_PK`, an `AoudaApiError` with that `code`); `handle.validation` names the level.
@@ -1819,7 +1819,7 @@ await client.table('users').update(fx.eq(fx.col('id'), fx.lit(123)), { active: f
 (**breaking**) **A write names its rows with an expression.** `update(where, values, options?)` takes the rows as an
 expression of type Bool over the table's own columns (a column reference names no source) and acts on **every** row it selects. A
 `where` that is not an expression throws a `TypeError` naming the call, sending nothing; the server refuses the retired where-clause object
-`QUERY_FORM_RETIRED`. `values` are the columns to set; an operator object such as `{ $inc: 1 }` is an expression (on a decimal column `{ $inc: "0.25" }` adds exactly that decimal, as [the HTTP reference](../reference/http-api.md#expression-node-format) says of a literal in a write's arithmetic). The options are `returning`
+`QUERY_FORM_RETIRED`. `values` are the columns to set; an operator object such as `{ $inc: 1 }` is an expression (on a decimal column `{ $inc: "0.25" }` adds exactly that decimal, as [the HTTP reference](../reference/http-api/data-mutation.md#expression-node-format) says of a literal in a write's arithmetic). The options are `returning`
 and `shape`. A table handle has no fluent read, so there is no `limit` or `offset` to carry into an update: name the rows in the expression.
 
 What each call carries (the .NET client's rule is the same):
@@ -1951,13 +1951,13 @@ await client.databases.unquarantine('events', { salvagePastCorruptWal: true });
 ```
 
 An unknown database is `404` `DATABASE_NOT_FOUND` on all three. The server's own pages for these routes are
-[the HTTP API](../reference/http-api.md#post-apidatabasesdbquarantine); `inspect` is
-[`GET /api/databases/{db}/inspect`](../reference/http-api.md#get-apidatabasesdbinspect), whose answer is the `DatabaseInspectReport` type.
+[the HTTP API](../reference/http-api/databases-and-queries.md#post-apidatabasesdbquarantine); `inspect` is
+[`GET /api/databases/{db}/inspect`](../reference/http-api/databases-and-queries.md#get-apidatabasesdbinspect), whose answer is the `DatabaseInspectReport` type.
 
 **Checkpoint now**: `databases.checkpoint(db, { timeoutSeconds? })` flushes every table and writes a
 checkpoint (`DatabaseCheckpointResult`: `redoStartBefore`, `redoStartAfter`, `walHeadPosition`). It needs `manage` on the database. The
 log below the new redo start is deleted by the server's retention after the next flush, not by this call. See
-[the HTTP API](../reference/http-api.md#post-apidatabasesdbcheckpoint).
+[the HTTP API](../reference/http-api/databases-and-queries.md#post-apidatabasesdbcheckpoint).
 
 ```typescript
 const { redoStartBefore, redoStartAfter } = await client.databases.checkpoint('events');
@@ -2059,7 +2059,7 @@ row of each repeated key, or change the primary key, then drop the column again.
 **Residency and sealing**: `updatePolicy` sends every member that is set — `hotOnlyBackstop`,
 `memoryFilter`, `memoryRowCap`, `residency` and `sealRows`, `sealBytes` and `memoryIntent` (`'Auto'`, `'Mutable'` or `'Immutable'`). A body
 that sets any of them may omit `storageTemperature` (the temperature is kept). See
-[the HTTP API](../reference/http-api.md#put-apidatabasesdbtablesnamepolicy). Omitted is unchanged; `0` clears a cap and returns a seal
+[the HTTP API](../reference/http-api/tables.md#put-apidatabasesdbtablesnamepolicy). Omitted is unchanged; `0` clears a cap and returns a seal
 threshold to its default; `''` clears the filter. The returned `TablePolicy` carries `memoryIntent`, `sealRows` and `sealBytes`.
 
 **Residency per tier** (since 0.20.0; aouda ADR 0083 `D-5`): `residency` is `{ hot?, keyMap?, keyCache?, writeBuffer?, table? }`, each a
@@ -2110,7 +2110,7 @@ policy.horizon;   // e.g. '2026-09-16T08:41:00Z'
 caller may read, in one call (`TableStatsListResponse`; `{ includeSystemTables: true }` adds materialized-query result tables). Both need
 read on **every row** of a table: a read with a `where` or an embargo is `403 AUTH_POLICY_DENIED` for `stats` and leaves the table out of
 `statsAll`. `coldBytesOnDisk` is a lower bound when `coldSegmentsSized < coldSegments`. See
-[the HTTP API](../reference/http-api.md#get-apidatabasesdbtablesnamestats).
+[the HTTP API](../reference/http-api/tables.md#get-apidatabasesdbtablesnamestats).
 
 ```typescript
 const orders = await client.tables.stats('orders');
@@ -2129,7 +2129,7 @@ read-only node (`503 READ_ONLY`). `{ timeoutSeconds }` (1–120, default 30) bou
 `503 MAINTENANCE_TIMED_OUT`, and what it did stays done. The client waits for that answer whatever its own `timeout`, and never sends a
 maintenance call again by itself. A pinned segment is reported `Pinned` and left hot; a segment that fails makes `demote` a
 `409 DEMOTION_INCOMPLETE` (the demoted ones stay demoted); a `HotOnly` table, or a flush or demotion of a `memory`-durability table, is
-`409 MAINTENANCE_NOT_APPLICABLE`. See [the HTTP API](../reference/http-api.md#post-apidatabasesdbtablesnameflush).
+`409 MAINTENANCE_NOT_APPLICABLE`. See [the HTTP API](../reference/http-api/tables.md#post-apidatabasesdbtablesnameflush).
 
 ```typescript
 const flushed = await client.tables.flush('orders');
@@ -2230,7 +2230,7 @@ await client.schema.apply(exported);              // each number goes back as it
 `ifParam` nodes (a predicate that holds when its parameter is unbound); a definition's `limit` and `offset` are `{ "type": "param", … }` nodes,
 and a `limit` parameter declares the `max` that caps it. The server's clock is `now()`, shifted with `dateAdd`. A named query's spec must
 select its outputs and cap its `limit`, and may have at most 3 joins (the `Named` restriction:
-[`NAMED_QUERY_*` codes](../reference/http-api.md#post-apidatabasesdbquery)). The `schema` member of the golden `named-apply`'s apply body, which `client.schema.apply(…)` takes as its document:
+[`NAMED_QUERY_*` codes](../reference/http-api/databases-and-queries.md#post-apidatabasesdbquery)). The `schema` member of the golden `named-apply`'s apply body, which `client.schema.apply(…)` takes as its document:
 
 <!-- golden: named-apply -->
 ```json
@@ -2454,7 +2454,7 @@ npx @aouda/client schema seed --server http://localhost:5000 --database mydb --f
 
 (**Lead S12, 0.6.0**) The seed file's tables hold their rows as column arrays —
 `{ "tables": { "orders": { "columns": ["id", "status"], "data": [[1, 2], ["open", "paid"]] } } }`; a table given as `"rows"` is
-refused `400 ROW_OBJECTS_UNSUPPORTED` ([HTTP reference](../reference/http-api.md#schema-seed)).
+refused `400 ROW_OBJECTS_UNSUPPORTED` ([HTTP reference](../reference/http-api/schema-and-branches.md#schema-seed)).
 
 The schema commands read a schema file, an environment overlay (`aouda.schema.<env>.json`) and a seed file with every
 number exact, as [`parseSchemaDocument`](#numbers-in-a-schema-document-are-exact) does, and send each as written: a number past a double's
@@ -2746,7 +2746,7 @@ for await (const event of sub) {
 
 A stream's `error` message carries the `path` of the spec member at fault (a JSON pointer, for example `QUERY_STAGE_NOT_SUBSCRIBABLE` at `/spec/group`); it is
 `AoudaSubscriptionServerError.path`. The wire contract of every notice:
-[Real-time Streaming](../guides/real-time.md) and [HTTP API: WebSocket Streaming Protocol](../reference/http-api.md#websocket-streaming-protocol).
+[Real-time Streaming](../guides/real-time.md) and [HTTP API: WebSocket Streaming Protocol](../reference/http-api/websocket.md#websocket-streaming-protocol).
 
 #### Embargoed tables (**BL-418, 0.9.0**)
 
@@ -2877,7 +2877,7 @@ continue from there: `client.query(...).subscribe({ resumeFrom: saved })` (and `
 a number (`resumeFrom: 41`), which no longer compiles.
 Subscription ids are stable for the life of the `Subscription` object and are reused across
 reconnects, which is what the server expects — see
-[the `id` contract](../reference/http-api.md#subscribe).
+[the `id` contract](../reference/http-api/websocket.md#subscribe).
 
 > **Fixed in 0.1.25 (`BL-635`), released 2026-09-23.** Before that release `connect()` was not idempotent:
 > each subscription's start opened its **own** socket, orphaning the previous one — still open,
@@ -3009,9 +3009,9 @@ const memory = await client.admin.server.memory();      // GET /api/server/memor
 
 `admin.server.shutdown()` (**StudioControl S01**) asks the server to stop gracefully: `POST /api/server/shutdown`, `202 { status: 'shutting down' }`.
 The server takes it from **its own machine only** (a caller anywhere else is `403` `AUTH_POLICY_DENIED`), and the client never sends it a
-second time after a transient failure. See [the HTTP API](../reference/http-api.md#post-apiservershutdown).
+second time after a transient failure. See [the HTTP API](../reference/http-api/health-and-metrics.md#post-apiservershutdown).
 
-`admin.metrics.snapshot()` is the [admin metrics contract](../reference/http-api.md#admin-metrics): an object
+`admin.metrics.snapshot()` is the [admin metrics contract](../reference/http-api/health-and-metrics.md#admin-metrics): an object
 keyed by metric name, each `{ type, unit, points }`. `METRICS` is the catalogue (type, unit, labels and one sentence per metric) and
 `MetricName` names one. `metricValue(snapshot, name, labels?)` sums the matching points — `undefined` when none matches (the server does
 not know it: never `0`), `0` for an absent combination of a sparse counter; `metricIncrease(earlier, later, name)` reads a different
@@ -3021,7 +3021,7 @@ takes `minutes` 1–1440 and `interval` 10–3600 (outside: `400 INVALID_REQUEST
 
 `admin.health.ready()` returns every reason the server is not ready (**BL-1393, 0.11.0**). `ReadinessResponse` is
 `{ ready, reasons }`, each reason `{ code, message, subject? }` with a stable `code` (`setup_required`, `database_pending`,
-`database_not_open`, `configured_key_inactive`, `component_unhealthy`, and the rest listed under [`GET /ready`](../reference/http-api.md#get-ready)); `reasons`
+`database_not_open`, `configured_key_inactive`, `component_unhealthy`, and the rest listed under [`GET /ready`](../reference/http-api/health-and-metrics.md#get-ready)); `reasons`
 is empty when `ready`. The single `reason` string is gone, so a caller that printed it prints `reasons` instead.
 
 ### Replication
@@ -3301,7 +3301,7 @@ const last = await client.declaration.lastReload();   // GET /api/admin/reload: 
 `400`, `403`. The server holds a call up to 120 s while another reload or a restore runs and stops an applying reload at 120 s, so both calls
 wait up to `RELOAD_OPERATION_TIMEOUT_MS` (270 s) by default; pass `{ timeout, signal }` as the last argument to change it. A real reload is
 never sent a second time after a transient failure (it may have applied; call it again yourself), a dry run is. See
-[Reload](../reference/http-api.md#post-apiadminreload) for the answer's every member.
+[Reload](../reference/http-api/access.md#post-apiadminreload) for the answer's every member.
 
 ### Background jobs
 
@@ -3690,7 +3690,7 @@ try {
 
 `client.evaluate(…)` answers *what would change if these cells held these values?* and **writes nothing** — no row, no event, no consistency
 token moves ([the guide](../guides/formulas.md#what-if-evaluate-without-writing); the route and every field:
-[HTTP reference](../reference/http-api.md#evaluate-a-what-if-formula-cells)). It is a call of the client, not of a table: an override may name any
+[HTTP reference](../reference/http-api/formulas.md#evaluate-a-what-if-formula-cells)). It is a call of the client, not of a table: an override may name any
 table. On the `pnl` model above:
 
 ```typescript
@@ -3741,7 +3741,7 @@ const tax = both.sets[1].changed[0];          // Tax "88.00" -> "110.00", with t
 
 `client.scenario(table, name)` is a draft the database keeps — the rows of a **scenario table** that carry one scenario's name — with four
 methods that map one to one onto the routes ([the guide](../guides/formulas.md#scenarios-a-draft-the-database-keeps); every field:
-[HTTP reference](../reference/http-api.md#scenarios-set-evaluate-discard-and-keep)). It is a name, not a connection: nothing is sent until you call
+[HTTP reference](../reference/http-api/formulas.md#scenarios-set-evaluate-discard-and-keep)). It is a name, not a connection: nothing is sent until you call
 one of them. The scenario table is created with `scenarios: true` and the seven fixed columns (`scenario`, `key`, `table`, `column`, `value`,
 `basedOn`, `basedOnKnown`); a table's schema reports `scenarios`:
 
@@ -3812,7 +3812,7 @@ await client.scenario("drafts", "low").discard();   // deletes that scenario's r
 ### Live scenarios {#live-scenarios}
 
 A **live** scenario table is one whose scenarios the formula maintainer keeps **computed**, in a values table you read and subscribe to like any table
-([the guide](../guides/formulas.md#live-scenarios-the-values-table); every wire fact is in the [HTTP reference](../reference/http-api.md#live-scenario-tables)). The handle above is
+([the guide](../guides/formulas.md#live-scenarios-the-values-table); every wire fact is in the [HTTP reference](../reference/http-api/formulas.md#live-scenario-tables)). The handle above is
 unchanged — `set`, `evaluate`, `discard`, `keep` — and the SDK adds the declaration, the values table's typed row and one typed refusal. Create the values table first, then declare the scenario
 table live with it:
 
@@ -3883,7 +3883,7 @@ cell goes through: it gives the value of [Values in an answer](#values-in-an-ans
 ### Query responses are column-batch frames (**ColumnarRead S16, 0.3.0**)
 
 A query (`execute()`, `toColumnar()`, `namedQueries.execute()`) asks for the binary
-[column-batch frame](../reference/http-api.md#post-apidatabasesdbquery)
+[column-batch frame](../reference/http-api/databases-and-queries.md#post-apidatabasesdbquery)
 (`Accept: application/vnd.aouda.column-batch-v2, application/json;q=0.5`) and reads whatever the server sends by its
 `Content-Type`. An older server, or a result a frame cannot carry, answers JSON as before. A frame answer is read from the
 response's stream **a frame at a time** — each frame read and checked as soon as its bytes have arrived — never read into one buffer first

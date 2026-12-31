@@ -323,7 +323,7 @@ await access.principals.update("alice@example.com", {
 
 Expected result: the principal's attribute is replaced; statements whose `where` reads `attributes.orgs` admit those rows from Alice's next request.
 
-When more than one service changes a principal's attributes, add or remove values instead of replacing the object, so neither loses the other's write: `await access.principals.changeAttributeValues("alice@example.com", "orgs", { add: ["org-b"] })` (`PATCH …/principals/{name}/attributes/{attr}`, [Attribute values](../reference/http-api.md#attribute-values)).
+When more than one service changes a principal's attributes, add or remove values instead of replacing the object, so neither loses the other's write: `await access.principals.changeAttributeValues("alice@example.com", "orgs", { add: ["org-b"] })` (`PATCH …/principals/{name}/attributes/{attr}`, [Attribute values](../reference/http-api/access.md#attribute-values)).
 
 Common mistake: providing both `apiKey` and `session.token` (a key and a signed-in session are two credentials; the constructor refuses). Browser login needs neither.
 
@@ -361,7 +361,7 @@ Common mistake: sending an application user's session to an operator's route. It
 | Create DB linked to an auth database | HTTP call from .NET/transport | `client.databases.create` | `POST /api/databases` with `auth.enabled` | Implemented | Mints no key |
 | App auth sign-up/sign-in/refresh/password | `.NET` auth client | `client.auth.*` | `/api/databases/{db}/auth/*` | Implemented | Keyless public routes |
 | Act for a user | The user's session, or `client.Auth.CreateLimitedKeyAsync` | The user's session, or `client.auth.createLimitedKey` | `POST /api/auth/keys` | Implemented | One credential per request |
-| Principals, roles, `signup`, credentials | `client.Access` | `client.access.authDatabase(name)` | `/api/auth/{authDatabase}/…` | Implemented | [Access routes](../reference/http-api.md#access-routes) |
+| Principals, roles, `signup`, credentials | `client.Access` | `client.access.authDatabase(name)` | `/api/auth/{authDatabase}/…` | Implemented | [Access routes](../reference/http-api/access.md#access-routes) |
 | Who am I, what may I do | `client.WhoAmIAsync()` | `client.whoami()` | `GET /api/auth/whoami` | Implemented | Both listeners |
 | MCP auth tools | None | None | None | Missing | Planned in P12 Epic E / ADR 0017 intent |
 | Natural-language query interface | None | None | None | Missing | ADR 0017 proposed only |

@@ -131,7 +131,7 @@ The server starts as before; remove the key.
 
 What a table's tiers do when its policy declares no `residency.<tier>` — the default for every table. A declaration is per table, in
 its policy (`PUT …/tables/{name}/policy`, or a create's `policy`), not server configuration; see
-[Residency per tier](../reference/http-api.md#residency-per-tier) for what each member does.
+[Residency per tier](../reference/http-api/tables.md#residency-per-tier) for what each member does.
 
 | Declaration | Default | Notes |
 |---|---|---|
@@ -242,7 +242,7 @@ See [Materialized queries — windows](materialized.md#windows) and [Retention](
 
 ## Query limits {#query-limits}
 
-Four keys under `Aouda:Query:` bound a query on the [query spec](../reference/http-api.md#post-apidatabasesdbquery).
+Four keys under `Aouda:Query:` bound a query on the [query spec](../reference/http-api/databases-and-queries.md#post-apidatabasesdbquery).
 The start checks the last three: a value it refuses stops the server and names the key.
 
 | Setting | Default | Config key | Valid | What it does |
@@ -254,7 +254,7 @@ The start checks the last three: a value it refuses stops the server and names t
 | Spill floor | the larger of `1 GiB` and 5 % of the volume | `Aouda:Spill:FloorBytes` | `0` or more | What a spill leaves free on a spill directory that shares a database's data volume, for the database's own writes (the WAL, segments, checkpoints): a spill that would go below it is refused `507 DISK_FULL`. A directory on another volume keeps no floor; the data volume reached through a symlink or a bind mount is the data volume (Linux: compared by the filesystem's device after resolving the path), and keeps it |
 | Cursor lifetime | `24 hours` (`24:00:00`) | `Aouda:Query:CursorLifetime` | more than `0` | How long a page's `nextCursor` stays valid after the server issued it. An older cursor in `after` is refused `400 QUERY_CURSOR_INVALID` (at `/after`): start again from the first page. A cursor is also invalid after the server restarts without a `keyRoot`, from another server, or for another query, principal or database |
 
-All four are read at start; none changes at runtime. See [Query results — paging](../reference/http-api.md#post-apidatabasesdbquery) for `nextCursor` and `after`, and
+All four are read at start; none changes at runtime. See [Query results — paging](../reference/http-api/databases-and-queries.md#post-apidatabasesdbquery) for `nextCursor` and `after`, and
 [Server configuration](server-configuration.md) for where a key is set.
 
 ## Column types {#column-types}
@@ -393,7 +393,7 @@ is not applied: set it again). The caller needs `manage` on `server`.
   every category, the startup narration and `Microsoft.AspNetCore` included, until you tune it with `categories` (for example
   `{"Microsoft.AspNetCore": "Warning"}`). `"level": null` removes it and the startup levels apply again.
 - `GET /admin/config` answers the levels in force: `logging.level` (the level of a category no rule names), `levelSource` (`runtime`
-  or `startup`), `categories`, and `effectiveLevels`, every rule in force. See [the HTTP API](../reference/http-api.md#patch-adminconfig).
+  or `startup`), `categories`, and `effectiveLevels`, every rule in force. See [the HTTP API](../reference/http-api/backup-and-cluster.md#patch-adminconfig).
 
 ### Where the lines go
 

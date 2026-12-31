@@ -118,7 +118,7 @@ as the day before.
   `{"type": "literal", "value": "2026-03-01T00:00:00"}` is `2026-03-01T00:00:00Z`.
 - **Column-batch frames:** a `Timestamp` column is 100-ns ticks counted from the **Unix epoch** (`1970-01-01T00:00:00Z`) —
   the stored value minus `621355968000000000`. Both SDKs read it into the same values as from JSON. See
-  [HTTP API — column kinds](http-api.md#post-apidatabasesdbquery).
+  [HTTP API — column kinds](http-api/databases-and-queries.md#post-apidatabasesdbquery).
 - **A time bucket** (`dateTrunc`, `dateBin`): the value is the bucket's start, a `Timestamp` like any other, so text in a JSON answer.
 
 ### In an answer {#in-an-answer-query-3-next-train}

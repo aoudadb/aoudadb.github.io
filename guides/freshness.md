@@ -45,7 +45,7 @@ Content-Type: application/json
 { "database": "appdb", "columns": ["id", "status"], "data": [[1], ["open"]] }
 ```
 
-(The insert body's rows are column arrays since **Lead S12, 0.6.0**; see [the write body](../reference/http-api.md#column-arrays-the-write-body).)
+(The insert body's rows are column arrays since **Lead S12, 0.6.0**; see [the write body](../reference/http-api/data-mutation.md#column-arrays-the-write-body).)
 
 ```http
 HTTP/1.1 200 OK

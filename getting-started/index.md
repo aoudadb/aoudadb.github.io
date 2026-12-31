@@ -885,7 +885,7 @@ await db.GetTable<Order>().InsertAsync(new Order
 
 A read is a **query spec**: `from` (a table, an alias, a source filter), `where` (an expression), `select`, `orderBy`, `offset`,
 `limit` and, for aggregates and joins, `group` and `joins`. The C# builder (`Query.From(…)`, with `Ex` for expressions) is shared by the embedded database and the
-client, and `@aouda/client` has the same one (`client.query(…)` with `fx`). Every builder writes the JSON of the [HTTP API](../reference/http-api.md#post-apidatabasesdbquery).
+client, and `@aouda/client` has the same one (`client.query(…)` with `fx`). Every builder writes the JSON of the [HTTP API](../reference/http-api/databases-and-queries.md#post-apidatabasesdbquery).
 
 ```csharp
 // Filter + select + order + limit
@@ -940,7 +940,7 @@ Content-Type: application/json
 ```
 
 A query with no `limit` answers at most 1 000 rows (`limit` is 1 to 10 000). A page that can be continued names its `nextCursor`; send it back as `after` for the next one
-([HTTP API](../reference/http-api.md#post-apidatabasesdbquery)).
+([HTTP API](../reference/http-api/databases-and-queries.md#post-apidatabasesdbquery)).
 
 ### Common Data Operation Errors
 
@@ -1148,7 +1148,7 @@ The same question over HTTP (`POST /api/databases/shop/query`), and its answer; 
 ```
 
 In TypeScript the same query is `client.query("orders").groupBy(fx.col("customerId")).aggregate(agg.count().as("orders"), agg.sum(fx.col("amount")).as("total")).having(…)`
-(`import { agg, fx } from "@aouda/client"`). Joins, `distinct` and `pick` are parts of the same spec; see the [HTTP API](../reference/http-api.md#post-apidatabasesdbquery).
+(`import { agg, fx } from "@aouda/client"`). Joins, `distinct` and `pick` are parts of the same spec; see the [HTTP API](../reference/http-api/databases-and-queries.md#post-apidatabasesdbquery).
 
 ---
 
@@ -1331,7 +1331,7 @@ Content-Type: application/json
 ```
 
 Over HTTP the rows are column arrays: `columns`, and `data` with one array per column (**Lead S12, 0.6.0**: a `rows` array of
-objects is refused `400 ROW_OBJECTS_UNSUPPORTED`; see [the write body](../reference/http-api.md#column-arrays-the-write-body)).
+objects is refused `400 ROW_OBJECTS_UNSUPPORTED`; see [the write body](../reference/http-api/data-mutation.md#column-arrays-the-write-body)).
 The SDK calls above still take rows.
 
 Rules of thumb:
@@ -1542,7 +1542,7 @@ server from the first start, with no human admin, and a first admin named by an 
 first-admin and keys-file settings, and the systemd credentials `aouda-server-key` and
 `aouda-admin-password`, are refused at start (`SETTING_REMOVED`, exit status `78`).
 
-Every other request gets `503 SETUP_REQUIRED` with **no `Retry-After`**: setup mode ends when you create the first admin, not after a wait. While the server is still starting (before setup mode or normal service), requests get `503 SERVER_STARTING`, which (**BL-944, 0.4.0**) carries `Retry-After: 5`. The health probes answer in setup mode too: `/health` and `/startup` are `200`, `/ready` is `503` with `setup_required` (**BL-1462, 0.14.0**; see [the probes](../reference/http-api.md#the-probes-one-meaning-each)).
+Every other request gets `503 SETUP_REQUIRED` with **no `Retry-After`**: setup mode ends when you create the first admin, not after a wait. While the server is still starting (before setup mode or normal service), requests get `503 SERVER_STARTING`, which (**BL-944, 0.4.0**) carries `Retry-After: 5`. The health probes answer in setup mode too: `/health` and `/startup` are `200`, `/ready` is `503` with `setup_required` (**BL-1462, 0.14.0**; see [the probes](../reference/http-api/health-and-metrics.md#the-probes-one-meaning-each)).
 
 You can inspect first-run state in a machine-readable way:
 
@@ -1707,17 +1707,17 @@ All server auth endpoints are under `/api/auth/...` and resolve to the internal 
 | `/api/auth/setup` | POST | No (setup mode only) | Bootstrap first admin |
 | `/api/auth/signin` | POST | No | Sign in, get JWT |
 | `/api/auth/refresh` | POST | No | Refresh access token |
-| `/api/auth/reset-password` | POST | No | Redeem an invite's code: `{ email, otp, newPassword }` → `204`, then sign in ([Redeem an invite](../reference/http-api.md#redeem-an-invite)) |
+| `/api/auth/reset-password` | POST | No | Redeem an invite's code: `{ email, otp, newPassword }` → `204`, then sign in ([Redeem an invite](../reference/http-api/access.md#redeem-an-invite)) |
 | `/api/auth/signout` | POST | Yes | End this session (`scope`: `others`, `global` for more) |
 | `/api/auth/whoami` | GET | A credential, or `anonymous` on the data plane | Who this credential is and what it may do |
 | `/api/databases/{db}/auth/me` | PATCH | Yes | Update the signed-in profile. `GET …/auth/me` is not a route |
 | `/api/auth/password` | PUT | Yes | Change password |
-| `/api/auth/_serverauth/principals/{name}/sessions` | GET/DELETE | `manage` on the principal (to end: and coverage of all it holds) | List a page of its sessions / end every one ([Sessions of a principal](../reference/http-api.md#principal-sessions)) |
+| `/api/auth/_serverauth/principals/{name}/sessions` | GET/DELETE | `manage` on the principal (to end: and coverage of all it holds) | List a page of its sessions / end every one ([Sessions of a principal](../reference/http-api/access.md#principal-sessions)) |
 | `/api/auth/_serverauth/principals/{name}/sessions/{id}` | DELETE | `manage` on the principal, and coverage of all it holds | End one session |
-| `/api/auth/_serverauth/principals/{name}/password` | PUT | `manage` on the principal, and coverage of all it holds | Set an operator's password; its sessions end ([Administering a principal's account](../reference/http-api.md#principal-account)) |
+| `/api/auth/_serverauth/principals/{name}/password` | PUT | `manage` on the principal, and coverage of all it holds | Set an operator's password; its sessions end ([Administering a principal's account](../reference/http-api/access.md#principal-account)) |
 | `/api/auth/_serverauth/principals/{name}/invite` | POST | `manage` on the principal, and coverage of all it holds | Email an operator a code to set its password |
-| `/api/auth/_serverauth/audit-log` | GET | `manage` on `_serverauth/principal/*` (with `principal=`: on that principal) | Read a page of the server auth database's audit rows ([Audit log](../reference/http-api.md#audit-log)) |
-| `/api/auth/_serverauth/principals` | GET/POST | `manage` on `_serverauth/principal/*` | List a page of principals ([filters and cursor](../reference/http-api.md#principal-list)) / create one |
+| `/api/auth/_serverauth/audit-log` | GET | `manage` on `_serverauth/principal/*` (with `principal=`: on that principal) | Read a page of the server auth database's audit rows ([Audit log](../reference/http-api/access.md#audit-log)) |
+| `/api/auth/_serverauth/principals` | GET/POST | `manage` on `_serverauth/principal/*` | List a page of principals ([filters and cursor](../reference/http-api/access.md#principal-list)) / create one |
 | `/api/auth/_serverauth/principals/{name}` | GET/PATCH/DELETE | `manage` on the principal | Get, update (roles, statements, `disabled`) or delete one |
 | `/api/auth/_serverauth/principals/{name}/keys` | POST | `manage` on the principal | Mint a key |
 | `/api/auth/_serverauth/credentials/{id}` | DELETE | `manage` on its owner | Delete a credential |

@@ -137,8 +137,8 @@ A replica set's operator actions over the admin API. Each takes `--server URL` (
 
 | Command | What it does |
 |---|---|
-| `cluster promote [--down <address>]` | Make this member the primary ([`POST /admin/cluster/promote`](http-api.md#post-adminclusterpromote)). In a set of two data-bearing members with no tie-breaker: by hand when the other member does not answer and `--down` names it — **stop it, or cut it off from its clients, first**; an answer from it makes the promote an ordinary election instead. In any other set: an election started on this member, `--down` refused. Prints the term and each database's end and the primary's end it last heard. A member promoted by hand that restarts while the other is still down needs the promote again. |
-| `cluster step-down` | The planned switchover, on the primary ([`POST /admin/cluster/failover`](http-api.md#post-adminclusterfailover)): its writes stop, it waits (`ElectionTimeoutMs` at most) for a replica to hold its every database's end, then steps down and the replica is elected. `STEP_DOWN_REFUSED reason=replica behind`: the replica did not catch up in time; `reason=check failed`: the primary could not read its logs' ends. The printed line says what the node is then: the writer of its term again, or a replica and why. |
+| `cluster promote [--down <address>]` | Make this member the primary ([`POST /admin/cluster/promote`](http-api/backup-and-cluster.md#post-adminclusterpromote)). In a set of two data-bearing members with no tie-breaker: by hand when the other member does not answer and `--down` names it — **stop it, or cut it off from its clients, first**; an answer from it makes the promote an ordinary election instead. In any other set: an election started on this member, `--down` refused. Prints the term and each database's end and the primary's end it last heard. A member promoted by hand that restarts while the other is still down needs the promote again. |
+| `cluster step-down` | The planned switchover, on the primary ([`POST /admin/cluster/failover`](http-api/backup-and-cluster.md#post-adminclusterfailover)): its writes stop, it waits (`ElectionTimeoutMs` at most) for a replica to hold its every database's end, then steps down and the replica is elected. `STEP_DOWN_REFUSED reason=replica behind`: the replica did not catch up in time; `reason=check failed`: the primary could not read its logs' ends. The printed line says what the node is then: the writer of its term again, or a replica and why. |
 | `cluster status` | This member's replication status (`GET /admin/replication/status`): role, term, primary, the write-majority line, each database. |
 
 Exit `0`, `1` (refused — `PROMOTE_REFUSED` / `STEP_DOWN_REFUSED` printed with its reason — or any other answer), `69` (unreachable or `5xx`),
@@ -202,7 +202,7 @@ It does not know a runtime principal (it names `aouda whoami` and `aouda plan --
 
 ## `schema`
 
-`schema diff`, `apply`, `export`, `validate`, `history`, under `schema`. (`schema seed` is listed by `--help` and is not implemented: it exits `2`; seed through [`POST …/schema/seed`](http-api.md#schema-seed).) `validate` needs a running server (exit `0` in sync, `1` drift, `2` error). A check with no server is `plan`. `schema diff --access` is not a flag.
+`schema diff`, `apply`, `export`, `validate`, `history`, under `schema`. (`schema seed` is listed by `--help` and is not implemented: it exits `2`; seed through [`POST …/schema/seed`](http-api/schema-and-branches.md#schema-seed).) `validate` needs a running server (exit `0` in sync, `1` drift, `2` error). A check with no server is `plan`. `schema diff --access` is not a flag.
 
 ## `init`
 
@@ -211,7 +211,7 @@ It does not know a runtime principal (it names `aouda whoami` and `aouda plan --
 ## `backup`
 
 `aouda backup` takes, lists, shows, restores and prunes the server's backup sets and reads or sets the retention policy. It
-calls the admin API ([HTTP API](http-api.md#backup-and-restore-admin-routes)) with an operator key; `restore --to` needs no server. Concepts:
+calls the admin API ([HTTP API](http-api/backup-and-cluster.md#backup-and-restore-admin-routes)) with an operator key; `restore --to` needs no server. Concepts:
 [Backup and restore](../guides/backup.md).
 
 | Exit | Meaning |

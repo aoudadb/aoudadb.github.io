@@ -14,7 +14,7 @@ That is the BFF (backend-for-frontend) **minus the deployment unit**. A gateway 
 
 Named **mutations** are the write-side mirror (insert / update / delete templates). They run with **invoker rights only** — there is no `SECURITY DEFINER` / `runAs`.
 
-**Wire contract:** [HTTP API — Named queries](../reference/http-api.md#named-queries) (v2.5). **Limits:** [What a browser-tier read cannot do](browser-tier-read-limits.md).
+**Wire contract:** [HTTP API — Named queries](../reference/http-api/named-queries.md#named-queries) (v2.5). **Limits:** [What a browser-tier read cannot do](browser-tier-read-limits.md).
 
 ---
 
@@ -213,7 +213,7 @@ Notes:
 
 ### What a definition may hold
 
-The `Named` restrictions, generated from the code that enforces them. Everything else in a query spec is legal in a definition; the restrictions of the other surfaces (`Live`, `Maintainable`) are in the [HTTP API](../reference/http-api.md#named-queries).
+The `Named` restrictions, generated from the code that enforces them. Everything else in a query spec is legal in a definition; the restrictions of the other surfaces (`Live`, `Maintainable`) are in the [HTTP API](../reference/http-api/named-queries.md#named-queries).
 
 <!-- generated: docs/generated/query-spec-restrictions.generated.md, the Named table -->
 | Stage | Refused | Code |
@@ -789,7 +789,7 @@ await foreach (var evt in client.NamedQueries.SubscribeAsync(
 }
 ```
 
-Endpoint: `wss://{host}/api/databases/{db}/ws`. Snapshot paging, `snapshot_complete`, `gap`, and `re_auth` are in the [HTTP API WebSocket section](../reference/http-api.md#websocket-streaming-protocol) and [Real-time streaming](real-time.md).
+Endpoint: `wss://{host}/api/databases/{db}/ws`. Snapshot paging, `snapshot_complete`, `gap`, and `re_auth` are in the [HTTP API WebSocket section](../reference/http-api/websocket.md#websocket-streaming-protocol) and [Real-time streaming](real-time.md).
 
 Notes that bite:
 
@@ -911,7 +911,7 @@ An `ifParam` makes a conjunct of the `where` optional, exactly as in a query ([o
 > have to tombstone. That is the right trade for a **bounded** keyspace — one row per user, per
 > device, per session — and the wrong one for an unbounded stream of new keys, which should stay
 > `insert`. The same mechanism backs the upsert write-stream
-> ([HTTP API `stream_open`](../reference/http-api.md#stream_open)).
+> ([HTTP API `stream_open`](../reference/http-api/websocket.md#stream_open)).
 >
 > **Apply-time checks.** `upsert` on a table with no primary key is refused at schema apply —
 > there would be nothing to match on and every call would silently append.
@@ -966,7 +966,7 @@ Identity columns are the one thing `values` may **not** name: a column with `der
 An `op: "insert"` definition can accept **many rows in one execute call** instead of a single row. Declare `batchParam` with the name of a parameter that will carry them; `values` stays the per-row template.
 
 (**Lead S12, 0.6.0; breaking**) The batch argument is **column arrays**, like every write body
-([HTTP reference](../reference/http-api.md#column-arrays-the-write-body)): `columns` names the parameters, `data` holds one array per
+([HTTP reference](../reference/http-api/data-mutation.md#column-arrays-the-write-body)): `columns` names the parameters, `data` holds one array per
 parameter with one value per row, and the optional `absent` lists, per parameter, the rows that do not give it. Row *i*'s values fill
 that row's `{ "param": … }` holes, overriding a top-level `args` value of the same name; a parameter a row does not give falls back to
 `args`. An array of row objects — the only form before this train — is refused `400 ROW_OBJECTS_UNSUPPORTED`.

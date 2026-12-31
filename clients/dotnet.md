@@ -132,7 +132,7 @@ await client.WaitUntilReadyAsync(TimeSpan.FromMinutes(3));       // longer, for 
 | `Task WaitUntilReadyAsync(TimeSpan? timeout = null, CancellationToken ct = default)` | Polls `GET /ready` until it answers `200` |
 | `Task<ReadinessStatus> GetReadinessAsync(CancellationToken ct = default)` | One request to `GET /ready`: the answer whether it is `200` or a `503` with a body. The counterpart of the TypeScript client's `admin.health.ready()` |
 | `record ReadinessStatus(bool Ready, IReadOnlyList<ReadinessIssue> Issues)` | |
-| `record ReadinessIssue(string Code, string Message, string? Subject, int? Done, int? Total)` | One reason the server is not ready: `Code` (`schema_applying`, `database_pending`, `server_starting`, `configured_key_inactive`, ...: [the list](../reference/http-api.md#get-ready)), `Subject` (the database), `Done` / `Total` (progress) |
+| `record ReadinessIssue(string Code, string Message, string? Subject, int? Done, int? Total)` | One reason the server is not ready: `Code` (`schema_applying`, `database_pending`, `server_starting`, `configured_key_inactive`, ...: [the list](../reference/http-api/health-and-metrics.md#get-ready)), `Subject` (the database), `Done` / `Total` (progress) |
 | `AoudaNotReadyException : AoudaException` | `ErrorCode` `CLIENT_SERVER_NOT_READY`; `Waited`, `Issues`, `LastFailure`; `InnerException` is the last connection error |
 
 How the wait behaves:
@@ -160,7 +160,7 @@ ServerMemoryAccounts tree = await client.Memory.GetAccountsAsync();   // GET /ap
 `client.Memory.GetAccountsAsync()` returns the server's memory as a tree of accounts: the process's readings, the page pool's root and
 every database, owner, grant, lease and consumer below it, each table's declared `residency`, the reserves, the admission queue's
 waiters and counters, the three reconciliations and the budget's source — field for field the TypeScript client's
-`admin.server.memoryAccounts()`. See [`GET /api/server/memory/accounts`](../reference/http-api.md#get-apiservermemoryaccounts).
+`admin.server.memoryAccounts()`. See [`GET /api/server/memory/accounts`](../reference/http-api/health-and-metrics.md#get-apiservermemoryaccounts).
 A table's residency is declared on its policy (`ResidencyPolicy.Hot`, `KeyMap`, `KeyCache`, `WriteBuffer`, `Table`: a
 `ResidencyDeclaration` of `Pin`, `Floor`, `Ceiling` and `Priority`); the removed `TargetMemoryBytes` is `Hot.Ceiling`.
 
@@ -266,7 +266,7 @@ What it registers and what it refuses:
 ## 4) Queries
 
 A read is one request, a **query spec**: the source, the joins, the filter, the groups and aggregates, the outputs, the order and the page
-(see [the query reference](../reference/http-api.md#post-apidatabasesdbquery) for every member). `Aouda.Abstractions.Query` builds it in
+(see [the query reference](../reference/http-api/databases-and-queries.md#post-apidatabasesdbquery) for every member). `Aouda.Abstractions.Query` builds it in
 code, and **the same builder serves `Aouda.Client` and `Aouda.Embedded`**: `Query.From(…)` starts it, `Ex` writes the expressions, `Agg`
 the aggregates. The builder is immutable (every call returns a new one), refuses nothing the server would refuse, and `Build()` makes the
 spec. `client.QueryAsync(spec)` sends it.
@@ -585,7 +585,7 @@ await using IAoudaDatabase db = await AoudaEmbedded.OpenDatabaseAsync();
 var rows = await db.QueryAsync<OrderRow>(Query.From("orders").Where(Gte(Col("total"), Literal(100))).OrderBy(Col("id")).Limit(10).Build());
 ```
 
-Over HTTP the same question is `POST /api/databases/{db}/query` with the spec as its body ([HTTP API](../reference/http-api.md#post-apidatabasesdbquery)).
+Over HTTP the same question is `POST /api/databases/{db}/query` with the spec as its body ([HTTP API](../reference/http-api/databases-and-queries.md#post-apidatabasesdbquery)).
 
 **What an old caller gets.** A client of an earlier protocol that sends the old body (`table`, a `where` with `and` / `or`, `aggregates`, `groupBy`) is answered `400 QUERY_FORM_RETIRED`
 naming the member and its replacement. The handle's string `Where(column, op, value)`, `WhereAnd` / `WhereOr` / `WhereGroup`, `SelectExpr`, `Distinct`,
@@ -623,7 +623,7 @@ Every `InsertAsync` takes `identityInsert: true` to store explicit `autoIncremen
 default, and an explicit `null` is stored as null.
 
 Rows go to the server as one binary column-batch frame once the server has advertised that it reads one, and as JSON column
-arrays before that (see [the insert endpoint](../reference/http-api.md#post-apidatabasesdbtablesnamerows)). Nothing about the call
+arrays before that (see [the insert endpoint](../reference/http-api/data-mutation.md#post-apidatabasesdbtablesnamerows)). Nothing about the call
 changes. A `decimal`, a `Decimal128` or a decimal's string is accepted for a decimal column and goes **exactly**: a frame's decimal column is kind 8
 (`ScaledDecimal`, a 64-bit integer at one scale) while every value fits, and kind 10 (`ScaledDecimal128`, 16 bytes a row, up to 38 digits, scale 0–18) past that. A value that no common scale holds
 within 38 digits is declined by the frame and its rows go as JSON, where the server binds it exactly: it is never rounded and never goes through a `double`.
@@ -1180,7 +1180,7 @@ The table handles subscribe too: `client.GetTable("orders").SubscribeAsync()` is
 A table subscription sent to the data-plane listener fails with `NAMED_QUERY_SUBSCRIBE_REQUIRED`
 (`AoudaRequestException.ErrorCode`). The fix is not a different filter: subscribe **by name** (see
 [Named queries](../guides/named-queries.md#subscribe-by-name)), or point a trusted backend, with its key, at the admin listener.
-The wire contract is in the [HTTP API reference](../reference/http-api.md#websocket-streaming-protocol).
+The wire contract is in the [HTTP API reference](../reference/http-api/websocket.md#websocket-streaming-protocol).
 
 **What a subscription sees** (**BL-1227, 0.9.0**). A subscription's snapshot and events hold the rows the caller's `read` statements
 admit, as an HTTP query by the same credential does. `SubscribeAsync` is authorized as that query is (`read` on the table; for a named
@@ -1504,7 +1504,7 @@ await client.Auth.SignInAsync("alice@example.com", password, deviceInfo: "Alice'
 A token used at a database outside its allowance is `403 AUTH_POLICY_DENIED` with remedy `none` and `reason: credential-limit` (**BL-1464, 0.16.0**). `AUTH_DATABASE_NOT_IN_ALLOWANCE` is not produced. A **refresh** refused for that limit ends
 the client's session like `AUTH_REFRESH_TOKEN_INVALID`: the SDK clears its tokens and raises `TokensChanged` with `SignedOut`, and the
 realtime transports stop reconnecting — sign in again for that database. See
-[Sessions](../reference/http-api.md#sessions).
+[Sessions](../reference/http-api/access.md#sessions).
 
 ### MFA and password reset (**Hub-1, next train**)
 
@@ -1621,7 +1621,7 @@ catching it:
 
 `client.EvaluateAsync(…)` answers *what would change if these cells held these values?* and **writes nothing** — no row, no event, no
 consistency token moves ([the guide](../guides/formulas.md#what-if-evaluate-without-writing); the route and every field:
-[HTTP reference](../reference/http-api.md#evaluate-a-what-if-formula-cells)). It is a call of the database client, not of a table, because an
+[HTTP reference](../reference/http-api/formulas.md#evaluate-a-what-if-formula-cells)). It is a call of the database client, not of a table, because an
 override may name any table. On the `pnl` model above:
 
 ```csharp
@@ -1675,7 +1675,7 @@ var tax = both.Sets.Single(s => s.Name == "typed").Changed.Single();   // Tax: 8
 
 `client.Scenario(table, name)` is a draft the database keeps — the rows of a **scenario table** that carry one scenario's name — with four calls
 that map one to one onto the routes ([the guide](../guides/formulas.md#scenarios-a-draft-the-database-keeps); every field:
-[HTTP reference](../reference/http-api.md#scenarios-set-evaluate-discard-and-keep)). It is a name, not a connection: nothing is sent until you call
+[HTTP reference](../reference/http-api/formulas.md#scenarios-set-evaluate-discard-and-keep)). It is a name, not a connection: nothing is sent until you call
 one of them. The scenario table is declared with `Scenarios = true` on the `CreateTableRequest` and the seven fixed columns (`scenario`, `key`,
 `table`, `column`, `value`, `basedOn`, `basedOnKnown`):
 
@@ -1752,7 +1752,7 @@ await client.Scenario("drafts", "low").DiscardAsync();     // deletes that scena
 ### Live scenarios {#live-scenarios}
 
 A **live** scenario table is one whose scenarios the formula maintainer keeps **computed**, in a values table you read and subscribe to like any table
-([the guide](../guides/formulas.md#live-scenarios-the-values-table); every wire fact is in the [HTTP reference](../reference/http-api.md#live-scenario-tables)). The handle above is
+([the guide](../guides/formulas.md#live-scenarios-the-values-table); every wire fact is in the [HTTP reference](../reference/http-api/formulas.md#live-scenario-tables)). The handle above is
 unchanged — `SetAsync`, `EvaluateAsync`, `DiscardAsync`, `KeepAsync` — and the SDK adds the declaration, the values table's typed row and one typed refusal. Create the values table first, then
 declare the scenario table live with it:
 
@@ -1928,7 +1928,7 @@ Bulk load adds its own (namespace `Aouda.Client.Exceptions`):
 
 - [Getting Started](../getting-started/index.md): server mode, embedded mode, schema, auth
 - [Bulk Load guide](../guides/bulk-load.md): sessions, sizing, materialized queries, recovery
-- [HTTP API reference](../reference/http-api.md): the wire contract, [column arrays](../reference/http-api.md#column-arrays-the-write-body)
-  and [the column-batch frame](../reference/http-api.md#the-column-batch-frame-acb2)
+- [HTTP API reference](../reference/http-api.md): the wire contract, [column arrays](../reference/http-api/data-mutation.md#column-arrays-the-write-body)
+  and [the column-batch frame](../reference/http-api/bulk-load.md#the-column-batch-frame-acb2)
 - [TypeScript Client](./typescript.md): the same server from TypeScript
 - [SDK Compatibility](./compatibility.md): which client goes with which server

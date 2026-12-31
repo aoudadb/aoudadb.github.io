@@ -278,7 +278,7 @@ is `PRINCIPAL_RUNTIME_CONFLICT` / `ROLE_RUNTIME_CONFLICT` — a declaration neve
 new deployment from the files (or delete the runtime objects on this server and reload). From then on the file is the one writer of what
 it declares: the API refuses changes to it with `409 DECLARED_IN_CONFIGURATION` ([Declared databases](declared-databases.md)).
 `GET /api/admin/declaration` shows the declaration a server runs on, with the findings of its last start or reload
-([HTTP API](../reference/http-api.md#one-writer-per-declared-object)).
+([HTTP API](../reference/http-api/access.md#one-writer-per-declared-object)).
 
 ## A CI job: `aouda plan` on every pull request
 

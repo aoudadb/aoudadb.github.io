@@ -68,7 +68,7 @@ At a high level, Aouda does this:
 What is different in Aouda vs many systems:
 - The result is a regular table, not a special hidden object type.
 - The query name is the table name (unified namespace; no `_mq_` prefix), so it follows the
-  [table-name rule](../reference/http-api.md#table-names), and may not start with `_` or exceed 100 characters. `aouda schema
+  [table-name rule](../reference/http-api/tables.md#table-names), and may not start with `_` or exceed 100 characters. `aouda schema
   check`, the start and `POST …/materialized-queries` refuse a name that breaks it before anything is created (**BL-1468, 0.14.0**).
 - A result is subscribed as any table is: a `subscribe` message whose `spec` has `from.table` set to the query's name
   ([Subscribing to a result](#subscribing-to-a-result)), not a custom protocol target.
@@ -106,7 +106,7 @@ fails (`Error`). The C# client's `CreateAsync` answers `Created` or `Building`, 
 
 | Member | Meaning |
 |---|---|
-| `name` | Required. The query's name; its result is a table of that name ([table-name rule](../reference/http-api.md#table-names)). |
+| `name` | Required. The query's name; its result is a table of that name ([table-name rule](../reference/http-api/tables.md#table-names)). |
 | `spec` | Required. The query. `spec.database` is required (`MISSING_DATABASE` at `/spec/database` without it) and must be the route's database (`INVALID_REQUEST` at `/spec/database` otherwise). The source is one table, `spec.from.table`. |
 | `window` | Optional. `{ "keep": "7d", "column": "…" }`: keep only the recent groups ([2.11e](#windows)). |
 | `currency` | Optional. `"current"` (the default) or `"rebuild"` ([2.7](#27-core-concepts-and-mental-model)). |
@@ -1469,7 +1469,7 @@ Content-Type: application/json
 
 The answer is `/query`'s: column arrays — `{ "columns": [...], "data": [[...], ...], "rowCount": N, ... }`, one array per column in the
 result's declared order — a page at a time. A result of more than one page is read with an `orderBy` on its key and `after` from each page's
-`nextCursor`. See the [HTTP reference](../reference/http-api.md#post-apidatabasesdbquery).
+`nextCursor`. See the [HTTP reference](../reference/http-api/databases-and-queries.md#post-apidatabasesdbquery).
 
 **The cells are `/query`'s value forms**: a decimal is a **string** at its column's scale (`"187.5000"`), a `Timestamp` is
 ISO text in UTC with a `Z` (`"2026-11-30T15:30:00Z"`), a `Date` is `yyyy-MM-dd`, a `Float32` / `Double` that is not finite is `"NaN"`, `"Infinity"` or

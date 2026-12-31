@@ -91,7 +91,7 @@ A database's level is set where the database is created, and is read again at **
 
 | Surface | How |
 |---|---|
-| HTTP | `POST /api/databases` body field `durability` (omitted → `strict`). See [HTTP API](../reference/http-api.md#post-apidatabases). |
+| HTTP | `POST /api/databases` body field `durability` (omitted → `strict`). See [HTTP API](../reference/http-api/databases-and-queries.md#post-apidatabases). |
 | Server config | `databases.<db>.durability` in `aouda.json` (**BL-1463, 0.16.0**; it was `Aouda:Databases:<db>:Durability`, now refused) |
 | Embedded | `AoudaEmbeddedOptions.Durability` (string, default `"strict"`) or config `Aouda:Durability` |
 | CLI | `aouda databases create --durability <level>` |

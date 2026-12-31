@@ -458,7 +458,7 @@ The local PITR window remains write volume even when archiving is off. Archiving
 beyond that bound. See [Backup and restore §1](backup.md#1-what-is-and-is-not-available).
 
 Observability: `aouda.wal.archived_bytes_total`, `aouda.wal.archive_errors_total` and, per database, `aouda.wal.archive_lag_bytes` are on
-[`GET /api/admin/metrics`](../reference/http-api.md#admin-metrics) (there is no `GET /api/metrics`);
+[`GET /api/admin/metrics`](../reference/http-api/health-and-metrics.md#admin-metrics) (there is no `GET /api/metrics`);
 `WalArchiveHealthCheck` degrades when archiving is configured but the worker has not completed a cycle.
 
 Primary tests:

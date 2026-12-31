@@ -156,7 +156,7 @@ changed, counted, logged or sent to the table's queries.
 A row written with a time below the horizon — or with an explicit `null` in a nullable retention column — is **accepted, not stored,
 and counted**. It is left out at the write's entry, before any key check, log record, buffer or change event (one upsert case
 differs, below), and the response says how many: `expiredRows` on the insert response, the named mutation's insert and upsert
-results (with or without `returning`), and the bulk-load `:commit` response ([HTTP API](../reference/http-api.md#post-apidatabasesdbtablesnamerows)).
+results (with or without `returning`), and the bulk-load `:commit` response ([HTTP API](../reference/http-api/data-mutation.md#post-apidatabasesdbtablesnamerows)).
 `expiredRows` is omitted when it is 0 — always, on a table without retention. A null in a `NOT NULL` time column is refused, as on
 any table. A row that **omits** a nullable retention column is not counted: it is stored, hidden by every read and dropped by the
 next flush.

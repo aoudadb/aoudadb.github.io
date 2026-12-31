@@ -250,7 +250,7 @@ All tables, materialized queries, and named queries for the market-data fixture 
 }
 ```
 
-A materialized query and a named query are each a `spec`: the same [query spec](../reference/http-api.md#post-apidatabasesdbquery) an ad-hoc read takes, with no `database` (the declaring database's). A materialized query's spec is held to its `Maintainable` shapes (here a pick of one per key, and two aggregates over a time bucket or a ticker), and the engine derives its type from the spec: `latest_quote` is a LatestPerKey, the other two are Aggregates. A named query's spec has holes: a `param` node stands for a value, `ifParam` makes a conjunct optional, and `limit` / `offset` are `{"type": "param"}` nodes whose declaration has a `max`. A body of the retired shape (a `type` / `sourceTable` / `groupBy` / `computed` MQ, a named query with a top-level `table` / `where`, `whenParamPresent`, `limitParam` / `offsetParam`) is refused `400 QUERY_FORM_RETIRED`, naming the member.
+A materialized query and a named query are each a `spec`: the same [query spec](../reference/http-api/databases-and-queries.md#post-apidatabasesdbquery) an ad-hoc read takes, with no `database` (the declaring database's). A materialized query's spec is held to its `Maintainable` shapes (here a pick of one per key, and two aggregates over a time bucket or a ticker), and the engine derives its type from the spec: `latest_quote` is a LatestPerKey, the other two are Aggregates. A named query's spec has holes: a `param` node stands for a value, `ifParam` makes a conjunct optional, and `limit` / `offset` are `{"type": "param"}` nodes whose declaration has a `max`. A body of the retired shape (a `type` / `sourceTable` / `groupBy` / `computed` MQ, a named query with a top-level `table` / `where`, `whenParamPresent`, `limitParam` / `offsetParam`) is refused `400 QUERY_FORM_RETIRED`, naming the member.
 
 Key design decisions:
 
@@ -296,7 +296,7 @@ Authorization: Bearer <service-key>
 ```
 
 The rows travel as column arrays — one array per column (**Lead S12, 0.6.0**: `"rows": [{…}]` is refused
-`400 ROW_OBJECTS_UNSUPPORTED`; see [the write body](../reference/http-api.md#column-arrays-the-write-body)).
+`400 ROW_OBJECTS_UNSUPPORTED`; see [the write body](../reference/http-api/data-mutation.md#column-arrays-the-write-body)).
 
 No `updateMode` makes an insert wait for its queries (**WorkloadCore S09, 0.3.0**): `sync` and `async` queries alike are applied by
 their maintainer after the commit, so read with the insert's consistency token to see its rows in them. For bulk loads, `updateMode: "async"` + an explicit refresh call after the load completes is more efficient (see [§11 — Bulk loading historical data](#bulk-loading-historical-data)).

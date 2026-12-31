@@ -120,7 +120,7 @@ Stage 1 (P20) delivers storage primitives and method-level query operators. It d
 - `DataType.Vector` column type with `VectorColumnConfig` (`Dimensions`, `Distance`, `Quantization`, `IvfCells`, `EmbeddingModel`, `EmbeddingModelVersion`, `MatryoshkaDims`)
 - Vector WAL frames: `WalTag.VectorInsertV2`, `WalTag.VectorDelete`; replay produces `VectorHraBuffer` state. (**BL-923, 0.3.0**) Vectors still in the write buffer now survive a crash: before, the open never replayed vector frames and nothing kept the checkpoint from passing them, so every vector not yet flushed was lost. Each vector buffer holds the checkpoint below its oldest unflushed frame, and replay skips what a segment already holds. ⚠️ **Format change (clean cut):** the vector-insert frame is format 2 (`VectorInsertV2`, tag 69; it was `VectorInsert`, tag 50); a format-1 frame past the checkpoint is refused at open as for edges above. A vector segment's catalog entry now records its column (`vectorColumn`) — part of catalog format 6 (**RR-A2-4, 0.3.0**), so a directory an older build wrote is refused at open rather than read with the field absent.
 - **A new branch and the parent's buffers ** a branch create copies the parent's buffered rows (see
-  [`POST …/branches`](../reference/http-api.md#post-apidatabasesdbbranches)), an edge table's buffered edges and ordinary rows and
+  [`POST …/branches`](../reference/http-api/schema-and-branches.md#post-apidatabasesdbbranches)), an edge table's buffered edges and ordinary rows and
   buffered vectors included: the create seals every edge and vector buffer into segments, as a backup does. A branch's generic
   `UPDATE` / `DELETE` and `DeleteEdgeAsync` apply to the edges it inherited sealed (they failed), and its
   vector search (embedded; a branch has no vector route over HTTP) finds the parent's vectors as they were at the create, and a vector
@@ -544,7 +544,7 @@ no vector. Keep a graph's embeddings in a tabular table of their own, keyed by t
 (**Pass-10**: these routes exist on the server; earlier revisions of this guide said the operators were not exposed over REST.)
 Every operation above except the two deletes is an HTTP route under `/api/databases/{db}`, on the admin listener (the data-plane
 listener answers `404`). Neither SDK wraps them yet, so a client calls them directly with JSON. The full request and response
-fields are in the [HTTP reference](../reference/http-api.md#graph-and-vector-endpoints).
+fields are in the [HTTP reference](../reference/http-api/data-mutation.md#graph-and-vector-endpoints).
 
 | Operation | Route | Body → answer |
 |---|---|---|

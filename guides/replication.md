@@ -476,7 +476,7 @@ together, and an existing data directory as [Upgrading](upgrading.md) says.
 
 `GET /admin/replication/status` (`Manage` on the server; `aouda cluster status`, `Aouda.Client`'s `GetReplicationStatusAsync`,
 `@aouda/client`'s `admin.replication.status()`, Studio's `/cluster/replication` page) is this member's view, keyed by node id
-([HTTP API](../reference/http-api.md#get-adminreplicationstatus)):
+([HTTP API](../reference/http-api/backup-and-cluster.md#get-adminreplicationstatus)):
 
 - `role`, `term` (the durable election term — the one counter writes are fenced with), the primary's address and node id, and on a primary
   `writeMajority` (`available` while it hears enough data members within `ElectionTimeoutMs` to achieve a `w:majority` write);

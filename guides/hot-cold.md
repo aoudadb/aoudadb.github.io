@@ -215,7 +215,7 @@ From ADR intent and follow-up planning, not shipped as end-to-end behavior:
 
 - **`MemoryRowCap`** (`long? > 0`) — per-table cap on hot resident row count. The maintenance sweep sums `HotSegmentInfo.RowCount` per table; when the sum exceeds the cap, segments are demoted until the row count settles at or below the cap. ⚠️ **Ordering is coldest-first, not oldest-first:** segments rank by `(couldMatchFilter, lastAccessUtc, createdUtc)` — the `MemoryFilter` partition first, then **least recently read**, with age only as a tie-break. Any expectation that demotion is age-ordered is now wrong.
 
-- **`Hot.Ceiling`** (bytes or a percentage of the database budget; **0.20.0** — it was `targetMemoryBytes`, removed with no alias) — per-table hot-byte budget, overriding the global `AutoHotByteBudgetBytes` for that table, and the limit of the table's hot account (a flush past it seals cold). With it, `Residency.Hot` declares a `pin` (a reservation, refused `409 RESIDENCY_PIN_REFUSED` when it does not fit), a `floor` and a `priority` that order the broker's release, and the key map and key cache tiers take the same declaration: see [Residency per tier](../reference/http-api.md#residency-per-tier).
+- **`Hot.Ceiling`** (bytes or a percentage of the database budget; **0.20.0** — it was `targetMemoryBytes`, removed with no alias) — per-table hot-byte budget, overriding the global `AutoHotByteBudgetBytes` for that table, and the limit of the table's hot account (a flush past it seals cold). With it, `Residency.Hot` declares a `pin` (a reservation, refused `409 RESIDENCY_PIN_REFUSED` when it does not fit), a `floor` and a `priority` that order the broker's release, and the key map and key cache tiers take the same declaration: see [Residency per tier](../reference/http-api/tables.md#residency-per-tier).
 
 **Key behavioral rules (BL-091):**
 
@@ -236,7 +236,7 @@ From ADR intent and follow-up planning, not shipped as end-to-end behavior:
 
 ### What per-table residency actually enforces
 
-A table's hot tier is an account of its own, and what the table declares acts on that account ([Residency per tier](../reference/http-api.md#residency-per-tier)):
+A table's hot tier is an account of its own, and what the table declares acts on that account ([Residency per tier](../reference/http-api/tables.md#residency-per-tier)):
 
 - **`Hot.Ceiling`** is the account's **limit**: its next page past it is refused, and a hot flush seals the segment cold. On a `HotOnly` table it is instead the table's own write budget. It is also the maintenance sweep's demotion target on the hot tier.
 - **`pin`, `floor` and `priority`** are kept by the broker's release order, not by a sweep: a pin is a reservation that nothing else may take, admitted or refused when it is declared.
@@ -463,7 +463,7 @@ Primary proving tests:
 ## 2.10 Configuration and settings reference (complete surface)
 
 {: .note }
-**Precedence and restart:** [Server configuration](server-configuration.md). Memory limits can also be changed at runtime via `PATCH /admin/config`, which saves them: a PATCHed `memory.maxTotalRamBytes`, `memory.maxHotBytes` or `memory.maxPageCacheBytes` applies at once and again after a restart; a saved `0` cap leaves the startup configuration's value standing (the two caps used to be saved and echoed and change nothing). See [`PATCH /admin/config`](../reference/http-api.md#patch-adminconfig).
+**Precedence and restart:** [Server configuration](server-configuration.md). Memory limits can also be changed at runtime via `PATCH /admin/config`, which saves them: a PATCHed `memory.maxTotalRamBytes`, `memory.maxHotBytes` or `memory.maxPageCacheBytes` applies at once and again after a restart; a saved `0` cap leaves the startup configuration's value standing (the two caps used to be saved and echoed and change nothing). See [`PATCH /admin/config`](../reference/http-api/backup-and-cluster.md#patch-adminconfig).
 
 | Setting | Type | Default | Allowed values | Where set | Notes |
 |---|---|---|---|---|---|
@@ -477,7 +477,7 @@ Primary proving tests:
 | `ResidencyPolicy.MemoryFilter` | string? | `null` | JSON predicate or `null` | HTTP create-table body, HTTP update-policy body, Catalog/.NET | v1 grammar: `{"and":[…]}` or `{"or":[…]}`; operators: `eq`/`ne`/`lt`/`lte`/`gt`/`gte`. Validated at write time; unsupported operators or columns rejected. On update-policy: `""` = explicit clear. Null = no filter active. Affects demotion ordering only. |
 | `ResidencyPolicy.MemoryRowCap` | long? | `null` | `> 0` or `null` | HTTP create-table body, HTTP update-policy body, Catalog/.NET | 0 or negative rejected at write time. On update-policy: `0` = explicit clear. Null = no row cap. Enforced in periodic maintenance sweep for `Auto`-policy tables. |
 | `ResidencyPolicy.Hot.Ceiling` (`residency.hot.ceiling`) | bytes or `"<n>%"` | `null` | `> 0` bytes, a percentage above 0 and at most 100, or `null` | HTTP create-table body, HTTP update-policy body, Catalog/.NET | (since 0.20.0; it was `targetMemoryBytes`) Anything else is rejected at write time. On update-policy: `"hot": {}` = explicit clear. Null = use global `AutoHotByteBudgetBytes`. The demotion target of the periodic maintenance sweep for `Auto` tables, a `HotOnly` table's own budget, and the limit of the table's hot account. |
-| `ResidencyPolicy.Hot.Pin` / `.Floor` / `.Priority`, and `KeyMap` / `KeyCache` (`residency.<tier>.<member>`) | see [Residency per tier](../reference/http-api.md#residency-per-tier) | `null` / `0` | as there | HTTP create-table body, HTTP update-policy body, Catalog/.NET | A pin is its tier account's minimum, admitted or refused `409 RESIDENCY_PIN_REFUSED` at the declaration; a floor and a priority order the broker's release; a pin is never released. |
+| `ResidencyPolicy.Hot.Pin` / `.Floor` / `.Priority`, and `KeyMap` / `KeyCache` (`residency.<tier>.<member>`) | see [Residency per tier](../reference/http-api/tables.md#residency-per-tier) | `null` / `0` | as there | HTTP create-table body, HTTP update-policy body, Catalog/.NET | A pin is its tier account's minimum, admitted or refused `409 RESIDENCY_PIN_REFUSED` at the declaration; a floor and a priority order the broker's release; a pin is never released. |
 | `MemoryBudgetOptions.TargetRamBytes` | long | `0` | `>= 0` | Embedded/.NET engine construction | `0` => 90% effective target |
 | `MemoryBudgetOptions.EnableEmergencyDemotion` | bool | `false` | `true/false` | Embedded/.NET engine construction | Not exposed via server config keys |
 | `MemoryBudgetOptions.StrictMode` | bool | `false` | `true/false` | Embedded/.NET engine construction | Not exposed via server config keys |

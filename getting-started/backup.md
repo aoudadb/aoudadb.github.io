@@ -194,7 +194,7 @@ if (restoreResult is RestoreBackupResult.Success s)
 > of days — enable `Archive` to keep WAL beyond that. A backup of a database without a WAL (`unlogged`, `memory`) is
 > exact-restore-only. The `aouda_backup_restore` tool definition in `@aouda/client` restores exactly only. See
 > [Backup and Restore](../guides/backup.md#4-what-a-point-in-time-restore-returns)
-> and [HTTP API](../reference/http-api.md#post-adminbackuprestoreid).
+> and [HTTP API](../reference/http-api/backup-and-cluster.md#post-adminbackuprestoreid).
 
 > **Restore with the build that took the backup.** A backup carries its own format (version 4 now). A build restores one version: a backup of
 > another version is listed but refused at restore, before anything is written. A set taken before this release has no set record, so the

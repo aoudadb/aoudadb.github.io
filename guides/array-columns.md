@@ -249,7 +249,7 @@ Parameter 'd' (Double[] column 'D'): Element 0 of the Double[] value is NaN; arr
 
 ### `POST …/rows` and the other write bodies
 
-The write body is [column arrays](../reference/http-api.md#column-arrays-the-write-body): one array per column. An array column's
+The write body is [column arrays](../reference/http-api/data-mutation.md#column-arrays-the-write-body): one array per column. An array column's
 slot holds **one JSON array per row**, so the data is nested twice:
 
 ```text
@@ -274,7 +274,7 @@ A bad value answers `400 INVALID_REQUEST`, naming the column:
 
 ### Frames
 
-An `ACB2` frame carries an array column as [kind 9](../reference/http-api.md#the-column-batch-frame-acb2). **The frame's element
+An `ACB2` frame carries an array column as [kind 9](../reference/http-api/bulk-load.md#the-column-batch-frame-acb2). **The frame's element
 kind must be the column's own**: nothing is widened. An `Int32` run sent to a `Double[]` column, or an array sent to a scalar
 column, answers `400 INVALID_REQUEST`:
 
@@ -330,7 +330,7 @@ POST /api/databases/acdocs/named-queries/curveHistory/query   Accept: applicatio
 
 A query response with an array column is a frame when the client accepts frames. `X-Aouda-Column-Types`
 names the array types: `["Int64","Double[]","Float32[]","Int32[]","Int64[]","Byte[]","String[]"]`. The grammar is in the
-[HTTP API reference](../reference/http-api.md#the-column-batch-frame-acb2).
+[HTTP API reference](../reference/http-api/bulk-load.md#the-column-batch-frame-acb2).
 
 ### Subscriptions, long-poll and materialized queries
 

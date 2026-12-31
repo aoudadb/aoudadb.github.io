@@ -693,7 +693,7 @@ All management APIs are under the `/admin/` prefix, separated from data APIs und
 
 ### Authentication
 
-Every `/admin/*` route needs the permission its row of [Route actions](../reference/http-api.md#route-actions) names on the server auth database (the backup routes need `admin`). Send a key or a session as `Authorization: Bearer`; `GET /api/auth/whoami` shows which principal the server took the caller for.
+Every `/admin/*` route needs the permission its row of [Route actions](../reference/http-api/access.md#route-actions) names on the server auth database (the backup routes need `admin`). Send a key or a session as `Authorization: Bearer`; `GET /api/auth/whoami` shows which principal the server took the caller for.
 
 ### Cluster API Examples
 

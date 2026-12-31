@@ -62,7 +62,7 @@ CLI talks to a server of its own release: against another, a command prints the 
   messages, so a subscriber keeps rows a TRUNCATE removed and never sees the rows a bulk load wrote, and after an `ended` notice the server has closed a subscription the SDK thinks is open. Both SDKs of this train handle
   them and subscribe again on `ended`.
 - A server of this train refuses the old query body of an older client, and of a request that names no version (`curl`, a probe), `400 QUERY_FORM_RETIRED`, with the `path` of the retired member, what replaces it and protocol 4. `POST …/query/count` answers `404 QUERY_FORM_RETIRED`. A client of protocol 3 never gets that far: its header is refused first.
-- The deleted codes and the retired members: [HTTP API](../reference/http-api.md#post-apidatabasesdbquery).
+- The deleted codes and the retired members: [HTTP API](../reference/http-api/databases-and-queries.md#post-apidatabasesdbquery).
 
 The protocol version moves by one for every release whose wire contract changed since the last, additive or not; every change
 between two releases shares that one bump. The server's own build holds it to that: a generated

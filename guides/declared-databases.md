@@ -200,7 +200,7 @@ AllowDestructive: true` per query, and with `SchemaAllowDestructive: true` it dr
 each of those queries in `Error` (its query answers `400`, not ready) until a `:refresh`. No data was lost either way. Do not set
 `schemaAllowDestructive` to get past it.
 
-**Table names in a schema file** follow the one [table-name rule](../reference/http-api.md#table-names): no `/ \ : * ? " < > |`,
+**Table names in a schema file** follow the one [table-name rule](../reference/http-api/tables.md#table-names): no `/ \ : * ? " < > |`,
 no leading or trailing period or space, not empty, `.` or `..`, and no `__mqbuild_` prefix (**BL-1468, 0.14.0; breaking**).
 Before, the schema apply created such a table; now a file that declares one fails `aouda plan` and **fails the start**,
 naming the database, the file and the rule — also for a table the database already has. A schema file has no rename and HTTP DDL
@@ -214,7 +214,7 @@ deleting a declared database, creating a database with a declared name, and chan
 DECLARED_IN_CONFIGURATION`, naming the file and the JSON pointer of the entry; nothing is changed. Change the file, then `aouda reload`.
 A dry-run `schema/apply`, `schema/diff`, `schema/seed`, a merge plan and every row write still work, and a declared database with no
 `schema` keeps every schema route. Declared principals and roles follow the same rule ([Declared access](declared-access.md)); the
-whole list is in the [HTTP API reference](../reference/http-api.md#one-writer-per-declared-object). A database you remove from the
+whole list is in the [HTTP API reference](../reference/http-api/access.md#one-writer-per-declared-object). A database you remove from the
 file is left alone (and the API may drop it from then on); a declaration cannot say "must not exist". Databases an embedding host sets
 in code (an in-process test server) are not declared in a file and keep every route.
 
@@ -245,7 +245,7 @@ nothing (it is not read as an empty declaration that retracts every database).
 ### What `/ready` says while it starts
 
 `GET /ready` needs no credential and answers `503` with every reason that still holds, or `200` with `"reasons": []`
-([reference](../reference/http-api.md#get-ready)). Over the course of the wipe-and-start above you can see:
+([reference](../reference/http-api/health-and-metrics.md#get-ready)). Over the course of the wipe-and-start above you can see:
 
 | `code` (`subject`) | When | Ends when |
 |---|---|---|
@@ -277,4 +277,4 @@ quarantined, is a decision and is not listed. `aouda status` prints every reason
 - [Schema management: let the server apply it at start](schema-management.md#let-the-server-apply-it-at-start)
 - [Server and multi-database](server-multi-database.md#per-database-settings-databases-in-aoudajson)
 - [Defaults reference: declared databases](defaults-reference.md#declared-databases)
-- [HTTP API: `GET /ready`](../reference/http-api.md#get-ready)
+- [HTTP API: `GET /ready`](../reference/http-api/health-and-metrics.md#get-ready)

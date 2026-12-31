@@ -605,7 +605,7 @@ above) and SET values.
 
 ⚠️ **A batch is not one transaction** (**BL-843**): each operation commits on its own, so when one fails, the operations before it
 stay applied. Re-sending the whole batch applies them again — which matters for `$mul` / `$inc`-style expression SETs like the
-ones below. [HTTP API — `rows/batch`](../reference/http-api.md#post-apidatabasesdbtablesnamerowsbatch) lists what each answer
+ones below. [HTTP API — `rows/batch`](../reference/http-api/data-mutation.md#post-apidatabasesdbtablesnamerowsbatch) lists what each answer
 means for what was applied, and what to re-send.
 
 This is useful when different subsets of rows need different transformations:
@@ -1059,6 +1059,6 @@ await client.branches.delete(backup);
 | `hasMore: true` loop never terminates | ORDER BY column is not the same column as the WHERE filter | Ensure `orderBy` targets a column with monotonically increasing or decreasing values relative to the predicate; add a time-based cutoff |
 | RETURNING returns unexpected columns | `["*"]` was used and the schema has more columns than expected | Enumerate explicit column names instead of `"*"` |
 | Computed column value is `null` | Division by zero, an overflow or a `cast` that does not fit in the expression for that row | Guard with `$ifNull` / `coalesce` or check denominator values before querying; this is intentional behavior |
-| Batch operation fails partway through | One operation in the batch returned an error | A batch is not one transaction: the operations before the failing one were applied and stay applied, and the later ones did not run. Do not re-send the whole batch unless its operations are idempotent; see [HTTP API — `rows/batch`](../reference/http-api.md#post-apidatabasesdbtablesnamerowsbatch) for what each answer means (`503 BATCH_PARTIALLY_APPLIED` names how many were applied, and `403 BATCH_ROW_DENIED_PREFIX_APPLIED` does the same when a later operation's row condition refuses — do not re-send that batch as-is) (**BL-1303, 0.9.0**) |
+| Batch operation fails partway through | One operation in the batch returned an error | A batch is not one transaction: the operations before the failing one were applied and stay applied, and the later ones did not run. Do not re-send the whole batch unless its operations are idempotent; see [HTTP API — `rows/batch`](../reference/http-api/data-mutation.md#post-apidatabasesdbtablesnamerowsbatch) for what each answer means (`503 BATCH_PARTIALLY_APPLIED` names how many were applied, and `403 BATCH_ROW_DENIED_PREFIX_APPLIED` does the same when a later operation's row condition refuses — do not re-send that batch as-is) (**BL-1303, 0.9.0**) |
 
 ---

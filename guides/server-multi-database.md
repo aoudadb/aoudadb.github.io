@@ -107,7 +107,7 @@ Starting `aouda start` (or `Aouda.Server.exe start`) with no arguments produces:
 - **Multi-database mode (P6)** — One `AoudaEngine` per database, `DatabaseManager`, `databases.json` registry, `/api/databases/{db}/…` routing.
 - **Database CRUD** — `POST/GET/DELETE /api/databases` and `GET /api/databases/{db}`.
 - **Database-scoped data API** — Query, insert, schema, materialized queries, streaming, branches all under `/api/databases/{db}/…`.
-- **Server-level observability** — `/api/server/memory`, `/api/admin/metrics` and its `history` (the [admin metrics contract](../reference/http-api.md#admin-metrics): `/api/server/metrics` and `/api/server/databases/{db}/metrics` are gone), `/health`, `/ready`, `/health/detailed`.
+- **Server-level observability** — `/api/server/memory`, `/api/admin/metrics` and its `history` (the [admin metrics contract](../reference/http-api/health-and-metrics.md#admin-metrics): `/api/server/metrics` and `/api/server/databases/{db}/metrics` are gone), `/health`, `/ready`, `/health/detailed`.
 - **Graceful shutdown** — `POST /api/server/shutdown` (loopback-only).
 - **Row count** — a `count` aggregate of `POST /api/databases/{db}/query`: `"group": { "aggregates": [ { "fn": "count", "as": "count" } ] }` (the `…/query/count` route is retired and answers `404 QUERY_FORM_RETIRED`).
 - **Connection lifecycle middleware** — request timeout (504), concurrency limit (503), correlation ID propagation, request logging.
@@ -851,7 +851,7 @@ curl -s http://localhost:5000/api/databases
 | `504 REQUEST_TIMEOUT` on heavy query | Query exceeded `RequestTimeoutMs` | Increase timeout or add predicates to reduce scan scope |
 | `403 Forbidden` on `POST /api/server/shutdown` | Non-loopback caller | Only call from same machine (e.g., `curl -X POST http://localhost:5000/api/server/shutdown`) |
 | `/ready` returns 503 shortly after start | Startup delay window active | Wait for `StartupDelaySeconds` (default 10 s) before load-balancer routing |
-| `/ready` returns 503 after startup | Something listed in `reasons` is still missing (**BL-1393, 0.11.0**) | Read `reasons[].code`: `setup_required`, `database_pending` / `database_not_open` (a declared database), `configured_key_inactive`, or `component_unhealthy` (then call `/health/detailed`; check `catalog` and `wal`); inspect logs. All codes: [HTTP API](../reference/http-api.md#get-ready) |
+| `/ready` returns 503 after startup | Something listed in `reasons` is still missing (**BL-1393, 0.11.0**) | Read `reasons[].code`: `setup_required`, `database_pending` / `database_not_open` (a declared database), `configured_key_inactive`, or `component_unhealthy` (then call `/health/detailed`; check `catalog` and `wal`); inspect logs. All codes: [HTTP API](../reference/http-api/health-and-metrics.md#get-ready) |
 | Database stays in `Creating` state after restart | Process crashed during `CreateDatabaseAsync` | Delete partial directory and retry `POST /api/databases`; or call admin cleanup |
 | High memory pressure on one database | Tables fully loaded in hot tier | Add `databases.<db>.maxMemoryShareBytes` cap; review table `StoragePolicy` |
 | Write concern timeouts on insert | Replica ACK slower than `WriteConcernTimeoutMs` | Increase timeout or switch `OnWriteConcernTimeout` to `DegradeAndLog`; check replication lag via `/admin/replication/topology` |

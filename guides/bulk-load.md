@@ -182,7 +182,7 @@ a warning for the first failed retry and every tenth after it, naming the job.
   - Ordinary insert identity-insert is documented in [HTTP API insert](../reference/http-api.md) and [Getting Started](../getting-started/index.md) (BL-130).
   - `BulkLoadJobHandle.MqRebuildStatus`: tracks rebuild state (`Pending / InProgress / Completed / Skipped / Failed`; C#/TS clients also expose `Unknown` — see below, **BL-419, 0.1.22**).
   - `BulkLoadJobHandle.MqRebuildCompleted`: `Task` that resolves when all dependent MQ rebuilds finish.
-  - (**WorkloadCore S09, 0.3.0**) `:commit`'s bounded wait for the load's queries: `BulkLoadOptions.MqWait` (`TimeSpan?`; null = the server's default: 30 s in 0.3.0, no wait (**LoadSpeed M.2, 0.4.0**)) / wire `mqWaitMs`, and `BulkLoadJobHandle.MqStatus` (`MqCommitStatus`: `Unknown`, `None`, `Current`, `Behind`, `Skipped`; `Deferred` until the 0.4.0, **LoadSpeed K31**) and `MqFrontierToken` in `Aouda.Client`; `mqWaitMs`, `handle.mqStatus`, `handle.mqFrontierToken` and `handle.mqWaitedMs` in `@aouda/client`. `Unknown` is an older server's answer. See [HTTP API — `:commit`](../reference/http-api.md#post-jobidcommit).
+  - (**WorkloadCore S09, 0.3.0**) `:commit`'s bounded wait for the load's queries: `BulkLoadOptions.MqWait` (`TimeSpan?`; null = the server's default: 30 s in 0.3.0, no wait (**LoadSpeed M.2, 0.4.0**)) / wire `mqWaitMs`, and `BulkLoadJobHandle.MqStatus` (`MqCommitStatus`: `Unknown`, `None`, `Current`, `Behind`, `Skipped`; `Deferred` until the 0.4.0, **LoadSpeed K31**) and `MqFrontierToken` in `Aouda.Client`; `mqWaitMs`, `handle.mqStatus`, `handle.mqFrontierToken` and `handle.mqWaitedMs` in `@aouda/client`. `Unknown` is an older server's answer. See [HTTP API — `:commit`](../reference/http-api/bulk-load.md#post-jobidcommit).
   - (**LoadSpeed M.2, 0.4.0**) **`mqWaitMs` defaults to `0`**: `:commit` answers as soon as the load is durable and does not wait for its queries unless the request says how long (it waited up to 30 s). A load whose queries are still catching up answers `mqStatus: "behind"` with `mqFrontierToken`; that is not an error. To go on only once they are current, send `mqWaitMs` (up to `600000`), or read with the commit's `token`, which waits for them.
   - (**WorkloadCore S16, 0.3.0**) The wait does not wait for a query only a rebuild can bring current (holed, in `Error`, or waiting for memory to rebuild): `mqStatus` is `"behind"` as soon as the others are current, instead of after the whole `mqWaitMs`.
   - (**WorkloadCore S16, 0.3.0**) **`:append` can be paced.** When the database's debt — WAL fill, materialized-query maintenance lag, unflushed rows or hot bytes — is past its soft line, each batch of an `:append` waits (at most 10 s) before it is queued — whatever the batch's size (**WorkloadCore group 5 review, 0.3.0**) — so the load settles at the rate the debt drains; see the sizing guide, *Debt slows the writer*. An `:append` whose load already failed for capacity answers `503` with `Retry-After`, as `:commit` does, rather than `409`. That job has failed, and says so on `:status`; its idempotency key begins a new job at the next `:begin`, so the load runs again from its first row once `Retry-After` has passed (it used to hand back the dead job, which answered the same `503` until the idle sweep). A load's buffer growth refused for a moment's queue no longer caps the buffer for the rest of the load.
@@ -385,7 +385,7 @@ a decimal in any of three forms, and the table ends up with the same value which
 | Form | What it carries |
 |---|---|
 | **A frame column of kind 8**, `ScaledDecimal` | `scale:u8` for the column (0–18), then 8 bytes a row: the unscaled value `v × 10^scale` as a signed 64-bit integer. What a `Decimal(p ≤ 18, s)` column is stored as |
-| **A frame column of kind 10**, `ScaledDecimal128` | `scale:u8` for the column (0–18), then **16 bytes a row, little-endian two's complement**: the unscaled value `v × 10^scale`. A null or absent row is marked by the frame's bitmaps, as in every kind. What a `Decimal(p > 18, s)` column is stored as; a read answers a wide column and every computed decimal in it too ([the frame](../reference/http-api.md#the-column-batch-frame-acb2)) |
+| **A frame column of kind 10**, `ScaledDecimal128` | `scale:u8` for the column (0–18), then **16 bytes a row, little-endian two's complement**: the unscaled value `v × 10^scale`. A null or absent row is marked by the frame's bitmaps, as in every kind. What a `Decimal(p > 18, s)` column is stored as; a read answers a wide column and every computed decimal in it too ([the frame](../reference/http-api/bulk-load.md#the-column-batch-frame-acb2)) |
 | **A JSON column array** | each decimal a JSON number, read from its **text** and so exact whatever its magnitude (never through a double), or a string of the same grammar (`"187.5000"`) |
 
 **Into a wide column, kinds 1, 4, 8 and 10 bind exactly.** A signed integer column (kind 1) is the logical value (`5` is `5.00`); a string
@@ -409,7 +409,7 @@ for kind 10.
 batches, rows, `applyTransforms`, `preTransformed`, partitioned and clustered tables, and a load that spills.
 
 - **A JSON column-array body** carries an array column as one JSON array per row (a `Byte[]` as one base64 string, a null row as
-  `null`, an empty array as `[]`); **a frame** carries it as [kind 9](../reference/http-api.md#the-column-batch-frame-acb2) with the
+  `null`, an empty array as `[]`); **a frame** carries it as [kind 9](../reference/http-api/bulk-load.md#the-column-batch-frame-acb2) with the
   column's own element kind (nothing is widened: an `Int32` run for a `Double[]` column is refused). The limits are the value's:
   65,536 elements and 1 MiB of elements.
 - **An invalid array value is refused at `:append`**, `400 INVALID_REQUEST`, naming the table, column, frame and row. None of that
@@ -637,7 +637,7 @@ for await (const handle of client.bulkLoadJobs('trades', days)) console.log(hand
   ahead of it. An update, delete or other write to the table waits for every load that was in flight when it arrived — loading or
   committing — and not for loads that start after it.
 - (**Lead S21b, 0.6.0**) **A job's last body commits it.** The C# SDK puts the commit in the end frame of a job's last
-  column-batch body ([HTTP API](../reference/http-api.md#a-body-that-commits-its-job-lead-s21b-060)), so a job needs no
+  column-batch body ([HTTP API](../reference/http-api/bulk-load.md#a-body-that-commits-its-job-lead-s21b-060)), so a job needs no
   `:commit` round trip, and it begins job N+1 as soon as job N's last body is written: N's rows end on the server the moment the
   body is read, its segments are finalized and synced while N+1's rows arrive, and only N's commit point waits for the jobs before
   it. `@aouda/client` does the same (**Lead S22, 0.6.0**) where its `fetch` streams a request body (Node's); with one that
@@ -668,7 +668,7 @@ for await (const handle of client.bulkLoadJobs('trades', days)) console.log(hand
 ### Answered before the commit: `accepted` (**Lead S30, 0.6.0**)
 
 By default a job's commit answers once the job is committed. A loader that has more to send, and learns the outcome later, can ask
-to be answered sooner: with `wait: "accepted"` ([HTTP API](../reference/http-api.md#post-jobidcommit)) the commit answers once the
+to be answered sooner: with `wait: "accepted"` ([HTTP API](../reference/http-api/bulk-load.md#post-jobidcommit)) the commit answers once the
 job's rows have ended and it holds its place in its tables' commit order, and the job commits on without the caller.
 
 ```csharp
@@ -717,7 +717,7 @@ const outcome = await handle.outcome;   // { state: 'committed' | 'lost' }; a 40
 
 ### A load's durability: `strict` or `os` (**Lead S26c, 0.6.0**)
 
-A load names its own level in `:begin`'s `options.durability` ([HTTP API](../reference/http-api.md#post-begin)):
+A load names its own level in `:begin`'s `options.durability` ([HTTP API](../reference/http-api/bulk-load.md#post-begin)):
 
 | Level | Before the job is visible | After a process crash | After a power loss |
 |---|---|---|---|
@@ -779,7 +779,7 @@ In `Aouda.Client`, `BulkLoadOptions.Durability` is a `BulkLoadDurability?` (`Str
 
 ### A load's validation: `coerce` or `strict` (**Lead S27a, 0.6.0**)
 
-A load names what it checks in `:begin`'s `options.validation` ([HTTP API](../reference/http-api.md#post-begin)):
+A load names what it checks in `:begin`'s `options.validation` ([HTTP API](../reference/http-api/bulk-load.md#post-begin)):
 
 | Level | A null or absent cell in a NOT NULL column | A primary key the job holds twice, or the table already holds |
 |---|---|---|
@@ -991,7 +991,7 @@ time-slice rule: no segment may span two slices of its time column (the largest 
 - **Rows below the horizon are counted, not written.** A row whose time lies below the table's horizon — or is an explicit `null`, in a
   nullable time column — is left out, and the `:commit` response reports how many in `expiredRows` (omitted when 0; not in `rowsLoaded`).
   `BulkLoadJobHandle.ExpiredRows` in `Aouda.Client`, `handle.expiredRows` in `@aouda/client`. See
-  [HTTP API — `:commit`](../reference/http-api.md#post-jobidcommit).
+  [HTTP API — `:commit`](../reference/http-api/bulk-load.md#post-jobidcommit).
 
 A table without retention is loaded exactly as before.
 
@@ -1110,7 +1110,7 @@ cut body, so first send `:begin` with the job's idempotency key (it stops that r
 body again, or its frames from `nextSequence` on. The C# SDK does exactly that, a bounded number of times, and so does
 `@aouda/client` (**Lead S22, 0.6.0**: 4 attempts; until then it left a failed `:append` to the caller). Neither SDK's retry
 policy re-sends an `:append` on its own. Before Lead S21a the server applied every frame it was sent, and a replayed
-`:append` duplicated every row the first attempt landed — silently (see the [HTTP reference](../reference/http-api.md#a-jobs-frames-are-numbered-lead-s21a-060)).
+`:append` duplicated every row the first attempt landed — silently (see the [HTTP reference](../reference/http-api/bulk-load.md#a-jobs-frames-are-numbered-lead-s21a-060)).
 
 Precedence notes:
 - Begin-time options (`BulkLoadOptionsDto`) set per-job ingest behavior (no replication behavior — every load replicates with the log).
@@ -1231,7 +1231,7 @@ When to use: normalized imports where rows for multiple tables must commit toget
 
 Steps:
 1. `POST .../bulk-load:begin` with `tables: ["runs","steps","messages"]`.
-2. Send rows to `:append` with a `_table` column naming each row's table (**Lead S12, 0.6.0**: column arrays, where it was NDJSON rows each carrying `_table`; see the [HTTP reference](../reference/http-api.md#post-jobidappend)).
+2. Send rows to `:append` with a `_table` column naming each row's table (**Lead S12, 0.6.0**: column arrays, where it was NDJSON rows each carrying `_table`; see the [HTTP reference](../reference/http-api/bulk-load.md#post-jobidappend)).
 3. `POST ...:commit` with optional `waitForDeferredWork` and `mqWaitMs` (**WorkloadCore S09, 0.3.0**).
 
 Expected checks:
@@ -1430,7 +1430,7 @@ Both thresholds are configurable (`Aouda:BulkLoad:JobShapeWarnSegmentThreshold`,
 | `BulkLoadMissingDiscriminator` during append | Multi-table load row missing `_table` | Give every row a `_table` value within the declared table set. |
 | `415 ROW_OBJECTS_UNSUPPORTED` on append | The body is NDJSON (`application/x-ndjson`), no longer read (**Lead S12, 0.6.0**) | Send column-batch frames, or the rows as one JSON column-array body (`application/json`); upgrade the client library. |
 | `BulkLoadCursorMismatch` from client | Client send position diverges from server durable cursor expectations | Retry from returned durable cursor and keep same idempotency key. |
-| `409 BULK_LOAD_TABLE_LOCKED` on `:append` or `:commit` (a `500` or `BULK_LOAD_INVALID_STATE` before) | Another job holds the table: `details` (JSON) names it (`activeJobId`), how long it has been idle (`holderIdleSeconds`) and, when its client seems gone, how long until the server aborts it (`sweptInSeconds`) | Nothing of your load was committed: wait `Retry-After` and run it again. If the holder's client is gone, its beginner can `:abort` it and a database administrator can force-abort it; otherwise the sweep releases the table, at most 11 minutes after its last activity by default. See [the answer](../reference/http-api.md#a-table-another-load-holds-bulk_load_table_locked). |
+| `409 BULK_LOAD_TABLE_LOCKED` on `:append` or `:commit` (a `500` or `BULK_LOAD_INVALID_STATE` before) | Another job holds the table: `details` (JSON) names it (`activeJobId`), how long it has been idle (`holderIdleSeconds`) and, when its client seems gone, how long until the server aborts it (`sweptInSeconds`) | Nothing of your load was committed: wait `Retry-After` and run it again. If the holder's client is gone, its beginner can `:abort` it and a database administrator can force-abort it; otherwise the sweep releases the table, at most 11 minutes after its last activity by default. See [the answer](../reference/http-api/bulk-load.md#a-table-another-load-holds-bulk_load_table_locked). |
 | `AlreadyTerminal` on force-abort | Job already completed/aborted/failed | Treat as no-op; inspect job history instead. |
 | `503 MEMORY_BUDGET_EXCEEDED` on a column-batch `:append` (**BL-831, 0.3.0**) | Memory is short; the frame was refused before it was decoded | Wait `Retry-After` and resume with the same idempotency key from `:begin`'s `nextSequence` (**Lead S21a, 0.6.0**); the session is still open. Both SDKs do it themselves. |
 | `503` on `:append` and a keyed `:begin` that answers a **new** job | The job's load ended for capacity after `:begin` (its memory wait ran out); the job has failed and nothing of it was committed | Wait `Retry-After`, then run the load again from its first row, as after a `:commit` refused for capacity. Both SDKs throw that `503` (`AoudaCapacityException` in .NET, an `AoudaApiError` coded `MEMORY_BUDGET_EXCEEDED` / `WAL_CAPACITY_EXCEEDED` in TypeScript) and abort the new job. |

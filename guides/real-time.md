@@ -15,7 +15,7 @@ If your question is "How do I use streaming now?", start with:
 - `2.10 Configuration and settings reference`
 - `2.11 API and CLI coverage reference`
 - `2.12 Scenario playbooks`
-- **P37 (current):** [HTTP API WebSocket](../reference/http-api.md#websocket-streaming-protocol) — path is `/api/databases/{db}/ws`; snapshots page then `snapshot_complete`; overflow is a server `gap` (`last_seq`, `discarded`), not client `seq > last + 1`; opt-in `conflate` sets `values_skipped` (distinct from `gap`) **on value updates only** — it is a no-op on insert-only streams; `re_auth` keeps subscriptions through token refresh. Browser-tier callers subscribe **by named-query name**. See [Named queries](named-queries.md#subscribe-by-name), [Direct client access](direct-client-access.md), and [browser-tier read limits](browser-tier-read-limits.md).
+- **P37 (current):** [HTTP API WebSocket](../reference/http-api/websocket.md#websocket-streaming-protocol) — path is `/api/databases/{db}/ws`; snapshots page then `snapshot_complete`; overflow is a server `gap` (`last_seq`, `discarded`), not client `seq > last + 1`; opt-in `conflate` sets `values_skipped` (distinct from `gap`) **on value updates only** — it is a no-op on insert-only streams; `re_auth` keeps subscriptions through token refresh. Browser-tier callers subscribe **by named-query name**. See [Named queries](named-queries.md#subscribe-by-name), [Direct client access](direct-client-access.md), and [browser-tier read limits](browser-tier-read-limits.md).
 - (**breaking**) **A table subscription carries a query spec**, not a `target` and a `filter`: the `subscribe` message's `spec` is the object `POST /query` takes, held to the `Live` restriction ([2.5](#25-subscribing-the-spec-the-live-restriction-and-the-membership-predicate)). A TRUNCATE and a bulk load are announced to subscribers (`truncated`, `loaded`), and a notice can end a subscription (`ended`) ([Notices](#notices-truncated-loaded-and-ended)). A `Timestamp`, a `Date` and a decimal are text on the stream ([Values in a subscription](#values-in-a-subscription)).
 
 (**ADR 0072, 0.14.0**) **Subscribing to a formula table.** A table with a [formula column](formulas.md#live-subscriptions) is subscribed to like any table, with a `where` on its own columns: no new message. After an input edit the subscription receives the input's change and then each formula row that changed, once, at its final value; a recompute that left a value unchanged sends nothing. A row's formula is its JSON object in `row`, `prev` and a snapshot page (a map in MessagePack). A change event's `token` never claims an input the event's values do not reflect; tokens are not ordered across events, so keep the highest. A subscribe with `at_least` on a formula table waits for the formulas, as a read does.
@@ -83,7 +83,7 @@ If you do nothing:
 | Server `Aouda:WebSocket:EnableCompression` | `true` | Accepts permessage-deflate on WebSocket upgrades |
 | Server `Aouda:WebSocket:EnableMessagePack` | `true` | Allows auth-time `wire_mode=msgpack` negotiation |
 | Server `Aouda:WebSocket:MaxConnections` | `10000` | Global concurrent streaming connection cap |
-| Server `Aouda:WebSocket:HeartbeatInterval` | `20s` | Server heartbeat cadence; also the longest an open session outlives a credential that expired or whose user was disabled (a key revoked on the node ends its sessions there at once; **BL-1001, 0.14.0**, see [Realtime authorization](../reference/http-api.md#realtime-revoked-credential)) |
+| Server `Aouda:WebSocket:HeartbeatInterval` | `20s` | Server heartbeat cadence; also the longest an open session outlives a credential that expired or whose user was disabled (a key revoked on the node ends its sessions there at once; **BL-1001, 0.14.0**, see [Realtime authorization](../reference/http-api/websocket.md#realtime-revoked-credential)) |
 | Server `Aouda:WebSocket:IdleTimeout` | `5m` | Idle WebSocket auto-close threshold |
 | Server `Aouda:WebSocket:LongPollWaitTimeout` | `25s` | Default long-poll wait horizon |
 | Server `Aouda:WebSocket:LongPollSessionIdleTimeout` | `2m` | Long-poll session expiry window: a session no request has touched for this long is removed, with its connection slot, its identity's slot and its subscriptions, within a quarter of the window more (at most 30 s); a poll in flight holds it. Its next request is `404` |
@@ -114,7 +114,7 @@ If you do nothing:
   - Connection manager/session state with per-connection subscriptions and write streams.
 - Subscription behavior:
   - Snapshot + incremental delivery.
-  - A table subscription is a [query spec](../reference/http-api.md#post-apidatabasesdbquery) under the `Live` restriction: one source, `from.filter` and `where` as **one membership predicate**, `select` shaping the snapshot and every change, `orderBy` and `limit` shaping the snapshot ([2.5](#25-subscribing-the-spec-the-live-restriction-and-the-membership-predicate)). A named query is subscribed by `name` and `args`.
+  - A table subscription is a [query spec](../reference/http-api/databases-and-queries.md#post-apidatabasesdbquery) under the `Live` restriction: one source, `from.filter` and `where` as **one membership predicate**, `select` shaping the snapshot and every change, `orderBy` and `limit` shaping the snapshot ([2.5](#25-subscribing-the-spec-the-live-restriction-and-the-membership-predicate)). A named query is subscribed by `name` and `args`.
   - Row filtering of snapshots and events by the caller's `read` statements, and a re-read of the statements on every subscribe and resume (**BL-1227, 0.9.0**: see [Who may subscribe, and what a subscription sees](#who-may-subscribe-and-what-a-subscription-sees)).
   - Resume semantics with `resume_from` and change-buffer replay/fallback.
   - Change notices that name no row: `truncated` and `loaded` beside `horizon` and `range_delete`, each sequenced against the token, replayed on a resume and never conflated away; `ended` says the notice ended the subscription ([Notices](#notices-truncated-loaded-and-ended)).
@@ -151,7 +151,7 @@ Documented intent that is not currently fully productized:
 ## 2.5 Subscribing: the spec, the `Live` restriction and the membership predicate
 
 (**breaking**) A **table subscription is a query spec**: the `subscribe` message's `spec` is the object
-[`POST …/query`](../reference/http-api.md#post-apidatabasesdbquery) takes, and the server reads and binds it with the same reader and
+[`POST …/query`](../reference/http-api/databases-and-queries.md#post-apidatabasesdbquery) takes, and the server reads and binds it with the same reader and
 binder a query uses. A **named subscription** carries `name`, `args` and `orderByIndex` instead and runs the definition the schema declared
 ([Named queries](named-queries.md#subscribe-by-name)). A `subscribe` names one of the two: with neither it is `INVALID_REQUEST`, with both
 `NAMED_QUERY_SUBSCRIBE_FILTER` at `/spec`, and a name that is a named mutation `NAMED_QUERY_SUBSCRIBE_MUTATION` at `/name`.
@@ -171,7 +171,7 @@ A table subscription is accepted on the **admin listener**. The data-plane liste
 | `at_least`, `wait_ms`, `on_exceeded` | A consistency token the snapshot must reach, and what to do when it cannot ([Freshness](freshness.md)) |
 | `cross_partition_access` | **A named subscription only.** A table subscription's waiver is `spec.from.crossPartitionAccess` |
 
-The wire reference for every member is [HTTP API: WebSocket Streaming Protocol](../reference/http-api.md#websocket-streaming-protocol).
+The wire reference for every member is [HTTP API: WebSocket Streaming Protocol](../reference/http-api/websocket.md#websocket-streaming-protocol).
 
 <!-- golden: subscribe-table, the request -->
 ```json
@@ -245,7 +245,7 @@ default, the subscription ends with `RESULT_TOO_LARGE` instead of buffering with
 A standing subscription cannot hold every stage a query can. The server refuses each of these `QUERY_STAGE_NOT_SUBSCRIBABLE`, at the stage's
 pointer into the `subscribe` message (`/spec/group`), the message naming the stage. The same list is checked for a **named** subscription's
 stored definition (`path` is `/name`), and a materialized query is the way to subscribe to an aggregate. The list is generated from the server's
-own ([Restrictions per surface](../reference/http-api.md#restrictions-per-surface)):
+own ([Restrictions per surface](../reference/http-api/databases-and-queries.md#restrictions-per-surface)):
 
 <!-- generated from the server's Live list: docs/generated/query-spec-restrictions.generated.md -->
 
@@ -341,7 +341,7 @@ The answer is the snapshot the definition's `select`, `orderBy` and `limit` desc
 `target` and `filter` are not members of a `subscribe` any more, and neither is `cross_partition_access` beside a `spec`. A `subscribe` that
 still carries one is refused `QUERY_FORM_RETIRED`, naming the member, its replacement and protocol 4, at the member's pointer; nothing is
 subscribed. A `subscribe` with none of `spec`, `name` is `INVALID_REQUEST`. There is no alias for the old shape
-([the retired members](../reference/http-api.md#subscribe-retired-members)).
+([the retired members](../reference/http-api/websocket.md#subscribe-retired-members)).
 
 <!-- golden: refuse-form-retired-subscribe-target, the answer to a subscribe with only `target` -->
 ```json
@@ -1249,7 +1249,7 @@ Server acknowledges with `stream_ready` before the client may send rows:
 
 (**Lead S12, 0.6.0; breaking**) A `stream_rows` batch is column arrays (`columns`, `data`, and `absent` for a cell that is not
 given), the same body as an HTTP insert; it was `"rows": [{…}]`, which is now answered with an `error` coded
-`ROW_OBJECTS_UNSUPPORTED`. See the [HTTP reference](../reference/http-api.md#column-arrays-the-write-body).
+`ROW_OBJECTS_UNSUPPORTED`. See the [HTTP reference](../reference/http-api/data-mutation.md#column-arrays-the-write-body).
 
 ```json
 {"type":"stream_ack","id":"stream-1","through":1,"errors":null}
@@ -1466,7 +1466,7 @@ Suggested tuning sequence:
 
 ## 2.16 Related pages
 
-- [HTTP API: WebSocket Streaming Protocol](../reference/http-api.md#websocket-streaming-protocol): every message, member and code.
+- [HTTP API: WebSocket Streaming Protocol](../reference/http-api/websocket.md#websocket-streaming-protocol): every message, member and code.
 - [Named queries: Subscribe by name](named-queries.md#subscribe-by-name) and [browser-tier read limits](browser-tier-read-limits.md).
 - [Materialized queries](materialized.md): subscribe to an aggregate, a result's rebuilds, windows.
 - [Bulk load](bulk-load.md): the load that ends its tables' subscriptions with `loaded`.

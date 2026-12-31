@@ -21,7 +21,7 @@ search_exclude: true
 {%- endfor %}
 {% for g in p.pages %}
 ## {{ g.group }}
-{% for i in g.items %}{% assign page_exists = site.pages | where: "url", i.url | first %}{% if page_exists %}
+{% for i in g.items %}{% assign page_exists = site.pages | where: "url", i.url | first %}{% unless page_exists %}{% assign page_exists = site.static_files | where: "path", i.url | first %}{% endunless %}{% if page_exists %}
 - [{{ i.title }}]({{ i.url | absolute_url }}): {{ i.note }}
 {%- endif %}{% endfor %}
 {% endfor -%}

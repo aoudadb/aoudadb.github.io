@@ -275,7 +275,7 @@ disappears with the partition key, so `params: {}` on the named query is legal a
 }
 ```
 
-The statement is **in `aouda.json`** (or written through the [access routes](../reference/http-api.md#access-routes)), not in the schema
+The statement is **in `aouda.json`** (or written through the [access routes](../reference/http-api/access.md#access-routes)), not in the schema
 file: a table carries no security of its own. See [Row conditions](../auth/authorization.md#row-conditions).
 
 **A row condition does not require a partitioned table.** This is the part that surprises people: a `where` with

@@ -199,7 +199,7 @@ This code expires in 15 minutes. If you did not expect this invitation, ignore t
 
 Both flows use the same 6-digit OTP and `POST .../auth/reset-password` to complete the password change.
 
-**An invite to `_serverauth`** never carries the link, configured or not: `InviteUrl` is an application's set-password page, which redeems at the application's `reset-password` and cannot redeem a server operator's code (and its URL would carry the code to that page). Its subject is `You've been invited — set your server password`; its body is the code, how to redeem it (`POST /api/auth/reset-password` with `{ "email", "otp", "newPassword" }`, then `POST /api/auth/signin`) and the 15-minute expiry note. See [Redeem an invite](../reference/http-api.md#redeem-an-invite).
+**An invite to `_serverauth`** never carries the link, configured or not: `InviteUrl` is an application's set-password page, which redeems at the application's `reset-password` and cannot redeem a server operator's code (and its URL would carry the code to that page). Its subject is `You've been invited — set your server password`; its body is the code, how to redeem it (`POST /api/auth/reset-password` with `{ "email", "otp", "newPassword" }`, then `POST /api/auth/signin`) and the 15-minute expiry note. See [Redeem an invite](../reference/http-api/access.md#redeem-an-invite).
 
 ### 3.2 SendGrid setup checklist
 

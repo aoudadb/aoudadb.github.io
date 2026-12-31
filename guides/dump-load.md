@@ -86,14 +86,14 @@ Exit statuses — `dump`: 0 complete, 1 refused or failed, 64 misuse, 69 the ser
 
 **Carried**: every data database with its options, its schema (tables, columns, materialized queries), and every table's rows —
 tabular tables, **edge tables** and **`Vector` columns**. Materialized queries are created on the target and rebuilt;
-`load` waits for them to be `Ready`. A `Vector` column is read through the [vector export](../reference/http-api.md#get-apidatabasesdbtablesnamevectorscolumnexport),
+`load` waits for them to be `Ready`. A `Vector` column is read through the [vector export](../reference/http-api/data-mutation.md#get-apidatabasesdbtablesnamevectorscolumnexport),
 which reads the sealed and the still-buffered vectors, each with the embedding-model version it was inserted with, and **flushes nothing**
 (before, it first flushed every edge and vector buffer of the database, and `load` flushed the target's
 between two versions of one partition). The server's declaration is exported beside the data (`declaration/`) with its notes.
 
 **Auto-increment counters**: each `autoIncrement` column's high-water mark is in the dump (`dump.json` version 2,
-`autoIncrementHighWater` per table, read from [`GET …/tables/{name}/auto-increment`](../reference/http-api.md#get-apidatabasesdbtablesnameauto-increment)),
-and `load` raises the target's counter to it after the table's rows ([`POST …/auto-increment:raise`](../reference/http-api.md#post-apidatabasesdbtablesnameauto-incrementraise)).
+`autoIncrementHighWater` per table, read from [`GET …/tables/{name}/auto-increment`](../reference/http-api/tables.md#get-apidatabasesdbtablesnameauto-increment)),
+and `load` raises the target's counter to it after the table's rows ([`POST …/auto-increment:raise`](../reference/http-api/tables.md#post-apidatabasesdbtablesnameauto-incrementraise)).
 An id the source handed out is never handed out by the target — also one only an expired, deleted or truncated row, or a tee's copy, held
 before the dump. A dump of version 1 (no marks) is refused, `DUMP_VERSION_REFUSED: found=1 expected=2`: dump again with this release's
 `aouda`. Against a server older than this release (no such route) each mark is the highest id the dump holds, and the dump says so in a

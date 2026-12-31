@@ -1027,7 +1027,7 @@ A `HotOnly` table with no ceiling still works: it declares intent without a numb
 
 `HotOnly` says "keep it all, if it fits". To **guarantee** bytes, declare a **pin** on a table's tier — the hot tier, its cold key map,
 its key cache (`residency.hot`, `.keyMap`, `.keyCache` on `PUT …/policy` or a create's `policy`; the
-[HTTP reference](../reference/http-api.md#residency-per-tier) has every member):
+[HTTP reference](../reference/http-api/tables.md#residency-per-tier) has every member):
 
 ```json
 {
@@ -1394,7 +1394,7 @@ values and hash tables, each aggregate's running state, its workers' merge maps 
 rows' keys (a string key's bytes), its columns' values and null bits, and the index the probe looks rows up in — are pages of the query's
 own account — `query-state.<n>`, an `operator` account under the read's own `read.<n>` account (kind `owner`, `category` `Transient`,
 `workClass` the read's class: its reservations and its pages, charged as the larger of the two) in
-[`GET /api/server/memory/accounts`](../reference/http-api.md#get-apiservermemoryaccounts) — counted exactly as they grow
+[`GET /api/server/memory/accounts`](../reference/http-api/health-and-metrics.md#get-apiservermemoryaccounts) — counted exactly as they grow
 (what the stage says it holds is those pages) and given back to the pool when the stage spills, when it is done, or when the query ends,
 never kept on the managed heap after it. A join build's string columns are the one part still on the managed heap, charged to the read
 budget by their real size as they arrive. An embedded `Distinct(...)` read holds its set the same way, on an account of its own read's.
@@ -1469,7 +1469,7 @@ therefore sit below the configured budget; the broker logs each change.
 Under an explicit ceiling the runtime's native memory above its planned share holds the budget down
 too: `runtimeReserveCutBytes` on the same response is that cut and `nominalGovernedBudgetBytes` the budget before either, so
 `governedBudgetBytes` ≤ `nominalGovernedBudgetBytes − runtimeReserveCutBytes` (exact JSON in the
-[HTTP API reference](../reference/http-api.md#the-governed-budget-follows-the-runtimes-reserve)).
+[HTTP API reference](../reference/http-api/health-and-metrics.md#the-governed-budget-follows-the-runtimes-reserve)).
 
  **Maintenance is held to the line itself.** The floor of half the configured budget is kept for
 client writes, reads and materialized-query applies. Background and maintenance work — rebuilds, compaction, merges, and a key map's
