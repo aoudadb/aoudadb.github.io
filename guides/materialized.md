@@ -659,8 +659,6 @@ the source answers it.
   governor; if it is refused, the query keeps working the previous way (correct, slower). A top-N directly
   over a source table is unchanged.
 
-Note: TypeScript and HTTP management surfaces for MQ lifecycle (create/drop/list/status) were shipped in P16 Epic H (task H.3) and are no longer reserved. See §2.11 for the API reference.
-
 ## 2.6 Capability coverage matrix
 
 | Capability | Implemented | Partial | Missing | Primary evidence | Notes |
@@ -1581,8 +1579,8 @@ The `mqRebuildStatus` field is returned in `GET /api/databases/appdb/bulk-load/{
 
 | Intended capability | Missing API surface | Current workaround | Planned source | Priority |
 |---|---|---|---|---|
-| Distinct not-ready subscription error | No `MATERIALIZED_QUERY_NOT_READY` protocol/server code | Current `TABLE_NOT_FOUND` handling | `docs/BACKLOG.md` BL-053 | Low |
-| JOIN-based MQ definitions | A spec with `joins` is refused `QUERY_SHAPE_NOT_MAINTAINABLE` at `/spec/joins` | Build denormalized source table first | `docs/BACKLOG.md` BL-010 | Medium |
+| Distinct not-ready subscription error | No `MATERIALIZED_QUERY_NOT_READY` protocol/server code | Current `TABLE_NOT_FOUND` handling | — | Low |
+| JOIN-based MQ definitions | A spec with `joins` is refused `QUERY_SHAPE_NOT_MAINTAINABLE` at `/spec/joins` | Build denormalized source table first | — | Medium |
 
 ## 2.11a Refreshing several queries at once (pooled refresh)
 
@@ -2675,7 +2673,7 @@ is the shape of "the latest curve per curve id" (the `LatestCurve` entry has the
   in a `columnTypes` object, is retired. A subscription to the result is an
   ordinary table subscription: its `snapshot` and `change` messages carry `column_types`, and a client treats a column not named
   there as a scalar. See [Array columns](array-columns.md#subscriptions-long-poll-and-materialized-queries).
-- **Latency of "the curve changed" to "the subscriber has it"** — *measured on `d03-aouda-kb`, 2026-10-29, by `Ar2CurveLatencyTests`:
+- **Latency of "the curve changed" to "the subscriber has it"** — *measured on a development VM, 2026-10-29, by `Ar2CurveLatencyTests`:
   six curves, one row per curve per second (100 measured ticks each), each row 6.9 KB of arrays, written by a named mutation and
   delivered to a C# SDK subscription on a `latestPerKey` result over WebSocket JSON; loopback, the server pinned to four cores,
   shipped defaults*: from sending the insert to the push, **p50 21.4 ms, p99 29.6 ms, maximum 51.5 ms** (the insert's own

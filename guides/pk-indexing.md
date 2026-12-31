@@ -101,7 +101,7 @@ Out of scope for this functionality:
 | Planned capability | Source |
 |---|---|
 | Further L3/L1 memory and lookup micro-optimizations | ADR 0028 consequence notes |
-| Additional automation around migration gates and remediation | `docs/dev/PkUniqueness-Migration-Playbook.md` (operator-run today) |
+| Additional automation around migration gates and remediation | Operator-run today |
 
 ### Reserved / not yet wired
 
@@ -304,7 +304,7 @@ Precedence notes:
 
 | Intended capability | Missing API surface | Current workaround | Planned source | Priority |
 |---|---|---|---|---|
-| Automated duplicate remediation command | No built-in API command | Use operator playbook and explicit update/delete workflows | `docs/dev/PkUniqueness-Migration-Playbook.md` | Medium |
+| Automated duplicate remediation command | No built-in API command | Use explicit update/delete workflows | — | Medium |
 | Public admin endpoint for PK diagnostics | No dedicated HTTP route documented here | Call engine API directly in host process | Not documented | Medium |
 
 ### `.NET` examples
@@ -449,7 +449,7 @@ Recovery expectations:
 
 | Gap | Impact | Source |
 |---|---|---|
-| Automatic duplicate-remediation workflow is not built-in | Operators must execute remediation manually | `docs/dev/PkUniqueness-Migration-Playbook.md` |
+| Automatic duplicate-remediation workflow is not built-in | Operators must execute remediation manually | — |
 | Public HTTP surface for PK diagnostics is not documented in this functionality | Operational access pattern outside embedded/host usage is unclear | Source materials in this session |
 | Additional optimization/backfill tooling for old segments remains outside current baseline | Some large historical datasets may rely on fallback/rebuild paths | ADR 0028 consequence notes |
 

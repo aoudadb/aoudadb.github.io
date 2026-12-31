@@ -173,7 +173,6 @@ For the embedded / in-process path (no server): [Section 3](#3-embedded-mode--in
 12. [Branches](#12-branches)
 13. [Backup and Restore](backup.md)
 14. [What's Next](#14-whats-next)
-15. [Contributor / Internal Developer Workflows](https://github.com/aoudadb/aouda/blob/main/docs/dev/Aouda-Developer.md)
 16. [Native Production Hosting (Windows + Linux)](#16-native-production-hosting-windows--linux) — including Aouda.Setup interactive installer (§16.9)
 
 ---
@@ -522,8 +521,6 @@ Then create an auth database and link your app database explicitly (see [Authent
 For development environments that mirror production server auth (without app auth), bootstrap an admin and use server API keys. See [Section 8: Server Authentication](#8-server-authentication--securing-database-access).
 
 > **Tip for AI Agents**: Use explicit startup + API flows (`aouda start`, `POST /api/databases`, auth setup endpoints). For managed or production instances, prefer the HTTP admin API and future MCP tools over shelling out to the server executable.
-
-> **Internal/source workflows:** If you are developing Aouda itself (running from `src/`, local tool packaging, IDE task wiring, AppHost setup), use [Aouda-Developer.md](https://github.com/aoudadb/aouda/blob/main/docs/dev/Aouda-Developer.md). This user guide intentionally stays product-facing.
 
 #### Option B: Configuration File (local development)
 
@@ -2040,20 +2037,11 @@ await client.branches.delete("feature-x");
 
 - **[.NET Client](../clients/dotnet.md)** — `Aouda.Client`: connecting, queries, inserts, column batches, bulk load, retries and errors.
 - **[Testing with Aouda.Testing](testing.md)** — In-process integration tests, including Application Auth, xUnit/NUnit/MSTest fixtures, and CI-friendly `dotnet test` workflows.
-- **[Architecture](https://github.com/aoudadb/aouda/blob/main/docs/ARCHITECTURE.md)** — Deep dive into Aouda's technical design.
-- **[ADR Index](https://github.com/aoudadb/aouda/tree/main/docs/decisions)** — All architecture decision records.
 - **[HTTP API](../reference/http-api.md)** — Wire contract, including authentication headers and error codes.
 - **[Aouda Studio](https://github.com/aouda/aouda-studio)** — Web management console.
 
 ---
 
-## 15. Contributor / Internal Developer Workflows
-
-Internal contributor workflows (running Aouda from source, local `.nupkg` tool distribution, IDE task wiring, AppHost orchestration, and source-build setup) are documented in [Aouda-Developer.md](https://github.com/aoudadb/aouda/blob/main/docs/dev/Aouda-Developer.md).
-
-This guide intentionally stays focused on Aouda users and production-facing usage.
-
----
 
 ## 16. Native Production Hosting (Windows + Linux)
 

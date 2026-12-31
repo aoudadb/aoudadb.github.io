@@ -343,4 +343,3 @@ The test suite creates a fresh bucket per test run, exercises the full `IArchive
 
 - [Functionality-Backup-And-Restore.md](../guides/backup.md) — full architecture, gap tracking, and test ledger.
 - [Getting-Started.md](index.md) — general Aouda getting-started guide.
-- [P24-B task spec](https://github.com/aoudadb/aouda/blob/main/docs/tasks/P24/P24-B-S3BackupProvider.md) — full S3 provider implementation spec.

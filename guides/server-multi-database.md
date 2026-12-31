@@ -921,13 +921,13 @@ curl -s http://localhost:5000/api/databases
 
 - **`AoudaDatabasesApi` missing `GetAsync` and `DropAsync`** — The `AoudaDatabasesApi` in `src/Aouda.Client/Databases/AoudaDatabasesApi.cs` exposes only `ListAsync` and `CreateAsync`. `GET /api/databases/{db}` and `DELETE /api/databases/{db}` are fully implemented on the server side but have no .NET client wrapper. No formal backlog ID found in source materials; treat as medium-priority follow-on.
 
-- **TypeScript multi-database client (P6 Epic C.3)** — The TypeScript `@aouda/client` multi-database wrappers are documented as delivered in P6 reports but are in the `aouda-client-ts` sibling repository and not verifiable at symbol level here. See `docs/tasks/P6-COMPLETION.md` §10.
+- **TypeScript multi-database client (P6 Epic C.3)** — The TypeScript `@aouda/client` multi-database wrappers are documented as delivered in P6 reports but are in the `aouda-client-ts` sibling repository and not verifiable at symbol level here.
 
 - **`aouda dev` as a distinct command** — ADR 0026 mentions `aouda dev` as an ephemeral development server entry point. P16 SA6 shipped `aouda start` as the unified entry point; no `aouda dev` command is evidenced in `src/Aouda.Cli/` source materials in this repository. The `dev`-like behavior (ephemeral in-memory data path) is achievable with `aouda start --data-dir /tmp/aouda-dev`. This is a documentation drift between ADR 0026 intent and shipped P16 behavior.
 
 - **Prometheus scrape format** — JSON metrics API exists; Prometheus `/metrics` endpoint is explicitly deferred (P4 §10, P6 §10). No backlog ID confirmed.
 
-- **Dynamic table-subscription reconfig** — Changing per-table replication subscriptions (`TableFilter`) requires secondary reconnect. Dynamic hot-reconfiguration is deferred. See `docs/tasks/P6-COMPLETION.md` §10.
+- **Dynamic table-subscription reconfig** — Changing per-table replication subscriptions (`TableFilter`) requires secondary reconnect. Dynamic hot-reconfiguration is deferred.
 
 - **Per-database historical metrics series** — the `database`-labelled metrics of `GET /api/admin/metrics` are point-in-time; its `history` keeps process-wide series only (`GET /api/server/databases/{db}/metrics` is gone). See P6 §10.
 

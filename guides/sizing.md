@@ -610,7 +610,7 @@ compress (random full-precision `Float32` values store at 1.00 × their bytes). 
 little from one row to the next: the same curve a second later, a grid or an id list that is constant per series, values rounded
 to a few decimals, small integers and bytes.
 
-Measured on the reference workload — *measured on `d03-aouda-kb`, 2026-10-29, on the seeded reference generator
+Measured on the reference workload — *measured on a development VM, 2026-10-29, on the seeded reference generator
 (`ReferenceCurveGenerator`, seed 2026: 6 curves, one row per curve per second for 600 s = 3,600 rows of 15 columns, 6,925 raw bytes
 a row: 6,900 of array elements, 25 of scalars), stored cold and merged* — the table takes **3,171 bytes a row, 0.458 × the raw row**, and
 **0.453 × the same rows stored as base64 `String` columns** (7,003 bytes a row), the way a table without array columns would

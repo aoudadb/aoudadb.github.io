@@ -390,7 +390,7 @@ Common mistake: not accounting for setup mode; non-setup routes can return `SETU
 | TypeScript in-process integration server lifecycle | No TS package equivalent to `Aouda.Testing` | Run `aouda start` externally in test scripts or call .NET helper harness | Not yet tracked as dedicated task ID | High |
 | Unified cross-language fixture abstraction | No language-neutral fixture contract package | Per-language custom setup | Future DX tasks (not yet formalized) | Medium |
 | Public disposable test-server orchestration endpoint | No HTTP API for creating isolated test hosts | In-process .NET composition only | Not currently planned in ADR 0024 | Low/Medium |
-| Some harness scenario dependencies (backup/replication workflows) | Server endpoints/features absent for complete scenario assertions | Skip/conditional handling in scenarios | `docs/BACKLOG.md` BL-023, BL-024 | Medium |
+| Some harness scenario dependencies (backup/replication workflows) | Server endpoints/features absent for complete scenario assertions | Skip/conditional handling in scenarios | — | Medium |
 
 ## 2.12 Scenario playbooks (minimum three)
 

@@ -6,11 +6,6 @@ parent: "Guides"
 
 # Bulk Mutations — UPDATE, DELETE, TRUNCATE, RETURNING, and Computed Columns
 
-_Status: Shipped (P27 — S1 through S7)_
-_Primary phases: P27_
-_Primary task folder: `docs/tasks/BulkMutations-*.md`_
-_ADR: `docs/decisions/0037-bulk-mutation-expressions.md`_
-
 ---
 
 ## Start Here

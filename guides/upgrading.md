@@ -8,8 +8,7 @@ parent: "Guides"
 
 Aouda is 0.x and keeps **no backward compatibility** between releases. A data directory carries one **catalog format version**; a build that
 reads another version refuses the **whole directory** at start, older and newer alike, and there is no migration. This page lists every format
-bump and the exact line a build prints when it meets the previous one, so a deploy script or an operator can recognise it. Source: the Aouda
-repository's `docs/dev/Upgrade-Notes.md`.
+bump and the exact line a build prints when it meets the previous one, so a deploy script or an operator can recognise it.
 
 To keep the data across a bump: **`aouda dump` it from the server that wrote it, start the new build on a new, empty data directory, and `aouda load` the dump** ([Dump and load](dump-load.md)). A dump is not a backup: take [backups](backup.md) too.
 

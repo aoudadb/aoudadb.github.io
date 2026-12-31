@@ -178,8 +178,6 @@ Key implementation anchors:
   - `src/Aouda.Server/DevServer/DevServerHost.cs`
   - `src/Aouda.Embedded/AoudaEmbedded.cs`
   - `src/Aouda.Embedded/Configuration/AoudaOptionsEnvOverlay.cs`
-- Maintainer packaging guide:
-  - `docs/dev/Client-NuGet-Packaging.md`
 
 ## 2.8.1 Critical path walk-throughs (implementation-level)
 
@@ -386,7 +384,7 @@ Common mistake: assuming schema commands can run without server/database context
 | Intended capability | Missing API surface | Current workaround | Planned source | Priority |
 |---|---|---|---|---|
 | Unified `CreateClient` auto mode | No public `Aouda.CreateClient` + mode enum in current `src/Aouda.Embedded` | Use explicit `AoudaEmbedded` or `AoudaClient` constructors | P11 follow-up / reconciliation work | High |
-| Lightweight client package without engine internals | `Aouda.Abstractions` currently embeds multiple engine DLLs | Accept current package, monitor footprint | `docs/BACKLOG.md` BL-032 | High |
+| Lightweight client package without engine internals | `Aouda.Abstractions` currently embeds multiple engine DLLs | Accept current package, monitor footprint | — | High |
 | First-class Docker distribution | No Docker image/build pipeline | Run via dotnet CLI or server project | Future distribution tasks | Medium |
 | Formal release/publish automation contract | No documented canonical CI publish workflow in this functionality doc yet | Manual `dotnet pack` / `dotnet nuget push` / npm publish practices | Future release engineering tasks | Medium |
 
@@ -538,7 +536,7 @@ _Updated 2026-04-08 after P14/P16 completion._
 - ~~No CLI distribution~~ — ✅ **Resolved (P16)**: `aouda start`, `aouda stop`, schema/database subcommands. See `guides/cloud-hub.md` §3.
 - ~~No Kubernetes deployment~~ — ✅ **Resolved (P16)**: Helm chart (`charts/aouda-cluster/`) with StatefulSet, headless Service, PVCs, ConfigMap. Studio and witness optional. See [Kubernetes](../deployment/kubernetes.md).
 - Cloud/distribution phase intent from ADR 0022 — **still open**. Hub (organisations, a registry of servers, an identity token a server exchanges) is built on the principals model ([Cloud and Hub §6](../guides/cloud-hub.md#aouda-hub), **Hub-1, next train**); **managed clusters are not available** ([§7](../guides/cloud-hub.md#7-managed-cloud)): the control plane and the operator are a preview. Billing/payment deferred.
-- ~~TypeScript client SDK packaging~~ — ✅ **Resolved (P16 Epic H)**: `@aouda/client` now has full feature parity including aggregates, extended operators, materialized queries, columnar output, admin APIs, and MCP tools. See `docs/dev/Functionality-TypeScript-Client.md`.
+- ~~TypeScript client SDK packaging~~ — ✅ **Resolved (P16 Epic H)**: `@aouda/client` now has full feature parity including aggregates, extended operators, materialized queries, columnar output, admin APIs, and MCP tools.
 
 ### Remaining gaps
 

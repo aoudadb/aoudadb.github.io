@@ -913,7 +913,6 @@ check that has to consult one stays cheap.
 
 A load's per-segment fixed cost is what it costs on any database with a WAL: every `strict` load re-reads and BLAKE3-hashes each written segment file and appends a `BulkSegmentCommitted` frame for it, whatever the database's replication mode — a point-in-time restore replays the WAL over a backup, so a load with no frames was invisible to it. Lead `S20b` measured the frames at about 4 ms a job and about 1 % of a load. A job that writes none is an `os` load and a load into a database without a WAL (its `walPosition` is `-1`). See [Single-Node Deployment](single-node-deployment.md).
 
-For the engineering detail behind these triggers and the ingest buffer budget's own formula, see the private companion guide `docs/dev/BulkLoad-Ingest-Sizing-Guide.md` in the engine repository.
 
 **This page is about bulk load specifically — the ordinary (row-by-row) insert path has its own shape
 story.** As of P45, a table fed continuous streaming writes no longer accumulates small segments forever:

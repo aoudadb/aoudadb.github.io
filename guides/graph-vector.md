@@ -182,24 +182,24 @@ Stage 1 (P20) delivers storage primitives and method-level query operators. It d
 
 | Capability | Implemented | Partial | Missing | Primary evidence | Notes |
 |---|---|---|---|---|---|
-| Edge table catalog kind (`TableKind.EdgeTable`) | Yes | — | — | `src/Aouda.Engine.Core/Schema/VectorConfig.cs`; P20-COMPLETION §2 #1 | — |
-| Edge WAL frames (insert/delete) | Yes | — | — | `src/Aouda.Engine.Wal/WalPayloads.cs`; P20-COMPLETION §4.1 | — |
+| Edge table catalog kind (`TableKind.EdgeTable`) | Yes | — | — | `src/Aouda.Engine.Core/Schema/VectorConfig.cs` | — |
+| Edge WAL frames (insert/delete) | Yes | — | — | `src/Aouda.Engine.Wal/WalPayloads.cs` | — |
 | Edge HRA buffer (`EdgeHraBuffer`) | Yes | — | — | `src/Aouda.Engine.Storage/Hra/EdgeHraBuffer.cs` | — |
 | Sealed CSR edge segments (`EdgeSegmentFlusher`) | Yes | — | — | `src/Aouda.Engine.Storage/Edge/EdgeSegmentFlusher.cs` | — |
 | CSC mirror segments (`CscMirrorWriter`) | Yes | — | — | `src/Aouda.Engine.Storage/Edge/CscMirrorWriter.cs` | Enabled by `EdgeTableConfig.StoreCsc = true` |
-| Edge delta merge (`_delta/`) | — | — | Yes | P20-COMPLETION §2 #4 | Removed with delta segments (**ColumnarRead, 0.3.0**) |
-| Edge partition routing by source key | Yes | — | — | `src/Aouda.Engine.Api/AoudaEngine.cs` `InsertEdgesAsync`; P20-COMPLETION §4.1 | — |
-| Vector column type (`DataType.Vector`) | Yes | — | — | `src/Aouda.Engine.Core/Schema/Types.cs`; P20-COMPLETION §2 #1 | — |
-| Vector WAL frames (insert/delete) | Yes | — | — | `src/Aouda.Engine.Wal/WalPayloads.cs`; P20-COMPLETION §4.1 | — |
+| Edge delta merge (`_delta/`) | — | — | Yes | — | Removed with delta segments (**ColumnarRead, 0.3.0**) |
+| Edge partition routing by source key | Yes | — | — | `src/Aouda.Engine.Api/AoudaEngine.cs` `InsertEdgesAsync` | — |
+| Vector column type (`DataType.Vector`) | Yes | — | — | `src/Aouda.Engine.Core/Schema/Types.cs` | — |
+| Vector WAL frames (insert/delete) | Yes | — | — | `src/Aouda.Engine.Wal/WalPayloads.cs` | — |
 | Vector HRA buffer (`VectorHraBuffer`) | Yes | — | — | `src/Aouda.Engine.Storage/Hra/VectorHraBuffer.cs` | — |
-| IVF centroid persistence (`IvfCentroidStore`) | Yes | — | — | `src/Aouda.Engine.Storage/Vector/IvfCentroidStore.cs`; P20-COMPLETION §2 #5 | — |
+| IVF centroid persistence (`IvfCentroidStore`) | Yes | — | — | `src/Aouda.Engine.Storage/Vector/IvfCentroidStore.cs` | — |
 | Sealed vector segments per IVF cell (`VectorSegmentFlusher`) | Yes | — | — | `src/Aouda.Engine.Storage/Vector/VectorSegmentFlusher.cs` | — |
-| RaBitQ quantization companion (`*.rabitq`) | Yes | — | — | `src/Aouda.Engine.Storage/Vector/RaBitQEncoder.cs`; P20-COMPLETION §5.6 | — |
-| PQ quantization companion (`*.pq`) | Yes | — | — | `src/Aouda.Engine.Storage/Vector/PqEncoder.cs`; P20-COMPLETION §5.6 | — |
-| Vector delta merge (cell-aware) | — | — | Yes | P20-COMPLETION §2 #7 | Removed with delta segments (**ColumnarRead, 0.3.0**) |
-| MdVector column storage (`col_{colId}_mdvec.bin`) | Yes | — | — | `src/Aouda.Engine.Storage/Vector/MdVectorColumnWriter.cs`; P20-COMPLETION §2 #7 | — |
+| RaBitQ quantization companion (`*.rabitq`) | Yes | — | — | `src/Aouda.Engine.Storage/Vector/RaBitQEncoder.cs` | — |
+| PQ quantization companion (`*.pq`) | Yes | — | — | `src/Aouda.Engine.Storage/Vector/PqEncoder.cs` | — |
+| Vector delta merge (cell-aware) | — | — | Yes | — | Removed with delta segments (**ColumnarRead, 0.3.0**) |
+| MdVector column storage (`col_{colId}_mdvec.bin`) | Yes | — | — | `src/Aouda.Engine.Storage/Vector/MdVectorColumnWriter.cs` | — |
 | MdVector FDE auto-derivation | — | — | Yes | ADR 0027 (columnar) §Stage-2 | Stage 2 — `MdVectorColumnConfig.Fde` field stored only |
-| `TraverseAsync` operator (BFS k-hop) | Yes | — | — | `src/Aouda.Engine.Query/Operators/TraverseOperator.cs`; P20-COMPLETION §2 #8 | — |
+| `TraverseAsync` operator (BFS k-hop) | Yes | — | — | `src/Aouda.Engine.Query/Operators/TraverseOperator.cs` | — |
 | `KHopNeighborhoodAsync` operator (BFS with hop distance) | Yes | — | — | `src/Aouda.Engine.Query/Operators/KHopNeighborhoodOperator.cs` | — |
 | `ShortestPathAsync` operator (bidirectional BFS w/ CSC) | Yes | — | — | `src/Aouda.Engine.Query/Operators/ShortestPathOperator.cs` | Bidirectional only when `StoreCsc: true` |
 | `NearestNeighborsAsync` (IVF-pruned brute-force) | Yes | — | — | `src/Aouda.Engine.Query/Operators/NearestNeighborsOperator.cs` | Stage 1: brute-force in IVF cells |
@@ -732,7 +732,7 @@ await engine.CreateEdgeTableAsync(
     });
 
 // 2. Bulk-load initial graph (or use InsertEdgesAsync for online writes)
-// Bulk-load path: see docs/dev/Functionality-Bulk-Load.md
+// Bulk-load path: see the Bulk load guide
 
 // 3. Query 2-hop neighborhood for user 42
 var hood = await engine.KHopNeighborhoodAsync("follows", startNodeId: 42, k: 2);
@@ -837,7 +837,7 @@ await engine.InsertVectorsAsync("docs", "embedding", newRowKeys, newEmbeddings,
 ### Recovery expectations
 
 - **Crash during edge/vector insert:** WAL replay reconstructs `EdgeHraBuffer` / `VectorHraBuffer` up to the last durable WAL frame. Unflushed rows in HRA that were not WAL-framed are lost.
-- **Crash during bulk-load:** In-flight bulk-load segments are discarded; caller restarts the load from its upstream source. `BulkLoadResumeWatchdog` and `rowsDurablyCommitted` cursor support safe resume. See `docs/dev/Functionality-Bulk-Load.md`.
+- **Crash during bulk-load:** In-flight bulk-load segments are discarded; caller restarts the load from its upstream source. `BulkLoadResumeWatchdog` and `rowsDurablyCommitted` cursor support safe resume.
 - **Cold segment remains after crash:** Sealed segments on disk are registered from the manifest at open time; not replayed from WAL.
 
 ### Tuning sequence
@@ -921,7 +921,7 @@ await engine.InsertVectorsAsync("docs", "embedding", newRowKeys, newEmbeddings,
 | Stage 3 | Planned | No workload-adaptive HNSW; ANN latency scales with IVF cell size at large corpora | At very large scale (100M+ vectors per cell), Stage-1 brute-force becomes too slow without HNSW |
 | Stage 4 | Planned (P23) | No frozen object-storage tier; billion-vector corpora must reside on local disk | Ultra-scale vector lakes blocked on frozen tier |
 | MdVector retrieval | Stage 2 | `DataType.MdVector` data is stored but not queryable for MaxSim retrieval | Callers who insert `MdVector` in Stage 1 should plan to re-run `BulkLoadAsync` after Stage 2 lands to populate FDE |
-| TypeScript graph/vector method APIs | Missing | TS SDK consumers cannot traverse edges or run ANN natively | Evidence in P20-COMPLETION §5.2 is cross-repo only; no TS source confirmed in this workspace |
+| TypeScript graph/vector method APIs | Missing | TS SDK consumers cannot traverse edges or run ANN natively | Call the REST endpoints |
 | HTTP REST graph/vector endpoints | Partial | An HTTP client can create edge tables and vector tables, insert edges and vectors, traverse, take a k-hop neighborhood or a shortest path, and search nearest neighbors ([REST endpoints](#rest-endpoints)); it cannot delete an edge or a vector | No route for `DeleteEdgeAsync` / `DeleteVectorAsync`. (**Pass-10**: this row said the operators had no controller; `GraphVectorController` exposes them) |
 | Edge/vector bulk-load native support | Available | `BulkLoadAsync` (and `:begin` / `:append` / `:commit`) loads an edge table — every column, properties included — and a table with a `Vector` column, which commits and is searched by `NearestNeighborsAsync`: every such load failed at its commit, `Missing column N in manifest`). A load names its `embeddingModelVersion`; an ACB2 frame cannot carry a `Vector` column (`400 INVALID_REQUEST` at `:append`), so a vector-bearing table loads from JSON rows or the engine. `MdVector` columns are not bulk-loaded | A load's segments are visible only once it commits: a traversal or a nearest-neighbour search could see an uncommitted or aborted edge or vector load's segments) |
 

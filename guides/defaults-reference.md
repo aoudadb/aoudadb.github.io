@@ -7,10 +7,7 @@ parent: "Guides"
 # Defaults reference
 
 Aouda ships with **zero required configuration** — this page is the two-minute answer to "what did the
-server just decide for me, and how do I change it?" Every number below is generated from, or checked
-against, `docs/decisions/0039-bounded-durability-and-memory-ceilings.md` (memory) and
-`docs/decisions/0009-partitioning-multitenancy.md` (partitioning) in the engine repository, or the
-config source itself. If a number here and the running server ever disagree, `GET /api/server/memory`
+server just decide for me, and how do I change it?" Every number below is checked against the configuration source. If a number here and the running server ever disagree, `GET /api/server/memory`
 and the server's own startup log line are authoritative — this page explains what produced them.
 
 ---

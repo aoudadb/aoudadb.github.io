@@ -297,7 +297,6 @@ Creates Studio Deployment + Service. Auto-configured `AOUDA_STUDIO_DEFAULT_SERVE
 
 `.github/workflows/helm-chart-validation.yml` validates lint + template rendering for default/studio/witness/both scenarios.
 
-Full documentation: `docs/dev/Kubernetes-Helm-Deployment-Guide.md`.
 
 ---
 

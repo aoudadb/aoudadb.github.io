@@ -231,7 +231,7 @@ These are load-bearing. Do not treat replica reads as "always current" because a
 
 ### Scale-out — the default store is not enough
 
-The default in-memory store is **insufficient for a horizontally scaled application tier**. Recreating the client (new process, new pod, new tab) **loses** read-your-writes unless you inject a **shared** store (Redis, a cookie you round-trip, an Aouda table — application-owned). Aouda does **not** ship a Redis adapter. A test asserts the recreate-without-shared-store failure ([gate 13](https://github.com/aoudadb/aouda/blob/main/docs/dev/P38-Phase-Acceptance.md)).
+The default in-memory store is **insufficient for a horizontally scaled application tier**. Recreating the client (new process, new pod, new tab) **loses** read-your-writes unless you inject a **shared** store (Redis, a cookie you round-trip, an Aouda table — application-owned). Aouda does **not** ship a Redis adapter.
 
 The **application** holds the token, not the engine. For a BFF: inject one store (or put the string on a cookie/header you name). For a browser talking to the data plane: persist `get()` after writes and `observe()` on load. The SDK **never** sets `Set-Cookie`.
 

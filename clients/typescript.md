@@ -3356,7 +3356,6 @@ Each tool definition has:
 - `inputSchema` — JSON Schema object describing valid inputs
 - `execute(params)` — async handler calling typed `client.admin.*` methods
 
-Documentation: `aouda-client-ts/docs/dev/MCP-Cluster-Tools.md`.
 
 ---
 
