@@ -859,7 +859,7 @@ Operations that still produce warnings (not changes) in v1:
 >
 > **A primary-key change is safe under writes.** It covers the key's columns, a key column's `type`, and a drop of one of the key's columns. It waits for the table's writes and flush in flight, up to 60 s each, and is refused with nothing changed (`409 WRITE_CONFLICT`; a `Failed` entry in a schema apply) when they do not finish. Writes that arrive meanwhile wait until the key indexes are rebuilt; one that read the table before the change is refused `409 WRITE_CONFLICT`, to be retried. Reads stay right throughout, and a read by key is slower until the rebuild ends. Before, a change made under load could leave an existing key admitted twice: such a table keeps its repeated keys until you delete or update all but one row of each.
 
- **A change a write checks or derives by waits for the writes in flight.** A change of a table's primary key, of
+**A change a write checks or derives by waits for the writes in flight.** A change of a table's primary key, of
 a column's type, making a column `unique`, setting a `references` (the referenced table's writes too), setting or changing a `derived`
 expression, and turning `autoIncrement` on wait for the table's writes in flight (up to 60 s a table, then `409 WRITE_CONFLICT`, nothing
 changed), and a write that read the table before the change is refused `409 WRITE_CONFLICT` (nothing applied; retry it — the retry reads
@@ -1317,7 +1317,7 @@ Expected result:
 
 The auto-increment counter does **not** start at 1. On first server-managed insert after enabling, `AutoIncrementService` reads the MAX existing value in the column and resumes from `MAX + 1`. This means existing manually-inserted IDs are never overwritten.
 
-(**BL-2198, next train**) **An `autoIncrement` id is unique for the table's whole life**, as a PostgreSQL sequence or a SQL Server identity is: the server never hands out the same id twice — not after a restart, not after the row that held it was deleted, removed by `TRUNCATE`, left out or dropped below a [retention](retention.md) horizon, or only ever stored as a `tee`'s copy in another table. Ids may have **gaps**: an aborted write or a failed batch spends its ids, and the server reserves ids in blocks of 1,000 (a thousandth of a narrower type's range), so a crash can skip up to one block; a clean restart continues where the counter stopped. `TRUNCATE` does not restart the counter, and there is no reset. A replica promoted to primary, and a point-in-time restore, continue above every id the primary had reserved; an id handed out by a write the failover lost (one that never reached the replica) may be handed out again.
+**An `autoIncrement` id is unique for the table's whole life**, as a PostgreSQL sequence or a SQL Server identity is: the server never hands out the same id twice — not after a restart, not after the row that held it was deleted, removed by `TRUNCATE`, left out or dropped below a [retention](retention.md) horizon, or only ever stored as a `tee`'s copy in another table. Ids may have **gaps**: an aborted write or a failed batch spends its ids, and the server reserves ids in blocks of 1,000 (a thousandth of a narrower type's range), so a crash can skip up to one block; a clean restart continues where the counter stopped. `TRUNCATE` does not restart the counter, and there is no reset. A replica promoted to primary, and a point-in-time restore, continue above every id the primary had reserved; an id handed out by a write the failover lost (one that never reached the replica) may be handed out again.
 
 **Disabling autoIncrement:**
 
@@ -1454,7 +1454,7 @@ Expected result:
 - No HTTP `/schema/validate` endpoint (validate is currently a CLI composition over diff).
 - .NET CLI `schema seed` remains stubbed while server `schema/seed` endpoint exists.
 - C# high-level schema interface does not yet include seed and branch convenience wrappers.
-- IDENTITY seed configuration (starting value / increment knobs for the auto-increment counter) is not yet exposed; the counter recovers from `MAX(column) + 1` on first use, and (**BL-2198, next train**) never below an id it handed out before (ADR 0013, amended: an id is unique for the table's life; ids may have gaps). **Supplying explicit IDs** without a schema flip is available via identity-insert (BL-130 ordinary insert; BL-131 bulk-load) — do not confuse that with IDENTITY seed configuration.
+- IDENTITY seed configuration (starting value / increment knobs for the auto-increment counter) is not yet exposed; the counter recovers from `MAX(column) + 1` on first use, and never below an id it handed out before (ADR 0013, amended: an id is unique for the table's life; ids may have gaps). **Supplying explicit IDs** without a schema flip is available via identity-insert (BL-130 ordinary insert; BL-131 bulk-load) — do not confuse that with IDENTITY seed configuration.
 - Table `partitionKey` / `clusterColumns` / column `partitionFunction` evolution, non-PK `unique` constraints, declarative `PkUniquenessMode`, and Vector/MdVector type changes remain out of scope (see engine `docs/BACKLOG.md` BL-148+ / P36 overview §12).
 - Imperative `PATCH …/columns/{c}` does not yet carry `default` / `description` / PK (use declarative apply or Studio’s schema-apply dialogs).
 

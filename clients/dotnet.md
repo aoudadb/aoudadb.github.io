@@ -468,7 +468,7 @@ kind (a filter, an aggregate, the latest or first row per key, the top rows per 
 current, `QUERY_SHAPE_NOT_MAINTAINABLE` at `/spec/…`. `window` is a `MaterializedQueryWindow(keep, column)`; `currency` is `"current"`
 (the default) or `"rebuild"`. See [Materialized queries](../guides/materialized.md).
 
- **A create may answer before its query is built.** The server builds the query's first result on its own, not
+**A create may answer before its query is built.** The server builds the query's first result on its own, not
 under the request, and waits for it up to its window (`Aouda:MaterializedQueries:CreateAwaitTimeout`, 20 s): `CreateAsync` returns
 `MaterializedQueryCreateOutcome.Created` when the query was built in that time (`204`), or `Building` when its build goes on (`202`) — the
 query exists and reads `MaterializedQueryState.Building` until it is `Ready`. `CreateAndWaitAsync(name, spec, window, currency, timeout,
@@ -486,7 +486,7 @@ await client.MaterializedQueries.CreateAndWaitAsync("aggregate", daily, timeout:
 var rowsOfIt = await client.QueryAsync(Query.From("aggregate").OrderBy(Col("day"), Col("customerId")).Build());   // a result reads as a table
 ```
 
- **A refresh returns a token; wait for it.** `RefreshAsync(name)` returns a `MaterializedQueryRefreshResult`
+**A refresh returns a token; wait for it.** `RefreshAsync(name)` returns a `MaterializedQueryRefreshResult`
 (`Outcome`, `Token`; it returned the bare outcome before), and `RefreshTableAsync` / `RefreshManyAsync`'s result carries `Token` and each
 entry's `Covered`. `WaitUntilCoveredAsync(names, token)` waits until every named query is covered for the token — `Ready`, no hole, its
 `CoveredThrough` at or past it — which, once true, stays true while no hole opens and no committed bulk load into its sources is still
@@ -495,7 +495,7 @@ is the exception: each commit to its source makes it covered for no token until 
 live writes the wait for it ends only once the writers pause (give the wait a timeout). Under live writes wait for the token, not for every
 query to read `Current` at once. `ListAsync(atLeast: token)` gives each `MaterializedQueryInfo` its `Covered`.
 Covered is not "the rebuild finished": a query that covered the token before the refresh stays covered while its rebuild runs.
- So a refresh carries its own id — `MaterializedQueryRefreshResult.RefreshId`,
+So a refresh carries its own id — `MaterializedQueryRefreshResult.RefreshId`,
 `MaterializedQueryBulkRefreshResult.RefreshId` — and each query's status lists its recent refreshes by id
 (`MaterializedQueryInfo.Refreshes`, `RefreshOf(id)`: `Pending`, then `Complete`, `Failed` with that refresh's own failure, or `Refused`).
 Pass the id to `WaitUntilCoveredAsync(names, token, refreshId: …)` and the wait follows **your** refresh: while its record is `Pending`
@@ -779,14 +779,14 @@ outside its dictionary or pointing at a `null` dictionary entry on a row that is
 `DateTime` cannot hold, a scale above 18, a double cell (or an object column's `double` / `float`) that is `NaN` or `±Infinity`
 on a row that is neither null nor absent. The SDK calls it before sending any batch; call it yourself to fail earlier.
 
-### A string must be valid text (**BL-855, next train**)
+### A string must be valid text
 
 A .NET `string` can hold an **unpaired UTF-16 surrogate** (`"\uDC00"`, or `"x\uD83D"`: half of an emoji's pair). UTF-8 has no
 form for it, so it cannot be stored. `ColumnBatchBuilder`'s `SetString` now throws `ArgumentException` (parameter `value`):
 *A string value holds an unpaired UTF-16 surrogate, which is not valid Unicode text and cannot be stored as UTF-8.* Before, it wrote
 U+FFFD in its place, text you never sent, without a word. A valid pair (`"\U0001F600"`) and `"\uFFFF"` are kept as they are.
 
-**Every SDK write path refuses it before anything is sent** (**BL-855, next train**), whether the write goes as a frame or as JSON,
+**Every SDK write path refuses it before anything is sent**, whether the write goes as a frame or as JSON,
 with the same `ArgumentException` and message, prefixed with where the string was: *Column 'name' (row 1): A string value holds an
 unpaired UTF-16 surrogate, …*
 

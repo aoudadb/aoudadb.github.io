@@ -166,7 +166,7 @@ changed, counted, logged or sent to the table's queries.
 A row written with a time below the horizon — or with an explicit `null` in a nullable retention column — is **accepted, not stored,
 and counted**. It is left out at the write's entry, before any key check, log record, buffer or change event (one upsert case
 differs, below), and the response says how many: `expiredRows` on the insert response, the named mutation's insert and upsert
-results (with or without `returning`, **BL-1070, next train**), and the bulk-load `:commit` response ([HTTP API](../reference/http-api.md#post-apidatabasesdbtablesnamerows)).
+results (with or without `returning`), and the bulk-load `:commit` response ([HTTP API](../reference/http-api.md#post-apidatabasesdbtablesnamerows)).
 `expiredRows` is omitted when it is 0 — always, on a table without retention. A null in a `NOT NULL` time column is refused, as on
 any table. A row that **omits** a nullable retention column is not counted: it is stored, hidden by every read and dropped by the
 next flush.
@@ -193,8 +193,8 @@ Four cases worth knowing:
   queries keep.
 - **A table whose transforms are routes** stores no row of its own, so its retention does not judge a routed row — the target table's
   horizon does. Each target counts the rows below its own horizon, and the response's `expiredRows` is their sum across the targets
-  (**BL-1070, next train**; before, a route to more than one target answered 0).
-- **A table whose transforms are tees** (**BL-1070, next train**) stores its rows *and* copies them, so its horizon judges only its own
+  (since 0.20.0; before, a route to more than one target answered 0).
+- **A table whose transforms are tees** stores its rows *and* copies them, so its horizon judges only its own
   write. A row below it is left out of the ingress table's write — no key check, log record, buffered row or change event on the
   ingress table — and counted in `expiredRows`; its copy still lands in every tee target whose `when` selects it, judged by **that**
   target's horizon (a target with no retention, or a shorter one, keeps it). `rowsInserted` counts the rows the ingress table stored.
@@ -205,12 +205,12 @@ Four cases worth knowing:
     was accepted and dropped.
   - A generated id (auto-increment) is allocated for every row, expired or not, and reported in `generatedValues` at the row's own
     index in the request: for an expired row it is the id its copy holds, and the ingress table never hands it out again — also after a
-    restart (**BL-2198, next train**; before, the counter recovered at a restart from the ingress table's stored rows alone, so it could
+    restart (since 0.20.0; before, the counter recovered at a restart from the ingress table's stored rows alone, so it could
     hand out an id only an expired row's copy held, and a target keyed by the id refused the new copy as a duplicate). An
     auto-increment id is unique for the table's life, whether its row is stored, deleted, expired or copied
     ([Schema](schema.md#scenario-5-enable-autoincrement-on-an-existing-integer-column)).
 - **An upsert into a table with no primary key** is an insert, so its rows below the horizon are left out by the insert's rule above:
-  its tees copy them and its routes land them, and `expiredRows` counts them (**BL-1070, next train**; before, the upsert left them
+  its tees copy them and its routes land them, and `expiredRows` counts them (since 0.20.0; before, the upsert left them
   out first and the copies were lost). The upsert-specific case in the first bullet applies only to a table with a key.
 
 ### How the rows leave: whole segments

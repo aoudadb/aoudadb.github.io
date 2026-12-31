@@ -2052,7 +2052,7 @@ the column: its key, a filter, a group key, an aggregate's input, an order or ti
 retried, and the drop is refused again until the query is dropped or redefined. A column a result only carries is dropped from the result instead. Before, the same `409` was a
 plain `AoudaApiError` (its `code` was there already).
 
- Dropping one column of a composite primary key changes the key to the rest. When two rows share that rest, `dropColumn` rejects with an
+Dropping one column of a composite primary key changes the key to the rest. When two rows share that rest, `dropColumn` rejects with an
 `AoudaConflictError` coded `SCHEMA_PK_DUPLICATES` (409): the message names one repeated key, nothing was changed, and it is not retried. Delete or update all but one
 row of each repeated key, or change the primary key, then drop the column again.
 
@@ -2818,7 +2818,7 @@ per-subscription `consumerQueueCapacity` on `subscribe` (table and named query) 
 driven by callbacks that is never iterated is not "behind": past that many unread events it stops
 queuing, and iterating it afterwards throws.)
 
- **A snapshot is held to `maxResultBytes`.** A subscription's snapshot is handed over whole (one `snapshot` event, which a shared
+**A snapshot is held to `maxResultBytes`.** A subscription's snapshot is handed over whole (one `snapshot` event, which a shared
 subscription keeps for a late joiner), so its pages' data bytes are counted as they arrive — a number, a `bigint` or a date 8 bytes whatever its column's width (the
 client counts the JavaScript value; the C# client counts each column's width as a column-batch frame carries it, so the same
 snapshot can weigh less there), a string its UTF-8 length plus its 4-byte offset, a null nothing. Past `AoudaClientOptions.maxResultBytes` (default 67 108 864, 64 MiB; an integer of at

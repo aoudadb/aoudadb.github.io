@@ -91,7 +91,7 @@ which reads the sealed and the still-buffered vectors, each with the embedding-m
 (before, it first flushed every edge and vector buffer of the database, and `load` flushed the target's
 between two versions of one partition). The server's declaration is exported beside the data (`declaration/`) with its notes.
 
-**Auto-increment counters** (**BL-2198, next train**): each `autoIncrement` column's high-water mark is in the dump (`dump.json` version 2,
+**Auto-increment counters**: each `autoIncrement` column's high-water mark is in the dump (`dump.json` version 2,
 `autoIncrementHighWater` per table, read from [`GET …/tables/{name}/auto-increment`](../reference/http-api.md#get-apidatabasesdbtablesnameauto-increment)),
 and `load` raises the target's counter to it after the table's rows ([`POST …/auto-increment:raise`](../reference/http-api.md#post-apidatabasesdbtablesnameauto-incrementraise)).
 An id the source handed out is never handed out by the target — also one only an expired, deleted or truncated row, or a tee's copy, held

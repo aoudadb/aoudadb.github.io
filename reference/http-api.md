@@ -903,7 +903,7 @@ Admin replication `walPosition` on `GET /admin/replication/status` is lag observ
 
 MQ list/status stamp `token` as the **maintenance watermark** (`D-9`), not a raw WAL offset. A token-bearing MQ read waits on that watermark.
 
- `POST …/materialized-queries/{name}/query` is **retired**: it read a result whole — every row into memory, no `limit`, no cursor — which is what a server that never runs out of memory cannot do. A result is read as the table it is, with [`POST …/query`](#post-apidatabasesdbquery) and `"from": { "table": "<the query's name>" }`, a page at a time (`limit`, and `after` from `nextCursor`), under the same rules, token gate and refusals. The route now answers `404`. `@aouda/client`'s `materializedQueries.query` is removed with it.
+`POST …/materialized-queries/{name}/query` is **retired**: it read a result whole — every row into memory, no `limit`, no cursor — which is what a server that never runs out of memory cannot do. A result is read as the table it is, with [`POST …/query`](#post-apidatabasesdbquery) and `"from": { "table": "<the query's name>" }`, a page at a time (`limit`, and `after` from `nextCursor`), under the same rules, token gate and refusals. The route now answers `404`. `@aouda/client`'s `materializedQueries.query` is removed with it.
 
 Query parameter **wins** over the header when both are sent:
 
@@ -2487,7 +2487,7 @@ The same body with `"after"` set to that cursor answers the next page (`"<cursor
 
 **What a page sequence guarantees.** Each page is a read of the snapshot at its own time. A row that exists, and whose order keys do not change, from the first page to the last is shown **exactly once**. A row inserted after the cursor's position is shown, one inserted before it is not, a deleted row is not shown once the delete is visible; a row whose order key changes in between can be shown twice or never. A client that needs one consistent set reads it in one request (up to `limit` 10 000), or as a subscription's snapshot.
 
- An order key that is a `sum` or `avg` of a `Float32` or `Double` column holds to this too: its value is the same to the last bit at any degree and on every page, whatever order the scan's workers finish in. A `stddev` or `stddevPop` of a `Float32` or `Double` column does not yet: its last bits can differ between two pages' reads, so a group whose value lies at a page's boundary can be shown twice or never (BL-2162); read such a sequence in one request when every group must be shown once. Over an integer or decimal column every aggregate is the same at any degree, and holds.
+An order key that is a `sum` or `avg` of a `Float32` or `Double` column holds to this too: its value is the same to the last bit at any degree and on every page, whatever order the scan's workers finish in. A `stddev` or `stddevPop` of a `Float32` or `Double` column does not yet: its last bits can differ between two pages' reads, so a group whose value lies at a page's boundary can be shown twice or never (BL-2162); read such a sequence in one request when every group must be shown once. Over an integer or decimal column every aggregate is the same at any degree, and holds.
 
 A `limit` that is a `param`: the page size is the parameter's value.
 
@@ -3968,7 +3968,7 @@ The shapes, and the kind each one derives:
 
 A spec of another shape — a `join`, a `having`, a `distinct`, a page, an order, an aggregate of another name, or a group key of a `Decimal` column wider than 18 digits where it would be the result's key — is refused `400 QUERY_SHAPE_NOT_MAINTAINABLE`, `path` at the first member that is not maintainable. The spec's own refusals (an unknown column, a retired member, a type that does not fit) are answered at `/spec/…`; a `select` that is `[]` is `400 INVALID_REQUEST` at `/spec/select` (*needs at least 1 item*): leave `select` out to carry every column (**next train**: the .NET engine's typed creates, which could store an empty list, now refuse it too — [Materialized queries](../guides/materialized.md#defining-a-materialized-query)). `204` on success, with no body; `202` `{ "status": "building" }` when the query is created and its first build is still running past the route's window (the table above).
 
- A definition the build cannot build — one that carries a `Vector` column (selects it, or keeps the whole row of a source that has one), or groups by more than 64 parts — is refused `400 INVALID_REQUEST`, *Materialized query '<name>' cannot be built: <reason>.*, and nothing is created. Before, a `Vector` column failed the query's first build, after it was created ([Materialized queries §2.11b](../guides/materialized.md#211b-what-a-rebuild-costs-and-what-bounds-it)).
+A definition the build cannot build — one that carries a `Vector` column (selects it, or keeps the whole row of a source that has one), or groups by more than 64 parts — is refused `400 INVALID_REQUEST`, *Materialized query '<name>' cannot be built: <reason>.*, and nothing is created. Before, a `Vector` column failed the query's first build, after it was created ([Materialized queries §2.11b](../guides/materialized.md#211b-what-a-rebuild-costs-and-what-bounds-it)).
 
 (ADR 0077 `D-4`) **A result's column types are the spec's output types.** A `sum` of a decimal is a `Decimal(38,s)` column, and so is its `_sum_x`; `min`, `max`, `first` and `last` keep the input's type; a float `sum` over a NaN holds NaN. A group key of a `Decimal(p > 18, s)` column is not maintainable in an Aggregate result or a `latestPerKey` / `firstPerKey` result that is not windowed (its result is keyed by its groups, and a wide value is never a key: `QUERY_SHAPE_NOT_MAINTAINABLE` at `/spec/group/by/<i>`); a `topNPerGroup`, a windowed per-key pick included, grouped by one is maintained (it is keyed by its source).
 
@@ -4801,7 +4801,7 @@ Each entry is the one-table route's answer. An operator who wants these numbers 
 
 #### `GET /api/databases/{db}/tables/{name}/auto-increment`
 
-(**BL-2198, next train**) Each `autoIncrement` column of the table with its **high-water mark**: every id its counter ever handed out is at
+Each `autoIncrement` column of the table with its **high-water mark**: every id its counter ever handed out is at
 or below it, also one no stored row holds (an expired, deleted or truncated row's, a tee's copy). `aouda dump` reads it. Needs `read` on the
 table. The table name is exact (case-sensitive).
 
@@ -4817,7 +4817,7 @@ table. The table name is exact (case-sensitive).
 
 #### `POST /api/databases/{db}/tables/{name}/auto-increment:raise`
 
-(**BL-2198, next train**) Raises each named column's counter to **at least** its mark, durably, before the answer — the counter never hands
+Raises each named column's counter to **at least** its mark, durably, before the answer — the counter never hands
 out an id at or below it afterwards. Never lowers a counter (a mark below it changes nothing). `aouda load` sends the marks a dump carried.
 Needs `manage` on the table's database; refused on a node that cannot accept writes (`503 READ_ONLY`). Every column is checked before any
 counter moves. The answer is the `GET` route's, after the raise.
@@ -5348,7 +5348,7 @@ No client issues this DELETE by itself: the C# client's reconcile, which issued 
 (`Dropping column 'n' would leave table 't' with no columns.`), and the column stays. A primary key is dropped when another
 column remains (`204`). A partition-key column stays `400 PARTITION_KEY_FIXED`, including when it is the only column.
 
- **Dropping one column of a composite primary key changes the key to the rest.** When two rows share that rest, the drop is
+**Dropping one column of a composite primary key changes the key to the rest.** When two rows share that rest, the drop is
 refused `409 SCHEMA_PK_DUPLICATES` and nothing is changed: delete or update all but one row of each repeated key, or change the primary key,
 then drop the column again. Like any primary-key change it waits for the table's writes and flush in flight, up to 60 s each, and is
 `409 WRITE_CONFLICT`, nothing changed, when they do not finish; retry it. Dropping the key's only column leaves the table without a key, as
@@ -5516,9 +5516,9 @@ The `id` column (an `autoIncrement` key) is left out of `columns`, so both rows'
 |-------|------|-------------|
 | `rowsInserted` | number | Number of rows successfully inserted |
 | `executionMs` | number | Server-side execution time in milliseconds |
-| `generatedValues` | object? | Generated values for auto-increment columns, as column arrays (**Lead S12, 0.6.0; breaking**: it was an object keyed by row index, `{"0": {"id": 42}}`): `columns` names the generated columns and `data` holds one array per column with **one cell per request row** — the value generated for that row, or `null` where the row gave its own value. Row *i* of the request is index *i*. Only present when the server allocated IDs — so not under `identityInsert: true`, where client-supplied values are stored as-is. (**BL-2198, next train**) A generated id is unique for the table's life: the server never returns it again, also after a restart and when the row that held it was deleted, truncated, expired below a retention horizon or stored only as a `tee`'s copy; ids may have gaps (ids are reserved in blocks of 1,000, so a crash can skip up to one block; a clean restart does not) ([Schema — counter recovery](../guides/schema.md#scenario-5-enable-autoincrement-on-an-existing-integer-column)). (**next train**) On a table whose `route` sends the rows to several targets, each request row carries the value **its own target** generated, and `columns` is every generated column of those targets (a row's cell is `null` in a column its target does not have); before, only the last target's values came back, placed by that target's own row positions ([Insert transforms](../guides/insert-transforms.md#route-and-tee)). |
+| `generatedValues` | object? | Generated values for auto-increment columns, as column arrays (**Lead S12, 0.6.0; breaking**: it was an object keyed by row index, `{"0": {"id": 42}}`): `columns` names the generated columns and `data` holds one array per column with **one cell per request row** — the value generated for that row, or `null` where the row gave its own value. Row *i* of the request is index *i*. Only present when the server allocated IDs — so not under `identityInsert: true`, where client-supplied values are stored as-is. A generated id is unique for the table's life: the server never returns it again, also after a restart and when the row that held it was deleted, truncated, expired below a retention horizon or stored only as a `tee`'s copy; ids may have gaps (ids are reserved in blocks of 1,000, so a crash can skip up to one block; a clean restart does not) ([Schema — counter recovery](../guides/schema.md#scenario-5-enable-autoincrement-on-an-existing-integer-column)). (**next train**) On a table whose `route` sends the rows to several targets, each request row carries the value **its own target** generated, and `columns` is every generated column of those targets (a row's cell is `null` in a column its target does not have); before, only the last target's values came back, placed by that target's own row positions ([Insert transforms](../guides/insert-transforms.md#route-and-tee)). |
 | `writeConcernStatus` | object? | Write-concern acknowledgement details. Null when `writeConcern` is `"one"` (no replication wait). See `WriteConcernStatus` below. |
-| `expiredRows` | number? | (**Horizon, 0.5.0**) Rows of the request accepted and left out because their time lay below the table's [retention](../guides/retention.md) horizon, or was an explicit `null` in a nullable time column — never stored, never returned, not in `rowsInserted`. A row that omits the column is not counted (it is stored, hidden by every read and dropped by the next flush). **Omitted when 0** (always, on a table without retention). Not reported by `POST …/rows/batch` or the WebSocket write stream. An insert or upsert whose every row expired writes nothing to its table (a [tee](../guides/retention.md#writes-below-the-horizon-expiredrows)'s copies still land in their targets, **BL-1070, next train**), and answers a token at the position the database had reached; on a replica-set member it waits for its write concern there. It answered a token at position 0 and waited for nothing. |
+| `expiredRows` | number? | (**Horizon, 0.5.0**) Rows of the request accepted and left out because their time lay below the table's [retention](../guides/retention.md) horizon, or was an explicit `null` in a nullable time column — never stored, never returned, not in `rowsInserted`. A row that omits the column is not counted (it is stored, hidden by every read and dropped by the next flush). **Omitted when 0** (always, on a table without retention). Not reported by `POST …/rows/batch` or the WebSocket write stream. An insert or upsert whose every row expired writes nothing to its table (a [tee](../guides/retention.md#writes-below-the-horizon-expiredrows)'s copies still land in their targets), and answers a token at the position the database had reached; on a replica-set member it waits for its write concern there. It answered a token at position 0 and waited for nothing. |
 
 **Materialized queries follow the insert, off its commit (**WorkloadCore S09, 0.3.0**).** An insert hands its change batch to its
 table's queries' maintainers at its commit, in the table's commit order and without waiting, and they apply it in the
@@ -6163,7 +6163,7 @@ Every edge must satisfy the `where` of the caller's `write` statements, checked 
 Breadth-first traversal: every node reachable from `startNodeId` within `hops` hops (default `1`), each once, the start node not
 included. Only the edges the `where` of the caller's `read` statements admits are followed. (**BL-1279, 0.9.0; BL-1464, 0.16.0**)
 
- A traversal counts what it holds — the nodes it visited, each hop's frontier and the edges it read (a shortest
+A traversal counts what it holds — the nodes it visited, each hop's frontier and the edges it read (a shortest
 path also each node's parent) — against the request's memory as it grows. Past it the request is refused `503 MEMORY_BUDGET_EXCEEDED`
 with `Retry-After`, or `400 STATEMENT_TOO_LARGE` when the traversal alone passes what one request may hold on an idle server, the message
 naming its `traverse` stage; the server goes on.
@@ -7654,7 +7654,7 @@ this node; then it says where and why, and the node refuses the database's reads
 
 `cause` is the code of the server's log line `REPLICA_APPLY_STOPPED database=<db> position=<p> tag=<t> cause=<code>`; `tag` is `0` when the
 stop is not a frame's (`stream-frame-corrupt`: the stream failed its integrity check twice at that position, which stops the database's
-log as well). (**BL-2150, next train**) A stop on an error that is not a frame's refusal (a pass that failed) has `tag` `0`, the error's
+log as well). A stop on an error that is not a frame's refusal (a pass that failed) has `tag` `0`, the error's
 type as its `cause` (`NullReferenceException`, say) and its message as `detail`, followed by the method it was thrown in
 (`… (at Aouda.Engine.Api.AoudaEngine.SomeMethod(…))`); the server's error log line carries the error with its whole stack, which is what
 to send with a report. `retainedWalBytes` is the log the database keeps from its replay position — where a restart of the node replays from — to its end. The replica keeps appending and acknowledging
