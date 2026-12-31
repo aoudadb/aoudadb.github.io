@@ -59,7 +59,7 @@ A complete, production-*shaped* application: a schema under review, a table a br
 
 ### 1. Install the CLI
 
-Every block of this walk-through that carries a command or a file is run by the documentation's own check against the published packages. You need the .NET 10 SDK and Node 22 or newer; the commands are bash.
+The commands and files of this walk-through were run in order, as written, against Aouda 0.20.1. You need the .NET 10 SDK and Node 22 or newer; the commands are bash. {{ site.data.positioning.early_access.status }}
 
 <!-- snippet: app bash -->
 ```bash
@@ -179,7 +179,7 @@ aouda plan --declaration aouda.json
 ASPNETCORE_ENVIRONMENT=Development aouda start --declaration aouda.json --port 5433 --data-dir ./data --dev-admin
 ```
 
-The server prints one line, `AOUDA-DEV-ADMIN email=… password=… key=aouda_…`, and keeps running. At this start it created the `auth` and `tasks` databases, linked them, applied `aouda.schema.json` to `tasks` and granted the signup statements. In a second terminal, give the CLI the server and the key:
+The server prints one line, `AOUDA-DEV-ADMIN email=… password=… key=aouda_…`, and keeps running. At this start it created the `auth` and `tasks` databases, linked them, applied `aouda.schema.json` to `tasks` and granted the signup statements. In a second terminal, in the same directory, give the CLI the server and the key:
 
 <!-- snippet: app bash -->
 ```bash
@@ -223,6 +223,8 @@ npm pkg set type=module
 npm install @aouda/client tsx
 ```
 
+Save this as `app.ts` in that directory:
+
 <!-- snippet: app file path=app.ts -->
 ```typescript
 import { createAoudaClient } from "@aouda/client";
@@ -248,10 +250,10 @@ console.log(page.rows.map((r: any) => r.title).join(), `total=${page.totalMatche
 
 await ada.namedMutations.execute("tasks.setDone", { id: page.rows[0].id, done: true });
 const open = await ada.namedQueries.execute("tasks.page", args);
-console.log("still open:", open.rows.length);                                  // 0
+console.log(`open=${open.totalMatches}`);   // open=0: Ada's one task is done
 ```
 
-<!-- snippet: app bash expect=total=1 -->
+<!-- snippet: app bash expect=total=1 expect=open=0 -->
 ```bash
 npx tsx app.ts
 ```
@@ -386,7 +388,7 @@ A database whose schema the declaration does not name takes `aouda schema apply 
 
 Add the review **now**, on day one. Adding it after ten named queries exist means approving ten findings at once, which means approving them without reading them. Ready-made workflows: [Schema CI/CD](schema-cicd.md).
 
-**Alternatives.** `npx @aouda/client schema diff` gives the same schema diff in a pure Node pipeline; `aouda plan` and `policy explain` are in the `aouda` tool (`dotnet tool install --global Aouda.Cli`). The access-surface diff (`schema diff --access`) was removed with the 0.14 access model (**BL-1464, 0.16.0**): a table carries no security, so a schema change cannot widen access by itself.
+**Alternatives.** A pipeline without .NET can ask the server for the same schema diff, [`POST /api/databases/{db}/schema/diff`](../reference/http-api.md#post-apidatabasesdbschemadiff), with its key; `aouda plan` and `policy explain` are in the `aouda` tool (`dotnet tool install --global Aouda.Cli`). The access-surface diff (`schema diff --access`) was removed with the 0.14 access model (**BL-1464, 0.16.0**): a table carries no security, so a schema change cannot widen access by itself.
 
 ### Phase 2 — Secure
 
@@ -667,7 +669,6 @@ Bulk load into a table carrying checks or transforms requires an **explicit inte
 **What you do.** Optionally generate Args/Row types from the schema. The identity is a string literal from `aouda.schema.json`.
 
 ```bash
-npx @aouda/client generate --server $AOUDA_URL --database appdb --output ./src/generated/aouda.ts
 aouda generate typescript --file aouda.schema.json --output ./src/generated/aouda.ts   # offline, from the file
 aouda generate csharp     --file aouda.schema.json --output ./Generated/Queries.cs
 ```
@@ -756,7 +757,7 @@ The path above is the one that removes the most work. It is not the only support
 | Streaming is off the table entirely | Poll a named query on an interval | Latency, and permits — measure against the 60/60 s quota | [Direct client access](direct-client-access.md#quotas-and-cost) |
 | No credential may ever reach the browser | **Pattern C**: your backend holds a key and calls the same named queries | The BFF stays. You keep name identity, reviewability, and bounded cost | [Pattern C](../auth/architecture.md#pattern-c--a-backend) |
 | Users must sign in with your corporate IdP | Backend authenticates against the IdP and holds a key; or use Aouda email/password + MFA | A hosted OAuth authorization server (login page, social login, consent) and token introspection are **not shipped** | [Authentication that exists](direct-client-access.md#authentication-that-exists) |
-| Pure Node/JS CI, cannot add .NET | `npx @aouda/client schema diff` on the schema; review `aouda.json` in the pull request | `aouda plan` and `policy explain` before the merge | [Schema CI/CD](schema-cicd.md) |
+| Pure Node/JS CI, cannot add .NET | [`POST /api/databases/{db}/schema/diff`](../reference/http-api.md#post-apidatabasesdbschemadiff) with a key; review `aouda.json` in the pull request | `aouda plan` and `policy explain` before the merge | [Schema CI/CD](schema-cicd.md) |
 | Your team needs SQL | A trusted service using the query builder (`client.query(...)`, `Query.From(...)`); ad-hoc queries on admin | There is **no SQL surface** | [Query execution](query.md) |
 | Regulated: the database may not be internet-reachable | Gateway pattern — but still author reads as named queries and review both files | The extra hop. You keep every reviewability property | [Division of responsibility](division-of-responsibility.md) |
 | Native mobile or desktop app, not a browser | Identical to the browser path for data — same data-plane listener, no key, same names. Sign-in: email/password in the app, or **native sign-in through the browser** — the signed-in web front issues a PKCE code, the app redeems it for its own session, MFA carried (**NativeClients, 0.4.0**). Persist the rotated refresh token (`onTokensChanged`) | Nothing | [Native apps](../clients/typescript.md#with-authentication) · [Direct client access](direct-client-access.md) |

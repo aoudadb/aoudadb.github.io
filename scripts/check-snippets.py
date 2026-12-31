@@ -4,20 +4,24 @@
 A marker on the line before a fence says the block is run:
 
     <!-- snippet: <flow> server ready=http://localhost:5433/ready [timeout=120] -->
-    <!-- snippet: <flow> bash [timeout=600] [expect=<text>] -->
+    <!-- snippet: <flow> bash [timeout=600] [expect=<text> ...] -->
     <!-- snippet: <flow> file path=client/Program.cs -->
 
 - A flow is the blocks of one page that share a name. They run in file order, in one scratch directory, in one
   per-flow HOME, so `dotnet tool install -g` and `npm install` touch nothing of the machine's. Flows of other pages do not share anything.
 - `server` is the start command. It runs in the background; the checker waits for its `AOUDA-DEV-ADMIN email=… password=… key=…` line on
-  standard output and for `ready=` to answer 200, and stops it (its own process group) when the flow ends.
-- `bash` runs with `set -euo pipefail`; with `expect=<text>` its output must contain the text (a run that prints nothing proves nothing). What a block exports, and the directory it ends in, carry to the next one, as they do for a reader
-  who types the blocks into one shell. `<key>` in a block is replaced with the key the server printed.
-- `file` writes the block to `path` (relative to where the flow's last block left off): the text is what the reader copies.
+  standard output and for `ready=` to answer 200, and stops it (its own process group) when the flow ends. Something that already listens
+  on that port is red: its answer would be taken for the server's.
+- `bash` runs with `set -euo pipefail`; with `expect=<text>` (repeatable, no spaces in it) its output must contain the text (a run that
+  prints nothing proves nothing). What a block exports, and the directory it ends in, carry to the next one, as they do for a reader who
+  types the blocks into one shell. `<key>` in a block is replaced with the key the server printed.
+- `file` writes the block to `path` (relative to where the flow's last block left off): the text is what the reader copies. A marker is a
+  comment nobody sees on the page, so the paragraph before the block must name the same path.
+- An option a kind does not know is an error: a mistyped `expect` would check nothing and be green.
 
 Packages come from the feed named by `--feed` / AOUDA_FEED_URL (a directory or a URL), with AOUDA_FEED_USER and AOUDA_FEED_TOKEN when it
 needs a login; nuget.org stays for everything that is not `Aouda.*`. The token is read from the environment, written to a NuGet.config in
-the scratch directory, and removed from every line this script prints.
+the scratch directory, and removed from every line this script prints and every log it keeps, as the server's key and password are.
 
 Exit 0 green; 1 a snippet failed, or a page that must have snippets has none; 2 the check could not run (no feed, no dotnet / node / npm).
 `--list` prints the snippets and runs nothing. Standard library only."""
@@ -28,10 +32,12 @@ import os
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 
@@ -39,7 +45,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 REQUIRED_PAGES = ["index.md", "ai/quick-start.md", "guides/build-apps.md"]
 SKIP_DIRS = {".git", "_site", ".jekyll-cache", "vendor", "node_modules", ".bundle", ".claude", "__pycache__", "_drafts"}
-KINDS = ("server", "bash", "file")
+KINDS = {"server": ("ready", "timeout"), "bash": ("expect", "timeout"), "file": ("path",)}   # a kind and the options it knows
 DEV_ADMIN = re.compile(r"^AOUDA-DEV-ADMIN\s+(?P<fields>.*)$")
 _MARK = re.compile(r"^<!--\s*snippet:(?P<rest>.*?)-->\s*$")
 _FENCE = re.compile(r"^```(?P<lang>[A-Za-z0-9_+-]*)\s*$")
@@ -80,6 +86,18 @@ class Flow:
     snippets: list = field(default_factory=list)
 
 
+def paragraph_before(lines: list[str], i: int) -> str:
+    """The visible text just before line index `i`: the paragraph above it, or nothing when a block or a heading's gap is there."""
+    i -= 1
+    while i >= 0 and not lines[i].strip():
+        i -= 1
+    out: list[str] = []
+    while i >= 0 and lines[i].strip() and not lines[i].startswith(("```", "<!--")):
+        out.insert(0, lines[i])
+        i -= 1
+    return " ".join(out)
+
+
 def extract(text: str, page: str) -> tuple[list[Snippet], list[str]]:
     """(snippets, problems). A marker with no fence after it, an unknown kind or a missing option is a problem, never skipped."""
     lines = text.split("\n")
@@ -105,7 +123,19 @@ def extract(text: str, page: str) -> tuple[list[Snippet], list[str]]:
                 bad = True
                 continue
             k, v = w.split("=", 1)
-            opts[k] = v
+            if kind in KINDS and k not in KINDS[kind]:
+                problems.append(f"{page}:{mark_line}: a {kind} snippet has no option {k!r} (it has: {', '.join(KINDS[kind])})")
+                bad = True
+            elif k == "expect":
+                opts.setdefault("expect", []).append(v)
+            elif k in opts:
+                problems.append(f"{page}:{mark_line}: option {k!r} is given twice")
+                bad = True
+            else:
+                opts[k] = v
+        if "timeout" in opts and not opts["timeout"].isdigit():
+            problems.append(f"{page}:{mark_line}: timeout={opts['timeout']!r} is not a number of seconds")
+            bad = True
         if kind not in KINDS:
             problems.append(f"{page}:{mark_line}: unknown snippet kind {kind!r} (kinds: {', '.join(KINDS)})")
             bad = True
@@ -114,6 +144,10 @@ def extract(text: str, page: str) -> tuple[list[Snippet], list[str]]:
             bad = True
         elif kind == "file" and "path" not in opts:
             problems.append(f"{page}:{mark_line}: a file snippet needs path=<file>")
+            bad = True
+        elif kind == "file" and opts["path"] not in paragraph_before(lines, mark_line - 1):
+            problems.append(f"{page}:{mark_line}: the paragraph before the block does not name {opts['path']!r}: the marker is a comment, so a "
+                            "reader is not told where to save the file")
             bad = True
         while i < len(lines) and re.match(r"^<!--.*-->\s*$", lines[i].strip()) and not _MARK.match(lines[i].strip()):
             i += 1   # another one-line comment (a `declaration-example` marker) may sit between this marker and the fence
@@ -209,6 +243,8 @@ def base_env(home: str, work: str, state: str) -> dict:
         "HOME": home, "PWD": work, "AOUDA_STATE_DIR": state,
         "DOTNET_CLI_TELEMETRY_OPTOUT": "1", "DOTNET_NOLOGO": "1", "DOTNET_SKIP_FIRST_TIME_EXPERIENCE": "1",
         "NO_COLOR": "1", "CI": "1",
+        # no build server may outlive the flow: it would hold a HOME that is deleted, and the output pipe of the block that started it
+        "MSBUILDDISABLENODEREUSE": "1", "DOTNET_CLI_USE_MSBUILD_SERVER": "0", "UseSharedCompilation": "false",
         "PATH": os.path.join(home, ".dotnet", "tools") + os.pathsep + env.get("PATH", ""),
     })
     return env
@@ -229,13 +265,17 @@ def run_bash(body: str, env: dict, cwd: str, timeout: int) -> tuple[int, str, di
     if os.path.exists(dump):
         os.remove(dump)
     script = f"set -euo pipefail\n{body}\nenv -0 > {dump}\n"
+    p = subprocess.Popen(["bash", "-c", script], cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
     try:
-        p = subprocess.run(["bash", "-c", script], cwd=cwd, env=env, capture_output=True, timeout=timeout)
-        out = (p.stdout + p.stderr).decode("utf-8", "replace")
-        status = p.returncode
-    except subprocess.TimeoutExpired as e:
-        out = ((e.stdout or b"") + (e.stderr or b"")).decode("utf-8", "replace") + f"\n[timed out after {timeout} s]"
-        return 124, out, None
+        raw = p.communicate(timeout=timeout)
+        out, status = b"".join(raw).decode("utf-8", "replace"), p.returncode
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)   # the group: bash alone would leave what it started running
+        except ProcessLookupError:
+            pass
+        raw = p.communicate()
+        return 124, b"".join(raw).decode("utf-8", "replace") + f"\n[timed out after {timeout} s]", None
     if status != 0 or not os.path.exists(dump):
         return status or 1, out, None
     with open(dump, "rb") as f:
@@ -243,16 +283,18 @@ def run_bash(body: str, env: dict, cwd: str, timeout: int) -> tuple[int, str, di
 
 
 class Server:
-    """The `server` snippet's process: its own process group, its output in files, stopped by the group id it was started with."""
+    """The `server` snippet's process: its own process group, its output in files, stopped by the group id it was started with. The raw
+    output holds the admin's key and password, so it stays in the scratch directory `rawdir`; `keep_logs` writes what may be kept."""
 
-    def __init__(self, body: str, env: dict, cwd: str, logdir: str):
-        self.out_path = os.path.join(logdir, "server.out")
-        self.err_path = os.path.join(logdir, "server.err")
+    def __init__(self, body: str, env: dict, cwd: str, rawdir: str):
+        self.out_path = os.path.join(rawdir, "server.out")
+        self.err_path = os.path.join(rawdir, "server.err")
         self._out = open(self.out_path, "wb")
         self._err = open(self.err_path, "wb")
         self.proc = subprocess.Popen(["bash", "-c", "set -e\n" + body], cwd=cwd, env=env, stdout=self._out, stderr=self._err,
                                      start_new_session=True)
         self.key: str | None = None
+        self.password: str | None = None
 
     def wait_ready(self, ready_url: str, timeout: float) -> str | None:
         """None when the server printed its line and answered ready; else why it did not."""
@@ -282,6 +324,7 @@ class Server:
                 if m:
                     fields = dict(p.split("=", 1) for p in m.group("fields").split() if "=" in p)
                     if fields.get("key"):
+                        self.password = fields.get("password")
                         return fields["key"]
         return None
 
@@ -309,6 +352,23 @@ class Server:
                     continue
         for fh in (self._out, self._err):
             fh.close()
+
+    def keep_logs(self, logdir: str, secrets: list[str]) -> None:
+        for path in (self.out_path, self.err_path):
+            with open(path, encoding="utf-8", errors="replace") as f:
+                text = f.read()
+            with open(os.path.join(logdir, os.path.basename(path)), "w", encoding="utf-8") as f:
+                f.write(redact(text, secrets))
+
+
+def listens(url: str) -> bool:
+    """Whether something accepts connections where `url` points."""
+    u = urllib.parse.urlsplit(url)
+    try:
+        with socket.create_connection((u.hostname or "localhost", u.port or (443 if u.scheme == "https" else 80)), timeout=2):
+            return True
+    except OSError:
+        return False
 
 
 def installed_packages(home: str) -> list[str]:
@@ -358,9 +418,13 @@ def run_flow(flow: Flow, scratch: str, feed: str | None, user: str | None, token
                 if server is not None:
                     results.append(Result(s, False, 0.0, "a flow has one server; stop it before starting another"))
                     break
-                server = Server(body, env, cwd, os.path.join(logdir))
+                if listens(s.opts["ready"]):
+                    results.append(Result(s, False, 0.0, f"something already listens where {s.opts['ready']} points; its answer would be "
+                                                         "taken for this server's"))
+                    break
+                server = Server(body, env, cwd, fdir)
                 why = server.wait_ready(s.opts["ready"], float(s.opts.get("timeout", SERVER_TIMEOUT)))
-                secrets.append(server.key or "")
+                secrets += [server.key or "", server.password or ""]
                 if why:
                     results.append(Result(s, False, time.monotonic() - t0, redact(why + "\n" + server.tail(), secrets)))
                     break
@@ -374,9 +438,10 @@ def run_flow(flow: Flow, scratch: str, feed: str | None, user: str | None, token
                 tail = "\n".join(redact(out, secrets).rstrip().split("\n")[-40:])
                 results.append(Result(s, False, time.monotonic() - t0, f"exit {status}\n{tail}"))
                 break
-            if "expect" in s.opts and s.opts["expect"] not in out:
+            missing = [e for e in s.opts.get("expect", []) if e not in out]
+            if missing:
                 tail = "\n".join(redact(out, secrets).rstrip().split("\n")[-40:])
-                results.append(Result(s, False, time.monotonic() - t0, f"the output does not contain {s.opts['expect']!r}\n{tail}"))
+                results.append(Result(s, False, time.monotonic() - t0, f"the output does not contain {', '.join(map(repr, missing))}\n{tail}"))
                 break
             env = {k: v for k, v in new_env.items() if k not in ("_", "SHLVL", "OLDPWD")}
             cwd = env.get("PWD", cwd)
@@ -394,6 +459,7 @@ def run_flow(flow: Flow, scratch: str, feed: str | None, user: str | None, token
     finally:
         if server is not None:
             server.stop()
+            server.keep_logs(logdir, secrets)
     return results
 
 
@@ -411,8 +477,8 @@ def preflight(feed: str | None, no_feed: bool) -> list[str]:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--root", default=ROOT, help="the docs checkout (default: this repository)")
-    ap.add_argument("--page", action="append", help="check only this page (repeatable); default: every page with a marker")
-    ap.add_argument("--require", action="append", help=f"a page that must carry snippets (default: {', '.join(REQUIRED_PAGES)})")
+    ap.add_argument("--page", action="append", help="check only this page, which must carry snippets (repeatable); default: every page with a marker")
+    ap.add_argument("--require", action="append", help=f"a page that must carry snippets (default: the --page ones, else {', '.join(REQUIRED_PAGES)})")
     ap.add_argument("--feed", default=os.environ.get("AOUDA_FEED_URL"), help="a NuGet feed (URL or directory) for Aouda.* packages")
     ap.add_argument("--no-feed", action="store_true", help="use nuget.org alone (the day the packages are public)")
     ap.add_argument("--expect-version", help="red unless every Aouda package a flow restored is this version")
@@ -421,12 +487,13 @@ def main(argv=None) -> int:
     ap.add_argument("--keep", action="store_true", help="keep the scratch directories")
     args = ap.parse_args(argv)
 
-    require = args.require if args.require is not None else REQUIRED_PAGES
+    require = args.require if args.require is not None else (args.page or REQUIRED_PAGES)
     flows, problems = collect(args.root, args.page, require)
     if args.list:
         for fl in flows:
             for s in fl.snippets:
-                print(f"{s.where}  flow={fl.name}  {s.kind}  {' '.join(f'{k}={v}' for k, v in s.opts.items())}")
+                shown = " ".join(f"{k}={w}" for k, v in s.opts.items() for w in (v if isinstance(v, list) else [v]))
+                print(f"{s.where}  flow={fl.name}  {s.kind}  {shown}")
         for p in problems:
             print(f"PROBLEM {p}")
         print(f"check-snippets: {sum(len(f.snippets) for f in flows)} snippets in {len(flows)} flows, {len(problems)} problems")

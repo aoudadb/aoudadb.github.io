@@ -6,7 +6,9 @@ nav_order: 1
 
 # Quick Start for AI Agents
 
-This is the minimal path for an AI agent to get a working Aouda database, connect to it, and run queries. Every block below that carries a command or a file is run by the documentation's own check (`scripts/check-snippets.py`) against the published packages, so what you copy is what was run. You need the .NET 10 SDK, and Node 22 or newer for TypeScript. The commands are bash.
+This is the minimal path for an AI agent to get a working Aouda database, connect to it, and run queries. The commands and files below were run in order, as written, against Aouda 0.20.1. You need the .NET 10 SDK, and Node 22 or newer for TypeScript. The commands are bash.
+
+**Before step one.** {{ site.data.positioning.early_access.status }} Without access, `dotnet tool install -g Aouda.Cli` finds no package: stop there and tell your user, rather than look for another source ([early access](../index.md#aouda)).
 
 ---
 
@@ -30,7 +32,7 @@ The server stays in the foreground, so run it as a background process and keep i
 AOUDA-DEV-ADMIN email=admin@aouda.local password=… key=aouda_…
 ```
 
-Split the line on spaces, then each field on its first `=`. The `key` is the credential for everything below; it is new at every start. A server started without `--dev-admin` and without an operator in the [declaration](../reference/declaration.md) waits in setup mode and answers `503 SETUP_REQUIRED` to everything else.
+Split the line on spaces, then each field on its first `=`. The `key` is the credential for everything below; it is new at every start. A server started without `--dev-admin` and without an operator in the [declaration](../reference/declaration.md) waits in setup mode and answers `503 SETUP_REQUIRED` to everything but its health and setup calls.
 
 With the key in `AOUDA_TOKEN`, create the database and apply a table. A database that is not created does not exist (a new server has none), and with the default settings an insert into a missing table is `404 TABLE_NOT_FOUND`:
 
@@ -40,6 +42,8 @@ export AOUDA_SERVER=http://localhost:5433
 export AOUDA_TOKEN=<key>        # the key= value of the line above
 aouda databases create --name myapp
 ```
+
+Save this as `aouda.schema.json`:
 
 <!-- snippet: agent file path=aouda.schema.json -->
 ```json
@@ -55,6 +59,8 @@ aouda databases create --name myapp
   }
 }
 ```
+
+Apply it:
 
 <!-- snippet: agent bash expect=Applied -->
 ```bash
@@ -73,6 +79,8 @@ npm init -y
 npm pkg set type=module
 npm install @aouda/client tsx
 ```
+
+Save this as `client.ts` in that directory:
 
 <!-- snippet: agent file path=client.ts -->
 ```typescript
@@ -110,6 +118,8 @@ Connect with .NET:
 dotnet new console -o client
 dotnet add client package Aouda.Client
 ```
+
+Replace `client/Program.cs` with this:
 
 <!-- snippet: agent file path=client/Program.cs -->
 ```csharp
@@ -164,6 +174,8 @@ dotnet new console -o embedded
 dotnet add embedded package Aouda.Embedded
 ```
 
+Replace `embedded/Program.cs` with this:
+
 <!-- snippet: embedded file path=embedded/Program.cs -->
 ```csharp
 using Aouda.Abstractions;
@@ -180,12 +192,12 @@ var result = await db.QueryAsync(
         .Where(Eq(Col("Key"), Literal("result:abc")))
         .Build());
 // result.Columns, result.Data (one array per column), result.RowCount
-Console.WriteLine(result.RowCount);
+Console.WriteLine($"rows={result.RowCount}");   // rows=1
 
 public sealed record CacheEntry(string Key, string Value, DateTime CreatedAt);
 ```
 
-<!-- snippet: embedded bash expect=1 -->
+<!-- snippet: embedded bash expect=rows=1 -->
 ```bash
 dotnet run --project embedded
 ```

@@ -8,6 +8,7 @@ import socket
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 from contextlib import redirect_stdout
 
@@ -38,16 +39,16 @@ def free_port() -> int:
 
 class ExtractTests(unittest.TestCase):
     def test_kinds_options_and_body(self):
-        text = "intro\n<!-- snippet: f bash expect=hi timeout=5 -->\n```bash\necho hi\n```\n<!-- snippet: f file path=a/b.txt -->\n```text\nx\n```\n"
+        text = "intro\n<!-- snippet: f bash expect=hi timeout=5 -->\n```bash\necho hi\n```\nSave `a/b.txt`:\n<!-- snippet: f file path=a/b.txt -->\n```text\nx\n```\n"
         snips, problems = cs.extract(text, "p.md")
         self.assertEqual(problems, [])
-        self.assertEqual([(s.kind, s.line) for s in snips], [("bash", 2), ("file", 6)])
-        self.assertEqual(snips[0].opts, {"expect": "hi", "timeout": "5"})
+        self.assertEqual([(s.kind, s.line) for s in snips], [("bash", 2), ("file", 7)])
+        self.assertEqual(snips[0].opts, {"expect": ["hi"], "timeout": "5"})
         self.assertEqual(snips[0].body, "echo hi\n")
         self.assertEqual(snips[1].opts["path"], "a/b.txt")
 
     def test_another_comment_may_sit_between_marker_and_fence(self):
-        text = "<!-- snippet: f file path=a.json -->\n<!-- declaration-example -->\n```json\n{}\n```\n"
+        text = "In `a.json`:\n\n<!-- snippet: f file path=a.json -->\n<!-- declaration-example -->\n```json\n{}\n```\n"
         snips, problems = cs.extract(text, "p.md")
         self.assertEqual((len(snips), problems), (1, []))
 
@@ -71,6 +72,26 @@ class ExtractTests(unittest.TestCase):
         self.assertTrue(any("path=" in p for p in problems))
         self.assertTrue(any("not key=value" in p for p in problems))
         self.assertTrue(any("<flow> <kind>" in p for p in problems))
+
+    def test_an_option_the_kind_does_not_know_is_a_problem(self):
+        for marker, said in (("bash expects=page_view", "no option 'expects'"), ("server ready=http://x/ expect=a", "no option 'expect'"),
+                             ("bash timeout=5 timeout=6", "given twice"), ("bash timeout=5s", "not a number")):
+            snips, problems = cs.extract(f"<!-- snippet: f {marker} -->\n```bash\ntrue\n```\n", "p.md")
+            self.assertEqual((snips, len(problems)), ([], 1), marker)
+            self.assertIn(said, problems[0])
+
+    def test_expect_may_be_given_more_than_once(self):
+        snips, problems = cs.extract("<!-- snippet: f bash expect=a expect=b -->\n```bash\ntrue\n```\n", "p.md")
+        self.assertEqual((problems, snips[0].opts), ([], {"expect": ["a", "b"]}))
+
+    def test_a_file_the_page_does_not_name_is_a_problem(self):
+        block = "<!-- snippet: f file path=client/Program.cs -->\n```csharp\nx\n```\n"
+        for before in ("", "Now a client:\n\n", "Edit `client/Program.cs`:\n\n```bash\nls\n```\n\n", "Edit `Program.cs`:\n\n"):
+            snips, problems = cs.extract(before + block, "p.md")
+            self.assertEqual((snips, len(problems)), ([], 1), before)
+            self.assertIn("does not name 'client/Program.cs'", problems[0])
+        snips, problems = cs.extract("Replace `client/Program.cs`\nwith this:\n\n" + block, "p.md")
+        self.assertEqual((len(snips), problems), (1, []))
 
     def test_an_unclosed_block_is_a_problem(self):
         _, problems = cs.extract("<!-- snippet: f bash -->\n```bash\necho 1\n", "p.md")
@@ -179,13 +200,13 @@ class RunFlowTests(unittest.TestCase):
             ("server", {"ready": self.ready, "timeout": "20"}, self.fake + "\n"),
             ("bash", {}, "export AOUDA_TOKEN=<key>\nmkdir sub\ncd sub\n"),
             ("file", {"path": "note.txt"}, "hello\n"),
-            ("bash", {"expect": "aouda_KEY123"}, 'echo "$AOUDA_TOKEN"; test -f note.txt; pwd\n'),
+            ("bash", {"expect": ["aouda_KEY123"]}, 'echo "$AOUDA_TOKEN"; test -f note.txt; pwd\n'),
         )
         results = self.run_flow(fl)
         self.assertEqual([r.ok for r in results], [True] * 4, [r.detail for r in results])
 
     def test_what_a_block_exports_and_its_directory_carry_to_the_next(self):
-        fl = self.flow(("bash", {}, "export A=1\nmkdir d && cd d\n"), ("bash", {"expect": "1 d"}, 'echo "$A $(basename "$PWD")"\n'))
+        fl = self.flow(("bash", {}, "export A=1\nmkdir d && cd d\n"), ("bash", {"expect": ["1 d"]}, 'echo "$A $(basename "$PWD")"\n'))
         self.assertTrue(all(r.ok for r in self.run_flow(fl)))
 
     def test_a_failing_block_is_red_and_stops_the_flow(self):
@@ -201,7 +222,7 @@ class RunFlowTests(unittest.TestCase):
         self.assertFalse(results[0].ok)
 
     def test_an_expected_text_that_is_missing_is_red(self):
-        results = self.run_flow(self.flow(("bash", {"expect": "page_view"}, "echo nothing\n")))
+        results = self.run_flow(self.flow(("bash", {"expect": ["nothing", "page_view"]}, "echo nothing\n")))
         self.assertFalse(results[0].ok)
         self.assertIn("does not contain 'page_view'", results[0].detail)
 
@@ -240,10 +261,13 @@ class RunFlowTests(unittest.TestCase):
         self.assertNotIn("SECRET-TOKEN", text)
         self.assertNotIn("aouda_KEY123", text)
         self.assertIn("***", text)
-        with open(os.path.join(self.tmp, "logs", [f for f in os.listdir(os.path.join(self.tmp, "logs")) if f.endswith(".log")][0])) as f:
-            logged = f.read()
-        self.assertNotIn("SECRET-TOKEN", logged)
-        self.assertNotIn("aouda_KEY123", logged)
+        kept = sorted(os.listdir(os.path.join(self.tmp, "logs")))   # the workflow uploads this directory from a public repository
+        self.assertEqual(kept, ["02-line20.log", "server.err", "server.out"])
+        for name in kept:
+            with open(os.path.join(self.tmp, "logs", name)) as f:
+                logged = f.read()
+            for secret in ("SECRET-TOKEN", "aouda_KEY123", "password=PW"):
+                self.assertNotIn(secret, logged, name)
 
     def test_the_server_is_stopped_when_the_flow_ends(self):
         fl = self.flow(("server", {"ready": self.ready, "timeout": "20"}, self.fake + "\n"), ("bash", {}, "true\n"))
@@ -253,9 +277,34 @@ class RunFlowTests(unittest.TestCase):
             self.assertNotEqual(s.connect_ex(("127.0.0.1", self.port)), 0, "the fake server still listens")
 
     def test_a_block_past_its_timeout_is_red(self):
-        results = self.run_flow(self.flow(("bash", {"timeout": "1"}, "sleep 20\n")))
+        pids = os.path.join(self.tmp, "pids")
+        results = self.run_flow(self.flow(("bash", {"timeout": "1"}, f"sleep 20 & echo $! > {pids}\nsleep 20 & echo $! >> {pids}\nwait\n")))
         self.assertFalse(results[0].ok)
         self.assertIn("timed out", results[0].detail)
+        with open(pids) as f:
+            for pid in f.read().split():
+                self.assertFalse(self.runs(pid), "a process the block started outlives it")
+
+    @staticmethod
+    def runs(pid: str) -> bool:
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            try:
+                with open(f"/proc/{pid}/stat") as f:
+                    if f.read().rsplit(")", 1)[1].split()[0] == "Z":
+                        return False
+            except (FileNotFoundError, ProcessLookupError):
+                return False
+            time.sleep(0.1)
+        return True
+
+    def test_a_port_another_server_holds_is_red_not_ready(self):
+        with socket.socket() as other:
+            other.bind(("127.0.0.1", self.port))
+            other.listen()
+            results = self.run_flow(self.flow(("server", {"ready": self.ready, "timeout": "20"}, self.fake + "\n")))
+        self.assertFalse(results[0].ok)
+        self.assertIn("already listens", results[0].detail)
 
 
 class MainTests(unittest.TestCase):
@@ -278,6 +327,12 @@ class MainTests(unittest.TestCase):
         code, out = self.run_main("--list", "--require", "missing.md")
         self.assertEqual(code, 1)
         self.assertIn("PROBLEM", out)
+
+    def test_page_alone_checks_that_page_and_requires_it(self):
+        code, out = self.run_main("--list", "--page", "q.md")
+        self.assertEqual((code, "1 snippets in 1 flows, 0 problems" in out), (0, True), out)
+        code, out = self.run_main("--list", "--page", "missing.md")
+        self.assertEqual(code, 1)
 
     def test_no_feed_is_exit_2_not_green(self):
         old = os.environ.pop("AOUDA_FEED_URL", None)

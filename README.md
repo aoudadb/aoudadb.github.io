@@ -81,19 +81,20 @@ A `(**BL-NNN, next train**)` marker must be **removed** once the work ships (do 
 ## The quick starts are run, not just read
 
 `index.md`, `ai/quick-start.md` and `guides/build-apps.md` hold commands and files that a stranger copies. Each block that must work
-carries a marker on the line before its fence, and `scripts/check-snippets.py` runs them in order against the published packages
-(`Aouda.Cli`, `Aouda.Client`, `Aouda.Embedded`, and `@aouda/client` from npm), with a server started by `--dev-admin`:
+carries a marker on the line before its fence, and `scripts/check-snippets.py` runs them in order against the packages
+of a feed (`Aouda.Cli`, `Aouda.Client`, `Aouda.Embedded`, and `@aouda/client` from npm), with a server started by `--dev-admin`:
 
 ```text
 <!-- snippet: <flow> server ready=http://localhost:5433/ready -->   the start command: run in the background, its AOUDA-DEV-ADMIN line read
-<!-- snippet: <flow> bash [expect=<text>] [timeout=<s>] -->          a command block: set -euo pipefail, exports and `cd` carry on, `<key>` is the printed key
-<!-- snippet: <flow> file path=<file> -->                            a file the reader copies: the block is written to <file>
+<!-- snippet: <flow> bash [expect=<text> ...] [timeout=<s>] -->      a command block: set -euo pipefail, exports and `cd` carry on, `<key>` is the printed key
+<!-- snippet: <flow> file path=<file> -->                            a file the reader copies: the block is written to <file>, which the paragraph above must name
 ```
 
 A flow is the blocks of one page that share a name; flows share nothing (each has its own `HOME`, so no tool or package of the machine
 leaks in). **A page you change that a marker covers is run before it is merged**: edit the block, not a copy of it, and give a run block an
-`expect=` so that "printed nothing" is not green. A required page with no marker, a marker with no fence and a flow that runs no command
-are red.
+`expect=` so that "printed nothing" is not green. A required page with no marker, a marker with no fence, an option the checker does not
+know, a file the visible text does not name and a flow that runs no command are red. The pages say which version they were run against:
+change it when you run them against a newer one.
 
 ```bash
 python3 scripts/check-snippets.py --list                                  # what would run, and nothing is run

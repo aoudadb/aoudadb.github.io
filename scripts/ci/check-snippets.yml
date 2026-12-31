@@ -1,4 +1,4 @@
-# ProofPosition P16: the quick starts, run against the published packages.
+# The quick starts, run against the packages of the feed.
 # Prepared here for the maintainer to copy to .github/workflows/check-snippets.yml (an agent's token has no Workflows permission).
 #
 # What it does: scripts/check-snippets.py takes every `<!-- snippet: ... -->` block of index.md, ai/quick-start.md and

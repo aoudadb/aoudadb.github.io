@@ -41,7 +41,7 @@ description: "The application database an AI agent can build on and run without 
 
 ## Install and run in 60 seconds
 
-You need the .NET 10 SDK for the CLI and the C# client, and Node 22 or newer for the TypeScript client. The commands are bash; in PowerShell set a variable with `$env:NAME = "value"`.
+You need the .NET 10 SDK for the CLI and the C# client, and Node 22 or newer for the TypeScript client. The commands are bash; in PowerShell set a variable with `$env:NAME = "value"`. The `Aouda.*` packages come with [early access](#aouda); without it, step one finds no package. The TypeScript client is on npm.
 
 **Option A — a server, the CLI, and a .NET or TypeScript client**
 
@@ -63,7 +63,7 @@ It prints one line on standard output and keeps running:
 AOUDA-DEV-ADMIN email=admin@aouda.local password=… key=aouda_…
 ```
 
-The `key=` value is the admin's key; it is new at every start. Without `--dev-admin` (and without an operator in a [declaration file](reference/declaration.md)) a new data directory waits in setup mode and answers `503 SETUP_REQUIRED`: see [Development admin](guides/development-admin.md) and [Authentication](getting-started/auth.md). In a second terminal, give the CLI the server and the key, create a database, and apply a table to it:
+The `key=` value is the admin's key; it is new at every start. Without `--dev-admin` (and without an operator in a [declaration file](reference/declaration.md)) a new data directory waits in setup mode and answers `503 SETUP_REQUIRED`: see [Development admin](guides/development-admin.md) and [Authentication](getting-started/auth.md). In a second terminal, in the same directory, give the CLI the server and the key, and create a database:
 
 <!-- snippet: quickstart bash -->
 ```bash
@@ -71,6 +71,8 @@ export AOUDA_SERVER=http://localhost:5433
 export AOUDA_TOKEN=<key>        # the key= value of the line above
 aouda databases create --name myapp
 ```
+
+Declare a table. Save this as `aouda.schema.json`:
 
 <!-- snippet: quickstart file path=aouda.schema.json -->
 ```json
@@ -87,6 +89,8 @@ aouda databases create --name myapp
 }
 ```
 
+Apply it to the database:
+
 <!-- snippet: quickstart bash expect=Applied -->
 ```bash
 aouda schema apply --file aouda.schema.json --database myapp
@@ -94,13 +98,15 @@ aouda schema apply --file aouda.schema.json --database myapp
 
 A table is declared first: with the default settings an insert into a table that does not exist is `404 TABLE_NOT_FOUND`. To let the first insert create the table instead, start the server with `AOUDA_SCHEMA_INFERENCE_MODE=Inferred` ([Schema evolution](guides/schema.md#schema-evolution)).
 
-Now a .NET client. It reads the key from `AOUDA_TOKEN`:
+Now a .NET client:
 
 <!-- snippet: quickstart bash -->
 ```bash
 dotnet new console -o client
 dotnet add client package Aouda.Client
 ```
+
+Replace `client/Program.cs` with this. It reads the key from `AOUDA_TOKEN`:
 
 <!-- snippet: quickstart file path=client/Program.cs -->
 ```csharp
@@ -142,6 +148,8 @@ dotnet new console -o embedded
 dotnet add embedded package Aouda.Embedded
 ```
 
+Replace `embedded/Program.cs` with this:
+
 <!-- snippet: embedded file path=embedded/Program.cs -->
 ```csharp
 using Aouda.Abstractions;
@@ -178,6 +186,8 @@ npm init -y
 npm pkg set type=module
 npm install @aouda/client tsx
 ```
+
+Save this as `client.ts` in that directory:
 
 <!-- snippet: quickstart file path=client.ts -->
 ```typescript
@@ -264,4 +274,4 @@ Three concepts decide every request to a server ([Access](auth/index.md)):
 - **Policy** — what that principal may do: statements of an action, a resource and an optional row condition
 - **Credential** — the proof of who is acting; it can narrow the policy and never widen it
 
-**Tables are declared.** A schema file says which tables exist and `aouda plan` checks it. The embedded engine also creates a table from its first insert by default; a server does so only when [inference is turned on](guides/schema.md#23-defaults-and-zero-config-behavior).
+**Tables are declared.** A schema file says which tables exist and `aouda plan` checks it. The embedded engine also creates a table from the first insert of a typed row by default; a server does so only when [inference is turned on](guides/schema.md#23-defaults-and-zero-config-behavior).
