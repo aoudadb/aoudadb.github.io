@@ -435,7 +435,7 @@ Design characteristics:
 
 1. Process is terminated after durable and non-durable writes are interleaved.
 2. On startup, storage initializes and WAL replay is invoked.
-3. Replay reads segments, validates frames (CRC), trims torn tail if present, and reapplies durable frames. Reopening the log for writing also checks each frame's CRC and clears what a torn write left, so new commits are not appended behind the tear (**ColumnarCore S07 review, 0.2.0**). A frame that fails its check and is not the torn tail of the last write refuses the open instead (`FILE_FORMAT_REFUSED`, kind `wal-segment`).
+3. Replay reads segments, validates frames (CRC), trims torn tail if present, and reapplies durable frames. Reopening the log for writing also checks each frame's CRC and clears what a torn write left, so new commits are not appended behind the tear (**ColumnarCore S07 review, 0.2.0**). A frame that fails its check and is not the torn tail of the last write refuses the open instead (`FILE_FORMAT_REFUSED`, kind `wal-segment`). (**Freeze-1, next train**) So does a frame whose type this build does not define — one a newer build wrote, or a retired type: replay never skips a frame it cannot read, because a skipped frame could be part of a commit. A transaction's frames, whatever tables they name, are applied together at its commit record or not at all.
 4. `{db}/wal/CHECKPOINT` supplies `redoStartPosition`; segments whose end is at or below that horizon are not opened.
 5. Queries after startup observe replayed state; scenario tests validate expected rows.
 
