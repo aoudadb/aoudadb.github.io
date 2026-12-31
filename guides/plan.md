@@ -131,8 +131,8 @@ aouda plan: declaration /etc/aouda/aouda.json, 3 databases, 2 schema files, agai
 
 changes
   schema   rates: 1 change (AddColumn SwapQuote.Venue)
-  roles       added auth/auditor (declared)
-  principals  added auth/checkout (declared)
+  roles    auditor (auth): create
+  principals checkout (auth): create
 
 warning  SCHEMA_DESTRUCTIVE_REFUSED  /etc/aouda/bond.schema.json
          Database 'bond': schema file '/etc/aouda/bond.schema.json' differs from the catalog; refused (a reload never applies a destructive change): DropColumn BondQuote.LegacyId

@@ -52,8 +52,8 @@ When you are done, stop this server and no other, then delete the two directorie
 aouda stop --state-dir ./probe-state --force
 ```
 
-`--force` stops the process that the state directory records. Without it, `aouda stop` asks the server over HTTP and sends no credential, so
-the server answers `401` and the command exits `1`.
+`aouda stop` asks the server over HTTP and sends no credential, so it prints the server's `401`. With `--force` it then stops the process that
+the state directory records; without it, the server keeps running and the command exits `1`.
 
 ---
 

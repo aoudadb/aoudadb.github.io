@@ -19,7 +19,7 @@ guides/            Deep functionality guides — query, schema, named queries, s
 auth/              Access — principals, policy, credentials, whoami, moving from 0.14
 clients/           Client SDKs — TypeScript, .NET, distribution
 deployment/        Deployment — Kubernetes, Helm, Docker, Windows Service, systemd
-ai/                AI agent usage — bootstrap flows, auth patterns, MCP tools
+ai/                AI agent usage — quick start, operating a server, a throwaway server
 reference/         HTTP API, CLI, declaration, plan codes
 ```
 
