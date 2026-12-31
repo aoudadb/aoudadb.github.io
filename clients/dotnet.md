@@ -375,6 +375,25 @@ Other expression functions are `Upper`, `Lower`, `Trim`, `Concat`, `Substring`, 
 `If`, `Coalesce`, `Conditional`, `DateTrunc`, `DateBin`, `DatePart`, `DateAdd`, `DateDiff` and `Now`; the arithmetic is `Add`, `Sub`, `Mul`
 and `Div`.
 
+### Nearest rows (**Freeze-1, next train**)
+
+`Source.Nearest(table, column, vector, k, alias)` is a source: the `k` rows of `table` nearest to `vector` (a `ReadOnlySpan<float>`)
+under the metric the `Float32[]` column declares, with the distance as a `Double` column (`distance`, or `.DistanceAs(name)`;
+smaller nearer). Its `.Filter(...)` — and the caller's row conditions — decide the candidates before any distance; a `.Where(...)`
+after it filters the `k` rows it answered. `.Exact()` asks for the exact top-`k`; without it the server promises `min(k, candidates)`
+candidates with their true distances, not which ones.
+
+```csharp
+var spec = Query.From(Source.Nearest("docs", "embedding", queryVector, 10).Filter(Eq(Col("tenant"), Literal("acme"))))
+    .Select(Col("id"), Col("title"), Col("distance"))
+    .OrderBy(Col("distance"))
+    .Build("shop");
+```
+
+It joins like any source, on the client and in the embedded engine alike. `.Exact()` and `.DistanceAs()` on a table source throw
+`InvalidOperationException`. A column with no `vector` declaration is refused `VECTOR_NOT_DECLARED`
+([reference](../reference/http-api.md#nearest-sources)).
+
 ### Paging
 
 A page that can be continued carries `NextCursor`, and the next request names it with `After(cursor)`. A spec **can page** when its

@@ -250,6 +250,8 @@ The member name is the query's name: `^[A-Za-z][A-Za-z0-9_.]*$`, unique in the d
 | `version` | string | none | A label the author keeps; not part of the identity |
 | `deprecatedAt`, `sunsetAt` | string, date-time | none | A deprecated name still executes and answers the `NAMED_QUERY_DEPRECATED` warning |
 
+A `spec` may read a [`nearest` source](http-api.md#nearest-sources) (**Freeze-1, next train**) with a literal `vector` and `k` (a `param` node there is `INVALID_REQUEST`); while the definition is stored, its vector column cannot be renamed, nor another column renamed to (or added with) its distance's name (`409 COLUMN_RENAME_REFERENCED`). A subscription to such a definition is refused `QUERY_STAGE_NOT_SUBSCRIBABLE`.
+
 What the `Named` surface additionally refuses in `spec` (each at its member, each at apply; generated from the code that enforces it):
 
 | Stage | Refused | Code |
@@ -258,7 +260,7 @@ What the `Named` surface additionally refuses in `spec` (each at its member, eac
 | `select` | required: a definition names its outputs (no default projection) | `NAMED_QUERY_PROJECTION_REQUIRED` |
 | `limit` | required: an integer in 1..10000, or a param whose declaration has a max in 1..10000 | `NAMED_QUERY_UNCAPPED_LIMIT` |
 | `offset` | a param offset's declaration has a max (the largest skip) | `NAMED_QUERY_UNCAPPED_LIMIT` |
-| `count` | only with one source, no group and no distinct (and, at apply, a covered partition key) | `NAMED_QUERY_COUNT_UNBOUNDED` |
+| `count` | only with one source, no group and no distinct, and not over a nearest source (and, at apply, a covered partition key) | `NAMED_QUERY_COUNT_UNBOUNDED` |
 | `orderByChoices` | at most 32 lists, no two equal | `NAMED_QUERY_ORDER_BY_CHOICES_INVALID` |
 | `params` | no parameter named as an identity (userId, sub, …, or starting _aouda): a caller never chooses another principal | `NAMED_QUERY_IDENTITY_PARAM` |
 

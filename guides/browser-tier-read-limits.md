@@ -67,6 +67,7 @@ Hand-written rationale is in the sections after this block. Do not edit the tabl
 | `offset` | a non-zero offset; the snapshot is the matching set (up to its limit) | `QUERY_STAGE_NOT_SUBSCRIBABLE` |
 | `after` | a subscription does not page | `QUERY_STAGE_NOT_SUBSCRIBABLE` |
 | `now()` | read once per query, so a standing subscription cannot keep it current | `QUERY_STAGE_NOT_SUBSCRIBABLE` |
+| `nearest` | a top-k source has no per-event answer (ADR 0090 D-5) | `QUERY_STAGE_NOT_SUBSCRIBABLE` |
 
 ### Data-plane route allowlist
 

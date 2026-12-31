@@ -1103,7 +1103,8 @@ What a [query spec](#post-apidatabasesdbquery) — on `POST …/query`, the bran
 |------|-------------|-------------|
 | `VECTOR_COLUMN_UNSUPPORTED` | 400 | A `Vector` or `MdVector` column is declared where no vector call could use it: on an edge table (an edge-table create, or `POST …/tables/{name}/columns` on one — once an edge was buffered, every read of such a table failed), by `POST …/tables/{name}/columns` on any table (no add-column carries a vector configuration), or by `POST …/tables` (whose request carries none either). The `error` starts with the code and names the table and the column. Nothing is changed. Create a vector column with its table and its configuration: [`POST …/tables/{name}:create-vector-column`](#post-apidatabasesdbtablesnamecreate-vector-column), or a schema document's `vector` / `mdVector`. Before, each was accepted and made a column that could hold no vector. |
 | `VECTOR_DIMENSION_MISMATCH` | 400 | (**Freeze-1, next train**) A value written to a `Float32[]` column with a `vector` declaration has another number of elements than its `dimensions`. The `error` starts with the code and names the row, the column and both lengths. Every write refuses it: `POST …/rows`, `PATCH …/rows`, a batch, an upsert, a named mutation, a `stream_rows` frame (its `error` frame's `code`), a bulk load's `:append` (the frame whole). Nothing is written. Send exactly `dimensions` elements, or `null` for a row with no vector. |
-| `VECTOR_ZERO_UNDER_COSINE` | 400 | (**Freeze-1, next train**) An all-zero value written to a column whose `vector` declaration's metric is `cosine`: it has no direction, so no cosine distance. Refused by every write, as `VECTOR_DIMENSION_MISMATCH`; nothing is written. Write `null` for a row with no vector. |
+| `VECTOR_ZERO_UNDER_COSINE` | 400 | (**Freeze-1, next train**) An all-zero value written to a column whose `vector` declaration's metric is `cosine`: it has no direction, so no cosine distance. Refused by every write, as `VECTOR_DIMENSION_MISMATCH`; nothing is written. Write `null` for a row with no vector. A [nearest source](#nearest-sources)'s all-zero query vector under `cosine` too, at `/…/nearest/vector` (**Freeze-1, next train**) |
+| `VECTOR_NOT_DECLARED` | 400 | (**Freeze-1, next train**) A query's [nearest source](#nearest-sources) names a column that is not a `Float32[]` column with a `vector` declaration (another type, or a `Float32[]` with none); `path` is `/…/nearest/column`. Nothing is read. Search a declared vector column. |
 | `TABLE_NOT_FOUND` | 404 | The specified table does not exist — a join's table included. Also a read whose table was dropped after its name was resolved and before it was read, on every read route — `/query`, a named query, the graph and vector routes and a subscribe's snapshot (an `error` message with this code) — with `details` "The table was dropped while this read was starting; nothing was read.". A read that had already started reads the table to its end: a `DROP TABLE` keeps the files a running read holds until it is done, on the primary and on a replica that replays the drop |
 | `COLUMN_NOT_FOUND` | 404 / 400 | The specified column does not exist: `404` on a column route (`PATCH` / `DELETE …/tables/{name}/columns/{column}`), `400` when a read (`/query`, a join's key, a named query's column — execute, batch and a batch slot alike) or a `rows/batch` operation names a column the table does not have (a column found missing while a batch operation runs, with the `failedOperation` line) |
 | `FILE_FORMAT_REFUSED` | 503 | A table cannot be read or written because one of its files is of another version or is damaged: the answer names the file (`Table <id> cannot be read: FILE_FORMAT_REFUSED: found=<n> expected=<m> file=<name>.`; the path is not shown), is `503` with **no `Retry-After`** (a retry meets the same file), and stays until the directory is restored from a backup or opened by the build that wrote it ([Upgrading](../guides/upgrading.md#other-refusals)). The server has not changed anything. Before, such a table answered `500 INTERNAL_ERROR` with the refusal in `details` |
@@ -1918,12 +1919,65 @@ A server whose `Aouda:Query:MaxResultRows` is set to a positive value below 1000
 | `as` | string | The source's alias, `^[A-Za-z_][A-Za-z0-9_]{0,63}$` (no dot). Default: the table's name. Unique among the query's sources, compared ignoring case (`QUERY_SOURCE_ALIAS_DUPLICATE`), matched exactly. The same table twice is two sources with two aliases |
 | `filter` | `Expr` of type `Bool` | A predicate on this source alone, applied **before** any join. On the null-supplying side of an outer join it removes rows from the side, not from the result |
 | `crossPartitionAccess` | boolean | Waives the [partition guard](#the-partition-guard) for this source only. Default `false` |
-| `query`, `nearest`, `search`, `traverse`, `ref` | — | **Reserved** source kinds (`QUERY_FEATURE_RESERVED`) |
+| `nearest` | object | (**Freeze-1, next train**) A vector search over a table: [Nearest sources](#nearest-sources) |
+| `query`, `search`, `traverse`, `ref` | — | **Reserved** source kinds (`QUERY_FEATURE_RESERVED`). `search` is read with its reserved members `k` (integer), `match` (`"all"` or `"any"`; any other string `400 INVALID_REQUEST`) and `scoreAs` (1..128 characters), and refused as reserved whatever they hold (**Freeze-1, next train**) |
+
+**Nearest sources.** (**Freeze-1, next train**)
+{: #nearest-sources}
+
+`{"nearest": {"table", "column", "vector", "k", "exact"?, "distanceAs"?}, "as"?, "filter"?, "crossPartitionAccess"?}` reads the `k` rows of
+`table` nearest to `vector` under the metric `column` declares — a `Float32[]` column with a
+[`vector` declaration](#a-float32-columns-vector-declaration). It is a source like a table source: `from`, or a join's `source`.
+
+| Member | Type | Required | Rule | Refusal |
+|---|---|---|---|---|
+| `table` | string | yes | A table, by its exact name. A materialized result's columns carry no `vector` declaration, so a `nearest` over a result is `400 VECTOR_NOT_DECLARED` (at `/…/nearest/column`) | `404 TABLE_NOT_FOUND` at `/…/nearest/table`; a result being rebuilt `409 MATERIALIZED_QUERY_RESULT_SCHEMA_STALE`, one in `Building` / `Error` `409 MQ_NOT_READY`, at the same path |
+| `column` | string | yes | A `Float32[]` column with a `vector` declaration, by its exact name | `400 COLUMN_NOT_FOUND`; any other column (another type, or a `Float32[]` with no declaration) `400 VECTOR_NOT_DECLARED`, at `/…/nearest/column` |
+| `vector` | array of numbers, at least one | yes | Exactly the declaration's `dimensions` elements, each rounded **once** from its JSON text to the nearest `Float32` (as a written value is); not all zero under `cosine` | another length `400 VECTOR_DIMENSION_MISMATCH` at `/…/nearest/vector` (naming both lengths); an element past `Float32`'s range `400 QUERY_EXPR_TYPE` at `/…/nearest/vector/<i>`; all zero under `cosine` `400 VECTOR_ZERO_UNDER_COSINE`; a `param` node `400 INVALID_REQUEST` |
+| `k` | integer | yes | 1 … 10 000; refused outside it, never capped | `400 QUERY_LIMIT_OUT_OF_RANGE` at `/…/nearest/k` |
+| `exact` | boolean | no, default `false` | `true`: the exact top-`k` of the candidates. `false`: the approximate contract — still `min(k, candidates)` rows, every one a candidate, each with its true distance; *which* candidates may differ from `true`'s. Today both values answer the exact top-`k`; a later release may make `false` approximate without notice | `400 INVALID_REQUEST` when not a boolean |
+| `distanceAs` | string, 1..128 | no, default `distance` | The distance column's name; equal, ignoring case, to no column of the table | `400 QUERY_OUTPUT_NAME_DUPLICATE` at `/…/nearest/distanceAs` |
+
+Any other member is `400 REQUEST_MEMBER_UNKNOWN` at it — `metric` included: the metric is the column's.
+
+- **Candidates (a pre-filter).** The rows of `table` that the caller's row conditions on it admit, **and** that the source's `filter` holds
+  true, **and** whose `column` is not null. They are decided in the scan, before any distance, so the answer holds `k` rows whenever `k`
+  candidates exist — a row the caller may not read never takes a place. A `where` after the source filters its `k` rows afterwards
+  (a **post-filter**, which can leave fewer than `k`): put a condition in `filter` to filter first. The [partition guard](#the-partition-guard)
+  reads the source's `filter` only.
+- **The distance.** A `Double`, smaller nearer, after the table's columns (the default `select` ends with it): `l2` the **squared** Euclidean
+  distance `Σ (qᵢ − vᵢ)²`; `cosine` `1 − (q·v) / (|q| |v|)`; `dot` the **negated** inner product `−q·v`. It is computed in double precision
+  from the `Float32` elements, so it is finite for every pair of finite vectors; its last bits are not a contract across releases.
+- **Order.** The source has none of its own: order by the distance (`"orderBy": [{"expr": {"type": "colRef", "col": "distance"}}]`). The `k`-th
+  place is decided by the table's primary key ascending (a keyless table: the row's position in the read).
+- **Pages.** A spec over a `nearest` source pages with `after` like any other (ordered, over a `Strict`-keyed table). Each page is its own
+  read of its own top-`k`: a row inserted nearer between two pages is not shown later and takes a place of the top-`k`.
+- **Surfaces.** `/query`, the embedded engine and [named queries](../guides/named-queries.md) (a literal `vector` and `k`; a definition
+  with `count` over it is refused `NAMED_QUERY_COUNT_UNBOUNDED`). A subscription refuses it `QUERY_STAGE_NOT_SUBSCRIBABLE`, a materialized
+  query `400 QUERY_SHAPE_NOT_MAINTAINABLE`, the branch route `400 QUERY_STAGE_INVALID` — each at `/…/from/nearest` (a subscription to a named query over it, at `/name`). It is never routed
+  to a materialized result.
+- **Stored definitions.** While a named query searches a column, renaming the column, or renaming another column **to** its
+  distance's name (or adding a column so named, any case), is refused `409 COLUMN_RENAME_REFERENCED`, naming the query. Dropping the
+  column is not refused, as dropping a column a named query's expression names is not: the query then answers `400 COLUMN_NOT_FOUND`.
+
+Example — the five documents nearest to a query vector, among tenant `acme`'s:
+
+```json
+{
+  "database": "shop",
+  "from": {
+    "nearest": { "table": "docs", "column": "embedding", "vector": [0.12, -0.4, 0.33], "k": 5 },
+    "filter": { "type": "call", "fn": "eq", "args": [{ "type": "colRef", "col": "tenant" }, { "type": "literal", "value": "acme" }] }
+  },
+  "select": [{ "expr": { "type": "colRef", "col": "id" } }, { "expr": { "type": "colRef", "col": "title" } }, { "expr": { "type": "colRef", "col": "distance" } }],
+  "orderBy": [{ "expr": { "type": "colRef", "col": "distance" } }]
+}
+```
 
 **The partition guard.**
 {: #the-partition-guard}
 
-A source that is a partitioned table needs every partition-key column constrained by `eq` or `in` in the source's own predicates — its `filter`, and the `where` conjuncts that name that source alone — or `"crossPartitionAccess": true` on that source (the caller's row rule is not a filter the caller wrote and does not satisfy it): without either, the read is refused `400 PARTITION_FILTER_REQUIRED` with `path` at the source (`/from`, `/joins/0/source`). The guard is applied **per source** — a joined source is guarded as the first one is ([partition-filter rule](../guides/partitioning.md#partition-filter-rule-p40)). It is a **cost waiver and nothing else**: it never widens what the caller sees. A caller whose `read` statement has a `where` sees exactly the rows it admits, with the flag or without; one with no `read` statement on the table is still refused. The flag is honoured on the admin listener only; the data-plane listener serves no ad hoc spec, and on a named query's call it is ignored there (**BL-1227, 0.9.0**; [browser-tier rule](../guides/browser-tier-read-limits.md#crosspartitionaccess-on-the-data-plane-listener)).
+A source that is a partitioned table needs every partition-key column constrained by `eq` or `in` in the source's own predicates — its `filter`, and the `where` conjuncts that name that source alone (a [`nearest` source](#nearest-sources): its `filter` alone, since `where` runs after it) — or `"crossPartitionAccess": true` on that source (the caller's row rule is not a filter the caller wrote and does not satisfy it): without either, the read is refused `400 PARTITION_FILTER_REQUIRED` with `path` at the source (`/from`, `/joins/0/source`). The guard is applied **per source** — a joined source is guarded as the first one is ([partition-filter rule](../guides/partitioning.md#partition-filter-rule-p40)). It is a **cost waiver and nothing else**: it never widens what the caller sees. A caller whose `read` statement has a `where` sees exactly the rows it admits, with the flag or without; one with no `read` statement on the table is still refused. The flag is honoured on the admin listener only; the data-plane listener serves no ad hoc spec, and on a named query's call it is ignored there (**BL-1227, 0.9.0**; [browser-tier rule](../guides/browser-tier-read-limits.md#crosspartitionaccess-on-the-data-plane-listener)).
 
 <!-- golden: cross-partition-access -->
 ```json
@@ -2010,7 +2064,7 @@ One predicate, `in` over strings without regard to case:
 | `dateDiff` | 3: *literal* unit, start, end | Int64 |
 | `now` | 0 | Timestamp: the server's UTC clock, read **once per query** |
 
-Units: `millisecond`, `second`, `minute`, `hour`, `day`, `week`, `month`, `quarter`, `year` (`dateBin`: `millisecond` to `week`). Parts: `year`, `quarter`, `month`, `week`, `day`, `dayOfWeek`, `dayOfYear`, `hour`, `minute`, `second`, `millisecond`. Weeks are ISO weeks, from Monday. Every date function works in UTC; a third argument naming a zone is reserved. `arrayContains`, `arrayLength`, `element` and window-function names are reserved (`QUERY_FEATURE_RESERVED`).
+Units: `millisecond`, `second`, `minute`, `hour`, `day`, `week`, `month`, `quarter`, `year` (`dateBin`: `millisecond` to `week`). Parts: `year`, `quarter`, `month`, `week`, `day`, `dayOfWeek`, `dayOfYear`, `hour`, `minute`, `second`, `millisecond`. Weeks are ISO weeks, from Monday. Every date function works in UTC; a third argument naming a zone is reserved. `arrayContains`, `arrayLength`, `element`, window-function names and `textMatch` (full-text search's predicate, (**Freeze-1, next train**)) are reserved (`QUERY_FEATURE_RESERVED`).
 
 **Values and types.** A literal or a parameter takes the type of what it meets: `"2026-11-30T00:00:00Z"` compared with a `Timestamp` column is a `Timestamp`, `"12.50"` or `12.50` compared with a `Decimal(18,2)` column is a decimal. A `Timestamp` literal is ISO-8601 text (any offset; none means UTC), a `Date` is `yyyy-MM-dd`; text that is no time of its column's type is `400 QUERY_EXPR_TYPE` naming it. A literal with no typed operand is an `Int64` (an integral number), a `Double` (any other number), a `String` or a `Bool`. In a float context the strings `"NaN"`, `"Infinity"` and `"-Infinity"` are accepted. Arithmetic on two integers is `Int64` (an overflow is null), with a `Double` is `Double`, with a decimal is `Decimal(38,s)`; types that never compare are `QUERY_EXPR_TYPE`. Integers compare exactly at any width; strings by Unicode code point (ordinal, case-sensitive: `"Z"` sorts before `"a"`); `Guid` and `Bool` by equality only. A float compares in the order the sort uses: `NaN` equals `NaN` and is greater than every number.
 
@@ -5015,6 +5069,7 @@ A `Vector` or `MdVector` column is refused `400 VECTOR_COLUMN_UNSUPPORTED`, noth
 no vector configuration, and such a column could hold no vector. Make a vector table with `POST …/tables/{name}:create-vector-column`, or a
 schema document's `vector` / `mdVector`.
 
+<a id="a-float32-columns-vector-declaration"></a>
 (**Freeze-1, next train**) **A vector is a `Float32[]` column with a `vector` declaration**: `{ "name": "embedding", "type": "Float32[]",
 "isNullable": true, "vector": { "dimensions": 768, "metric": "cosine" } }`. `dimensions` (1 to 65,536) is the length of every value of
 the column; `metric` — `l2` (squared Euclidean), `cosine` (1 − cos) or `dot` (the negated inner product), spelled exactly — is the
@@ -6299,6 +6354,11 @@ A vector insert waits for its table's (else its database's) **write concern** as
 and answers `writeConcernStatus` or `504 WRITE_CONCERN_TIMEOUT` the same way.
 
 #### `POST /api/databases/{db}/tables/{name}/vectors/{column}:nearest`
+
+(**Freeze-1, next train**) A query's [nearest source](#nearest-sources) searches a `Float32[]` column with a `vector` declaration through `/query`, the
+embedded engine and named queries — pre-filtered by the caller's row conditions and a `filter`, with the table's columns beside the
+distance. This route searches a `Vector` column and is removed before 1.0.
+
 
 Approximate nearest neighbours of `queryEmbedding` (its length is the column's `dimensions`): up to `k` (> 0) hits, nearest first.
 The answer is column arrays: `rowKeys[i]` is at `distances[i]` (**Lead S12, 0.6.0; breaking**: it was
