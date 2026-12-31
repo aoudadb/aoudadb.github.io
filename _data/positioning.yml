@@ -87,8 +87,8 @@ claims:
       derived from the host, and keeping only recent rows is one declaration on the table.
     limit: >-
       There are no secondary indexes: a filter on a column that is neither the key nor the clustering column is a scan that skips row
-      groups by their minimum and maximum. Before 1.0 a release may change the data format, and data then moves by a dump and a load,
-      not an upgrade in place.
+      groups by their minimum and maximum. Before 1.0 a release may change the data format, and data then moves by a dump and a load
+      where the new release reads the old one's dump (0.20 does not read 0.19's), not by an upgrade in place.
     evidence:
       - { text: "every derived default", url: "/guides/defaults-reference/" }
       - { text: "how a query runs", url: "/guides/query/#how-a-query-runs" }

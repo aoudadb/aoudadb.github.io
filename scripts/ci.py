@@ -6,6 +6,7 @@ scripts/ci.sh calls it; the pull-request workflow (prepared in aouda's tools/ci/
 
 - the Jekyll build into a scratch directory (`bundle exec jekyll build`), then check-anchors.py over what it wrote;
 - check-positioning.py: _data/positioning.yml against its own rules, and index.md, llms.txt and llms-full.txt against it;
+- check-compare.py: every statement of _data/compare.yml about another product has its source (offline; --fetch is run by hand);
 - check-removed-concepts.py, check-code-fences.py (and with --base its half that reads what a page lost since REF),
   check-declaration-examples.py;
 - check-next-train.py when an aouda checkout is there (--aouda, or the sibling it finds): it reads aouda's changelog, and aouda is
@@ -67,6 +68,7 @@ def checks(base=None, aouda=None, site=None, build=True, py=None):
     else:
         out.append(("jekyll-build", None, "not run (--no-build); check-anchors needs it, and check-positioning reads only the data file"))
         out.append(("check-positioning", [py, os.path.join(HERE, "check-positioning.py"), "--root", ROOT]))
+    out.append(("check-compare", [py, os.path.join(HERE, "check-compare.py"), "--root", ROOT]))
     out.append(("check-removed-concepts", [py, os.path.join(HERE, "check-removed-concepts.py"), "--root", ROOT]))
     out.append(("check-code-fences", [py, os.path.join(HERE, "check-code-fences.py"), "--root", ROOT] + (["--base", base] if base else [])))
     out.append(("check-declaration-examples", [py, os.path.join(HERE, "check-declaration-examples.py"), "--root", ROOT]))

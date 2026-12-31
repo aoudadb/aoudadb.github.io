@@ -85,8 +85,8 @@ If you do nothing except install artifacts:
 
 - BSL + MIT base files exist at repository root (`LICENSE`, `LICENSE-MIT`).
 - Package-level licensing metadata is wired in current packable projects:
-  - BSL-style package license file usage in `Aouda.Embedded`.
-  - MIT license expression usage in `Aouda.Abstractions`, `Aouda.Client`, `Aouda.Cli`, `Aouda.Testing`.
+  - BSL-style package license file usage in `Aouda.Embedded` and in `Aouda.Cli`, the `aouda` tool, which carries the engine.
+  - MIT license expression usage in `Aouda.Abstractions`, `Aouda.Client`, `Aouda.Client.Extensions.DependencyInjection`, `Aouda.Testing`.
   - TypeScript package declares `"license": "MIT"`.
 - Multi-artifact distribution paths are implemented:
   - NuGet packages: `Aouda.Embedded`, `Aouda.Abstractions`, `Aouda.Client`, `Aouda.Testing`.
@@ -109,7 +109,6 @@ If you do nothing except install artifacts:
 ### Reserved / not yet wired
 
 - Current code snapshot does not expose a public `Aouda.CreateClient()` + `AoudaMode` auto-select surface in `src/Aouda.Embedded`.
-- No Docker image distribution flow is implemented in this repo snapshot.
 - No first-class HTTP API for artifact publishing/release management exists.
 
 Implementation drift note:
@@ -120,10 +119,10 @@ Implementation drift note:
 | Capability | Implemented | Partial | Missing | Primary evidence | Notes |
 |---|---|---|---|---|---|
 | Root license artifacts (`LICENSE`, `LICENSE-MIT`) | Yes | No | No | Root license files + P11 C1 report | Canonical legal text exists in-repo |
-| BSL metadata for engine-side distributables | Yes | No | No | `Aouda.Embedded.csproj`, `Aouda.Server.csproj` | Uses package license file wiring pattern |
-| MIT metadata for client/tooling packages | Yes | No | No | `Aouda.Abstractions.csproj`, `Aouda.Client.csproj`, `Aouda.Cli.csproj`, `Aouda.Testing.csproj`, `aouda-client-ts/package.json` | Mixed NuGet license expression + npm license field |
+| BSL metadata for engine-side distributables | Yes | No | No | `Aouda.Embedded.csproj`, `Aouda.Server.csproj` (which packs `Aouda.Cli`) | Uses package license file wiring pattern |
+| MIT metadata for client/tooling packages | Yes | No | No | `Aouda.Abstractions.csproj`, `Aouda.Client.csproj`, `Aouda.Testing.csproj`, `aouda-client-ts/package.json` | Mixed NuGet license expression + npm license field |
 | NuGet package distribution for embedded/server clients | Yes | No | No | csproj `PackageId` + README docs + task reports | Pre-release versioning, packaging operationally present |
-| dotnet global tool distribution (`aouda`) | Yes | No | No | `Aouda.Cli.csproj`, `Program.cs` | `PackAsTool=true`, `ToolCommandName=aouda` |
+| dotnet global tool distribution (`aouda`) | Yes | No | No | `Aouda.Server.csproj` | `PackAsTool=true`, `ToolCommandName=aouda` |
 | npm distribution for TypeScript client | Yes | No | No | `aouda-client-ts/package.json` | Build outputs mapped through `dist` exports |
 | `aouda dev` runtime distribution entry point | Yes | No | No | `Program.cs`, `DevCommand.cs`, `DevServerHost.cs`, CLI tests | Provides local server for polyglot use |
 | Embedded zero-setup open/create distribution path | Yes | No | No | `AoudaEmbedded.cs`, embedded tests | Supports ephemeral + persistent open patterns |
@@ -134,8 +133,8 @@ Implementation drift note:
 ## 2.7 Core concepts and mental model
 
 - Artifact class:
-  - **Engine-inclusive** package/tool: ships runtime engine behavior (`Aouda.Embedded`, server-hosted flows).
-  - **Thin client/tooling** package: API/transport/testing convenience (`Aouda.Abstractions`, `Aouda.Client`, `@aouda/client`, `Aouda.Testing`, `Aouda.Cli`).
+  - **Engine-inclusive** package/tool: ships runtime engine behavior (`Aouda.Embedded`, `Aouda.Cli`, server-hosted flows).
+  - **Thin client/tooling** package: API/transport/testing convenience (`Aouda.Abstractions`, `Aouda.Client`, `@aouda/client`, `Aouda.Testing`).
 - License posture:
   - **BSL-oriented** for core engine/server surfaces.
   - **MIT** for client/tooling adoption surfaces.
@@ -168,7 +167,7 @@ Key implementation anchors:
   - `src/Aouda.Embedded/Aouda.Embedded.csproj`
   - `src/Aouda.Abstractions/Aouda.Abstractions.csproj`
   - `src/Aouda.Client/Aouda.Client.csproj`
-  - `src/Aouda.Cli/Aouda.Cli.csproj`
+  - `src/Aouda.Server/Aouda.Server.csproj` (the server, and the `Aouda.Cli` package)
   - `src/Aouda.Testing/Aouda.Testing.csproj`
   - `aouda-client-ts/package.json`
 - Runtime entry points:
@@ -264,11 +263,11 @@ This section includes both runtime distribution settings and package/build metad
 |---|---|---|---|---|---|
 | `PackageId` | string | per project | non-empty | packable `.csproj` | Artifact identity on NuGet |
 | `Version` | string | the release's version | semver-like | packable `.csproj` | Overridable at pack time |
-| `PackageLicenseExpression` | string | varies | SPDX expression | `.csproj` | Used by MIT packages (`Aouda.Abstractions`, `Aouda.Client`, `Aouda.Cli`, `Aouda.Testing`) |
-| `PackageLicenseFile` | string | varies | package-relative file | `.csproj` | Used by BSL-oriented packages (`Aouda.Embedded`, server metadata) |
+| `PackageLicenseExpression` | string | varies | SPDX expression | `.csproj` | Used by MIT packages (`Aouda.Abstractions`, `Aouda.Client`, `Aouda.Testing`) |
+| `PackageLicenseFile` | string | varies | package-relative file | `.csproj` | Used by BSL-oriented packages (`Aouda.Embedded`, `Aouda.Cli`, server metadata) |
 | `PackageReadmeFile` | string | varies | package-relative file | `.csproj` | Enables NuGet package README |
-| `PackAsTool` | bool | `true` only in CLI | true/false | `Aouda.Cli.csproj` | Marks package as dotnet global tool |
-| `ToolCommandName` | string | `aouda` | command name | `Aouda.Cli.csproj` | Runtime command exposed to users |
+| `PackAsTool` | bool | `true` only in CLI | true/false | `Aouda.Server.csproj` | Marks package as dotnet global tool |
+| `ToolCommandName` | string | `aouda` | command name | `Aouda.Server.csproj` | Runtime command exposed to users |
 | `AOUDA_DATA_PATH` | string | unset | path | env vars (embedded) | Drives embedded persistence path for no-args open |
 | `AOUDA_DATABASE` | string | `"default"` logical fallback | non-empty | env vars (embedded + CLI schema flows) | DB naming overlay |
 | `AOUDA_SERVER` / `AOUDA_URL` | string | unset | URL | CLI schema flows | Used by schema command context |
@@ -384,7 +383,6 @@ Common mistake: assuming schema commands can run without server/database context
 |---|---|---|---|---|
 | Unified `CreateClient` auto mode | No public `Aouda.CreateClient` + mode enum in current `src/Aouda.Embedded` | Use explicit `AoudaEmbedded` or `AoudaClient` constructors | P11 follow-up / reconciliation work | High |
 | Lightweight client package without engine internals | `Aouda.Abstractions` currently embeds multiple engine DLLs | Accept current package, monitor footprint | — | High |
-| First-class Docker distribution | No Docker image/build pipeline | Run via dotnet CLI or server project | Future distribution tasks | Medium |
 | Formal release/publish automation contract | No documented canonical CI publish workflow in this functionality doc yet | Manual `dotnet pack` / `dotnet nuget push` / npm publish practices | Future release engineering tasks | Medium |
 
 ## 2.12 Scenario playbooks (minimum three)

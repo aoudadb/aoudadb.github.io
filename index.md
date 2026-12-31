@@ -12,7 +12,7 @@ description: "The application database an AI agent can build on and run without 
 
 > **Early access.** {{ p.early_access.status }} {% if site.early_access_contact and site.early_access_contact != "" %}{{ p.early_access.ask }} {% if site.early_access_contact contains "@" %}[{{ site.early_access_contact }}](mailto:{{ site.early_access_contact }}){% else %}<{{ site.early_access_contact }}>{% endif %}.{% else %}{{ p.early_access.no_contact }}{% endif %}
 
-[Quick start](#install-and-run-in-60-seconds) · [Build an app](guides/build-apps.md) · [Where to start](#where-to-start) · for AI agents: [llms.txt]({{ "/llms.txt" | relative_url }})
+[Quick start](#install-and-run-in-60-seconds) · [Build an app](guides/build-apps.md) · [Compare](compare.md) · [Where to start](#where-to-start) · for AI agents: [llms.txt]({{ "/llms.txt" | relative_url }})
 
 ---
 
