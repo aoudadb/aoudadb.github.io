@@ -448,7 +448,7 @@ refused key (401 / 403) has the authentication envelope instead, and a `507 DISK
 
 | Symptom | Code and status | What to do |
 |---|---|---|
-| A backup, restore or prune is already running | `BACKUP_IN_PROGRESS` 409 | Wait, then retry |
+| A backup, restore or prune is already running; or a database the restore names is still being dropped after the restore's 30 s wait (**Freeze-1, next train**) | `BACKUP_IN_PROGRESS` 409 | Wait, then retry |
 | The backup could not take its fence | `BACKUP_FENCE_TIMEOUT` 503 | Retry; a less loaded server takes it |
 | A buffer could not be sealed for the backup | `BACKUP_BUFFERS_UNSEALED` 503 | Retry |
 | A branch could not be captured | `BACKUP_BRANCH_UNAVAILABLE` 409 | Repair or delete the branch the message names, retry |
