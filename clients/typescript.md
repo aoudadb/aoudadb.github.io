@@ -2876,8 +2876,8 @@ snapshot event names (`snapshot.stream`) and the last version seen — or `undef
 continue from there: `client.query(...).subscribe({ resumeFrom: saved })` (and `namedQueries.subscribe(name, args, { resumeFrom: saved })`). It used to be
 a number (`resumeFrom: 41`), which no longer compiles.
 Subscription ids are stable for the life of the `Subscription` object and are reused across
-reconnects, which is what the server expects — see [the `id`
-contract](../reference/http-api.md#subscribe).
+reconnects, which is what the server expects — see
+[the `id` contract](../reference/http-api.md#subscribe).
 
 > **Fixed in 0.1.25 (`BL-635`), released 2026-09-23.** Before that release `connect()` was not idempotent:
 > each subscription's start opened its **own** socket, orphaning the previous one — still open,

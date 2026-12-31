@@ -1,9 +1,11 @@
 # Aouda Docs
 
-This repository is the **canonical public documentation** for [Aouda](https://github.com/aoudadb) — a columnar database engine for .NET with a TypeScript client SDK.
+This repository is the **canonical public documentation** for [Aouda](https://github.com/aoudadb), the application database an AI agent can build on and run without a DBA.
+
+**What Aouda is, what it claims and where each claim stops is written once, in [`_data/positioning.yml`](_data/positioning.yml).** `index.md` and `llms.txt` render from it, and a page that needs the story, a claim or a headline number quotes it. `scripts/check-positioning.py` (in `scripts/ci.sh`) fails on a page that drifts, a claim with no limit or evidence, and a number with no measurement behind it.
 
 **Published site:** https://aoudadb.github.io/  
-**AI agent index:** https://aoudadb.github.io/llms.txt
+**AI agent index:** https://aoudadb.github.io/llms.txt (short), https://aoudadb.github.io/llms-full.txt (the pages in one file, built by `_plugins/llms_full.rb`)
 
 End users and third-party clients have **no other internet source of truth** besides this site, the live HTTP API, and the published SDKs (`@aouda/client`, `Aouda.Client`). Engine-repo `docs/dev/` and ADRs are **implementer-facing**. When docs and code disagree, **code and tests win** and this site must be updated.
 

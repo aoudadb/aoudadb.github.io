@@ -1,12 +1,41 @@
 ---
 title: "Home"
 nav_order: 0
-description: "Aouda — columnar database engine for .NET with TypeScript client SDK"
+description: "The application database an AI agent can build on and run without a DBA"
+---
+{% assign p = site.data.positioning %}
+# Aouda
+
+{{ p.paragraph }}
+
+{{ p.kind }}
+
+> **Early access.** {{ p.early_access.status }} {% if site.early_access_contact and site.early_access_contact != "" %}{{ p.early_access.ask }} {% if site.early_access_contact contains "@" %}[{{ site.early_access_contact }}](mailto:{{ site.early_access_contact }}){% else %}<{{ site.early_access_contact }}>{% endif %}.{% else %}{{ p.early_access.no_contact }}{% endif %}
+
+[Quick start](#install-and-run-in-60-seconds) · [Build an app](guides/build-apps.md) · [Where to start](#where-to-start) · for AI agents: [llms.txt]({{ "/llms.txt" | relative_url }})
+
 ---
 
-# Aouda Documentation
+## What Aouda claims, and where each claim stops
 
-Aouda is a **columnar database engine** for .NET with a TypeScript client SDK. It runs embedded in your process (like SQLite) or as a standalone server (like PostgreSQL). You control what stays in memory — declare a per-table residency target in bytes, rows or a predicate, and the engine converges on it inside a hard process-wide ceiling it will not exceed. From fully in-memory sub-millisecond access to terabytes on disk with only active partitions loaded. And you can see what it did: reserved bytes by activity and by table, split by where they live.
+{% for c in p.claims %}
+### {{ c.area }}
+{: #{{ c.id }} }
+
+{{ c.claim }}
+{% for n in c.numbers %}{% if n.value %}
+**{{ n.value }} {{ n.unit }}** {{ n.label }} ({{ n.version }}).
+{% endif %}{% endfor %}
+**Limit.** {{ c.limit }}
+
+**Read:** {% for e in c.evidence %}[{{ e.text }}]({{ e.url | relative_url }}){% unless forloop.last %} · {% endunless %}{% endfor %}
+
+{% endfor %}
+**Not today.**
+
+{% for l in p.not_today %}- {{ l }}
+{% endfor %}
+{{ p.licence }}
 
 ---
 
@@ -187,22 +216,6 @@ The compose file takes one declaration: an operator in a declaration file, `aoud
 
 ---
 
-## What Aouda gives you
-
-| Capability | Detail |
-|---|---|
-| **Columnar storage** | Data stored column-by-column — analytical queries only read the columns they need |
-| **Configurable memory residency** | Hot data in raw arrays for sub-ms access; cold data compressed on disk, loaded on demand |
-| **Schema-on-write** | Tables and columns created automatically on first insert — no upfront design required |
-| **Zero index management** | Zone maps, bloom filters, and sparse primary indexes maintained automatically |
-| **Dual deployment** | Embedded (in-process, no network) or server (HTTP, multi-client, multi-language) |
-| **Two-layer auth** | Server auth (who can connect) + Application auth (your app's end users) — independent systems |
-| **Named queries** | Server-authored, name-identified read/write contracts for browsers; optional data-plane listener; a changed query is a reviewable schema diff |
-| **Freshness** | One consistency token per write; replica reads wait or error instead of returning a stale answer; declared `freshness` on named-query aliases |
-| **AI-native** | `aouda start` starts with defaults; structured errors include a `suggestion` field explaining what to do next; schema inference from POCO types |
-
----
-
 ## Where to start
 
 **Building an application on Aouda? Start here.**
@@ -212,13 +225,13 @@ The compose file takes one declaration: an operator in a declaration file, `aoud
 → [Getting Started](getting-started/index.md) — embedded mode, server mode, data operations, schema, and auth
 
 **Using the .NET client?**
-→ [.NET Client](clients/dotnet.md) — connecting, queries, inserts, bulk load, column batches (**Lead S13, 0.6.0**), retries
+→ [.NET Client](clients/dotnet.md) — connecting, queries, inserts, bulk load, column batches, retries
 
 **Using the TypeScript client?**
-→ [TypeScript Client](clients/typescript.md) — query builder, typed queries, auth, MCP tools
+→ [TypeScript Client](clients/typescript.md) — query builder, typed queries, subscriptions, auth
 
 **Exposing Aouda to a browser or SPA?**
-→ [Direct client access](guides/direct-client-access.md) — no key in the browser. `anonymous`'s statements are what it may run ([Access](auth/index.md), **BL-1464, 0.16.0**).
+→ [Direct client access](guides/direct-client-access.md) — no key in the browser. `anonymous`'s statements are what it may run ([Access](auth/index.md)).
 
 **Reading from a replica without losing your write?**
 → [Freshness and replica consistency](guides/freshness.md) — token, `AtLeast`, alias budgets, honest caveats.
@@ -227,7 +240,7 @@ The compose file takes one declaration: an operator in a declaration file, `aoud
 → [Adopting Aouda](guides/adoption.md) — target architecture, which hops to delete, migration order, and where the SDKs lag the engine.
 
 **Setting up authentication?**
-→ [Access](auth/index.md) — principals, statements and `aouda_` keys (**BL-1464, 0.16.0**). First run: [Authentication](getting-started/auth.md).
+→ [Access](auth/index.md) — principals, statements and `aouda_` keys. First run: [Authentication](getting-started/auth.md).
 
 **Deploying to production?**
 → [Deployment](deployment/index.md) — Kubernetes, Helm, Docker, Windows Service, systemd
@@ -245,9 +258,10 @@ Aouda has **two deployment modes** — the database engine is the same in both:
 - **Embedded** — engine runs inside your process, direct API calls, no network, ideal for tests, tools, and single-process apps
 - **Server** — standalone HTTP server, multiple clients, .NET + TypeScript + HTTP, Studio management console
 
-Aouda has **two independent auth systems**:
+Three concepts decide every request to a server ([Access](auth/index.md)):
 
-- **Server auth** — controls which services and developers can connect to the Aouda server (like PostgreSQL roles)
-- **Application auth** — provides signup/signin/JWT for your app's end users (like Supabase Auth or Auth0)
+- **Principal** — who is acting: a person, a service, an AI agent, or an anonymous browser
+- **Policy** — what that principal may do: statements of an action, a resource and an optional row condition
+- **Credential** — the proof of who is acting; it can narrow the policy and never widen it
 
-Either can be used independently, together, or not at all.
+**Tables are declared.** A schema file says which tables exist and `aouda plan` checks it. The embedded engine also creates a table from its first insert by default; a server does so only when [inference is turned on](guides/schema.md#23-defaults-and-zero-config-behavior).
