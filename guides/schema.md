@@ -17,7 +17,6 @@ If your question is "How do I manage schema safely right now?":
 
 If your question is "What is shipped vs planned?":
 - `2.4 Availability status`
-- `2.5 Phase coverage matrix`
 - `2.6 Capability coverage matrix`
 - `2.11 API and CLI coverage reference` (including missing API matrix)
 - `2.18 Known gaps and undone work`
@@ -50,7 +49,6 @@ Aouda's schema lifecycle combines both worlds:
 |---|---|
 | What defaults apply if I do nothing? | `2.3 Defaults and zero-config behavior` |
 | What is actually available today? | `2.4 Availability status` |
-| Which phase delivered what? | `2.5 Phase coverage matrix` |
 | Which capabilities are full/partial/missing? | `2.6 Capability coverage matrix` |
 | How schema changes execute internally | `2.8 How Aouda implements it` |
 | Which configs, flags, and env vars exist | `2.10 Configuration and settings reference` |
@@ -64,40 +62,6 @@ Aouda's schema lifecycle combines both worlds:
 |---|---|
 | App developer | `2.3`, `2.11`, `2.12` |
 | Operator / release engineer | `2.10`, `2.12`, `2.13`, `2.14` |
-| SDK maintainer | `2.11`, `2.17`, `2.18` |
-| Engine contributor | `2.5`, `2.8`, `2.16`, `2.19` |
-
-### Source map
-
-- Task/report evidence:
-  - `docs/tasks/P4/P4-EpicA-Task3-SchemaManagementApi-Report.md`
-  - `docs/tasks/P7/BL025-Fix2-AddColumnColdBackfill-Report.md`
-  - `docs/tasks/P8/P8-DeclarativeSchemaManagement-Tasks.md`
-  - `docs/tasks/P8/P8-EpicC-Task4-RestApiEndpoints-Report.md`
-  - `docs/tasks/P8/P8-EpicF-Task2-CatalogLevelBranchIsolation-Report.md`
-  - `docs/tasks/P8/P8-EpicF-Task3-BranchDiffAndMerge-Report.md`
-  - `docs/tasks/P8/P8-EpicF-Task4-CopyOnWriteSegmentSharing-Report.md`
-- Core code:
-  - `src/Aouda.Server/Controllers/TablesController.cs`
-  - `src/Aouda.Server/Controllers/SchemaController.cs`
-  - `src/Aouda.Server/Controllers/BranchController.cs`
-  - `src/Aouda.Server/Configuration/SchemaOptions.cs`
-  - `src/Aouda.Cli/Program.cs`
-  - `src/Aouda.Cli/Commands/SchemaCommandHandler.cs`
-  - `src/Aouda.Client/SchemaOperations.cs`
-  - `src/Aouda.Engine.Schema/Diff/SchemaDiffEngine.cs`
-  - `src/Aouda.Engine.Schema/Apply/SchemaApplyEngine.cs`
-  - `src/Aouda.Engine.Schema/Export/SchemaExporter.cs`
-- Test evidence:
-  - `tests/Aouda.Server.Tests/SchemaControllerIntegrationTests.cs`
-  - `tests/Aouda.Cli.Tests/SchemaCommandHandlerTests.cs`
-  - `tests/Aouda.Client.Tests/Schema/SchemaApiTests.cs`
-  - `tests/Aouda.Engine.Schema.Tests/Diff/SchemaDiffEngineTests.cs`
-  - `tests/Aouda.Engine.Schema.Tests/Apply/SchemaApplyEngineTests.cs`
-  - `tests/Aouda.Engine.Storage.Tests/ColdColumnBackfillTests.cs`
-  - `tests/Aouda.Engine.Schema.Tests/Branching/BranchMergeTests.cs`
-
----
 
 ## 2.3 Defaults and zero-config behavior
 
@@ -233,16 +197,6 @@ row type that is an array adds no column (a write adds none); a column the row t
 - .NET CLI `schema seed` command is still a stub even though server seed endpoint exists.
 - First-class branch/seed wrappers on `ISchemaOperations` are not present.
 - Dedicated "validate" HTTP endpoint is not present (CLI validate composes diff locally).
-
----
-
-## 2.5 Phase coverage matrix
-
-| Phase | Tasks/Reports | Delivered capability | Undone/deferred | Backlog link |
-|---|---|---|---|---|
-| P4 | `P4-EpicA-Task3-SchemaManagementApi-Report.md` | Core imperative table/column/policy HTTP management | Declarative desired-state not yet in this phase | N/A |
-| P7 | `BL025-Fix2-AddColumnColdBackfill-Report.md` | Correct add-column behavior over cold segments with aligned backfill | Further performance tuning can continue | N/A |
-| P8 | `P8-DeclarativeSchemaManagement-Tasks.md`, C.4 report, F.2/F.3/F.4 reports | Declarative schema diff/apply/export/history, migration history, CLI integration, branch isolation/merge/COW sharing | `InferenceMode` inference deferred (since built: `Inferred` / `Open`); CLI seed command still stub on .NET tool | `docs/BACKLOG.md` (BL-022) |
 
 ---
 
@@ -1451,46 +1405,3 @@ Expected result:
 - Imperative `PATCH …/columns/{c}` does not yet carry `default` / `description` / PK (use declarative apply or Studio’s schema-apply dialogs).
 
 ---
-
-## 2.19 References
-
-### ADRs
-
-- `docs/decisions/0018-alter-add-column-no-backfill.md`
-- `docs/decisions/0019-declarative-schema-management.md`
-
-### Task/report evidence
-
-- `docs/tasks/P4/P4-EpicA-Task3-SchemaManagementApi-Report.md`
-- `docs/tasks/P7/BL025-Fix2-AddColumnColdBackfill-Report.md`
-- `docs/tasks/P8/P8-DeclarativeSchemaManagement-Tasks.md`
-- `docs/tasks/P8/P8-EpicC-Task4-RestApiEndpoints-Report.md`
-- `docs/tasks/P8/P8-EpicF-Task2-CatalogLevelBranchIsolation-Report.md`
-- `docs/tasks/P8/P8-EpicF-Task3-BranchDiffAndMerge-Report.md`
-- `docs/tasks/P8/P8-EpicF-Task4-CopyOnWriteSegmentSharing-Report.md`
-- `docs/tasks/P14/P14-TaskC1-TableSchemaExtension.md`
-
-### Core implementation and tests
-
-- `src/Aouda.Server/Controllers/SchemaController.cs`
-- `src/Aouda.Server/Controllers/TablesController.cs`
-- `src/Aouda.Server/Controllers/BranchController.cs`
-- `src/Aouda.Cli/Program.cs`
-- `src/Aouda.Cli/Commands/SchemaCommandHandler.cs`
-- `src/Aouda.Client/SchemaOperations.cs`
-- `src/Aouda.Engine.Schema/Diff/SchemaDiffEngine.cs`
-- `src/Aouda.Engine.Schema/Apply/SchemaApplyEngine.cs`
-- `src/Aouda.Engine.Schema/Export/SchemaExporter.cs`
-- `tests/Aouda.Server.Tests/SchemaControllerIntegrationTests.cs`
-- `tests/Aouda.Cli.Tests/SchemaCommandHandlerTests.cs`
-- `tests/Aouda.Client.Tests/Schema/SchemaApiTests.cs`
-- `tests/Aouda.Engine.Storage.Tests/ColdColumnBackfillTests.cs`
-
----
-
-## 2.20 What is missing from this document? (meta completeness)
-
-- Full per-field schema JSON reference examples for every advanced table option are still split across ADR/task docs; a dedicated reference appendix could centralize these.
-- TypeScript client library parity details live cross-repo and should be mirrored here once a unified capability table across repos is maintained.
-- A dedicated "schema + auth lifecycle" deep-dive doc may be warranted as P14+ authorization workflows expand.
-

@@ -1184,25 +1184,3 @@ Tables with derived columns, checks, or transforms reject `:begin` unless the cl
 | Testing | Vitest + React Testing Library |
 
 ---
-
-## 15) Phase Coverage Matrix
-
-| Phase | Delivered | Key Task Docs |
-|-------|----------|---------------|
-| P5 | App shell, data grid, filter builder, cell editing, row ops, relationship nav, entity detail, schema views, ERD, dashboard | `aouda-studio/docs/tasks/P5-*` |
-| P6 | Multi-database support, database management UI | `aouda-studio/docs/tasks/P6-*` |
-| P9 | Server settings, database settings, table policy editor, enhanced dashboard, monitoring, cluster/replication pages, auth placeholders, backup placeholder | `aouda-studio/docs/tasks/P9-*` |
-| P12 | Users panel, roles/permissions panel, sessions/audit log panel | `aouda-studio/docs/tasks/P12-*` |
-| P16 Epic B | Hub integration, server switcher, connection auth, Docker image, config file, offline mode, env vars | `aouda-studio/docs/tasks/P16-SB3-*`, `P16-SB4-*` |
-| P16 Epic C | Cluster ops (add/remove/promote/failover), node detail, backup management, memory editor, topology viz, all config editors | `aouda-studio/docs/tasks/P16-SC1-*` through `P16-SC3-*` |
-| P16 Epic D | Log viewer, query worksheet, role-based UI, key authentication, settings, alerts, slow query, PITR, join UI, aggregate UI, branches UI, advanced filters, materialized queries, admin keys | `aouda-studio/docs/tasks/P16-SD1-*` through `P16-SD5-*` |
-| P16 Epic F | Studio cloud integration (projects, clusters) | `aouda-studio/docs/tasks/P16-SF3-*` |
-| P16 Epic G | Natural language cluster operations | `aouda-studio/docs/tasks/P16-SG2-*` |
-| P34 | Hosted Studio at `studio.aouda.com` (Vercel), Connect-to-Server dialog, localStorage persistence, first-run detection, CORS for `studio.aouda.com`, `/_studio/config` endpoint, `Aouda.Setup` cross-platform installer | `aouda/docs/tasks/P34/StudioDist-*` |
-| P36 | Column evolution UI (alter type/null/encoder/references, PK, reorder, Toggle AutoId via `alterColumn`) | `aouda-studio/docs/tasks/P36-*` |
-| P37 | Data-plane 404 connect copy | `aouda-studio` P37 slices |
-| P39 | Operator parity: named artifacts, insert-time compute, route/tee, named-query subscribe, schema-file MQ maps, identity-insert, bulk-load intent copy | `aouda-studio/docs/tasks/P39/` |
-| Principals (0.16.0) | Access page (principals, roles, statements, sign-up, credentials, OIDC trusts, limited keys, who you are), Declaration page (view, plan, export), declared databases and schemas read-only, one credential from `whoami`, the old auth and keys pages removed | `aouda/docs/tasks/Principals/` |
-| StudioControl | Memory & storage console, a table's Storage & memory tab, database memory options, backups with progress, history and a destination test, CSV / JSON / JSONL import, whole-table export, log levels, node disk and CPU, config field mutability, checkpoint, declaration Apply; slow queries and alerts say what they are | `aouda/docs/tasks/StudioControl/` |
-| Operability | Reads the cut contracts (member lag from the replication status, a numeric materialized-query lag), a grid that sorts, edits and deletes what it shows, filter groups the worksheet runs, Expression columns and `explain`, retention, point-in-time restore and prune, a real-server smoke test | `aouda/docs/tasks/Operability/` |
-| AppView | The Console and App views and their switch (the Full / Data Owner profile is gone), `usePermissions` (what Studio shows follows `whoami`), email sign-in for every auth database, the App view (tables, lists, item and new pages, foreign-key dropdowns, child rows, account links), and Access in the App look under `/access/{authDatabase}/…` (users, services, roles, databases, sign-up & settings, activity, a user's page), which replaces Settings → Access | `aouda-studio/docs/tasks/AppView/` |

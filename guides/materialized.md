@@ -26,7 +26,6 @@ If your question is "How do I use materialized queries now?", start with:
 
 If your question is "What is implemented vs missing?", jump to:
 - `2.4 Availability status`
-- `2.5 Phase coverage matrix`
 - `2.6 Capability coverage matrix`
 - `2.11 API and CLI coverage reference` (including missing API matrix)
 - `2.18 Known gaps and undone work`
@@ -322,7 +321,6 @@ read whole too: its part below the horizon is computed from the source ([2.11e](
 | How do I define one, and what kind is it? | [`2.1.3 Defining a materialized query`](#defining-a-materialized-query) |
 | What happens by default? | `2.3 Defaults and zero-config behavior` |
 | What is shipped vs planned vs reserved? | `2.4 Availability status` |
-| Which phase delivered what? | `2.5 Phase coverage matrix` |
 | End-to-end capability completeness | `2.6 Capability coverage matrix` |
 | Runtime model and invariants | `2.7 Core concepts and mental model` |
 | Engine internals and critical paths | `2.8 How Aouda implements it` |
@@ -338,49 +336,6 @@ read whole too: its part below the horizon is computed from the source ([2.11e](
 |---|---|
 | App developer | `2.3`, `2.11`, `2.12` |
 | Operator/SRE | `2.10`, `2.13`, `2.14` |
-| SDK maintainer | `2.11`, `2.17`, `2.18` |
-| Engine contributor | `2.5`, `2.8`, `2.16`, `2.19` |
-
-### Source map
-
-- Task/report evidence:
-  - `docs/tasks/P4/P4-EpicH-MaterializedQueries-Tasks.md`
-  - `docs/tasks/P4/P4-EpicH-Task1-MaterializedQueryInfrastructure-Report.md`
-  - `docs/tasks/P4/P4-EpicH-Task2-LatestPerKeyPattern-Report.md`
-  - `docs/tasks/P4/P4-EpicH-Task4-FilterPattern-Report.md`
-  - `docs/tasks/P4/P4-EpicH-Task5-IncrementalUpdateSubscription-Report.md`
-  - `docs/tasks/P4/P4-EpicH-Refactoring-Completion.md`
-  - `docs/tasks/P4/P4-EpicH-BL020-QueryPlannerAutoRouting-Report.md`
-  - `docs/tasks/P4/P4-EpicH-BL021-UnifiedTableNamespace-Report.md`
-  - `docs/tasks/P4/P4-EpicH-R10.4-QueryUnflushedHraTableData-Report.md`
-  - `docs/tasks/P10/P10-S10-MaterializedQuerySubscriptions.md`
-  - `docs/tasks/P11/P11-Fix-R8-MaterializedQueryFlushIntegrationTests-Report.md`
-- Core code:
-  - `src/Aouda.Engine.Api/AoudaEngine.cs`
-  - `src/Aouda.Engine.Api/Query/Plan/QueryPlanRunner.Routing.cs`
-  - `src/Aouda.Engine.Query/MaterializedQueryRouter.cs`
-  - `src/Aouda.Engine.Storage/Materialized/MaterializedQuerySpecs.cs`
-  - `src/Aouda.Engine.Storage/Materialized/MaterializedQueryDefinition.cs`
-  - `src/Aouda.Engine.Storage/Materialized/MaterializedQuerySubscriptionManager.cs`
-  - `src/Aouda.Engine.Storage/Materialized/MaterializedResultTableManager.cs`
-  - `src/Aouda.Server/Controllers/TablesController.cs`
-  - `src/Aouda.Engine.Diagnostics/Perf.cs`
-- TypeScript client code (cross-repo):
-  - `../aouda-client-ts/src/query-builder.ts`
-  - `../aouda-client-ts/src/materialized.ts`
-  - `../aouda-client-ts/src/streaming/subscription.ts`
-  - `../aouda-client-ts/src/tables.ts`
-- Test evidence:
-  - `tests/Aouda.Engine.Api.Materialized.Tests/MaterializedQueryApiTests.cs`
-  - `tests/Aouda.Engine.Api.Read.Tests/LatestPerKeyApiTests.cs`
-  - `tests/Aouda.Engine.Api.Read.Tests/AggregateApiTests.cs`
-  - `tests/Aouda.Engine.Api.Read.Tests/FilterApiTests.cs`
-  - `tests/Aouda.Engine.Api.Materialized.Tests/MaterializedQueryAutoRoutingTests.cs`
-  - `tests/Aouda.Engine.Api.Tests/IncrementalUpdateSubscriptionTests.cs`
-  - `tests/Aouda.Engine.Storage.Tests/Materialized/`
-  - `tests/Aouda.Engine.Query.Tests/MaterializedQueryMatcherTests.cs`
-  - `tests/Aouda.Client.Tests/Streaming/MaterializedQuerySubscriptionApiTests.cs`
-  - `../aouda-client-ts/tests/streaming/subscription.test.ts`
 
 ## 2.3 Defaults and zero-config behavior
 
@@ -705,20 +660,6 @@ the source answers it.
   over a source table is unchanged.
 
 Note: TypeScript and HTTP management surfaces for MQ lifecycle (create/drop/list/status) were shipped in P16 Epic H (task H.3) and are no longer reserved. See §2.11 for the API reference.
-
-## 2.5 Phase coverage matrix
-
-| Phase | Tasks/Reports | Delivered capability | Undone/deferred | Backlog link |
-|---|---|---|---|---|
-| P4 | Epic H tasks/reports (`Task1`, `Task2`, `Task4`, `Task5`, refactor completion) | Core MQ infra, latest/aggregate/filter, table-based storage, incremental updates | FirstPerKey/TopN shipped later as BL-187 | `docs/BACKLOG.md` BL-010, BL-009 |
-| P4 | BL-020 report | Auto-routing matcher + planner integration + route telemetry | No cost-based or JOIN-aware routing | `docs/BACKLOG.md` BL-010 |
-| P4 | BL-021 report | Unified table namespace and bidirectional name-collision checks | N/A (landed) | `docs/BACKLOG.md` BL-021 complete |
-| P4 | R10.4 report | Immediate query visibility for unflushed HRA data | Does not by itself solve post-flush duplicate bug in P11 handoff | `docs/tasks/P11/P11-Fix-R8-MaterializedQueryFlushIntegrationTests-Report.md` |
-| P10 | S10 spec/report intent | Standard table subscription path for MQ result tables | Distinct not-ready error code deferred | `docs/BACKLOG.md` BL-053 |
-| P11 | R8 fix report (handoff) | Honest documentation of unresolved duplicate-row issue; test-relaxation reverted | Engine-side fix still pending | `docs/BACKLOG.md` BL-019 |
-| P28 (S2) | `docs/tasks/P28/MarketData-Gaps-S2-MQ-OHLC-Candles.md` | `FIRST`/`LAST` aggregate functions with `orderByColumn`; derived time-bucket group-by expressions (`TruncateToHour`, `TruncateToMinute`); `AggregateConfig` v2 (backward-compatible); `TimeBucketTruncator` | OHLC quantile/volume aggregates deferred | P28-COMPLETION |
-| P31 (S1+S2) | `docs/tasks/P31/` | `RefreshMaterializedQueryAsync`, shadow-build, auto-trigger after `BulkLoadAsync`, `BulkLoadJobHandle.MqRebuildStatus`/`MqRebuildCompleted`, replica rebuild hook, HTTP refresh endpoint, C# + TS + CLI surfaces | Incremental rebuild from cold-segment arrival outside a bulk load; cross-MQ dependency ordering; WebSocket rebuild progress | ADR 0036 |
-| P46 | `docs/tasks/P46/` | Ingest-fed materialization: `Auto` bulk loads accumulate all four MQ types during the load's own pass; scan-fed path retained for `:refresh`, fallback, restore (**WorkloadCore S10, 0.3.0**: replaced by the table's pass) | Incremental maintenance from cold-segment arrival outside a bulk load; cross-MQ dependency ordering | ADR 0036 D-9…D-15 |
 
 ## 2.6 Capability coverage matrix
 
@@ -2933,80 +2874,3 @@ Last verification date (UTC): `2026-03-31`.
   - Cross-MQ dependency ordering: rebuilding an MQ whose source is another MQ result table is not handled.
   - WebSocket/SSE rebuild progress stream: callers currently poll `BulkLoadJobHandle.MqRebuildStatus` or HTTP status endpoint.
   - `REFRESH CONCURRENTLY` (swap without any stale-read window): post-v1 optimization, not yet scheduled.
-
-## 2.19 References
-
-- ADRs:
-  - `docs/decisions/0015-materialized-queries.md`
-  - `docs/decisions/0020-real-time-streaming.md`
-  - `docs/decisions/0036-bulk-load-mq-refresh.md` (P31 shadow-build rebuild)
-- Tasks/reports:
-  - `docs/tasks/P4/P4-EpicH-MaterializedQueries-Tasks.md`
-  - `docs/tasks/P4/P4-EpicH-Task1-MaterializedQueryInfrastructure-Report.md`
-  - `docs/tasks/P4/P4-EpicH-Task2-LatestPerKeyPattern-Report.md`
-  - `docs/tasks/P4/P4-EpicH-Task4-FilterPattern-Report.md`
-  - `docs/tasks/P4/P4-EpicH-Task5-IncrementalUpdateSubscription-Report.md`
-  - `docs/tasks/P4/P4-EpicH-Refactoring-Completion.md`
-  - `docs/tasks/P4/P4-EpicH-BL020-QueryPlannerAutoRouting-Report.md`
-  - `docs/tasks/P4/P4-EpicH-BL021-UnifiedTableNamespace-Report.md`
-  - `docs/tasks/P4/P4-EpicH-R10.4-QueryUnflushedHraTableData-Report.md`
-  - `docs/tasks/P10/P10-S10-MaterializedQuerySubscriptions.md`
-  - `docs/tasks/P11/P11-Fix-R8-MaterializedQueryFlushIntegrationTests-Report.md`
-  - `docs/tasks/P28/MarketData-Gaps-S2-MQ-OHLC-Candles.md` (P28 FIRST/LAST + derived group-by)
-  - `docs/tasks/P28-COMPLETION.md`
-  - `docs/tasks/P31/BulkLoad-MQ-Refresh-S1-Engine-Core.md`
-  - `docs/tasks/P31/BulkLoad-MQ-Refresh-S2-HTTP-Clients-Docs.md`
-  - `docs/tasks/P31-COMPLETION.md`
-- Backlog:
-  - `docs/BACKLOG.md` (BL-019, BL-009, BL-010, BL-053, BL-003)
-- Code paths:
-  - `src/Aouda.Engine.Api/AoudaEngine.cs`
-  - `src/Aouda.Engine.Api/AoudaEngine.MaterializedQuery.cs` (P31 refresh)
-  - `src/Aouda.Engine.Api/AoudaEngine.BulkLoad.cs` (P31 auto-trigger)
-  - `src/Aouda.Engine.Api/BulkLoadJobHandle.cs` (P31 `MqRebuildStatus`)
-  - `src/Aouda.Engine.Api/Query/Plan/QueryPlanRunner.Routing.cs`
-  - `src/Aouda.Engine.Query/MaterializedQueryRouter.cs`
-  - `src/Aouda.Engine.Storage/Materialized/MaterializedQuerySpecs.cs` (the spec → the kind and the maintainer's configuration)
-  - `src/Aouda.Engine.Storage/Materialized/MaterializedQueryDefinition.cs`
-  - `src/Aouda.Engine.Storage/Materialized/MaterializedQueryStatus.cs`
-  - `src/Aouda.Engine.Storage/Materialized/MaterializedQueryCatalog.cs`
-  - `src/Aouda.Engine.Storage/Materialized/MaterializedQuerySubscriptionManager.cs`
-  - `src/Aouda.Engine.Storage/Materialized/MaterializedResultTableManager.cs`
-  - `src/Aouda.Engine.Storage/Materialized/AggregateMaintainer.cs` (P28 FIRST/LAST, time-bucket)
-  - `src/Aouda.Engine.Replication/Replay/BulkLoadReplicaCoordinator.cs` (P31 replica hook)
-  - `src/Aouda.Server/Controllers/TablesController.cs`
-  - `src/Aouda.Server/Controllers/MaterializedQueriesController.cs` (P31 refresh endpoint)
-  - `src/Aouda.Client/MaterializedQueriesApi.cs` (P31 C# client refresh)
-  - `src/Aouda.Cli/Commands/MqCommand.cs` (P31 CLI)
-  - `src/Aouda.Engine.Diagnostics/Perf.cs`
-  - `../aouda-client-ts/src/query-builder.ts`
-  - `../aouda-client-ts/src/streaming/subscription.ts`
-  - `../aouda-client-ts/src/tables.ts`
-  - `../aouda-client-ts/src/materialized.ts` (P31 TS refresh)
-- Tests:
-  - `tests/Aouda.Engine.Api.Materialized.Tests/MaterializedQueryApiTests.cs`
-  - `tests/Aouda.Engine.Api.Read.Tests/LatestPerKeyApiTests.cs`
-  - `tests/Aouda.Engine.Api.Read.Tests/AggregateApiTests.cs`
-  - `tests/Aouda.Engine.Api.Read.Tests/FilterApiTests.cs`
-  - `tests/Aouda.Engine.Api.Materialized.Tests/MaterializedQueryAutoRoutingTests.cs`
-  - `tests/Aouda.Engine.Api.Tests/IncrementalUpdateSubscriptionTests.cs`
-  - `tests/Aouda.Engine.Api.Materialized.Tests/MaterializedQueryFlushIntegrationTests.cs`
-  - `tests/Aouda.Engine.Api.Tests/BulkLoad/BulkLoadMqRefreshTests.cs` (P31 — 12 tests)
-  - `tests/Aouda.Engine.Replication.Tests/BulkLoadReplicaCoordinatorMqTests.cs` (P31 — 6 tests)
-  - `tests/Aouda.Engine.Storage.Tests/Materialized/`
-  - `tests/Aouda.Engine.Query.Tests/MaterializedQueryMatcherTests.cs`
-  - `tests/Aouda.Client.Tests/Streaming/MaterializedQuerySubscriptionApiTests.cs`
-  - `../aouda-client-ts/tests/streaming/subscription.test.ts`
-  - `../aouda-client-ts/tests/materialized.test.ts` (P31 — 27 tests)
-
-## 2.20 What is missing from this document? (meta completeness)
-
-_Updated 2026-06-23 after P28 + P31 completion._
-
-- This document does not include a serialized spec for every pattern permutation; it documents the callable surfaces and behavior boundaries. See [2.1.3](#defining-a-materialized-query) for the five kinds and the `C# example (OHLC candle aggregate MQ)` in §2.11 for an aggregate with a time bucket.
-- ~~This document does not claim HTTP/TypeScript lifecycle APIs for MQ management because those surfaces are not shipped.~~ — ✅ **Resolved (P16 Epic H, task H.3)**: TypeScript client now provides `client.materializedQueries.list()`, `.create(spec)`, `.drop(name)`, `.status(name)`, `.query(name, queryOptions)`. Full reference: `docs/dev/Functionality-TypeScript-Client.md` §13. Server-side routes for materialized query endpoints implemented as part of P16 SH2.
-- ~~Studio has no materialized query UI~~ — ✅ **Resolved (P16 Epic D, task D.16)**: Studio materialized queries browser lists queries with freshness status, allows querying results and dropping queries. See `docs/dev/Functionality-Studio.md` §11.
-- This document intentionally keeps the P11 duplicate-row bug visible as unresolved; once fixed, `2.4`, `2.15`, `2.16`, and `2.18` must be updated together.
-- ~~No MQ refresh surface (engine, HTTP, C# client, TypeScript, CLI)~~ — ✅ **Resolved (P31)**: `RefreshMaterializedQueryAsync`, `POST .../materialized-queries/{name}:refresh`, `client.MaterializedQueries.RefreshAsync`, `client.materializedQueries.refresh()`, `aouda mq refresh` all shipped. See §2.11 and §2.8.1 Walk-through E.
-- ~~No OHLC/candle aggregate support~~ — ✅ **Resolved (P28)**: `first` / `last` aggregates with an order, derived time-bucket group-by (`dateTrunc`). See §2.11 and §2.7.
-- The `2.16 Test coverage matrix` does not yet include P28 and P31 test entries; this is a gap for a future documentation pass.

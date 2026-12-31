@@ -25,7 +25,6 @@ If your question is "How do I store embeddings and run nearest-neighbor search?"
 
 If your question is "What is implemented vs missing?", jump to:
 - §2.4 Availability status
-- §2.5 Phase coverage matrix
 - §2.6 Capability coverage matrix
 
 If your question is "What do the reserved frozen-tier manifest fields mean?", jump to:
@@ -84,23 +83,6 @@ Stage 1 (P20) delivers storage primitives and method-level query operators. It d
 | App developer (graph) | §2.11 `.NET` edge examples → §2.12 Scenario 1 |
 | App developer (vector ANN) | §2.11 `.NET` vector examples → §2.12 Scenario 2 |
 | Operator (monitoring/troubleshooting) | §2.13 Observability → §2.14 Troubleshooting |
-| SDK maintainer | §2.8 Architecture → §2.8.1 Critical paths |
-| Engine contributor | §2.8.1 paths → §2.16 Test coverage → §2.17 Gaps |
-
-**Source map:**
-
-| Source | Location |
-|---|---|
-| Primary implementation record | `docs/tasks/P20-COMPLETION.md` |
-| Storage primitive ADR | `docs/decisions/0027-columnar-native-graph-and-vector.md` |
-| Frozen-tier reservation ADR | `docs/decisions/0031-stage4-frozen-tier.md` |
-| Stage-4 ADR and roadmap update | `docs/tasks/P20/BL-Post20-S2-Stage4-ADR-And-Roadmap.md` |
-| Core schema types | `src/Aouda.Engine.Core/Schema/VectorConfig.cs`, `src/Aouda.Engine.Core/Schema/Types.cs` |
-| Engine API | `src/Aouda.Engine.Api/AoudaEngine.cs` |
-| Edge storage | `src/Aouda.Engine.Storage/Edge/`, `src/Aouda.Engine.Storage/Hra/EdgeHraBuffer.cs` |
-| Vector storage | `src/Aouda.Engine.Storage/Vector/`, `src/Aouda.Engine.Storage/Hra/VectorHraBuffer.cs` |
-| Query operators | `src/Aouda.Engine.Query/Operators/` |
-| Segment manifest | `src/Aouda.Engine.Storage/Manifest/SegmentManifest.cs` |
 
 ---
 
@@ -193,20 +175,6 @@ Stage 1 (P20) delivers storage primitives and method-level query operators. It d
 | MCP tool extensions: `aouda_traverse`, `aouda_search_vector`, `aouda_retrieve` | Not shipped; ADR 0017 intent | ADR 0027 (columnar) §Migration notes |
 | Embedded-mode MCP auth tools | Not shipped | ADR 0017 |
 | GPU-accelerated IVF centroid training | Out of scope; BSL engine | ADR 0027 (columnar) §What-not-decided |
-
----
-
-## 2.5 Phase coverage matrix
-
-| Phase | Tasks / reports | Delivered capability | Undone / deferred | Backlog |
-|---|---|---|---|---|
-| P20 Epic A | `docs/tasks/P20/` P20-S1 | `TableKind.EdgeTable`, `DataType.Vector`/`MdVector`, `VectorColumnConfig`, `MdVectorColumnConfig`, `EdgeTableConfig`, catalog WAL framing, MCP tool name reservations, Stage-4 manifest stubs | — | — |
-| P20 Epic B | `docs/tasks/P20/` P20-S2–S4 | Edge WAL/HRA (`EdgeHraBuffer`), `EdgeSegmentFlusher` (CSR), `CscMirrorWriter` (CSC), edge delta merge | CSC-based traversal acceleration limited by WAL replay coverage at Stage 1 | — |
-| P20 Epic C | `docs/tasks/P20/` P20-S5–S7 | Vector WAL/HRA (`VectorHraBuffer`), `IvfCentroidStore`, `VectorSegmentFlusher` (per-cell), RaBitQ/PQ encoders, vector delta merge, MdVector column format | FDE column derivation deferred to Stage 2 | BL-065 (time travel) |
-| P20 Epic D | `docs/tasks/P20/` P20-S8 | `TraverseOperator`, `KHopNeighborhoodOperator`, `ShortestPathOperator`, `NearestNeighborsOperator`; public `AoudaEngine` methods | SQL/PGQ, `Retrieve` pipeline, MaxSim rerank, HNSW deferred | BL-064 (GraphAr) |
-| P20 Epic E | `docs/tasks/P20/` P20-S9–S11 | `BulkLoadAsync` engine primitive; HTTP protocol (`:begin/:append/:commit/:abort/:status/list/force-abort`); C# and TS client surfaces; CLI bulk-load commands | Peer-to-peer segment fan-out, persistent bulk-load sessions across restart | BL-066, BL-067 |
-| BL-Post20-S2 | `docs/tasks/P20/BL-Post20-S2-Stage4-ADR-And-Roadmap.md` | ADR 0031 (frozen-tier skeleton), ROADMAP updated through P24 (BL-063, BL-062) | Stage-4 runtime deferred to P23 | — |
-| P24 | `docs/tasks/P24-COMPLETION.md` | ADR 0032 (cross-modal authorization): `AdraVectorAccessFilter` / `AdraEdgeAccessFilter` wired into `AoudaEngine`; `IQueryPermissionContext` plumbed through traversal and ANN operators | — | — |
 
 ---
 
@@ -550,7 +518,7 @@ no vector. Keep a graph's embeddings in a tabular table of their own, keyed by t
 
 | Capability | .NET API | TypeScript API | HTTP/Protocol | Status |
 |---|---|---|---|---|
-| Create edge table | `AoudaEngine.CreateEdgeTableAsync` | Not documented (see §2.20) | `POST …/edge-tables` | Implemented |
+| Create edge table | `AoudaEngine.CreateEdgeTableAsync` | Not documented | `POST …/edge-tables` | Implemented |
 | Insert edges | `AoudaEngine.InsertEdgesAsync` | Not documented | `POST …/tables/{name}/edges` | Implemented |
 | Delete edge | `AoudaEngine.DeleteEdgeAsync` | Not documented | No route | Implemented |
 | BFS traversal | `AoudaEngine.TraverseAsync` | Not documented | `POST …/tables/{name}/edges:traverse` | Implemented |
@@ -740,7 +708,7 @@ foreach (var (rowKey, dist) in top10)
 
 ### TypeScript examples
 
-TypeScript graph/vector method APIs (Traverse, NearestNeighbors, etc.) are not yet exposed in `@aouda/client`: call the [REST endpoints](#rest-endpoints) with `fetch`. Evidence for TS bulk-load surfaces (`client.table(name).bulkLoad(...)`) is documented in `P20-COMPLETION.md §5.2` via cross-repo task reports; see §2.20 for the source-evidence status of TS surfaces.
+TypeScript graph/vector method APIs (Traverse, NearestNeighbors, etc.) are not yet exposed in `@aouda/client`: call the [REST endpoints](#rest-endpoints) with `fetch`.
 
 ---
 
@@ -958,75 +926,3 @@ await engine.InsertVectorsAsync("docs", "embedding", newRowKeys, newEmbeddings,
 | Edge/vector bulk-load native support | Available | `BulkLoadAsync` (and `:begin` / `:append` / `:commit`) loads an edge table — every column, properties included — and a table with a `Vector` column, which commits and is searched by `NearestNeighborsAsync`: every such load failed at its commit, `Missing column N in manifest`). A load names its `embeddingModelVersion`; an ACB2 frame cannot carry a `Vector` column (`400 INVALID_REQUEST` at `:append`), so a vector-bearing table loads from JSON rows or the engine. `MdVector` columns are not bulk-loaded | A load's segments are visible only once it commits: a traversal or a nearest-neighbour search could see an uncommitted or aborted edge or vector load's segments) |
 
 ---
-
-## 2.19 References
-
-### ADRs
-
-- ADR 0027 (columnar) — `docs/decisions/0027-columnar-native-graph-and-vector.md` — primary design authority for all three primitives
-- ADR 0031 — `docs/decisions/0031-stage4-frozen-tier.md` — frozen-tier reservation fields and Stage-4 architectural contract
-- ADR 0001 — column-per-file storage (foundation)
-- ADR 0007 — hot/cold tiering (how vector tiers work)
-- ADR 0008 — indexing strategy (relation to IVF and adaptive bloom)
-- ADR 0009 — partitioning (IVF cells as partitions; source-node routing for edges)
-- ADR 0014 — time-series clustering (delta-merge model reused for edges/vectors)
-- ADR 0021 — HRA freeze-and-swap (same mechanism for `EdgeHraBuffer` / `VectorHraBuffer`)
-- ADR 0022 — licensing (embedded parity for graph/vector)
-- ADR 0071 — principals and policy (row conditions on edges and vectors)
-- ADR 0030 — bulk-load replication (covers `BulkLoadAsync` write path)
-- ADR 0032 — cross-modal authorization (`AdraEdgeAccessFilter` / `AdraVectorAccessFilter`)
-
-### Task docs
-
-- `docs/tasks/P20-COMPLETION.md` — P20 forensic record
-- `docs/tasks/P20/BL-Post20-S2-Stage4-ADR-And-Roadmap.md` — ADR 0031 + ROADMAP update
-- `docs/tasks/BL-COMPLETION.md` — backlog item registry
-
-### Code paths
-
-| Symbol | File |
-|---|---|
-| `VectorColumnConfig`, `MdVectorColumnConfig`, `EdgeTableConfig`, `TableKind` | `src/Aouda.Engine.Core/Schema/VectorConfig.cs` |
-| `DataType.Vector`, `DataType.MdVector` | `src/Aouda.Engine.Core/Schema/Types.cs` |
-| `EdgeHraBuffer` | `src/Aouda.Engine.Storage/Hra/EdgeHraBuffer.cs` |
-| `VectorHraBuffer` | `src/Aouda.Engine.Storage/Hra/VectorHraBuffer.cs` |
-| `HraManager.RegisterEdge`, `HraManager.RegisterVector` | `src/Aouda.Engine.Storage/HraBg/HraManager.cs` |
-| `EdgeSegmentFlusher` | `src/Aouda.Engine.Storage/Edge/EdgeSegmentFlusher.cs` |
-| `CscMirrorWriter` | `src/Aouda.Engine.Storage/Edge/CscMirrorWriter.cs` |
-| `VectorSegmentFlusher` | `src/Aouda.Engine.Storage/Vector/VectorSegmentFlusher.cs` |
-| `IvfCentroidStore` | `src/Aouda.Engine.Storage/Vector/IvfCentroidStore.cs` |
-| `KMeansHelper` | `src/Aouda.Engine.Storage/Vector/KMeansHelper.cs` |
-| `RaBitQEncoder` | `src/Aouda.Engine.Storage/Vector/RaBitQEncoder.cs` |
-| `PqEncoder` | `src/Aouda.Engine.Storage/Vector/PqEncoder.cs` |
-| `MdVectorColumnWriter`, `MdVectorColumnReader` | `src/Aouda.Engine.Storage/Vector/MdVectorColumnWriter.cs`, `MdVectorColumnReader.cs` |
-| `SegmentManifest` (Stage-4 reservation fields) | `src/Aouda.Engine.Storage/Manifest/SegmentManifest.cs` (lines 71–83) |
-| `ManifestSerializer` | `src/Aouda.Engine.Storage/Manifest/ManifestSerializer.cs` |
-| `TraverseOperator` | `src/Aouda.Engine.Query/Operators/TraverseOperator.cs` |
-| `KHopNeighborhoodOperator` | `src/Aouda.Engine.Query/Operators/KHopNeighborhoodOperator.cs` |
-| `ShortestPathOperator` | `src/Aouda.Engine.Query/Operators/ShortestPathOperator.cs` |
-| `NearestNeighborsOperator` | `src/Aouda.Engine.Query/Operators/NearestNeighborsOperator.cs` |
-| `AoudaEngine` (public methods: CreateEdgeTableAsync, InsertEdgesAsync, InsertVectorsAsync, Traverse*, Nearest*, Delete*) | `src/Aouda.Engine.Api/AoudaEngine.cs` |
-
-### Test suites
-
-- `tests/Aouda.Engine.Storage.Tests/Edge/` — edge flusher
-- `tests/Aouda.Engine.Storage.Tests/Vector/` — vector HRA, IVF, quantization, MdVector
-- `tests/Aouda.Engine.Storage.Tests/Hra/EdgeHraBufferTests.cs`
-- `tests/Aouda.Engine.Query.Tests/Operators/` — all four query operators
-- `tests/Aouda.Engine.Api.Tests/InsertEdgesApiTests.cs`
-
----
-
-## 2.20 What is missing from this document?
-
-The following evidence could not be fully verified from local source materials and should be resolved before marking this document authoritative for those areas:
-
-1. **TypeScript SDK surface for graph/vector** — `P20-COMPLETION.md §5.2` states `client.table(name).bulkLoad(...)` etc. are shipped in `aouda-client-ts`, but the TypeScript client repo (`c:\Data\GitHub\aouda-client-ts`) was not inspected for this document. TypeScript graph/vector method APIs (Traverse, NearestNeighbors) were not confirmed and are listed as Missing in the API coverage matrix. A follow-up pass against `aouda-client-ts` is needed to confirm or add those surfaces.
-
-2. **HTTP REST graph/vector endpoints** — Resolved (**Pass-10**). Earlier revisions said no controller exposed the operators; `src/Aouda.Server/Controllers/GraphVectorController.cs` does, and the routes are documented in §2.11 [REST endpoints](#rest-endpoints) and the [HTTP reference](../reference/http-api.md#graph-and-vector-endpoints). Only the deletes have no route.
-
-3. **Edge/vector bulk-load via `BulkLoadAsync`** — `AoudaEngine.InsertEdgesAsync` and `InsertVectorsAsync` gate themselves via `AwaitBulkLoadLockReleaseAsync`, which is a defensive check for when bulk-load lands on those table kinds. BL-071 tracks enabling edge/vector tables for bulk-load. The exact status of BL-071 sub-tasks was not confirmed in source.
-
-4. **Exact IVF cell count heuristics in production** — The document recommends `sqrt(N)` as a common starting point, derived from ADR 0027 (columnar) and general ANN literature. No code-level heuristic override (e.g. `IvfCellCountHeuristic`) was found in the storage or API layer. Callers must supply `IvfCells` explicitly.
-
-5. **`SQ` quantization** — `VectorQuantization.SQ = 3` is defined in `Types.cs` but no `SqEncoder.cs` was found in `src/Aouda.Engine.Storage/Vector/`. The SQ path may be a reserved enum value. Not documented in P20-COMPLETION. This should be confirmed against source before claiming SQ as a usable option.

@@ -18,11 +18,9 @@ If your question is "How does Aouda enforce PK uniqueness?", start with:
 If your question is "What gets stored on disk for PK lookup?", start with:
 - 2.8 Architecture overview
 - 2.10 Configuration and settings reference
-- 2.19 References (code paths)
 
 If your question is "What is implemented vs missing?", jump to:
 - 2.4 Availability status
-- 2.5 Phase coverage matrix
 - 2.6 Capability coverage matrix
 
 | If you need to know... | Go to section |
@@ -67,20 +65,6 @@ Out of scope for this functionality:
 |---|---|
 | Application developer | 2.11 API coverage and policy examples |
 | Operator | 2.10 configuration + 2.13 observability |
-| Storage contributor | 2.8 architecture + 2.8.1 critical paths |
-| Reliability reviewer | 2.5 phase matrix + 2.16 test matrix + 2.18 known gaps |
-
-| Source area | Location |
-|---|---|
-| Completion evidence | `docs/tasks/P18-COMPLETION.md`, `docs/tasks/P17-COMPLETION.md`, `docs/tasks/PreP4-COMPLETION.md` |
-| Design authority | `docs/decisions/0028-pk-indexing-memory-model.md` |
-| Operator migration workflow | `docs/dev/PkUniqueness-Migration-Playbook.md` |
-| Insert-path enforcement | `src/Aouda.Engine.Api/AoudaEngine.cs` |
-| L2 cache / key encoding | `src/Aouda.Engine.Storage/Index/L2KeyCache.cs`, `src/Aouda.Engine.Storage/Index/KeyStruct.cs` |
-| L1 sparse index | `src/Aouda.Engine.Storage/Index/SparsePkIndex.cs`, `SparsePkIndexFile.cs` |
-| L3 keymap | `src/Aouda.Engine.Storage/Index/L3KeyMap.cs`, `L3KeyMapFile.cs` |
-| Seal-time build pipeline | `src/Aouda.Engine.Storage/Hra/HraCompactor.cs` |
-| Diagnostics shape | `src/Aouda.Engine.Storage/Index/PkStructuresDiagnostics.cs` |
 
 ---
 
@@ -125,16 +109,6 @@ Out of scope for this functionality:
 |---|---|
 | User-facing PK index DDL or index knobs | Intentionally absent (ADR 0008 model). |
 | Automatic duplicate-remediation engine workflow | Not implemented; operator playbook only. |
-
----
-
-## 2.5 Phase coverage matrix
-
-| Phase | Tasks / reports | Delivered capability | Undone / deferred | Backlog link |
-|---|---|---|---|---|
-| PreP4 | `docs/tasks/PreP4-COMPLETION.md` | `MemoryBudgetOptions` base surface including PK fractions | PK tier model not yet wired | N/A |
-| P17 | `docs/tasks/P17-COMPLETION.md` | `PreloadPrimaryKeyIndexes` moved rebuild to open path | Disk-persisted PK structures not yet present | N/A |
-| P18 | `docs/tasks/P18-COMPLETION.md` | Full layered PK model (L0-L4), policy modes, L1/L3 persistence, diagnostics, migration gates | No user-facing index DDL | `BL-061` resolved (see P18 completion) |
 
 ---
 
@@ -483,41 +457,3 @@ Backlog status note:
 - P18 source indicates `BL-061` is complete; no unresolved P18-specific backlog item is documented in source materials used for this doc.
 
 ---
-
-## 2.19 References
-
-### ADRs and docs
-- `docs/decisions/0028-pk-indexing-memory-model.md`
-- `docs/tasks/P18-COMPLETION.md`
-- `docs/tasks/P17-COMPLETION.md`
-- `docs/tasks/PreP4-COMPLETION.md`
-- `docs/dev/PkUniqueness-Migration-Playbook.md`
-
-### Code paths
-- `src/Aouda.Engine.Core/Schema/Types.cs`
-- `src/Aouda.Engine.Storage/Memory/MemoryBudgetOptions.cs`
-- `src/Aouda.Engine.Storage/Index/KeyStruct.cs`
-- `src/Aouda.Engine.Storage/Index/L2KeyCache.cs`
-- `src/Aouda.Engine.Storage/Index/SparsePkIndex.cs`
-- `src/Aouda.Engine.Storage/Index/SparsePkIndexFile.cs`
-- `src/Aouda.Engine.Storage/Index/L3KeyMap.cs`
-- `src/Aouda.Engine.Storage/Index/L3KeyMapFile.cs`
-- `src/Aouda.Engine.Storage/Index/PkStructuresDiagnostics.cs`
-- `src/Aouda.Engine.Storage/Hra/HraCompactor.cs`
-- `src/Aouda.Engine.Api/AoudaEngine.cs`
-- `src/Aouda.Engine.Diagnostics/Perf.cs`
-
-### Test paths
-- `tests/Aouda.Engine.Api.Tests/PkUniquenessIntegrationTests.cs`
-- `tests/Aouda.Engine.Api.Tests/PkUniquenessMigrationGateTests.cs`
-- `tests/Aouda.Engine.Storage.Tests/Index/PkUniquenessRegressionTests.cs`
-- `tests/Aouda.Engine.Storage.Tests/Index/SparsePkIndexTests.cs`
-- `tests/Aouda.Engine.Storage.Tests/Index/SparsePkIndexEliasFanoTests.cs`
-- `tests/Aouda.Engine.Storage.Tests/Index/L3KeyMapTests.cs`
-
----
-
-## 2.20 What is missing from this document?
-
-1. The source materials in this session do not provide a confirmed public HTTP endpoint for `GetPkStructuresDiagnosticsAsync`; the functionality is verified at engine API level.
-2. This document does not include measured latency/throughput numbers for billion-row datasets; ADR 0028 provides modeling and qualitative bounds, but not benchmark artifacts in the current sources.

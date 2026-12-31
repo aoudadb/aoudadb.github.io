@@ -15,7 +15,6 @@ If your question is "How do I use hot/cold and memory controls now?", start with
 
 If your question is "What is implemented vs missing?", jump to:
 - `2.4 Availability status`
-- `2.5 Phase coverage matrix`
 - `2.6 Capability coverage matrix`
 - `2.11 API and CLI coverage reference` (including missing API matrix)
 - `2.15 Verification ledger`
@@ -46,7 +45,6 @@ Aouda treats data temperature and memory pressure as first-class behavior rather
 |---|---|
 | What defaults apply if I do nothing? | `2.3 Defaults and zero-config behavior` |
 | What is shipped vs planned vs reserved? | `2.4 Availability status` |
-| Which phase delivered which capability? | `2.5 Phase coverage matrix` |
 | End-to-end feature completeness | `2.6 Capability coverage matrix` |
 | Runtime concepts and invariants | `2.7 Core concepts and mental model` |
 | How it is implemented in engine/server | `2.8 How Aouda implements it` |
@@ -61,56 +59,6 @@ Aouda treats data temperature and memory pressure as first-class behavior rather
 |---|---|
 | App developer | `2.11 API and CLI coverage reference`, `2.12 Scenario playbooks` |
 | Operator/SRE | `2.10 Configuration and settings reference`, `2.13 Operations and observability`, `2.14 Troubleshooting by symptom` |
-| SDK maintainer | `2.11 API and CLI coverage reference`, `2.17 Testing gaps and proposed tests`, `2.18 Known gaps and undone work` |
-| Engine contributor | `2.5 Phase coverage matrix`, `2.8 How Aouda implements it`, `2.16 Test coverage matrix`, `2.19 References` |
-
-### Source map
-
-- Task/report evidence:
-  - `docs/tasks/P3/P3-HotCold-Implementation-Tasks.md`
-  - `docs/tasks/P3/P3-Task4-HotToColdDemotion-Report.md`
-  - `docs/tasks/P3/P3-Task5-ColdToHotPromotion-Report.md`
-  - `docs/tasks/P3/P3-Task8-ManagementAndObservability-Report.md`
-  - `docs/tasks/P6/P6-EpicF-Task1-PerDatabaseMemoryBudgets-Report.md`
-  - `docs/tasks/P7/C3-ColdAwareUpdateDelete-Report.md`
-- Core code:
-  - `src/Aouda.Engine.Catalog/Policies.cs`
-  - `src/Aouda.Engine.Core/Query/MemoryFilterGrammar.cs` (BL-091-S1)
-  - `src/Aouda.Engine.Core/Query/MemoryFilterException.cs` (BL-091-S1)
-  - `src/Aouda.Engine.Core/Query/Expr.cs` (BL-091-S1 — `Expr.CollectColumnIds`)
-  - `src/Aouda.Engine.Catalog/CatalogApi.cs` (BL-091-S1 — `ValidateResidencyPolicy`)
-  - `src/Aouda.Engine.Storage/HotCold/HotColdMaintenanceWorker.cs`
-  - `src/Aouda.Engine.Storage/HotCold/FilterDrivenDemotion.cs` (BL-091-S2; ColumnarRead S14 — the scan's row-group classifier over the segment's footer statistics)
-  - `src/Aouda.Engine.Storage/HotCold/SegmentDemoter.cs` (BL-091-S2 — `DemotionReason.PolicyRowCapExceeded`)
-  - `src/Aouda.Engine.Storage/Memory/MemoryBudgetOptions.cs`
-  - `src/Aouda.Engine.Api/ServerMemoryBudgetManager.cs`
-  - `src/Aouda.Server/Controllers/TablesController.cs`
-  - `src/Aouda.Server/Controllers/ServerController.cs`
-  - `src/Aouda.Protocol/Schema/TableMessages.cs`
-- TypeScript client code (cross-repo):
-  - `../aouda-client-ts/src/client.ts`
-  - `../aouda-client-ts/src/tables.ts`
-- Test evidence:
-  - `tests/Aouda.Engine.Catalog.Tests/HotColdMetadataTests.cs`
-  - `tests/Aouda.Engine.Core.Tests/MemoryFilterGrammarTests.cs` (BL-091-S1)
-  - `tests/Aouda.Engine.Catalog.Tests/MemoryFilterPolicyValidationTests.cs` (BL-091-S1)
-  - `tests/Aouda.Engine.Storage.Tests/HotCold/FilterDrivenDemotionClassifierTests.cs` (BL-091-S2, ColumnarRead S14)
-  - `tests/Aouda.Engine.Storage.Tests/HotColdMaintenanceWorkerTests.cs` (BL-091-S2)
-  - `tests/Aouda.Engine.Storage.Tests/HotColdObservabilityTests.cs` (BL-091-S3)
-  - `tests/Aouda.Engine.Storage.Tests/HotToColdDemotionTests.cs`
-  - `tests/Aouda.Engine.Storage.Tests/ColdToHotPromotionTests.cs`
-  - `tests/Aouda.Engine.Storage.Tests/HotColdManagementTests.cs`
-  - `tests/Aouda.Engine.Api.Tests/PerDatabaseBudgetIntegrationTests.cs`
-  - `tests/Aouda.Server.Tests/TablesIntegrationTests.cs`
-  - `tests/Aouda.Server.Tests/ServerIntegrationTests.cs`
-  - `../aouda-client-ts/tests/admin.test.ts`
-  - `../aouda-client-ts/tests/tables.test.ts`
-- BL-091 task specs:
-  - `docs/tasks/BL/BL-091-Overview.md`
-  - `docs/tasks/BL/BL-091-S1-FilterGrammarAndValidation.md`
-  - `docs/tasks/BL/BL-091-S2-EngineEnforcement.md`
-  - `docs/tasks/BL/BL-091-S3-Observability.md`
-  - `docs/tasks/BL/BL-091-S4-ProtocolAndApi.md`
 
 ## 2.3 Defaults and zero-config behavior
 
@@ -200,16 +148,6 @@ From ADR intent and follow-up planning, not shipped as end-to-end behavior:
   - `MemoryFilter`/`MemoryRowCap`/`Hot.Ceiling` enforcement on `HotOnly`/`ColdPreferred` tables (fields are silently ignored on those policies today — BL-126 for a future validation/warning).
   - Reactive `MemoryBudgetManager` pressure path wired to `Hot.Ceiling`/`MemoryRowCap` (BL-124 — today only the periodic maintenance sweep enforces these).
   - Studio UI for filter-based residency controls.
-
-## 2.5 Phase coverage matrix
-
-| Phase | Tasks/Reports | Delivered capability | Undone/deferred | Backlog link |
-|---|---|---|---|---|
-| P3 | `P3-HotCold-Implementation-Tasks.md`, Task 4/5/8 reports | Temperature metadata, demotion/promotion pipelines, maintenance worker behavior, management and observability APIs | Advanced heuristics and richer productized memory-intent controls deferred | `docs/BACKLOG.md` (see BL-054 for residency filtering) |
-| P6 | `P6-EpicF-Task1-PerDatabaseMemoryBudgets-Report.md` | Per-database memory budgeting, server memory coordinator, `/api/server/memory`, health integration | Cross-database page-cache sharing and richer per-db metrics labeling deferred | `docs/BACKLOG.md` BL-001 marked complete; future enhancements tracked in later tasks |
-| P7 | `C3-ColdAwareUpdateDelete-Report.md` + correctness reports | Cold-aware mutation correctness hardened via deletion masks across query paths | Further optimization of cold mutation paths may continue separately | No new hot/cold backlog item created by C3 report |
-| P30 | `MemTiering-S1` through `MemTiering-S14`, Bug/Perf reports | Hot-first flush invariant enforced; `MemoryOnly`/`DiskBacked` end-to-end (the `memory` level and the others since Lead S26); mutable keyed tier; representation selector; hot segment merge; intent-aware promotion + two-phase dissolution; hot L2; replication Gap A; segment ship; catalog authority Gap B; backup Gap C; retention/durability hardening | Dictionary string encoding in mutable tier; cross-tier replication; mutation-rate hysteresis tuning | ADR 0034, ADR 0035 |
-| BL-091 | `docs/tasks/BL/BL-091-S1` through `BL-091-S5` (all Reports) | Filter grammar + validation (`MemoryFilterGrammar`, `MemoryFilterParseException`); segment-level enforcement in `HotColdMaintenanceWorker` (filter ordering, row-cap, per-table byte target); `MemoryFilterSegmentEvaluator`; `DemotionReason.PolicyRowCapExceeded`; `HotColdInspector` extensions (`GetSegmentResidencyExplanation`, `TablePolicyInfo` fields); `Perf` counters (`MemoryFilterDemotionsPrioritized`, `RowCapDemotions`); HTTP exposure on existing create-table + update-policy endpoints | Row/page-granularity; `LIKE`/`IN`/`IS NULL` operators; cross-table budgets; reactive pressure path (BL-124); promotion-side filter awareness (BL-125); `HotOnly`/`ColdPreferred` validation (BL-126); Studio UI | `docs/BACKLOG.md` BL-091 closed |
 
 ## 2.6 Capability coverage matrix
 
@@ -943,72 +881,3 @@ Last verification date (UTC): `2026-03-31`.
   - Cross-tier distributed cache / replication-of-cache semantics (separate ADR needed).
   - Mutation-rate hysteresis tuning — first working version shipped; calibration deferred.
   - HRA streaming snapshot (BL-105) — HRA backup coverage shipped (S12); streaming snapshot deferred.
-
-## 2.19 References
-
-- ADRs:
-  - `docs/decisions/0007-hot-vs-cold-storage.md`
-  - `docs/decisions/0011-memory-prioritization.md` (proposed)
-  - `docs/decisions/0012-memory-footprint-reduction.md` (proposed)
-  - `docs/decisions/0034-unified-in-memory-tiering.md` (P30 primary ADR)
-  - `docs/decisions/0035-temperature-aware-replication-and-backup.md` (P30 replication/backup invariants)
-- Tasks/reports:
-  - `docs/tasks/P3/P3-HotCold-Implementation-Tasks.md`
-  - `docs/tasks/P3/P3-Task4-HotToColdDemotion-Report.md`
-  - `docs/tasks/P3/P3-Task5-ColdToHotPromotion-Report.md`
-  - `docs/tasks/P3/P3-Task8-ManagementAndObservability-Report.md`
-  - `docs/tasks/P6/P6-EpicF-Task1-PerDatabaseMemoryBudgets-Report.md`
-  - `docs/tasks/P7/C3-ColdAwareUpdateDelete-Report.md`
-- BL-091 task specs/reports:
-  - `docs/tasks/BL/BL-091-Overview.md`
-  - `docs/tasks/BL/BL-091-S1-FilterGrammarAndValidation.md` (Report: grammar API, exception contract, `ValidateResidencyPolicy` wiring, table-id allocator fix)
-  - `docs/tasks/BL/BL-091-S2-EngineEnforcement.md` (Report: `MemoryFilterSegmentEvaluator`, dual-condition demotion, `DemotionReason.PolicyRowCapExceeded`)
-  - `docs/tasks/BL/BL-091-S3-Observability.md` (Report: `GetSegmentResidencyExplanation`, `TablePolicyInfo` extensions, `MemoryFilterDemotionsPrioritized`/`RowCapDemotions` counters)
-  - `docs/tasks/BL/BL-091-S4-ProtocolAndApi.md` (Report: `ResidencyDetailResponse`/`CreatePolicyRequest`/`UpdatePolicyRequest` extensions, sentinel convention)
-- Backlog:
-  - `docs/BACKLOG.md` (BL-091 closed; BL-123, BL-124, BL-125, BL-126 filed as v1 follow-ups)
-- Code paths:
-  - `src/Aouda.Engine.Catalog/Policies.cs`
-  - `src/Aouda.Engine.Core/Query/MemoryFilterGrammar.cs`
-  - `src/Aouda.Engine.Core/Query/MemoryFilterException.cs`
-  - `src/Aouda.Engine.Core/Query/Expr.cs` (`Expr.CollectColumnIds`)
-  - `src/Aouda.Engine.Catalog/CatalogApi.cs` (`ValidateResidencyPolicy`)
-  - `src/Aouda.Engine.Storage/HotCold/FilterDrivenDemotion.cs` (**ColumnarRead, 0.3.0**)
-  - `src/Aouda.Engine.Storage/HotCold/SegmentDemoter.cs` (`DemotionReason.PolicyRowCapExceeded`)
-  - `src/Aouda.Engine.Storage/Memory/MemoryBudgetOptions.cs`
-  - `src/Aouda.Engine.Storage/HotCold/HotColdMaintenanceWorker.cs`
-  - `src/Aouda.Engine.Api/ServerMemoryBudgetManager.cs`
-  - `src/Aouda.Server/Controllers/TablesController.cs`
-  - `src/Aouda.Server/Controllers/ServerController.cs`
-  - `src/Aouda.Protocol/Schema/TableMessages.cs`
-  - `src/Aouda.Server/Configuration/CommandLineMappings.cs`
-  - `src/Aouda.Server/Configuration/AoudaServerOptions.cs`
-  - `../aouda-client-ts/src/client.ts`
-  - `../aouda-client-ts/src/tables.ts`
-- Tests:
-  - `tests/Aouda.Engine.Catalog.Tests/HotColdMetadataTests.cs`
-  - `tests/Aouda.Engine.Core.Tests/MemoryFilterGrammarTests.cs`
-  - `tests/Aouda.Engine.Catalog.Tests/MemoryFilterPolicyValidationTests.cs`
-  - `tests/Aouda.Engine.Storage.Tests/HotColdMaintenanceWorkerTests.cs`
-  - `tests/Aouda.Engine.Storage.Tests/HotColdObservabilityTests.cs`
-  - `tests/Aouda.Engine.Storage.Tests/HotToColdDemotionTests.cs`
-  - `tests/Aouda.Engine.Storage.Tests/ColdToHotPromotionTests.cs`
-  - `tests/Aouda.Engine.Storage.Tests/HotColdManagementTests.cs`
-  - `tests/Aouda.Engine.Api.Tests/PerDatabaseBudgetIntegrationTests.cs`
-  - `tests/Aouda.Server.Tests/TablesIntegrationTests.cs`
-  - `tests/Aouda.Server.Tests/ServerIntegrationTests.cs`
-  - `../aouda-client-ts/tests/admin.test.ts`
-  - `../aouda-client-ts/tests/tables.test.ts`
-
-## 2.20 What is missing from this document? (meta completeness)
-
-- This document includes critical path walk-throughs, but not full method-by-method pseudocode for every class in the hot/cold subsystem.
-- No claim is made that ADR 0011/0012 sample APIs are shipped; they are intentionally documented here as proposed/reserved only.
-- Filter-based partial residency (BL-091) is now documented. If any of the following ship, the noted sections must be updated:
-  - HTTP endpoint for `GetSegmentResidencyExplanation` → update §2.11 API coverage matrix, §2.12 scenario playbooks, §2.13 ops.
-  - `LIKE`/`IN`/`IS NULL` operators in `MemoryFilter` grammar → update §2.7 grammar subsection, §2.10 config reference.
-  - `Hot.Ceiling`/`MemoryRowCap` wired into the reactive pressure path (BL-124) → update §2.7 behavioral rules, §2.8.1 Walk-through E, §2.10.
-  - Enforcement on `HotOnly`/`ColdPreferred` tables (BL-126) → update §2.7, §2.14 troubleshooting.
-  - `@aouda/client` TypeScript wrapper for the new residency fields → update §2.11 TypeScript example and coverage matrix.
-- If new public endpoints for explicit promote/demote are added, §2.10 and §2.11 must be updated with new API matrix rows and scenario examples.
-

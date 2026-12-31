@@ -17,7 +17,6 @@ If your question is "How do I bulk load data safely with commit semantics?", sta
 
 If your question is "What is implemented vs incomplete?", jump to:
 - `2.4` (availability status)
-- `2.5` (phase coverage matrix)
 - `2.6` (capability coverage matrix)
 
 If your question is "How replication behaves for bulk load?", jump to:
@@ -64,22 +63,7 @@ Scope boundaries:
 | App developer (.NET) | `2.11` `.NET` surface + `2.12` Scenario 1 |
 | App developer (HTTP/non-.NET) | `2.11` HTTP protocol + `2.12` Scenario 2 |
 | Operator/SRE | `2.10` config + `2.13` observability + `2.14` troubleshooting |
-| Replication maintainer | `2.8.1` path B + `2.16` replication tests |
 | CLI user | `2.11` CLI + `2.12` Scenario 3 |
-
-**Source map**
-
-| Source type | Evidence |
-|---|---|
-| Primary completion source | `docs/tasks/P20-COMPLETION.md` (`3.3`, `5`) |
-| ADR authority | `docs/decisions/0030-bulk-load-replication.md` |
-| Cross-phase closure source | `docs/tasks/BL-COMPLETION.md` (Post20-S1, Post20-S3) |
-| Engine/storage implementation | `src/Aouda.Engine.Api/AoudaEngine.BulkLoad.cs`, `src/Aouda.Engine.Storage/BulkLoad/` |
-| Replication replay/apply | `src/Aouda.Engine.Replication/Replay/`, `src/Aouda.Engine.Replication/Checkpoint/` |
-| HTTP protocol/server behavior | `src/Aouda.Server/Controllers/BulkLoadController.cs`, `src/Aouda.Server/Services/BulkLoadSessionRegistry.cs` |
-| .NET client surface | `src/Aouda.Client/AoudaClient.cs`, `src/Aouda.Client/Internal/BulkLoadCoordinator.cs`, `src/Aouda.Client/Exceptions/BulkLoadExceptions.cs` |
-| CLI surface | `src/Aouda.Cli/Commands/TableBulkLoadCommand.cs` |
-| Representative tests | `tests/Aouda.Engine.Api.Durability.Tests/BulkLoad/*`, `tests/Aouda.Server.Tests/BulkLoad/*`, `tests/Aouda.Engine.Replication.Tests/*BulkLoad*`, `tests/Aouda.Client.Tests/BulkLoad/*` |
 
 ---
 
@@ -312,18 +296,6 @@ difference is *when* the work is paid — per load, or once for many — not how
 | `ReplicationMode.MarkForSnapshot` | Enum/API value exists; operationally reserved path | `src/Aouda.Engine.Api/BulkLoadOptions.cs` |
 | `BulkLoadInFlightSnapshot`/`ResumedFromDurableCursor` restart adoption path | DTO and model exist, but no reconstruction path | `BulkLoadSessionRegistry.AdoptInFlight` |
 | Cluster-wide in-flight admin endpoint from ADR ops section | ADR intent exists; not present in controller routes listed above | ADR 0030 operational changes vs current `BulkLoadController` |
-
----
-
-## 2.5 Phase coverage matrix
-
-| Phase | Tasks/Reports | Delivered capability | Undone/deferred | Backlog link |
-|---|---|---|---|---|
-| P20 (`3.3`, `5`) | `docs/tasks/P20-COMPLETION.md` | Core bulk-load primitive, WAL frame model, HTTP `begin/append/commit/abort/status`, .NET client + CLI surface | Multi-node durability polish, restart reconstruction maturity | `BL-066`, `BL-067`, `BL-069` |
-| BL Post20-S1 | `docs/tasks/BL-COMPLETION.md` Post20-S1 | Replication completion: replay coordinator, checkpoint segment fetch protocol (removed, **BL-1193, 0.9.0**: nothing used it), force-log-ship cluster setting, watchdog lifecycle integration | Further replication scalability behaviors | `BL-066` |
-| BL Post20-S3 | `docs/tasks/BL-COMPLETION.md` Post20-S3 | Admin list/force-abort routes and Studio-facing server support | Studio UX evolution sits outside this repo | (tracked in Studio/task stream) |
-| P31 (S1+S2) | `docs/tasks/P31/` | Materialized Query auto-refresh after bulk-load: `PostLoadMqBehavior`, `BulkLoadJobHandle.MqRebuildStatus`/`MqRebuildCompleted`, `RefreshMaterializedQueryAsync`, replica scheduler, HTTP refresh endpoint, C# + TS clients, CLI | Cross-MQ dependency ordering; WebSocket rebuild progress | ADR 0036 |
-| P46 | `docs/tasks/P46/` | Ingest-fed materialization: `Auto` loads accumulate affected MQs during the load's own pass (all four types); scan-fed path retained for `:refresh`, fallback, restore (**WorkloadCore S10, 0.3.0**: replaced by the table's pass) | Incremental maintenance from cold-segment arrival outside a bulk load; cross-MQ dependency ordering | ADR 0036 D-9…D-15 |
 
 ---
 
@@ -1514,43 +1486,3 @@ Both thresholds are configurable (`Aouda:BulkLoad:JobShapeWarnSegmentThreshold`,
 - **TypeScript and Studio bulk-load admin surfaces are referenced by completion docs but not source-verified in this repository snapshot.**
 
 ---
-
-## 2.19 References
-
-- `docs/tasks/P20-COMPLETION.md`
-- `docs/tasks/BL-COMPLETION.md`
-- `docs/decisions/0030-bulk-load-replication.md`
-- `docs/dev/BulkLoad-Ingest-Sizing-Guide.md` (engine repo — engineering-detail companion to `2.7`'s sizing subsections)
-- `docs/tasks/BL/OutOfTheBox-Ingest-Overview.md`, `docs/tasks/BL/OutOfTheBox-Ingest-S05-Commit-Cost.md`, `docs/tasks/BL/OutOfTheBox-Ingest-S06-Fanout-Guardrails.md` (engine repo — single-node frame elision and job-shape guardrail sessions)
-- `src/Aouda.Engine.Api/AoudaEngine.BulkLoad.cs`
-- `src/Aouda.Engine.Api/BulkLoadOptions.cs`
-- `src/Aouda.Engine.Storage/BulkLoad/BulkLoadCoordinator.cs`
-- `src/Aouda.Engine.Storage/BulkLoad/BulkLoadResumeWatchdog.cs`
-- `src/Aouda.Engine.Storage/BulkLoad/BulkLoadClusterSettings.cs`
-- `src/Aouda.Engine.Wal/WalTag.cs`
-- `src/Aouda.Engine.Wal/WalPayloads.cs`
-- `src/Aouda.Engine.Replication/Replay/FrameApplier.cs`
-- `src/Aouda.Engine.Replication/Replay/BulkLoadReplicaCoordinator.cs`
-- `src/Aouda.Engine.Replication/Checkpoint/CheckpointProtocol.cs`
-- `src/Aouda.Engine.Replication/Checkpoint/CheckpointTransferServer.cs`
-- `src/Aouda.Server/Controllers/BulkLoadController.cs`
-- `src/Aouda.Server/Services/BulkLoadSessionRegistry.cs`
-- `src/Aouda.Server/Services/BulkLoadSessionSweeper.cs`
-- `src/Aouda.Client/AoudaClient.cs`
-- `src/Aouda.Client/Internal/BulkLoadCoordinator.cs`
-- `src/Aouda.Client/Exceptions/BulkLoadExceptions.cs`
-- `src/Aouda.Cli/Commands/TableBulkLoadCommand.cs`
-- `tests/Aouda.Engine.Api.Durability.Tests/BulkLoad/BulkLoadWatchdogLifecycleTests.cs`
-- `tests/Aouda.Engine.Replication.Tests/Replay/BulkLoadReplicaCoordinatorTests.cs`
-- `tests/Aouda.Server.Tests/BulkLoad/BulkLoadControllerBeginTests.cs`
-- `tests/Aouda.Server.Tests/BulkLoad/BulkLoadControllerCommitTests.cs`
-- `tests/Aouda.Server.Tests/BulkLoad/BulkLoadListRouteTests.cs`
-- `tests/Aouda.Client.Tests/BulkLoad/BulkLoadCoordinatorTests.cs`
-
----
-
-## 2.20 What is missing from this document?
-
-- This doc does not include line-by-line verification from `aouda-client-ts` or `aouda-studio`; TS/Studio claims are anchored to completion docs and should be cross-reconciled in S10 updates.
-- Runtime benchmark numbers (throughput/lag SLO values) are not present in primary sources used for S2 and are intentionally omitted here.
-- Some ADR 0030 operational endpoint suggestions are not implemented in current server code; this doc reports shipped behavior, not ADR intent-only surfaces.

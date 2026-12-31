@@ -3929,23 +3929,3 @@ falls in is `new Date(Number((ticks - 621355968000000000n) / 10000n))` (divide t
 exactly. A result read as JSON has no `typedColumns`, so no `exact()`; its text names the instant to the tick all the same.
 
 ---
-
-## 15) Phase Coverage Matrix
-
-| Phase | Delivered | Key Capability |
-|-------|----------|----------------|
-| P5 | Core client, query builder, CRUD, schema, type generation CLI | Foundation |
-| P6 | Multi-database support | `new AoudaClient({ database: 'db2' })` |
-| P10 | WebSocket transport, streaming API | Real-time subscriptions |
-| P14 | Server-side count, nested predicates | `agg.count()`, `fx.and` / `fx.or` |
-| P15 | All join types (inner/left/right/full/cross, and semi/anti from Query-3), chained joins, multi-column keys | `innerJoin()`, `leftJoin()`, `rightJoin()`, `fullJoin()`, `semiJoin()`, `antiJoin()`, `crossJoin()` |
-| P16 H.1 | Aggregate query builder | `agg.sum()`, `agg.min()`, `agg.max()`, `groupBy()`, `aggregate()` |
-| P16 H.2 | Extended filter operators | `fx.in()`, `fx.nin()`, `fx.like()`, `fx.isNull()`, `fx.isNotNull()` |
-| P16 H.3 | Materialized queries client API | `client.materializedQueries.*` |
-| P16 H.4 | Columnar output API | `.toColumnar()` |
-| P16 H.5 | Schema seed CLI | `npx @aouda/client schema seed` |
-| P16 H.6 | Admin API coverage (cluster, backup, config, node) | `client.admin.cluster.*`, `client.admin.backup.*`, etc. |
-| P16 G.1–G.4 | MCP cluster tools + docs | `createAoudaClusterMcpToolSet()` |
-| BL-126b (0.1.6) | `DiffSummary.columnsAltered` field; `UpdateColumnAutoIncrement` schema change type surfaced in diffs | `diff.summary.columnsAltered` |
-| Query-3 | One composable query spec: `client.query(...)`, `fx`, `agg`, `source`, `on`, paging by cursor, expression writes, `materializedQueries.create(name, spec)` | `build()`, `execute()`, `pages()`, `subscribe()` |
-| Query-3 values and notices | An answer's values exactly as the server writes them on every transport (decimals as strings, `Timestamp` / `Date` as text, `bigint` past 2^53, non-finite floats), `Decimal(38)` frames (kind 10), the `dates` option, and the `truncated`, `loaded` and `ended` notices | `ResultColumn.exact()`, `column.scaledDecimal128`, `onTruncated`, `onLoaded`, `AoudaSubscriptionServerError.path` |

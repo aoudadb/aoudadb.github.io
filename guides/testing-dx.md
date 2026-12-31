@@ -16,7 +16,6 @@ If your question is "How do I test my app with Aouda now?", start with:
 
 If your question is "What is implemented vs missing?", jump to:
 - `2.4 Availability status`
-- `2.5 Phase coverage matrix`
 - `2.6 Capability coverage matrix`
 - `2.11 API and CLI coverage reference` (including missing API matrix)
 - `2.15 Verification ledger`
@@ -48,7 +47,6 @@ Aouda treats developer testing flow as product surface, not only internal engine
 |---|---|
 | What happens with defaults in test setup? | `2.3 Defaults and zero-config behavior` |
 | Which parts are shipped vs planned? | `2.4 Availability status` |
-| Which phase delivered testing/DX capabilities? | `2.5 Phase coverage matrix` |
 | Full capability inventory | `2.6 Capability coverage matrix` |
 | How in-process test server works internally | `2.8 How Aouda implements it` |
 | Every option/setting and where set | `2.10 Configuration and settings reference` |
@@ -64,29 +62,7 @@ Aouda treats developer testing flow as product surface, not only internal engine
 | App developer (.NET) | `2.11 API and CLI coverage reference`, `2.12 Scenario playbooks` |
 | App developer (TypeScript) | `2.11 API and CLI coverage reference`, `2.17 Testing gaps and proposed tests` |
 | CI/operator | `2.10 Configuration and settings reference`, `2.13 Operations and observability` |
-| Engine contributor | `2.5 Phase coverage matrix`, `2.8 How Aouda implements it`, `2.16 Test coverage matrix` |
 | SDK maintainer | `2.6 Capability coverage matrix`, `2.11 API and CLI coverage reference`, `2.18 Known gaps and undone work` |
-
-### Source map
-
-- Task/report evidence:
-  - `docs/tasks/P13/P13-Testing-Package-Tasks.md`
-  - `docs/tasks/P13/P13-Task-A1-Testing-Package.md`
-  - `docs/tasks/P7/P7-StressTest-Integration-Testing-Overview.md`
-  - `docs/tasks/P11/P11-Failing-Tests-Overview.md`
-  - `docs/tasks/P12/P12-PreExisting-Integration-Test-Failures-Fix.md`
-- Core code:
-  - `src/Aouda.Testing/AoudaTestServer.cs`
-  - `src/Aouda.Testing/AoudaTestServerOptions.cs`
-  - `src/Aouda.Server/DevServer/DevServerHost.cs`
-  - `src/Aouda.Server/Bootstrap/DisabledSetupModeState.cs`
-  - `src/Aouda.Cli/Program.cs`
-  - `src/Aouda.TestHarness/Program.cs`
-  - `src/Aouda.TestHarness/Configuration/TestRunConfig.cs`
-- Test evidence:
-  - `tests/Aouda.Testing.Tests/*`
-  - `tests/Aouda.TestHarness.Tests/*`
-  - `../aouda-client-ts/tests/*.test.ts`
 
 ## 2.3 Defaults and zero-config behavior
 
@@ -141,15 +117,6 @@ If you do nothing beyond basic package install and default options:
 - No TypeScript equivalent package to `Aouda.Testing` for one-command in-process server lifecycle in JS/TS tests.
 - No dedicated public HTTP endpoint to "spawn disposable test server instances"; current model is in-process .NET host composition.
 - `Aouda.TestHarness` has known scenario limitations where server features are absent (tracked in backlog).
-
-## 2.5 Phase coverage matrix
-
-| Phase | Tasks/Reports | Delivered capability | Undone/deferred | Backlog link |
-|---|---|---|---|---|
-| P7 | `P7-StressTest-Integration-Testing-Overview.md` + scenario catalog/docs | Standalone `aouda-test` harness model, scenario taxonomy, benchmark baseline model, CI reporting strategy | Some scenarios documented against not-yet-available server APIs (backup/replication variants) | `docs/BACKLOG.md` BL-023, BL-024, BL-028 |
-| P11 | `P11-Failing-Tests-Overview.md` + fix reports | Broader test suite hardening and flaky/failure fixes for storage and TestHarness tests | Some residual engine-level failures remained outside narrow fix scope | Task-level follow-up docs under `docs/tasks/P11/` |
-| P12 | `P12-PreExisting-Integration-Test-Failures-Fix.md` | Setup-mode integration test strategy stabilized via disabled setup-mode service replacement | Additional setup/auth interactions in external harnesses still need ongoing attention | Referenced by P12 task docs; no dedicated BL id created in this task doc |
-| P13 | `P13-Testing-Package-Tasks.md`, `P13-Task-A1-Testing-Package.md`, session reports | `Aouda.Testing` package delivered (in-process server, auth helpers, adapters, tests, docs) | TS parity package and richer convenience APIs remain future work | No numbered BL created for TS parity in current backlog |
 
 ## 2.6 Capability coverage matrix
 
@@ -570,48 +537,3 @@ Last verification date (UTC): `2026-04-01` (package tests); supplementary source
   - Current verification run showed `SETUP_REQUIRED` failures in harness tests; indicates integration assumptions can regress and require ongoing hardening.
 - ADR status mismatch:
   - ADR 0024 remains `Proposed` while significant implementation is shipped; status alignment/document governance still pending.
-
-## 2.19 References
-
-- ADRs:
-  - `docs/decisions/0024-testing-package.md`
-  - `docs/decisions/0023-authentication-and-authorization.md`
-  - `docs/decisions/0022-licensing-and-distribution-strategy.md`
-  - `docs/decisions/INDEX.md`
-- Task docs and reports:
-  - `docs/tasks/P13/P13-Testing-Package-Tasks.md`
-  - `docs/tasks/P13/P13-Task-A1-Testing-Package.md`
-  - `docs/tasks/P7/P7-StressTest-Integration-Testing-Overview.md`
-  - `docs/tasks/P7/P7-Scenario-Catalog.md`
-  - `docs/tasks/P11/P11-Failing-Tests-Overview.md`
-  - `docs/tasks/P12/P12-PreExisting-Integration-Test-Failures-Fix.md`
-- Core code:
-  - `src/Aouda.Testing/AoudaTestServer.cs`
-  - `src/Aouda.Testing/AoudaTestServerOptions.cs`
-  - `src/Aouda.Testing/TestDatabase.cs`
-  - `src/Aouda.Testing/Adapters/xUnit/AoudaTestFixture.cs`
-  - `src/Aouda.Testing/Adapters/NUnit/AoudaNUnitFixture.cs`
-  - `src/Aouda.Testing/Adapters/MSTest/AoudaMSTestFixture.cs`
-  - `src/Aouda.Server/DevServer/DevServerHost.cs`
-  - `src/Aouda.Server/DevServer/DevServerOptions.cs`
-  - `src/Aouda.Server/Bootstrap/DisabledSetupModeState.cs`
-  - `src/Aouda.Cli/Program.cs`
-  - `src/Aouda.TestHarness/Program.cs`
-  - `src/Aouda.TestHarness/Configuration/TestRunConfig.cs`
-  - `src/Aouda.TestHarness/README.md`
-- Test code:
-  - `tests/Aouda.Testing.Tests/*.cs`
-  - `tests/Aouda.TestHarness.Tests/*.cs`
-  - `../aouda-client-ts/tests/*.test.ts`
-- Related docs:
-  - `docs/dev/Getting-Started.md`
-  - `docs/dev/Getting-Started-Testing.md`
-  - `docs/dev/Getting-Started-Auth.md`
-  - `docs/dev/Functionality-Overview.md`
-  - `docs/BACKLOG.md`
-
-## 2.20 What is missing from this document? (meta completeness)
-
-- This document does not include a full per-scenario benchmark number catalog from historical runs; it focuses on capability and current verification evidence.
-- TypeScript-side live integration verification commands were not executed in this update pass; TS coverage references are based on repo tests and scripts.
-- If a TS in-process testing package is introduced, sections `2.10`, `2.11`, `2.12`, and `2.18` must be updated immediately.

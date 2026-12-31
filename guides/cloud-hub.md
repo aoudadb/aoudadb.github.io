@@ -875,19 +875,6 @@ See [Server configuration](server-configuration.md) for precedence vs `AOUDA_COR
 
 ---
 
-## 11) Phase Coverage Matrix
-
-| Phase | Delivered | Evidence |
-|-------|----------|---------|
-| P16 Epic A | CLI, Docker, cluster APIs, backup APIs, config APIs, capabilities, node info, witness, CORS, status page, server admin keys | `docs/tasks/P16/P16-SA1-CLI-Command-Layer.md` through `P16-SA5-Config-Capabilities-Node-Info.md`, `P16-SA3b-Server-Admin-Auth.md` |
-| P16 Epic B | Hub backend, auth, orgs, server registry, Studio Hub integration, Docker images, deployment (the Hub part reworked by Hub-1) | `aouda-hub/docs/tasks/P16-SB1-Hub-Backend-And-Auth.md` through `P16-SB5-Deploy-Hub-And-License-Tracking.md`; `aouda-studio/docs/tasks/P16-SB3-Studio-Hub-Integration.md`, `P16-SB4-Studio-Docker-Config-Offline.md` |
-| P16 Epic E | Helm chart, probes, Studio Helm, K8s docs, witness in Helm | `docs/tasks/P16/P16-SE1-Helm-Chart-And-Probes.md`, `P16-SE2-Helm-Studio-Docs-And-Witness.md` |
-| P16 Epic F | Control plane, CRD, operator, K8s provisioner (a preview; managed cloud is not available, §7) | `aouda-hub/docs/tasks/P16-SF1-Control-Plane-Service.md`, `P16-SF2-CRD-And-Operator.md`, `P16-SF3-Provider-Studio-Backup-And-Upgrade.md` |
-| Hub-1 | Hub on the principals model (ADR 0078): sign-up and MFA on Hub's own server, organisations, a registry of addresses and audiences with no secret, an OIDC issuer for identity tokens, `signup.oidc`, Studio's Hub mode, the compose profile | `aouda/docs/tasks/Hub-1/` (`H03`–`H08`), `aouda-hub/deploy/hub/` |
-| P34 | CORS updated (`studio.aouda.com` in defaults, localhost removed), `AOUDA_STUDIO_ORIGIN` config key, `GET /_studio/config` endpoint, Aouda.Setup cross-platform installer, Vercel deploy config | `aouda/docs/tasks/P34/P34-COMPLETION.md` |
-
----
-
 ## 12) Deferred Items
 
 | Item | When to Implement |
