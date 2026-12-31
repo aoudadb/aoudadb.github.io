@@ -75,7 +75,6 @@ with one coded line, the last on standard error ([codes](../reference/cli.md#sta
 
 | Action | What happens |
 |--------|----------------|
-| `aouda start -h` / `aouda start --help` | Print start help (flags such as `--port`, `--data-dir`) and **do not** bind a port or create `./data`. |
 | `aouda stop` without `--force` | **401**, exit `1`: the command sends no credential, and `AOUDA_TOKEN` does not change that |
 | `aouda stop --force` without the `--state-dir` you started with | It reads the user's default state file, which can name another server |
 | Sign in / init against someone else's running server | Wrong admin, wrong data; init is for **this** server's setup mode |

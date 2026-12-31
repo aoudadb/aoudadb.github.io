@@ -24,7 +24,7 @@ Three other pages for agents:
 | Step | Command | What it answers |
 |---|---|---|
 | 1. Declare | edit `aouda.json` and the schema file | |
-| 2. Plan | `aouda plan` | Would a server refuse this? Runs with no server and no secrets |
+| 2. Plan | `aouda plan` | Would a server refuse this? Runs with no server, and with `--skip-secrets` where the secrets are not mounted |
 | 3. Plan against the server | `aouda plan --server` | What would change there? |
 | 4. Apply | `aouda reload` | Applies the server's own files, or refuses and changes nothing |
 | 5. Check access | `aouda policy explain`, `aouda whoami` | May this principal do this, and why? |
@@ -35,8 +35,8 @@ in the [CLI reference](../reference/cli.md#plan).
 
 ## 1. Declare
 
-The example is an app with tenants: a table of orders, a total for each tenant that the server keeps current, and a role that reads its own
-tenant's rows. You need the CLI ([how to get it](quick-start.md)); the commands are bash.
+The example is an app with tenants: a table of orders, a total for each tenant that the server keeps current, a named query for the latest
+orders, and a role that reads its own tenant's rows. You need the CLI ([how to get it](quick-start.md)); the commands are bash.
 
 Save the schema as `app.aouda.schema.json`:
 
@@ -64,6 +64,20 @@ Save the schema as `app.aouda.schema.json`:
             { "fn": "sum", "arg": { "type": "colRef", "col": "amount" }, "as": "total" }
           ]
         }
+      }
+    }
+  },
+  "namedQueries": {
+    "orders.recent": {
+      "spec": {
+        "from": { "table": "orders" },
+        "select": [
+          { "expr": { "type": "colRef", "col": "id" } },
+          { "expr": { "type": "colRef", "col": "tenant" } },
+          { "expr": { "type": "colRef", "col": "amount" } }
+        ],
+        "orderBy": [ { "expr": { "type": "colRef", "col": "id" }, "descending": true } ],
+        "limit": 20
       }
     }
   }
@@ -118,11 +132,12 @@ deployment [declares one](../guides/declared-access.md#who-operates-the-server).
 a declared table. It is a declared materialized query, which the offline plan does not look up; that matters for the gate
 ([below](#what-the-gate-does-not-catch)).
 
-Start a development server on the same files:
+Start a development server on the same files. Port 5433 is for you as the operator; 5434 is the
+[data plane](../guides/direct-client-access.md), which is what a browser reaches:
 
 <!-- snippet: operate server ready=http://localhost:5433/ready -->
 ```bash
-ASPNETCORE_ENVIRONMENT=Development aouda start --declaration aouda.json --env dev --port 5433 --data-dir ./data --dev-admin
+ASPNETCORE_ENVIRONMENT=Development aouda start --declaration aouda.json --env dev --port 5433 --data-plane-bind 127.0.0.1:5434 --data-dir ./data --dev-admin
 ```
 
 It stays in the foreground and prints one line, `AOUDA-DEV-ADMIN email=… password=… key=aouda_…`. In a second shell, in the same directory:
@@ -136,14 +151,14 @@ aouda whoami
 
 ## `aouda plan` as a merge gate {#merge-gate}
 
-An agent is asked to show the orders on a public page. It gives `anonymous`, the principal of a caller with no credential, a `read` on the table and
-forgets the condition. Save that change as `aouda.dev.json`:
+An agent is asked to show the latest orders on a public page. A caller with no credential is the principal `anonymous`, and named queries are what it can
+run. The agent gives it `execute` on the query and forgets the condition. Save that change as `aouda.dev.json`:
 
 <!-- snippet: operate file path=aouda.dev.json -->
 ```json
 {
   "databases": { "auth": { "principals": { "anonymous": {
-    "statements": [ { "actions": ["read"], "resources": ["app/table/orders"] } ]
+    "statements": [ { "actions": ["execute"], "resources": ["app/query/orders.recent"] } ]
   } } } }
 }
 ```
@@ -160,15 +175,16 @@ error    AUTH_PUBLIC_UNRESTRICTED  …/aouda.dev.json  /databases/auth/principal
          fix:  Give the public statement the same row condition, or mark it "unrestricted": true if every row is meant to be public; manage is never public (ADR 0071 C-11).
 ```
 
-The finding names both statements and what to do. The server runs the same check, so a change that skips the gate still does not land:
+The finding names both statements, the table behind the query, and what to do. The server runs the same check, so a change that skips the gate still does not land:
 
 <!-- snippet: operate bash expect=AUTH_PUBLIC_UNRESTRICTED expect=nothing expect=exit=1 -->
 ```bash
 aouda reload --key-env AOUDA_TOKEN || echo "exit=$?"
 ```
 
-It ends `refused: 1 error; nothing was changed.` A start on these files is refused too, and so is the same statement written through the
-[access API](../reference/http-api/access.md#access-routes) (`400`, with the remedy `add-where`).
+It ends `refused: 1 error; nothing was changed.` A start on these files is refused too. The
+[access API](../reference/http-api/access.md#access-routes) refuses the statement as well: with `409 DECLARED_IN_CONFIGURATION` here, where the file
+declares `anonymous`, and with `400 AUTH_PUBLIC_UNRESTRICTED` and the remedy `add-where` on an auth database that no file declares.
 
 **In CI**, make the offline plan a required check. It needs the files and no secret:
 
@@ -176,23 +192,36 @@ It ends `refused: 1 error; nothing was changed.` A start on these files is refus
 aouda plan --declaration deploy/aouda.json --env prod --skip-secrets
 ```
 
-A complete workflow, with the second plan against a running server, is in [A CI job](../guides/plan.md#a-ci-job-aouda-plan-on-every-pull-request).
+A plan reads the base file and the one overlay that `--env` names. The mistake above is in an overlay, so a plan without `--env dev` does
+not see it: run the plan once for each environment you deploy. A complete workflow, with the second plan against a running server, is in [A CI job](../guides/plan.md#a-ci-job-aouda-plan-on-every-pull-request).
 
 ### What the gate does not catch
 
-The check answers one question: does a public statement reach a restricted table with no condition? Public means `anonymous`, `signup`
-and the roles they hold. Everything else about access needs a reader:
+The check answers one question: does a public statement with **no condition at all** reach a table that another statement restricts?
+Public means `anonymous`, `signup` and the roles they hold. Each change below was planned, and reloaded where the plan let it through.
 
-| The change | Offline plan | Plan with `--server` |
-|---|---|---|
-| A role or a signed-in principal is given more: a `where` removed, a statement added | exit `0`, says nothing | exit `2`, names the role or principal and the member that changes, not whether it widens access |
-| A public statement on a table that **no** statement restricts, or whose only restriction goes in the same change | exit `0` | exit `2`, names the change |
-| A public statement marked `"unrestricted": true` | exit `0` | exit `2`, names the change |
-| A public statement on a materialized **result** that is restricted, or on a named query over it | exit `0`; at most the warning `STATEMENT_RESOURCE_UNKNOWN` names the result | **exit `1`**, `AUTH_PUBLIC_UNRESTRICTED`; `reload` and `start` refuse it as well |
+**Nothing refuses these.** The offline plan exits `0`. The plan with `--server` exits `2` and names the role or principal that changes, not
+whether it widens access, and a reload applies it:
 
-So use both plans, and keep a person on the diff of `aouda.json`: require a review for that file, and look for `unrestricted` and for a
-`where` that disappears. Give the operator's key to the CI job, not to the agent that writes the change. The embedded engine applies no
-access rules, so none of this applies to it.
+| The change | What it opens |
+|---|---|
+| A role or a signed-in principal is given more: a `where` removed, a statement added | what the new statement says |
+| A public statement whose condition is true for every row, such as `id` `isNotNull` | every row. The check asks whether there is a condition, not what it says |
+| A public `execute` **with** a condition on a named query that **joins** a restricted table | every row of the joined table that the query returns: the condition filters the query's main table only (BL-2208). Put the condition in the query |
+| A public statement on a materialized **result** that no statement restricts, though its source is restricted | every row of the result, for example every tenant's total. A result does not inherit its source's rules |
+| A public statement on a table that no statement restricts, or whose only restriction goes in the same change | every row |
+| A public statement marked `"unrestricted": true` | every row, on purpose |
+
+**Only the server refuses these.** The offline plan exits `0`; `plan --server` exits `1` with `AUTH_PUBLIC_UNRESTRICTED`, and `reload` refuses:
+
+| The change | Why the offline plan does not see it |
+|---|---|
+| A public statement on a **result** that is restricted, or on a named query over it | it does not look up declared materialized queries (BL-2206); at most the warning `STATEMENT_RESOURCE_UNKNOWN` names the result |
+| A public statement on a restricted table that the server has, in a database that declares no `schema` | it does not know which tables the database has |
+
+So use both plans, and keep a person on the diff of `aouda.json` and of the schema file: require a review for both, and look for `anonymous`, `signup`,
+`unrestricted`, and a `where` that disappears or says nothing. Run the plan with the operator's key in a job that the agent's branch cannot
+change: a pull request that can edit the job can print its secrets. The embedded engine applies no access rules, so none of this applies to it.
 
 ## 3. Correct it and apply
 
@@ -203,7 +232,7 @@ The public page should show the demo tenant only. Replace `aouda.dev.json` with 
 {
   "databases": { "auth": { "principals": { "anonymous": {
     "statements": [ {
-      "actions": ["read"], "resources": ["app/table/orders"],
+      "actions": ["execute"], "resources": ["app/query/orders.recent"],
       "where": { "and": [ { "column": "tenant", "op": "eq", "value": "demo" } ] }
     } ]
   } } } }
@@ -222,24 +251,39 @@ Both exit `2`: the plan lists `anonymous (auth): update [statements]`, and the r
 the server was started with, not the ones in your directory, so on a remote server deploy the files first. What a reload applies and what
 needs a restart is in [Reload or restart](../guides/server-configuration.md#reload-or-restart).
 
+Look at the result as the public does. Add one order for each of two tenants as the operator, then run the query with no credential:
+
+<!-- snippet: operate bash expect="rowsInserted":2 expect="data":[[1],["demo"],[30]] -->
+```bash
+curl -s -H "Authorization: Bearer $AOUDA_TOKEN" -H "Content-Type: application/json" \
+  "$AOUDA_SERVER/api/databases/app/tables/orders/rows" \
+  -d '{"database":"app","table":"orders","columns":["id","tenant","amount"],"data":[[1,2],["demo","acme"],[30,10]]}'
+curl -s -H "Content-Type: application/json" -d '{}' http://127.0.0.1:5434/api/databases/app/named-queries/orders.recent/query
+```
+
+The answer has the demo tenant's order and not the other one.
+
 What the file declares is changed in the file. The API refuses to change a declared principal, role or schema with
-`409 DECLARED_IN_CONFIGURATION`, naming the file and the place in it, so an agent cannot drift from what was reviewed. (An operator can
-still disable a principal or revoke a credential at once.)
+`409 DECLARED_IN_CONFIGURATION`, naming the file and the place in it. (An operator can still disable a principal or revoke a credential at once.)
+**That does not cover what the file does not name.** A holder of an operator's key can create another principal or role through the API; it
+lives beside the declared ones, and `plan --server` still answers that nothing would change. To find them, read `origins` in
+[`GET /api/admin/declaration/export`](../reference/http-api/access.md), which marks each object `declared` or `runtime`. It is one more reason to keep that key from an agent.
 
 ## 4. Check who may do what
 
-`aouda policy explain` answers from the files, with no server. Exit `0` is allowed and `2` is refused. `--row` tests one row:
+`aouda policy explain` answers from the files, with no server. Exit `0` is allowed and `2` is refused. `--row` tests one row of a `read`, `write` or `delete`:
 
-<!-- snippet: operate bash expect=allowed: expect=admitted expect=exit=2 -->
+<!-- snippet: operate bash expect=auth/anonymous expect=admitted expect=exit=2 -->
 ```bash
-aouda policy explain --declaration aouda.json --env dev --as auth/anonymous --action read \
-  --resource app/table/orders --row '{"tenant":"demo"}'
-aouda policy explain --declaration aouda.json --env dev --as auth/anonymous --action read \
-  --resource app/table/orders --row '{"tenant":"acme"}' || echo "exit=$?"
+aouda policy explain --declaration aouda.json --env dev --as auth/anonymous --action execute --resource app/query/orders.recent
+aouda policy explain --declaration aouda.json --env dev --as auth/acme-dashboard --action read \
+  --resource app/table/orders --row '{"tenant":"acme"}'
+aouda policy explain --declaration aouda.json --env dev --as auth/acme-dashboard --action read \
+  --resource app/table/orders --row '{"tenant":"demo"}' || echo "exit=$?"
 ```
 
-The first exits `0` and the second `2`. With `--row`, read the exit code or the line about the row: the first line says only that the action is
-allowed on some rows. Run it for one principal of each kind and keep the output with the change. It knows declared principals only, and it cannot test a row of a
+The first two exit `0` and the third `2`. The first prints the condition that applies. With `--row`, read the exit code or the line about the row: the first line says
+only that the action is allowed on some rows. Run it for one principal of each kind and keep the output with the change. It knows declared principals only, and it cannot test a row of a
 materialized result. For anything else ask the server: [`aouda whoami`](../auth/whoami.md) prints who a credential is and every statement it
 holds, and never what the credential is.
 
@@ -270,6 +314,7 @@ agent that applies every `grant` it is offered has no access rules left, so prop
 | `409 DECLARED_IN_CONFIGURATION` | the object belongs to the declaration | change the file, then `aouda reload` |
 | `503 MEMORY_BUDGET_EXCEEDED` or `WAL_CAPACITY_EXCEEDED`, with `Retry-After` | the server is short of memory or log now | wait that many seconds, then send it again |
 | `400 STATEMENT_TOO_LARGE`, no `Retry-After` | this statement cannot fit even on an idle server | do not retry: narrow the `where`, lower the `limit`, or split the write |
+| `503 BATCH_PARTIALLY_APPLIED` or `500 WRITE_APPLIED_RESPONSE_FAILED`, no `Retry-After` | the write, or its first part, **was applied** | do not send it again as it is: `details` of the first counts the operations applied, so send the rest; after the second, read the data |
 | `429 IDENTITY_QUOTA_EXCEEDED`, with `Retry-After` | one identity sent too many requests | wait, then batch |
 | `503 SERVER_STARTING`, with `Retry-After` | the databases are still opening | wait for `GET /ready` |
 | `503 SETUP_REQUIRED`, no `Retry-After` | nobody operates this server yet | stop and tell a person: [create the first operator](../guides/declared-access.md#who-operates-the-server) |
@@ -317,7 +362,7 @@ A result that is behind catches up on its own, except after a bulk load that ask
 ## Give the agent its own principal
 
 Do not run an agent on an operator's key. Declare a principal for it with the statements its task needs, so that `whoami` and the server's log
-of refusals name it, and one line, `"disabled": true`, stops it:
+of refusals name it, and one line, `"disabled": true`, stops it at the next reload:
 
 - **writing changes:** the files and `aouda plan`. It needs no server and no key;
 - **reading data:** a principal with `read` on the tables, or `execute` on the named queries, and a `where`

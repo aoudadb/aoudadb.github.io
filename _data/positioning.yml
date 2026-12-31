@@ -104,8 +104,9 @@ claims:
       with no condition. A refusal carries a code, and an access refusal tells a signed-in caller its remedy. `whoami` and `policy explain` answer what a credential may do and why.
     limit: >-
       There is no MCP server yet; until one ships an agent uses the CLI, HTTP or an SDK. The plan names each role and principal that
-      changes; beyond that rule for public statements it does not judge whether a change widens access. Run without a server it does not
-      check that rule for a materialized result; the server does, and refuses.
+      changes; beyond that rule for public statements it does not judge whether a change widens access. The rule asks whether a public
+      statement has a condition, not whether the condition is right. Run without a server, the plan does not check that rule for a
+      materialized result; the server does, and refuses.
     evidence:
       - { text: "the loop, and what the merge gate catches and misses", url: "/ai/" }
       - { text: "plan a declaration", url: "/guides/plan/" }
