@@ -12968,7 +12968,7 @@
                 }
               }
             },
-            "description": "OK: hand-written: server-sent events (event: log / auth_error)"
+            "description": "OK: server-sent events (event: log / auth_error)"
           },
           "400": {
             "description": "Bad Request"
@@ -18236,7 +18236,7 @@
               "schema": {}
             }
           },
-          "description": "json {} or none (the retired access option's {includeAccess, identities, resolvers, baseResolvers} refused by their own code)",
+          "description": "json {} or none",
           "required": false
         },
         "responses": {
@@ -19620,9 +19620,6 @@
         ],
         "x-aouda-listeners": [
           "admin"
-        ],
-        "x-aouda-written": [
-          "defaults (AoudaJson.Defaults, not json http (written straight to the response))"
         ]
       }
     },
@@ -19787,9 +19784,6 @@
         ],
         "x-aouda-listeners": [
           "admin"
-        ],
-        "x-aouda-written": [
-          "defaults (AoudaJson.Defaults, not json http (written straight to the response))"
         ]
       }
     },
@@ -19853,9 +19847,6 @@
         ],
         "x-aouda-listeners": [
           "admin"
-        ],
-        "x-aouda-written": [
-          "defaults (AoudaJson.Defaults, not json http (written straight to the response))"
         ]
       }
     },
@@ -20215,49 +20206,6 @@
               }
             },
             "description": "Misdirected Request"
-          }
-        },
-        "tags": [
-          "query"
-        ],
-        "x-aouda-listeners": [
-          "admin"
-        ]
-      }
-    },
-    "/api/databases/{db}/query/count": {
-      "post": {
-        "operationId": "postApiDatabasesDbQueryCount",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "db",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/octet-stream": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "OK: retired route: no 2xx, only its 404 QUERY_FORM_RETIRED (ProtocolError; Query-3 S01, RQ-5)"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProtocolError"
-                }
-              }
-            },
-            "description": "Not Found"
           }
         },
         "tags": [
@@ -20727,9 +20675,6 @@
         ],
         "x-aouda-listeners": [
           "admin"
-        ],
-        "x-aouda-written": [
-          "schema (SchemaSerializer's options, not json http)"
         ]
       }
     },
@@ -22114,7 +22059,7 @@
                 }
               }
             },
-            "description": "OK: hand-written: the table's rows as column-batch frames (Query-3 S01, the export's route)"
+            "description": "OK: the table's rows as column-batch frames"
           },
           "400": {
             "content": {
@@ -23008,7 +22953,7 @@
                 }
               }
             },
-            "description": "OK: hand-written: a streamed vector export"
+            "description": "OK: a streamed vector export"
           },
           "400": {
             "content": {
