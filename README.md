@@ -75,3 +75,31 @@ A `(**BL-NNN, next train**)` marker must be **removed** once the work ships (do 
 `aouda-client-ts` or `aouda-studio` changelog (sibling checkouts, their `origin/main`; see
 [dev/Release-And-Version-Bump.md](dev/Release-And-Version-Bump.md) section 2). Versions belong in the compatibility matrix,
 `CHANGELOG.md`, and upgrading notes.
+
+## The quick starts are run, not just read
+
+`index.md`, `ai/quick-start.md` and `guides/build-apps.md` hold commands and files that a stranger copies. Each block that must work
+carries a marker on the line before its fence, and `scripts/check-snippets.py` runs them in order against the published packages
+(`Aouda.Cli`, `Aouda.Client`, `Aouda.Embedded`, and `@aouda/client` from npm), with a server started by `--dev-admin`:
+
+```text
+<!-- snippet: <flow> server ready=http://localhost:5433/ready -->   the start command: run in the background, its AOUDA-DEV-ADMIN line read
+<!-- snippet: <flow> bash [expect=<text>] [timeout=<s>] -->          a command block: set -euo pipefail, exports and `cd` carry on, `<key>` is the printed key
+<!-- snippet: <flow> file path=<file> -->                            a file the reader copies: the block is written to <file>
+```
+
+A flow is the blocks of one page that share a name; flows share nothing (each has its own `HOME`, so no tool or package of the machine
+leaks in). **A page you change that a marker covers is run before it is merged**: edit the block, not a copy of it, and give a run block an
+`expect=` so that "printed nothing" is not green. A required page with no marker, a marker with no fence and a flow that runs no command
+are red.
+
+```bash
+python3 scripts/check-snippets.py --list                                  # what would run, and nothing is run
+AOUDA_FEED_URL=<nuget feed or directory> python3 scripts/check-snippets.py   # needs dotnet 10, node 22, npm; AOUDA_FEED_USER / AOUDA_FEED_TOKEN for a feed that asks
+python3 scripts/check-snippets.py --no-feed                               # packages from nuget.org alone, the day they are there
+python3 -m unittest scripts/test_check_snippets.py                        # the checker's own tests; no server, no feed
+```
+
+It is not in `scripts/ci.sh`: it needs a feed credential, which a pull request from a fork does not have. The workflow that runs it on
+`main`, nightly and on a pull request of this repository is prepared in `scripts/ci/check-snippets.yml`; the maintainer copies it to
+`.github/workflows/` (it needs the variable `AOUDA_FEED_URL` and the secrets `AOUDA_FEED_USER` and `AOUDA_FEED_TOKEN`).
