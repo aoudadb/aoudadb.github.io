@@ -650,7 +650,7 @@ not a scenario table is `400 SCENARIO_TABLE_INVALID`, whatever your `delete` sta
 A scenario is **the rows of the table you may read**; the table's statements decide:
 
 - **A private draft:** add an `owner` column to the scenario table and give users `read`, `write` and `delete` statements whose row condition names
-  themselves — `{ "and": [ { "column": "owner", "op": "eq", "principal": "id" } ] }` (the same condition as [Build apps](build-apps.md#3-apply-it)
+  themselves — `{ "and": [ { "column": "owner", "op": "eq", "principal": "id" } ] }` (the same condition as [Build apps](build-apps.md#2-describe-everything-in-two-files)
   uses). Each user then sets, evaluates, discards and keeps only their own rows; another's draft is not in their scenario and never reported
   — not even as `invalid`.
 - **A shared case:** a grant on the table (`read` for everyone who may look at "low" and "high", `write` and `delete` for those who maintain
