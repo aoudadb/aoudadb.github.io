@@ -298,7 +298,7 @@ the row (`TRANSFORM_ROUTE_UNMATCHED`) and a tee does not copy it; a `case when` 
 
 A `when`'s number is read exactly, and one a query would refuse is refused at schema apply, `400 QUERY_EXPR_TYPE` at `/tables/<t>/transforms/<i>/when/…` (the rules are those of [check constraints](#check-constraints)).
 
-**Generated ids come back at the request's rows** (**next train**). When the targets generate `autoIncrement` values, the insert's
+**Generated ids come back at the request's rows**. When the targets generate `autoIncrement` values, the insert's
 [`generatedValues`](../reference/http-api.md#post-apidatabasesdbtablesnamerows) answers each request row with the value its own
 target generated, whichever target that was: index *i* is row *i* of the request, as for a plain insert. `columns` is every
 generated column of the targets that took rows (a column named alike in two targets is one column), and a row's cell is `null` in a

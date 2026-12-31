@@ -449,7 +449,7 @@ change reaches, hidden ones included, shows through the cells bound and the time
 ### From the SDKs
 
 C# `AoudaClient.EvaluateAsync` and TypeScript `client.evaluate` take the overrides as typed values and answer the same fields; see the
-[.NET](../clients/dotnet.md#what-if-evaluation-bl-2063-next-train) and [TypeScript](../clients/typescript.md#what-if-evaluation-bl-2063-next-train) client pages.
+[.NET](../clients/dotnet.md#what-if-evaluation) and [TypeScript](../clients/typescript.md#what-if-evaluation) client pages.
 
 ---
 
@@ -667,8 +667,8 @@ A scenario is **the rows of the table you may read**; the table's statements dec
 
 C# `client.Scenario("drafts", "plan")` and TypeScript `client.scenario("drafts", "plan")` give the scenario `set`, `evaluate`, `discard` and `keep`;
 the scenario's table is declared with `scenarios: true` in `createTable`. Neither SDK re-sends a scenario write after an outcome that proves
-nothing — a timeout, a plain 503: call it again, which for Keep is safe. See the [.NET](../clients/dotnet.md#stored-scenarios-bl-2063-next-train) and
-[TypeScript](../clients/typescript.md#stored-scenarios-bl-2063-next-train) client pages.
+nothing — a timeout, a plain 503: call it again, which for Keep is safe. See the [.NET](../clients/dotnet.md#stored-scenarios) and
+[TypeScript](../clients/typescript.md#stored-scenarios) client pages.
 A scenario table declared **live** adds nothing to those calls: the SDKs declare it (`ScenariosDeclaration.LiveInto` in C#, `scenarios: { live: true, values }` in
 TypeScript), type the values table's row (`ScenarioValueRow`) and type its one new refusal, `SCENARIO_LIVE_LIMIT`; [live scenarios](#live-scenarios-the-values-table) below says the rest.
 

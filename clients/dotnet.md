@@ -160,7 +160,7 @@ ServerMemoryAccounts tree = await client.Memory.GetAccountsAsync();   // GET /ap
 `client.Memory.GetAccountsAsync()` returns the server's memory as a tree of accounts: the process's readings, the page pool's root and
 every database, owner, grant, lease and consumer below it, each table's declared `residency`, the reserves, the admission queue's
 waiters and counters, the three reconciliations and the budget's source — field for field the TypeScript client's
-`admin.server.memoryAccounts()`. See [`GET /api/server/memory/accounts`](../reference/http-api.md#get-apiservermemoryaccounts-memexact-next-train).
+`admin.server.memoryAccounts()`. See [`GET /api/server/memory/accounts`](../reference/http-api.md#get-apiservermemoryaccounts).
 A table's residency is declared on its policy (`ResidencyPolicy.Hot`, `KeyMap`, `KeyCache`, `WriteBuffer`, `Table`: a
 `ResidencyDeclaration` of `Pin`, `Floor`, `Ceiling` and `Priority`); the removed `TargetMemoryBytes` is `Hot.Ceiling`.
 
@@ -1617,7 +1617,7 @@ catching it:
 | `FORMULA_TOKEN_REQUIRES_PRIMARY` (421) | `AoudaFormulaTokenRequiresPrimaryException` (an `AoudaMisdirectedRequestException`): read from the primary |
 | `FORMULA_NOT_MAINTAINED` (503) | `AoudaFormulaNotMaintainedException` (an `AoudaServiceUnavailableException`): **not retried** and not counted against the circuit breaker; it is the node's state, not overload. Also what a replica answers to an evaluation |
 
-### What-if evaluation {#what-if-evaluation-bl-2063-next-train}
+### What-if evaluation {#what-if-evaluation}
 
 `client.EvaluateAsync(…)` answers *what would change if these cells held these values?* and **writes nothing** — no row, no event, no
 consistency token moves ([the guide](../guides/formulas.md#what-if-evaluate-without-writing); the route and every field:
@@ -1671,7 +1671,7 @@ var tax = both.Sets.Single(s => s.Name == "typed").Changed.Single();   // Tax: 8
   a row the caller may not read is `OverrideInvalid`, exactly as a missing row is; an override naming a **table** the caller may not read is that
   table's policy refusal (`403 AUTH_POLICY_DENIED`), as a read of it is.
 
-### Stored scenarios {#stored-scenarios-bl-2063-next-train}
+### Stored scenarios {#stored-scenarios}
 
 `client.Scenario(table, name)` is a draft the database keeps — the rows of a **scenario table** that carry one scenario's name — with four calls
 that map one to one onto the routes ([the guide](../guides/formulas.md#scenarios-a-draft-the-database-keeps); every field:
@@ -1729,7 +1729,7 @@ await client.Scenario("drafts", "low").DiscardAsync();     // deletes that scena
 - **`SetAsync`** takes `FormulaOverride`s **without** `WithBasedOn` (an `ArgumentException` before anything is sent: the server records the stored
   value, so the draft knows what it started from). One call is one write: any refused override writes nothing. Setting a cell again re-bases it
   and replaces its row. It answers a `ScenarioSetResponse`: each override with its `BasedOn` (`null` is a stored null) and `FormulaCell`.
-- **`EvaluateAsync`** is the [what-if](#what-if-evaluation-bl-2063-next-train) of the stored scenario: `FromScenario` marks the stored overrides, `Stale`
+- **`EvaluateAsync`** is the [what-if](#what-if-evaluation) of the stored scenario: `FromScenario` marks the stored overrides, `Stale`
   follows the recorded `basedOn`, `Invalid` lists stored overrides that name no cell today (`null` when none). `FormulaSet.OfScenario(table,
   scenario, unsaved, name)` is the several-scenarios form for `client.EvaluateAsync(sets)`.
 - **`KeepAsync` is not atomic.** There is no transaction: each override is its own conditional write, answered on its own in a
@@ -1749,7 +1749,7 @@ await client.Scenario("drafts", "low").DiscardAsync();     // deletes that scena
   (name private drafts apart); a table that is not a scenario table is `AoudaFormulaRefusedException` with `Kind` `ScenarioTableInvalid` from
   `SetAsync`, `DiscardAsync` and `KeepAsync`, and `OverrideInvalid` from `EvaluateAsync` (the evaluation's refusal of a set).
 
-### Live scenarios {#live-scenarios-bl-2063-next-train}
+### Live scenarios {#live-scenarios}
 
 A **live** scenario table is one whose scenarios the formula maintainer keeps **computed**, in a values table you read and subscribe to like any table
 ([the guide](../guides/formulas.md#live-scenarios-the-values-table); every wire fact is in the [HTTP reference](../reference/http-api.md#live-scenario-tables)). The handle above is

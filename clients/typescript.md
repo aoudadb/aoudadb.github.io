@@ -1771,7 +1771,7 @@ job `i` is keyed `{key}.{i}`, so repeating the call replays the jobs that commit
 one at a time.
 `client.bulkLoadJobs(table, jobs, options)` is the same call.
 
-### A write's `shape` {#a-writes-shape-bl-1179-next-train}
+### A write's `shape` {#a-writes-shape}
 
 On a table whose `schemaEvolution` is `'inferred'` or `'open'`, an insert, an update, a write stream's frame or a bulk load adds the columns it names that the table lacks
 (nullable; earlier rows read null). Their types come from the values — a JSON integer is `Int64`, a fraction `Double`, text `String` — so a `Date` is text there and `1.0` is an integer.
@@ -2010,7 +2010,7 @@ await client.tables.addColumn('users', { database: 'mydb', name: 'phone', type: 
 ```
 
 A schema document's table takes `schemaEvolution` too (`SchemaTableDefinition`); `schema.apply` adopts it. A write on an `inferred` or `open` table adds the columns it names — see
-[`shape`](#a-writes-shape-bl-1179-next-train) — and on a `declarative` one rejects with the same `AoudaConflictError`.
+[`shape`](#a-writes-shape) — and on a `declarative` one rejects with the same `AoudaConflictError`.
 
 More of `client.tables`, every call under `/api/databases/{db}/tables`:
 
@@ -3686,7 +3686,7 @@ try {
 
 `isFormulaError(e)` tests for all five, and `FORMULA_CODES` maps each server code to its status. Errors carry `code` and `statusCode`.
 
-### What-if evaluation {#what-if-evaluation-bl-2063-next-train}
+### What-if evaluation {#what-if-evaluation}
 
 `client.evaluate(…)` answers *what would change if these cells held these values?* and **writes nothing** — no row, no event, no consistency
 token moves ([the guide](../guides/formulas.md#what-if-evaluate-without-writing); the route and every field:
@@ -3737,7 +3737,7 @@ const tax = both.sets[1].changed[0];          // Tax "88.00" -> "110.00", with t
   `"overrideInvalid"`, exactly as a missing row is; an override naming a **table** the caller may not read is that table's policy refusal (`403`,
   `AUTH_POLICY_DENIED`), as a read of it is.
 
-### Stored scenarios {#stored-scenarios-bl-2063-next-train}
+### Stored scenarios {#stored-scenarios}
 
 `client.scenario(table, name)` is a draft the database keeps — the rows of a **scenario table** that carry one scenario's name — with four
 methods that map one to one onto the routes ([the guide](../guides/formulas.md#scenarios-a-draft-the-database-keeps); every field:
@@ -3789,7 +3789,7 @@ await client.scenario("drafts", "low").discard();   // deletes that scenario's r
   records the stored value, so the draft knows what it started from). One call is one write: any refused override writes nothing. Setting a cell
   again re-bases it and replaces its row. It answers a `ScenarioSetResult`: each override with its `basedOn` (`null` is a stored null) and
   `formulaCell`.
-- **`evaluate(unsaved?, { explain? })`** is the [what-if](#what-if-evaluation-bl-2063-next-train) of the stored scenario: `fromScenario: true` marks
+- **`evaluate(unsaved?, { explain? })`** is the [what-if](#what-if-evaluation) of the stored scenario: `fromScenario: true` marks
   the stored overrides, `stale` follows the recorded `basedOn`, `invalid` lists stored overrides that name no cell today (absent when none). A
   `FormulaSet` that names `scenarioTable` **and** `scenario` (both or neither: a `RangeError`) is the several-scenarios form of
   `client.evaluate({ sets })`; a set that names none still holds at least one override.
@@ -3809,7 +3809,7 @@ await client.scenario("drafts", "low").discard();   // deletes that scenario's r
   (name private drafts apart); a table that is not a scenario table is `FormulaValidationError` with `kind` `"scenarioTableInvalid"` from
   `set`, `discard` and `keep`, and `"overrideInvalid"` from `evaluate` (the evaluation's refusal of a set).
 
-### Live scenarios {#live-scenarios-bl-2063-next-train}
+### Live scenarios {#live-scenarios}
 
 A **live** scenario table is one whose scenarios the formula maintainer keeps **computed**, in a values table you read and subscribe to like any table
 ([the guide](../guides/formulas.md#live-scenarios-the-values-table); every wire fact is in the [HTTP reference](../reference/http-api.md#live-scenario-tables)). The handle above is

@@ -20,7 +20,7 @@ Aouda treats `MaxTotalRamBytes` as a **process RSS ceiling**, not an advisory su
 > lowering of the heap's limit is logged with the reading behind it. With materialized-query rebuilds
 > that memory is larger than under a load alone: 319 MiB at a 1 GiB ceiling and 367 MiB at 2.3 GiB in the 50-million-row Rates load
 > (the GC's bookkeeping, malloc arenas, thread stacks and the JIT). The server measures it and lowers the heap's limit, so nothing
-> needs setting, but count it when you size the host or the container around a small ceiling. (**BL-1007, next train**) For an explicit
+> needs setting, but count it when you size the host or the container around a small ceiling. For an explicit
 > ceiling the page pool's budget is lowered by the same excess once it has held for 30 s (three 10 s readings), and given back
 > in 32 MiB steps every 10 s when the runtime shrinks, so the heap, the pool and the runtime together stay within
 > `MaxTotalRamBytes`. A lowered budget takes effect before the heap's limit is lowered, a raise after it is raised; over the
@@ -31,7 +31,7 @@ Aouda treats `MaxTotalRamBytes` as a **process RSS ceiling**, not an advisory su
 > every page it commits. The server reads `/proc/self/smaps` every 10 s and adds up the runtime's own mappings by class (thread
 > stacks, JIT code, malloc arenas and the rest), leaving out the page pool's named mappings and the GC's two reservations (its regions range and its tables); the heap's limit is
 > the ceiling less that reading's high-water (plus slack) less the pool's committed bytes. The governed budget also gives up that reading's excess over
-> its planned share `T33`, for an explicit ceiling once the excess has held 30 s (**BL-1007, next train**). Every 10 s anonymous RSS is reconciled
+> its planned share `T33`, for an explicit ceiling once the excess has held 30 s. Every 10 s anonymous RSS is reconciled
 > against the three — the GC's as the memory its regions and its card, brick and mark tables hold resident, read in the same walk
 > (`reconciliation.process` on `GET /api/server/memory`): more than `max(16 MiB, 2 %)` of the ceiling unexplained
 > is counted as a breach and logged as a warning.
@@ -106,7 +106,7 @@ Aouda treats `MaxTotalRamBytes` as a **process RSS ceiling**, not an advisory su
 > `below: true`). **Nothing is refused**: what kills the process is a large build or refresh at a small ceiling, not the presence of a
 > query, and a small server with a few small queries runs. A ceiling the server derives from the host (the default) is not judged;
 > a live resize makes the ceiling the operator's, and from then on it is (on the endpoint and at the next create). The ceiling
-> judged is the one in force: under a cgroup it is the cgroup's cap where that is lower ([below](#the-budget-follows-the-cgroup-memexact-next-train)),
+> judged is the one in force: under a cgroup it is the cgroup's cap where that is lower ([below](#the-budget-follows-the-cgroup)),
 > and the cgroup's cap does not make a derived ceiling the operator's.
 > The process's anonymous memory peaked a little above the ceiling at 1 GiB (1,099 MiB) and at 1.5 GiB (1,539 MiB), because
 > the heap's limit is not lowered into the GC's working room: a container limit there wants about 10 % more than the ceiling. At
@@ -518,7 +518,7 @@ segment. Budget **60–110 bytes per key** of the table's cold data — about 60
 ~110 right after it doubles (1 million keys ≈ 60–110 MB; the write buffer and hot segments were already covered).
 The map is charged what it actually holds, its dictionary's capacity included (**WorkloadCore, 0.3.0**; it was charged a
 flat 64 bytes per key, which a heap census measured at 84 on a working load). The map is pool pages now
-(about 60–100 bytes per key, exact: see [the budget follows the cgroup](#the-budget-follows-the-cgroup-memexact-next-train), "the key maps and the key cache are on pages", above), not a dictionary. The memory comes from the same governed budget as the rest
+(about 60–100 bytes per key, exact: see [the budget follows the cgroup](#the-budget-follows-the-cgroup), "the key maps and the key cache are on pages", above), not a dictionary. The memory comes from the same governed budget as the rest
 of the key index, and more RAM means more tables answered from memory: when the governor refuses, a table
 simply keeps checking keys by reading its segments — correct, and slower — and `keyMapResident: false` on
 `GET /api/databases/{db}/tables` says so. The map is rebuilt in the background after a restart; nothing is stored on disk.
@@ -1394,7 +1394,7 @@ values and hash tables, each aggregate's running state, its workers' merge maps 
 rows' keys (a string key's bytes), its columns' values and null bits, and the index the probe looks rows up in — are pages of the query's
 own account — `query-state.<n>`, an `operator` account under the read's own `read.<n>` account (kind `owner`, `category` `Transient`,
 `workClass` the read's class: its reservations and its pages, charged as the larger of the two) in
-[`GET /api/server/memory/accounts`](../reference/http-api.md#get-apiservermemoryaccounts-memexact-next-train) — counted exactly as they grow
+[`GET /api/server/memory/accounts`](../reference/http-api.md#get-apiservermemoryaccounts) — counted exactly as they grow
 (what the stage says it holds is those pages) and given back to the pool when the stage spills, when it is done, or when the query ends,
 never kept on the managed heap after it. A join build's string columns are the one part still on the managed heap, charged to the read
 budget by their real size as they arrive. An embedded `Distinct(...)` read holds its set the same way, on an account of its own read's.
@@ -1466,10 +1466,10 @@ minute's worth), never below half the configured budget. So the ledger can no lo
 and pool scales with it. Nothing changes until a hard limit is bound and a compacting collection has been seen, so an embedded
 host without a heap limit is unaffected. `governedBudgetBytes` on `GET /api/server/memory` reports the capped value, and can
 therefore sit below the configured budget; the broker logs each change.
-(**BL-1007, next train**) Under an explicit ceiling the runtime's native memory above its planned share holds the budget down
+Under an explicit ceiling the runtime's native memory above its planned share holds the budget down
 too: `runtimeReserveCutBytes` on the same response is that cut and `nominalGovernedBudgetBytes` the budget before either, so
 `governedBudgetBytes` ≤ `nominalGovernedBudgetBytes − runtimeReserveCutBytes` (exact JSON in the
-[HTTP API reference](../reference/http-api.md#the-governed-budget-follows-the-runtimes-reserve-bl-1007-next-train)).
+[HTTP API reference](../reference/http-api.md#the-governed-budget-follows-the-runtimes-reserve)).
 
  **Maintenance is held to the line itself.** The floor of half the configured budget is kept for
 client writes, reads and materialized-query applies. Background and maintenance work — rebuilds, compaction, merges, and a key map's
@@ -1542,9 +1542,9 @@ update in pieces. **A statement that alone exceeds the read path's ceiling** —
 more than the database's transient budget (`T15`) even with nothing else running — is refused `400 STATEMENT_TOO_LARGE` with **no
 `Retry-After`**, because the same statement is refused the same way on an idle server; it was the `503`, and a client that honoured its
 `Retry-After` looped. The `503` is now only the refusal a retry can satisfy: other work held the memory. A materialized query's result is read
-through `/query`, a page at a time (: its own route, which read it whole, is retired). Embedded hosting (`Advisory`) records both and refuses
+through `/query`, a page at a time (since 0.20.0: its own route, which read it whole, is retired). Embedded hosting (`Advisory`) records both and refuses
 neither. The cold-metadata figure in `/server/memory` now also counts the read path's segment handles (each cold segment's footer,
-page indexes and deletion mask), which its eviction rung releases under pressure (**BL-816, 0.3.0**). Until the next train an
+page indexes and deletion mask), which its eviction rung releases under pressure (**BL-816, 0.3.0**). Before 0.20.0 an
 evicted footer was not always freed: once a read had decided segments from their footers' statistics, the table's version kept every
 footer it had read them from — about 0.3 bytes a source row (some 60 MB at 200 million rows), outside the figure — and a read that
 plans all its segments before reading them (fewer than 64 segments, a top-N, or one worker) kept each one's footer and page indexes
