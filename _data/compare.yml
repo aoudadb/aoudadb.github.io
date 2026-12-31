@@ -195,7 +195,7 @@ groups:
           redis: { text: "Pub/Sub delivers at most once; a message sent while a client is away is lost. Streams keep messages.", url: "https://redis.io/docs/latest/develop/pubsub/", quote: "at-most-once message delivery semantics", also: [{ url: "https://redis.io/docs/latest/develop/pubsub/", quote: "Messages in streams are persisted" }] }
       - label: "When memory is short"
         claim: memory-control
-        aouda: { text: "The server counts work against one ceiling: joins, groups and distincts spill, and what still does not fit is refused with a code. The embedded engine spills but does not refuse.", url: "/guides/sizing/#query-memory" }
+        aouda: { text: "The server counts work against one ceiling: joins, groups and distincts spill, and what still does not fit is refused with a code. The embedded engine and `aouda dev` spill but do not refuse.", url: "/guides/sizing/#query-memory" }
         cells:
           postgresql: { text: "Sorts and hashes spill at work_mem, a limit per operation and not for the server.", url: "https://www.postgresql.org/docs/current/runtime-config-resource.html", quote: "the total memory used could be many times the value of work_mem", also: [{ url: "https://www.postgresql.org/docs/current/runtime-config-resource.html", quote: "before writing to temporary disk files" }] }
           redis: { text: "At maxmemory it evicts keys or returns an error, by the policy you choose.", url: "https://redis.io/docs/latest/develop/reference/eviction/", quote: "Keys are not evicted but the server will return an error when you try to execute commands that cache new data" }
@@ -459,12 +459,12 @@ groups:
           valkey: { text: "The same choices and the same default.", url: "https://valkey.io/topics/persistence/", quote: "With the default policy of fsync every second" }
       - label: "When memory is full"
         claim: memory-control
-        aouda: { text: "Rows move to disk and stay readable. A pinned table refuses writes instead, and a memory-only table has no disk to move to.", url: "/guides/hot-cold/" }
+        aouda: { text: "Rows move to disk and stay readable. A pinned table refuses writes instead, unless you let it demote, and a memory-only table has no disk to move to.", url: "/guides/hot-cold/" }
         cells:
           redis: { text: "Keys are evicted, or writes get an error, by policy.", url: "https://redis.io/docs/latest/develop/reference/eviction/", quote: "Keys are not evicted but the server will return an error when you try to execute commands that cache new data" }
           valkey: { text: "The same choice of policies.", url: "https://valkey.io/topics/lru-cache/", quote: "New values aren't saved when memory limit is reached" }
       - label: "More than one machine"
-        aouda: { text: "Replicas. No sharding.", url: "/guides/replication/" }
+        aouda: { text: "Replica sets, with automatic failover from three voters. No sharding.", url: "/guides/replication/" }
         cells:
           redis: { text: "Cluster mode shards keys.", url: "https://redis.io/docs/latest/operate/oss_and_stack/management/scaling/", quote: "data is automatically sharded across multiple Redis nodes" }
           valkey: { text: "Cluster mode shards keys.", url: "https://valkey.io/topics/cluster-tutorial/", quote: "data is automatically sharded across multiple Valkey nodes" }
