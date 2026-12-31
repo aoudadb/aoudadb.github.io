@@ -85,6 +85,18 @@ class DataTests(unittest.TestCase):
         self.assertEqual([], self.cell(quote="the fastest view, 3x faster"))
 
 
+class PageTests(unittest.TestCase):
+    PAGE = "Read on **{{ c.read }}**. This page says nothing about speed.\n"
+
+    def test_the_pages_own_text_is_held_to_the_rules_of_the_data(self):
+        self.assertEqual([], cc.check_page(self.PAGE))
+        self.assertIn("fastest", cc.check_page(self.PAGE + "Aouda is the fastest.")[0])
+        self.assertIn("nothing here was measured", cc.check_page(self.PAGE + "It is 3x quicker.")[0])
+
+    def test_the_page_shows_the_day_the_sources_were_read(self):
+        self.assertIn("does not show the day", cc.check_page("No day.")[0])
+
+
 class SourceTests(unittest.TestCase):
     def test_a_quote_is_found_across_tags_marks_and_spaces(self):
         problems, looked = cc.check_sources(DATA, lambda url: HTML)

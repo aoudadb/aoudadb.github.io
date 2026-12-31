@@ -186,12 +186,12 @@ groups:
         aouda: { text: "Updated just after each insert, update and delete, by default. One source table, no joins.", url: "/guides/materialized/" }
         cells:
           postgresql: { text: "A materialized view changes when you refresh it, and a refresh replaces its contents. It may join.", url: "https://www.postgresql.org/docs/current/sql-refreshmaterializedview.html", quote: "completely replaces the contents of a materialized view" }
-          redis: { text: "In the cache-aside pattern the application fills and invalidates the cache.", url: "https://redis.io/solutions/caching/", quote: "The application handles all data operations when you use a cache-aside pattern" }
+          redis: { text: "In the cache-aside pattern the application fills and invalidates the cache. Redis Data Integration, made for Redis Enterprise, follows the database for it.", url: "https://redis.io/solutions/caching/", quote: "The application handles all data operations when you use a cache-aside pattern", also: [{ url: "https://redis.io/docs/latest/integrate/redis-data-integration/", quote: "keeps your Redis cache in sync with a primary system-of-record database" }, { url: "https://redis.io/docs/latest/integrate/redis-data-integration/", quote: "help Redis customers sync Redis Enterprise with live data" }] }
       - label: "Telling a client that something changed"
         claim: live-results
         aouda: { text: "A subscription sends a snapshot, then each change, under the same row rules. After more than 60 seconds or 10,000 changes away it sends a new snapshot.", url: "/guides/real-time/" }
         cells:
-          postgresql: { text: "NOTIFY carries a message of under 8,000 bytes to sessions that listen. The connection to a browser is yours to build.", url: "https://www.postgresql.org/docs/current/sql-notify.html", quote: "it must be shorter than 8000 bytes" }
+          postgresql: { text: "NOTIFY carries a message of under 8,000 bytes to sessions that listen. Logical decoding streams every row change, and a slot can replay it. The connection to a browser is yours to build.", url: "https://www.postgresql.org/docs/current/sql-notify.html", quote: "it must be shorter than 8000 bytes", also: [{ url: "https://www.postgresql.org/docs/current/logicaldecoding-explanation.html", quote: "a slot represents a stream of changes that can be replayed to a client in the order they were made" }] }
           redis: { text: "Pub/Sub delivers at most once; a message sent while a client is away is lost. Streams keep messages.", url: "https://redis.io/docs/latest/develop/pubsub/", quote: "at-most-once message delivery semantics", also: [{ url: "https://redis.io/docs/latest/develop/pubsub/", quote: "Messages in streams are persisted" }] }
       - label: "When memory is short"
         claim: memory-control
@@ -233,7 +233,7 @@ groups:
         claim: live-results
         aouda: { text: "The snapshot and every change, deletes included, are filtered by the same conditions.", url: "/guides/real-time/#who-may-subscribe-and-what-a-subscription-sees" }
         cells:
-          supabase: { text: "Postgres Changes applies RLS to inserts and updates, not to deletes. Broadcast, the method they recommend, uses policies on its own messages table.", url: "https://supabase.com/docs/guides/realtime/postgres-changes", quote: "DELETE events are the exception, because Realtime can't apply RLS to them", also: [{ url: "https://supabase.com/docs/guides/realtime/subscribing-to-database-changes", quote: "This is the recommended method for scalability and security" }] }
+          supabase: { text: "Postgres Changes applies RLS to inserts and updates, not to deletes. Broadcast, the method they recommend, is sent by a trigger you write, deletes too, under policies on its own messages table.", url: "https://supabase.com/docs/guides/realtime/postgres-changes", quote: "DELETE events are the exception, because Realtime can't apply RLS to them", also: [{ url: "https://supabase.com/docs/guides/realtime/subscribing-to-database-changes", quote: "This is the recommended method for scalability and security" }, { url: "https://supabase.com/docs/guides/realtime/subscribing-to-database-changes", quote: "To automatically send messages when a record is created, updated, or deleted, we can attach a Postgres trigger to any table" }, { url: "https://supabase.com/docs/guides/realtime/authorization", quote: "by adding Row Level Security policies to the `realtime.messages` table" }] }
       - label: "Changes missed while away"
         claim: live-results
         aouda: { text: "Replayed for up to 60 seconds or 10,000 changes, then a new snapshot.", url: "/guides/real-time/" }
@@ -264,7 +264,7 @@ groups:
         - { product: supabase, text: "functions", url: "https://supabase.com/docs/guides/functions", quote: "Edge Functions are serverless TypeScript functions" }
         - { product: supabase, text: "client libraries", url: "https://supabase.com/docs/guides/api/rest/client-libs", quote: "C# supabase-csharp Docs" }
     choose_them: "you want Postgres, or a platform that someone else runs."
-    choose_aouda: "you host it yourself, the screens are live totals and lists over changing tables, and stored results and deletes need row rules as much as the tables do."
+    choose_aouda: "you host it yourself, the screens are live totals and lists over changing tables, and you would rather not refresh those totals, or write the triggers that send the changes."
 
   - id: firebase-and-convex
     title: "Firebase and Convex"
@@ -281,14 +281,14 @@ groups:
         claim: live-results
         aouda: { text: "One table or one maintained result per subscription: no join, group or distinct in the subscription itself.", url: "/guides/browser-tier-read-limits/#subscription-restrictions-live" }
         cells:
-          firestore: { text: "Listeners on a document or a query.", url: "https://firebase.google.com/docs/firestore/query-data/listen", quote: "listen to the results of a query" }
+          firestore: { text: "Listeners on a document or a query. The Enterprise edition's Pipeline operations can join, but realtime belongs to its Core operations.", url: "https://firebase.google.com/docs/firestore/query-data/listen", quote: "listen to the results of a query", also: [{ url: "https://firebase.google.com/docs/firestore/enterprise/pipelines-overview", quote: "Perform server-side joins across collections and subcollections" }, { url: "https://firebase.google.com/docs/firestore/enterprise/pipelines-overview", quote: "To utilize Realtime and Offline, developers can use the Firestore Core operations" }] }
           convex: { text: "Every query function is live. A join is code inside the function.", url: "https://docs.convex.dev/realtime", quote: "Convex is automatically realtime!" }
       - label: "Live totals"
         claim: live-results
         aouda: { text: "Subscribe to a maintained aggregate.", url: "/guides/materialized/" }
         cells:
           firestore: { text: "Count, sum and average exist, but not in a listener.", url: "https://firebase.google.com/docs/firestore/query-data/aggregation-queries", quote: "You can't use aggregation queries with real-time listeners and offline queries" }
-          convex: { text: "Written in JavaScript inside the query, within a limit on the documents one function may scan.", url: "https://docs.convex.dev/database/reading-data/", quote: "there is no specific query language for complex logic like a join, an aggregation, or a group by", also: [{ url: "https://docs.convex.dev/production/state/limits", quote: "Documents scanned 32,000" }] }
+          convex: { text: "Written in JavaScript inside the query, within a limit on the documents one function may scan; or kept by their Aggregate component, which every write to the table must update.", url: "https://docs.convex.dev/database/reading-data/", quote: "there is no specific query language for complex logic like a join, an aggregation, or a group by", also: [{ url: "https://docs.convex.dev/production/state/limits", quote: "Documents scanned 32,000" }, { url: "https://docs.convex.dev/recipes/what-to-use-when", quote: "stay correct unless every write to the source table updates it too" }] }
       - label: "Transactions"
         aouda: { text: "One table per write.", url: "/guides/bulk-mutations/#7-batch-mutation" }
         cells:
@@ -298,7 +298,7 @@ groups:
         claim: no-tuning
         aouda: { text: "None to declare. A filter off the key is a scan that skips row groups, and no index can be added to help it.", url: "/guides/query/#how-a-query-runs" }
         cells:
-          firestore: { text: "Basic ones are automatic; other queries need theirs created.", url: "https://firebase.google.com/docs/firestore/query-data/indexing", quote: "The indexes required for the most basic queries are automatically created for you" }
+          firestore: { text: "Basic ones are automatic; other queries need theirs created. In the Enterprise edition indexes are optional.", url: "https://firebase.google.com/docs/firestore/query-data/indexing", quote: "The indexes required for the most basic queries are automatically created for you", also: [{ url: "https://firebase.google.com/docs/firestore/enterprise/pipelines-overview", quote: "indexes are optional and are not automatically created for single fields" }] }
           convex: { text: "Declared in the schema.", url: "https://docs.convex.dev/database/reading-data/indexes/", quote: "Indexes are defined as part of your Convex schema" }
       - label: "Where it runs"
         aouda: { text: "On your machine, or embedded in a .NET process.", url: "/getting-started/" }
@@ -306,11 +306,12 @@ groups:
           firestore: { text: "In Google's cloud. The local emulators are for development only.", url: "https://firebase.google.com/docs/emulator-suite", quote: "Do not attempt to use these emulators as" }
           convex: { text: "In their cloud, or self-hosted.", url: "https://docs.convex.dev/self-hosting", quote: "you can run the Convex backend on your own servers" }
     better:
-      text: "Firestore works offline and has clients for phones. Convex makes any query live, joins in code included, and its mutations are serializable transactions. Both are hosted for you."
+      text: "Firestore works offline and has clients for phones. Convex makes any query live, joins in code included, its mutations are serializable transactions, and it has an MCP server. Both are hosted for you."
       sources:
         - { product: firestore, text: "offline data", url: "https://firebase.google.com/docs/firestore/manage-data/enable-offline", quote: "supports offline data persistence" }
         - { product: firestore, text: "client libraries", url: "https://firebase.google.com/docs/firestore/client/libraries", quote: "Firebase supports SDKs for Android, iOS, and web" }
         - { product: convex, text: "joins in code", url: "https://docs.convex.dev/database/reading-data/", quote: "Instead, you can write the complex logic in JavaScript!" }
+        - { product: convex, text: "MCP server", url: "https://docs.convex.dev/ai/convex-mcp-server", quote: "Convex MCP Server" }
     choose_them: "you build for phones that go offline (Firestore), or you want the backend written as TypeScript functions with nothing to host (Convex)."
     choose_aouda: "you must host the data yourself, the backend is .NET, or the live screens are totals over many rows."
 
@@ -334,8 +335,8 @@ groups:
         claim: live-results
         aouda: { text: "WebSocket subscriptions that a browser may open, under row rules.", url: "/guides/real-time/" }
         cells:
-          materialize: { text: "SUBSCRIBE streams changes over a SQL connection, and resuming from retained history is in private preview.", url: "https://materialize.com/docs/sql/subscribe/", quote: "streams updates from a source, table, view, or materialized view as they occur", also: [{ url: "https://materialize.com/docs/serve-results/durable-subscriptions/", quote: "PREVIEW This feature is in private preview" }] }
-          risingwave: { text: "A subscription is read through a cursor, within its retention window.", url: "https://docs.risingwave.com/serve/subscription", quote: "Incremental data is only available within the subscription's `retention` window" }
+          materialize: { text: "SUBSCRIBE streams changes over a SQL connection. A WebSocket API that carries it, and resuming from retained history, are in private preview.", url: "https://materialize.com/docs/sql/subscribe/", quote: "streams updates from a source, table, view, or materialized view as they occur", also: [{ url: "https://materialize.com/docs/serve-results/durable-subscriptions/", quote: "PREVIEW This feature is in private preview" }, { url: "https://materialize.com/docs/integrations/websocket-api/", quote: "PREVIEW This feature is in private preview" }, { url: "https://materialize.com/docs/integrations/websocket-api/", quote: "This is the case for SUBSCRIBE queries" }] }
+          risingwave: { text: "A subscription, read through a SQL cursor that waits for the next change, within its retention window.", url: "https://docs.risingwave.com/serve/subscription", quote: "Incremental data is only available within the subscription's `retention` window", also: [{ url: "https://docs.risingwave.com/get-started/recipes/subscription-push", quote: "receive push notifications in your app without polling" }] }
       - label: "Who may read which row"
         claim: live-results
         aouda: { text: "Row conditions in the engine.", url: "/auth/authorization/#row-conditions" }
@@ -352,17 +353,18 @@ groups:
         aouda: { text: "The server spills a query or a rebuild, or refuses it with a code.", url: "/guides/sizing/#query-memory" }
         cells:
           materialize: { text: "A cluster spills to disk, and past that its replica is killed and restarts.", url: "https://materialize.com/docs/clusters/troubleshoot-clusters/memory-spike/", quote: "makes Materialize spill to disk, which slows the cluster down, or triggers an out-of-memory (OOM) kill and replica restart" }
-          risingwave: { text: "Their guide covers finding and fixing out-of-memory restarts.", url: "https://docs.risingwave.com/troubleshoot/troubleshoot-oom", quote: "This guide aims to help you identify the root causes of OOM errors and efficiently resolve the issues" }
+          risingwave: { text: "Memory is a cache over shared storage, and the least-used entries leave it. Their troubleshooting guide covers out-of-memory errors.", url: "https://docs.risingwave.com/troubleshoot/troubleshoot-oom", quote: "the least-used entries will be removed when memory becomes insufficient", also: [{ url: "https://docs.risingwave.com/troubleshoot/troubleshoot-oom", quote: "This guide aims to help you identify the root causes of OOM errors and efficiently resolve the issues" }] }
       - label: "Licence of the self-hosted build"
         aouda: { text: "BSL 1.1 for the engine and MIT for the clients today.", url: "/" }
         cells:
           materialize: { text: "BSL 1.1, with limits on memory and disk unless you buy a licence.", url: "https://raw.githubusercontent.com/MaterializeInc/materialize/main/LICENSE", quote: "must remain below 24GiB" }
           risingwave: { text: "Apache 2.0. Some features need a licence key.", url: "https://docs.risingwave.com/get-started/premium-features", quote: "freely available under the Apache License (Version 2.0)" }
     better:
-      text: "Both maintain SQL views with joins, and read event streams and other databases directly. Aouda does neither. Clients of PostgreSQL can query both. Materialize gives strict serializable reads by default."
+      text: "Both maintain SQL views with joins, and read event streams and other databases directly. Aouda does neither. Clients of PostgreSQL can query both. Materialize gives strict serializable reads by default, and has MCP servers built in."
       sources:
         - { product: materialize, text: "sources", url: "https://materialize.com/docs/sql/create-source/", quote: "a particular external data source (e.g., PostgreSQL, Kafka)" }
         - { product: materialize, text: "SQL clients", url: "https://materialize.com/docs/serve-results/sql-clients/", quote: "Materialize is wire-compatible with PostgreSQL" }
+        - { product: materialize, text: "MCP servers", url: "https://materialize.com/docs/developer-tools/mcp-server/", quote: "Materialize provides built-in Model Context Protocol (MCP) servers" }
         - { product: risingwave, text: "sources and clients", url: "https://docs.risingwave.com/get-started/intro", quote: "Native CDC from PostgreSQL, MySQL, and others" }
     choose_them: "the live result joins tables or streams, or the data already lives in Kafka or another database."
     choose_aouda: "the live results read one table each, and you want the tables, the results, the row rules and the browser's connection in one engine."
@@ -382,8 +384,8 @@ groups:
         claim: live-results
         aouda: { text: "Follows both, by default.", url: "/guides/materialized/" }
         cells:
-          clickhouse: { text: "An incremental view follows inserts only. A refreshable view runs its whole query again on a schedule.", url: "https://clickhouse.com/docs/reference/statements/create/view", quote: "Any changes to existing data of source table (like update, delete, drop partition, etc.) does not change the materialized view", also: [{ url: "https://clickhouse.com/docs/reference/statements/create/view", quote: "Periodically runs the corresponding query and stores its result into a table" }] }
-          questdb: { text: "Follows updates: a refresh recomputes the time ranges they changed. Rows that leave with a dropped partition stay in the view.", url: "https://questdb.com/docs/concepts/materialized-views/", quote: "the view keeps the rows it computed from the removed data", also: [{ url: "https://questdb.com/docs/concepts/materialized-views/", quote: "Refresh recomputes the time ranges they change" }] }
+          clickhouse: { text: "An incremental view follows inserts only. A refreshable view runs its query again on a schedule.", url: "https://clickhouse.com/docs/reference/statements/create/view", quote: "Any changes to existing data of source table (like update, delete, drop partition, etc.) does not change the materialized view", also: [{ url: "https://clickhouse.com/docs/reference/statements/create/view", quote: "Periodically runs the corresponding query and stores its result into a table" }] }
+          questdb: { text: "A materialized view follows updates: a refresh recomputes the time ranges they changed. Rows that leave with a dropped partition stay in it. A live view (beta), for window functions, is invalidated by an update.", url: "https://questdb.com/docs/concepts/materialized-views/", quote: "the view keeps the rows it computed from the removed data", also: [{ url: "https://questdb.com/docs/concepts/materialized-views/", quote: "Refresh recomputes the time ranges they change" }, { url: "https://questdb.com/docs/concepts/live-views/", quote: "An UPDATE that changes base-table rows invalidates the view" }, { url: "https://questdb.com/docs/concepts/live-views/", quote: "Live views are currently released as beta" }] }
           duckdb: { text: "A view is run each time it is read.", url: "https://duckdb.org/docs/2.0/sql/statements/create_view.html", quote: "The view is not physically materialized. Instead, the query is run every time the view is referenced in a query" }
       - label: "Who may read which row"
         claim: live-results
@@ -391,25 +393,25 @@ groups:
         cells:
           clickhouse: { text: "Row policies, meant for users who only read.", url: "https://clickhouse.com/docs/reference/statements/create/row-policy", quote: "Row policies should only be relied on for users with read-only access across the server" }
           questdb: { text: "Through a view that filters, with access control from the Enterprise edition.", url: "https://questdb.com/docs/security/rbac/", quote: "For row-level security, create a view that filters rows, then grant access to the view" }
-          duckdb: { text: "None in process that we found. The Quack server checks a token and calls an authorization callback you write.", url: "https://duckdb.org/docs/2.0/quack/security.html", quote: "The server requires an authentication token", also: [{ url: "https://duckdb.org/docs/2.0/quack/security.html", quote: "authorization callbacks the server runs on every connection and every query" }] }
+          duckdb: { text: "None in process that we found. The Quack server checks a token and calls an authorization callback; the default one admits every query, and you may write your own.", url: "https://duckdb.org/docs/2.0/quack/security.html", quote: "The server requires an authentication token", also: [{ url: "https://duckdb.org/docs/2.0/quack/security.html", quote: "authorization callbacks the server runs on every connection and every query" }, { url: "https://duckdb.org/docs/2.0/quack/security.html", quote: "The default authorization callback, quack_nop_authorization, returns the query text unchanged for every query" }] }
       - label: "Sending changes to a client"
         claim: live-results
         aouda: { text: "Subscriptions to a table or a result.", url: "/guides/real-time/" }
         cells:
-          clickhouse: { text: "Live views are deprecated.", url: "https://clickhouse.com/docs/reference/statements/create/view", quote: "This feature is deprecated and will be removed in the future" }
-          questdb: { text: "Clients query for new rows.", url: "https://questdb.com/docs/llms.txt", not_found: "a subscription or a push to clients in the documentation index" }
+          clickhouse: { text: "A streaming query, an experimental feature, waits and returns new rows as they are inserted. Live views are deprecated.", url: "https://clickhouse.com/docs/reference/statements/select/streaming", quote: "then waits for new rows and returns them as they are inserted", also: [{ url: "https://clickhouse.com/docs/reference/statements/select/streaming", quote: "Streaming queries are an experimental feature" }, { url: "https://clickhouse.com/docs/reference/statements/create/view", quote: "This feature is deprecated and will be removed in the future" }] }
+          questdb: { text: "No push that we found: a client queries for new rows.", url: "https://questdb.com/docs/llms.txt", not_found: "a subscription or a push to clients in the documentation index" }
           duckdb: { text: "The server does not push.", url: "https://duckdb.org/docs/2.0/quack/overview.html", quote: "The server does not initiate interactions via pushing" }
       - label: "An acknowledged write after a power loss, by default"
         aouda: { text: "Kept: synced to disk before the answer, unless you chose a lower level.", url: "/guides/write-durability/#durability-levels-lead-s26-060" }
         cells:
           clickhouse: { text: "Not synced by default; a setting turns it on. A cluster also has its replicas.", url: "https://clickhouse.com/docs/reference/settings/merge-tree-settings/fsync.md", quote: "Default 0 Do fsync for every inserted part, so the data is durable when the INSERT query is acknowledged" }
-          questdb: { text: "Not synced by default; other commit modes are.", url: "https://questdb.com/docs/concepts/durability/", quote: "The default mode, `nosync`, flushes nothing" }
-          duckdb: { text: "Transactions are ACID.", url: "https://duckdb.org/docs/2.0/sql/statements/transactions.html", not_found: "what is synced to disk before a commit answers, in the transactions page" }
+          questdb: { text: "Not synced by default; the sync and adaptive commit modes survive it.", url: "https://questdb.com/docs/concepts/durability/", quote: "The default mode, `nosync`, flushes nothing", also: [{ url: "https://questdb.com/docs/concepts/durability/", quote: "The `adaptive` mode makes commits to WAL tables survive a power loss" }] }
+          duckdb: { text: "A commit is written to storage, and database files are synced by default; a setting turns the sync off.", url: "https://duckdb.org/docs/2.0/sql/statements/transactions.html", quote: "to write it to persistent storage", also: [{ url: "https://duckdb.org/docs/2.0/configuration/overview.html", quote: "How to synchronize database file changes to stable storage" }, { url: "https://duckdb.org/docs/2.0/configuration/overview.html", quote: "FULL uses fullfsync on macOS. Available as of DuckDB 2.0.0. VARCHAR STANDARD" }] }
       - label: "Memory limits"
         claim: memory-control
-        aouda: { text: "One ceiling for the server process, and a residency you declare per table.", url: "/guides/sizing/" }
+        aouda: { text: "One ceiling for the server process, and a residency you declare per table. Joins, groups and distincts spill to disk.", url: "/guides/sizing/" }
         cells:
-          clickhouse: { text: "A server limit, 90% of memory by default. The limit per query is off by default when you host it yourself.", url: "https://clickhouse.com/docs/reference/settings/server-settings/settings/max-server-memory-usage.md", quote: "the server may consume 90% of the available memory", also: [{ url: "https://clickhouse.com/docs/reference/settings/session-settings/max-memory-usage.md", quote: "Default 0 Cloud default value: depends on the amount of RAM on the replica" }] }
+          clickhouse: { text: "A server limit, 90% of memory by default. Joins and groups spill to disk past a share of it. The limit per query is off by default when you host it yourself.", url: "https://clickhouse.com/docs/reference/settings/server-settings/settings/max-server-memory-usage.md", quote: "the server may consume 90% of the available memory", also: [{ url: "https://clickhouse.com/docs/reference/settings/session-settings/max-memory-usage.md", quote: "Default 0 Cloud default value: depends on the amount of RAM on the replica" }, { url: "https://clickhouse.com/docs/reference/settings/session-settings/max-bytes.md", quote: "automatic spilling may still occur via max_bytes_ratio_before_external_join (which defaults to 0.5)" }, { url: "https://clickhouse.com/docs/reference/settings/session-settings/max-bytes.md", quote: "Default 0.5 The ratio of available memory that is allowed for GROUP BY" }] }
           questdb: { text: "A process-wide limit on native memory, on by default.", url: "https://questdb.com/docs/configuration/cairo-engine/", quote: "on by default at 90% of the memory visible to the JVM" }
           duckdb: { text: "A limit of 80% of RAM by default, and larger work spills to disk.", url: "https://duckdb.org/docs/2.0/guides/performance/how_to_tune_workloads.html", quote: "Larger-than-memory workloads are supported by spilling to disk", also: [{ url: "https://duckdb.org/docs/2.0/configuration/overview.html", quote: "80% of RAM" }] }
       - label: "More than one machine"
@@ -417,7 +419,7 @@ groups:
         cells:
           clickhouse: { text: "Shards and replicas.", url: "https://clickhouse.com/docs/get-started/about/distinctive-features", quote: "data can reside on different shards" }
           questdb: { text: "Replication in the Enterprise edition.", url: "https://questdb.com/docs/high-availability/overview/", quote: "Primary-replica replication is a QuestDB Enterprise feature" }
-          duckdb: { text: "One process reads and writes a database file.", url: "https://duckdb.org/docs/2.0/connect/concurrency.html", quote: "one process can both read and write to the database" }
+          duckdb: { text: "One process writes a database file. Others write to it through that process's Quack server.", url: "https://duckdb.org/docs/2.0/connect/concurrency.html", quote: "one process can both read and write to the database", also: [{ url: "https://duckdb.org/docs/2.0/connect/concurrency.html", quote: "from multiple processes is supported through the Quack remote protocol" }] }
     better:
       text: "All three have SQL. ClickHouse spreads one table over many servers. QuestDB has operators made for time series. DuckDB reads Parquet files and data frames in place, with no server to run."
       sources:

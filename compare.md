@@ -26,7 +26,8 @@ about speed or price. Products change: check the linked page before you decide. 
 - your application's screens are live lists and totals over tables that change, and you want the engine to keep them current;
 - a browser should read the data directly, with row rules on the tables, on the stored results and on the streams of both;
 - you want to declare how much memory a table may hold, and have the server spill or refuse with a reason when memory is short;
-- you want one engine to run instead of a database, a cache and a push service, on your own machine or inside a .NET process.
+- you want the tables, the results computed from them and the push to clients in one server that you host;
+- a .NET process needs a typed, queryable store inside it. The embedded engine applies no row rules: it trusts the process it runs in.
 
 **What that costs you today.** {{ story.early_access.status }}
 
@@ -40,7 +41,7 @@ about speed or price. Products change: check the linked page before you decide. 
 
 | | Aouda |{% for id in g.products %} {{ c.products[id].name }} |{% endfor %}
 |---|---|{% for id in g.products %}---|{% endfor %}
-{% for r in g.rows %}| **{{ r.label }}** | {{ r.aouda.text }} [Read]({{ r.aouda.url | relative_url }}) |{% for id in g.products %}{% assign cell = r.cells[id] %} {{ cell.text }} {% if cell.not_found %}Not found: {{ cell.not_found }}. [Searched]({{ cell.url }}){% else %}[Source]({{ cell.url }}){% endif %}{% for a in cell.also %}{% if a.url != cell.url %}, [and]({{ a.url }}){% endif %}{% endfor %} |{% endfor %}
+{% for r in g.rows %}| **{{ r.label }}** | {{ r.aouda.text }} [Read]({{ r.aouda.url | relative_url }}) |{% for id in g.products %}{% assign cell = r.cells[id] %} {{ cell.text }} {% if cell.not_found %}Not found: {{ cell.not_found }}. [Searched]({{ cell.url }}){% else %}[Source]({{ cell.url }}){% endif %}{% assign shown = "|" | append: cell.url | append: "|" %}{% for a in cell.also %}{% assign one = "|" | append: a.url | append: "|" %}{% unless shown contains one %}, [and]({{ a.url }}){% assign shown = shown | append: one %}{% endunless %}{% endfor %} |{% endfor %}
 {% endfor %}
 **What {% if g.products.size == 1 %}it does{% else %}they do{% endif %} better.** {{ g.better.text }} Sources: {% for s in g.better.sources %}[{{ c.products[s.product].name }}, {{ s.text }}]({{ s.url }}){% unless forloop.last %} · {% endunless %}{% endfor %}
 

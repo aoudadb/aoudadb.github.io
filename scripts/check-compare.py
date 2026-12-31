@@ -8,7 +8,8 @@ Always:
 - a statement about another product has its text, a url under that product's `sources`, and a quote or what was `not_found`;
 - a statement about Aouda has its text and a url on this site (check-anchors.py checks that the page and its anchor are there);
 - "choose something else if" still names every case in REQUIRED;
-- nothing says what positioning may not say (check-positioning.py's list) or claims a speed or a price.
+- nothing, in the data or in compare.md's own text, says what positioning may not say (check-positioning.py's list) or claims a speed;
+- compare.md shows the day the sources were read.
 
 With --fetch (needs the network, so not in scripts/ci.sh): every source is read again, and a quote that is no longer on its page is
 reported. Run it before the page is published and whenever `read` moves.
@@ -116,9 +117,19 @@ def check_data(data: dict, today: datetime.date | None = None) -> list[str]:
     for text in positioning._strings(data):
         if id(text) in quotes or text.startswith("https://"):   # their words and addresses, not ours
             continue
-        out += positioning.forbidden("compare.yml", text)
-        out += [f"compare.yml: says \"{m.group(0)}\" (nothing here was measured)" for m in UNMEASURED.finditer(text)]
+        out += claims("compare.yml", text)
     return out
+
+
+def claims(where: str, text: str) -> list[str]:
+    """What our own words may not say on this page."""
+    return positioning.forbidden(where, text) + [
+        f"{where}: says \"{m.group(0)}\" (nothing here was measured)" for m in UNMEASURED.finditer(text)]
+
+
+def check_page(text: str) -> list[str]:
+    """compare.md as written: its own sentences are held to the data's rules."""
+    return claims("compare.md", text) + ([] if "{{ c.read }}" in text else ["compare.md: does not show the day the sources were read"])
 
 
 def plain(text: str) -> str:
@@ -163,6 +174,8 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
     data = positioning.read_yaml(os.path.join(args.root, "_data", "compare.yml"))
     problems = check_data(data)
+    with open(os.path.join(args.root, "compare.md"), encoding="utf-8") as page:
+        problems += check_page(page.read())
     said = f"{sum(1 for _ in sourced(data))} statements about other products, read {data.get('read')}"
     if args.fetch and not problems:
         problems, looked = check_sources(data)
