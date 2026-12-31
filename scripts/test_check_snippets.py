@@ -345,7 +345,7 @@ class MainTests(unittest.TestCase):
         self.assertIn("no package feed", out)
 
     def test_the_default_required_pages_are_the_three_quick_starts(self):
-        self.assertEqual(cs.REQUIRED_PAGES, ["index.md", "ai/quick-start.md", "guides/build-apps.md"])
+        self.assertEqual(cs.REQUIRED_PAGES, ["index.md", "ai/quick-start.md", "ai/index.md", "ai/local-cli-testing.md", "guides/build-apps.md"])
 
     def test_this_repository_marks_every_required_page(self):
         flows, problems = cs.collect(cs.ROOT, None, cs.REQUIRED_PAGES)

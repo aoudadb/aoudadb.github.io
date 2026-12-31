@@ -104,8 +104,11 @@ claims:
       with no condition. A refusal carries a code, and an access refusal tells a signed-in caller its remedy. `whoami` and `policy explain` answer what a credential may do and why.
     limit: >-
       There is no MCP server yet; until one ships an agent uses the CLI, HTTP or an SDK. The plan names each role and principal that
-      changes; beyond that rule for public statements it does not judge whether a change widens access.
+      changes; beyond that rule for public statements it does not judge whether a change widens access. The rule asks whether a public
+      statement has a condition, not whether the condition is right. Run without a server, the plan does not check that rule for a
+      materialized result; the server does, and refuses.
     evidence:
+      - { text: "the loop, and what the merge gate catches and misses", url: "/ai/" }
       - { text: "plan a declaration", url: "/guides/plan/" }
       - { text: "the declaration file", url: "/guides/declaration/" }
       - { text: "what the public may not be given", url: "/auth/authorization/#public-reach" }
@@ -165,6 +168,7 @@ pages:
       - { title: "Getting started", url: "/getting-started/", note: "embedded and server, first tables and queries" }
       - { title: "Build an app", url: "/guides/build-apps/", note: "the canonical path, a capability map, rules for AI agents" }
       - { title: "Quick start for AI agents", url: "/ai/quick-start/", note: "from nothing to a query" }
+      - { title: "Operating Aouda with an agent", url: "/ai/", note: "declare, plan, apply, check access, act on a refusal, read status" }
   - group: "Guides"
     items:
       - { title: "Declaration file", url: "/guides/declaration/", note: "databases, schemas and access in one file" }

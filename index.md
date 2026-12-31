@@ -257,7 +257,8 @@ The compose file takes one declaration: an operator in a declaration file, `aoud
 
 **Building with AI agents?**
 → [AI Agent Quick Start](ai/quick-start.md) — minimal bootstrap for agent-driven workflows  
-→ [Local CLI testing (agents)](ai/local-cli-testing.md) — throwaway server recipe and CLI traps (`start -h`, data-plane allowlist, CorsOrigins)
+→ [Local CLI testing (agents)](ai/local-cli-testing.md) — throwaway server recipe and CLI traps  
+→ [Operating Aouda with an agent](ai/index.md) — declare, plan, apply, check access, act on a refusal
 
 ---
 

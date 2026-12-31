@@ -131,8 +131,8 @@ aouda plan: declaration /etc/aouda/aouda.json, 3 databases, 2 schema files, agai
 
 changes
   schema   rates: 1 change (AddColumn SwapQuote.Venue)
-  roles       added auth/auditor (declared)
-  principals  added auth/checkout (declared)
+  roles    auditor (auth): create
+  principals checkout (auth): create
 
 warning  SCHEMA_DESTRUCTIVE_REFUSED  /etc/aouda/bond.schema.json
          Database 'bond': schema file '/etc/aouda/bond.schema.json' differs from the catalog; refused (a reload never applies a destructive change): DropColumn BondQuote.LegacyId
@@ -214,6 +214,9 @@ A green plan is not more than it says. Every offline plan lists what it did not 
 6. **A node's replication role:** whether a follower would write is not planned.
 7. **Races:** anything that changes between the plan and the start or reload. `planHash` shows which declaration was planned; it is not a lock.
 8. **How long the start will take:** not estimated.
+9. **Declared materialized queries, offline.** The offline plan does not look up the schema file's `materializedQueries` when it reads statements. A statement that names a result gets the warning `STATEMENT_RESOURCE_UNKNOWN`, and a public statement on a restricted result, or on a named query over it, is **not** reported as `AUTH_PUBLIC_UNRESTRICTED`. `aouda plan --server` reports it, and `aouda reload` and `aouda start` refuse it (tracked as BL-2206). The same holds for a database that declares no `schema`: its tables are unknown offline.
+10. **Whether a change to access is wise.** `AUTH_PUBLIC_UNRESTRICTED` is about one mistake; [what it does not catch](../ai/index.md#what-the-gate-does-not-catch) needs a reviewer.
+11. **The other environments.** A plan reads the base file and the overlay `--env` names, and no other. Run it once for each environment.
 
 One consequence worth stating: a data directory that has been set up and has nobody who can manage the server refuses to start with `SERVER_HAS_NO_OPERATOR`. An offline plan cannot see the
 data directory, so for a declaration that declares no first administrator it exits `0` with the warning `SETUP_MODE_EXPECTED`. That is the one place the start refuses for a reason a plan cannot see.
@@ -308,14 +311,14 @@ jobs:
         run: dotnet tool install -g Aouda.Cli --version "${{ vars.AOUDA_VERSION }}"
 
       - name: Plan offline (no secrets, no server)
-        run: aouda plan --declaration deploy/aouda.json --skip-secrets
+        run: aouda plan --declaration deploy/aouda.json --env staging --skip-secrets   # and once more for each other environment
 
       - name: Plan against the running server
         env:
           AOUDA_PLAN_KEY: ${{ secrets.AOUDA_STAGING_KEY }}
         run: |
           code=0
-          aouda plan --declaration deploy/aouda.json --skip-secrets --server "${{ vars.AOUDA_STAGING_URL }}" --key-env AOUDA_PLAN_KEY || code=$?
+          aouda plan --declaration deploy/aouda.json --env staging --skip-secrets --server "${{ vars.AOUDA_STAGING_URL }}" --key-env AOUDA_PLAN_KEY || code=$?
           # 0 nothing to change, 2 changes to review; anything else fails the job (1 errors, 64 misuse, 69 unreachable, 77 key refused)
           if [ "$code" -ne 0 ] && [ "$code" -ne 2 ]; then exit "$code"; fi
 ```

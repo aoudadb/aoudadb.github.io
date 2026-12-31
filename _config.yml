@@ -12,7 +12,6 @@ llms_full:
   exclude:
     - /CHANGELOG/
     - /reference/http-api*
-    - /ai/   # an internal audit of 2026-04-08. Remove this line when ai/index.md is rewritten
 
 remote_theme: just-the-docs/just-the-docs@v0.10.2
 
