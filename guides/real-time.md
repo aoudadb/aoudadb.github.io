@@ -926,7 +926,9 @@ High-level runtime flow:
 4. The server compares the resume version with the current sequence:
    - at-current -> attach to live only,
    - replay available -> deliver the buffered events (changes **and notices**, in order) and continue live,
-   - replay expired -> send a fresh snapshot.
+   - replay expired -> send a fresh snapshot. A table's buffer keeps its last 10,000 changed rows and nothing older than 60 seconds
+     (fixed; there is no setting for either), and drops a commit whole, so a subscriber away longer or through more changes than that
+     gets the snapshot.
      A server keeps a table's changes for replay only once a subscription on that server has watched the table;
      writes before that are not retained, so a `resume_from` older than them is expired and gets the snapshot
      rather than an empty replay (**ColumnarCore S09, 0.2.0**); on an embedded engine the same holds until an
