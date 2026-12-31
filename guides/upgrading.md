@@ -36,6 +36,11 @@ DATA_DIRECTORY_FORMAT_REFUSED: found=<n> expected=<m> path=<catalog root file>
   load the catalog and do not report it.
 - A shard or journal that disagrees with its root, a root that is not JSON, and a format-1 flat catalog are different refusals (corruption or a
   very old directory) and carry **no code**.
+- A catalog record that carries a member this build does not know — in the catalog root, a table's shard, a catalog journal record or a
+  branch's base snapshot — is refused at open, and the message names the member and the record that carries it (for example
+  `The JSON property 'X' could not be mapped to any .NET member contained in type '…ColumnEntry'`); the member is never dropped and the
+  catalog never written back without it (**Freeze-1, next train**). It carries no code either. A member a later release adds to a catalog
+  record is written only when it is set, so a directory that does not use it reads unchanged.
 - Builds released before the code existed (0.11.0 and earlier) print the prose only; its first sentence is `<path>: catalog root declares format
   version <n-1>; this build reads format version <n> only.`, with the same version numbers.
 
