@@ -520,7 +520,7 @@ Then create an auth database and link your app database explicitly (see [Authent
 
 For development environments that mirror production server auth (without app auth), bootstrap an admin and use server API keys. See [Section 8: Server Authentication](#8-server-authentication--securing-database-access).
 
-> **Tip for AI Agents**: Use explicit startup + API flows (`aouda start`, `POST /api/databases`, auth setup endpoints). For managed or production instances, prefer the HTTP admin API and future MCP tools over shelling out to the server executable.
+> **Tip for AI Agents**: Use explicit startup + API flows (`aouda start`, `POST /api/databases`, auth setup endpoints). For managed or production instances, prefer the HTTP admin API over shelling out to the server executable. {{ site.data.positioning.mcp }}
 
 #### Option B: Configuration File (local development)
 

@@ -922,7 +922,7 @@ Two lists. The first is *not yet*; the second is *not ever*, on purpose.
 | A SQL query surface | The query builder (`client.query(...)`, `Query.From(...)`), or named queries |
 | Full-text search | A stored `derived` normalized column plus prefix/`in` predicates |
 | Graph traversal and vector search from `@aouda/client` | The .NET client or the engine API |
-| Server-side MCP data tools | `@aouda/client` does ship cluster MCP tool types |
+| An MCP server | {{ site.data.positioning.mcp }} Until then: the CLI, the HTTP API or an SDK. `@aouda/client` carries tool definitions for cluster operations that a host can register itself; they are not a server |
 | Bare internet exposure with no edge | A thin edge — TLS, WAF, CDN |
 
 Anything above that you need should be raised rather than worked around silently; several are actively in progress. The refusal list that is generated from the enforcing validators — and therefore cannot go stale — is [What a browser-tier read cannot do](browser-tier-read-limits.md).

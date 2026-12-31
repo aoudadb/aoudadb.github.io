@@ -24,7 +24,7 @@ _Repo: `aouda-client-ts`_
 - **Real-time streaming** — WebSocket subscriptions for live data
 - **Admin API coverage** — health, metrics, replication, cluster, backup, config, node
 - **Authentication and access** — one credential (a key or a session), `client.auth` for sign-in and sessions, `client.whoami()`, `client.access` for principals, roles and credentials
-- **MCP tools** — AI-consumable tool definitions for cluster management
+- **MCP tool definitions** — for cluster management; `@aouda/client` is not an MCP server (see [MCP](#12-mcp-tools-for-ai-agents))
 - **CLI** — type generation, schema seed, and more
 
 ---
@@ -3312,7 +3312,7 @@ database drop — and `client.jobs.get(jobId)` reads one that belongs to it.
 
 ## 12) MCP Tools for AI Agents
 
-`@aouda/client` ships MCP-consumable tool definitions in `src/mcp/`. These are not a standalone MCP server — they are tool objects that hosts (Cursor, custom agents, Studio) can register with an MCP implementation.
+`@aouda/client` ships MCP-consumable tool definitions in `src/mcp/`. These are not a standalone MCP server — they are tool objects that hosts (Cursor, custom agents, Studio) can register with an MCP implementation. {{ site.data.positioning.mcp }}
 
 ### Available Tools
 

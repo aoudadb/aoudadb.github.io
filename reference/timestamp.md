@@ -195,10 +195,5 @@ clock (full tick precision, one reading per write request) and refuses any calle
 
 - [HTTP API reference](./http-api.md) — the wire forms of every type.
 - [Query-spec values](./http-api.md#data-types) — the value forms in an answer (ADR 0076 wire appendix §2.5).
-- `src/Aouda.Engine.Core/Schema/Types.cs` — `DataType.Timestamp` (`Int64` = .NET `DateTime.Ticks`, UTC).
-- `src/Aouda.Engine.Core/Util/TimestampConversion.cs` — the shared conversion helpers.
-- `src/Aouda.Engine.Core/Util/DateConversion.cs` — the same for a `Date` (the day on the value, **BL-1225**).
-- `src/Aouda.Engine.Storage/Query/Scan/RowGroupClassifier.cs` — exact timestamp range pruning (**ColumnarRead, 0.3.0**;
-  `SegmentPruner.cs` is deleted).
 - `guides/market-data.md` — stock-quote schema design using `Timestamp` columns.
 - `guides/time-series.md` — time-series clustering and range queries.

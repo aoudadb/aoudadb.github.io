@@ -192,7 +192,7 @@ if (restoreResult is RestoreBackupResult.Success s)
 > `@aouda/client` `restore({ backupId, targetTime })`, or `aouda backup restore --target-time`). Replay stops at the last transaction commit
 > at or before that instant — a commit boundary, nothing finer. The local window is write volume since the last backup, not a number
 > of days — enable `Archive` to keep WAL beyond that. A backup of a database without a WAL (`unlogged`, `memory`) is
-> exact-restore-only. The MCP `aouda_backup_restore` tool restores exactly only. See
+> exact-restore-only. The `aouda_backup_restore` tool definition in `@aouda/client` restores exactly only. See
 > [Backup and Restore](../guides/backup.md#4-what-a-point-in-time-restore-returns)
 > and [HTTP API](../reference/http-api.md#post-adminbackuprestoreid).
 
