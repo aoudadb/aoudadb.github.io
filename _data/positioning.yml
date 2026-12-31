@@ -18,10 +18,10 @@ description: "Aouda is a self-hosted application database: live queries, row-lev
 
 paragraph: >-
   Aouda is the application database an AI agent can build on and run without a DBA. One self-hosted engine holds an app's tables, its
-  live queries and its access rules. Results are kept current on every insert, update and delete, and pushed to subscribers. Row-level
-  security applies to every read, every maintained result and every stream. Memory is declared per table and held under one ceiling:
-  under pressure Aouda spills to disk or refuses with a reason. There are no indexes to tune, no cache to keep in sync, and no backend
-  to write for a browser to read safely.
+  live queries and its access rules. Results are kept current on every insert, update and delete, and pushed to subscribers. The server
+  applies row-level security to every read, every maintained result and every stream. Memory is declared per table, and the server holds
+  it under one ceiling: under pressure it spills to disk or refuses with a reason. There are no indexes to tune, no cache to keep in
+  sync, and no backend to write for a browser to read safely.
 
 # What it is, for a reader who needs the category before the story.
 kind: >-
@@ -33,7 +33,7 @@ early_access:
     Aouda is in early access. The documentation is public. The engine, the .NET packages, the `aouda` CLI and the server image are not
     on public feeds yet and come with access. The TypeScript client is on npm.
   # Followed by the address in _config.yml (`early_access_contact`), or by `no_contact` while that is empty.
-  ask: "To request access, write to"
+  ask: "To request access:"
   no_contact: "The address for access requests will be published here."
 
 licence: "Today's builds are BSL 1.1 (engine) and MIT (clients). The 1.0 licence is announced at launch."
@@ -44,12 +44,13 @@ claims:
   - id: memory-control
     area: "Memory control"
     claim: >-
-      Memory is declared per table (a pin, a floor, a ceiling, a priority) and held under one ceiling for the whole process, which
-      follows the container's limit. When memory is short, joins, groups, distincts and rebuilds spill to disk, and work that cannot
-      fit is refused with a named error and a `Retry-After`.
+      Memory is declared per table (a pin, a floor, a ceiling, a priority), and the server holds the whole process under one ceiling,
+      which follows a Linux container's limit. When memory is short, joins, groups, distincts and rebuilds spill to disk. Other work
+      waits, and is then refused by name: with a `Retry-After` when a retry can succeed, without one when the work can never fit.
     limit: >-
-      A read that is already running can be refused part-way when its share of memory runs out. The embedded engine does not resize
-      when its container's limit changes.
+      A read that is already running can be refused part-way when its share of memory runs out. The embedded engine counts and spills,
+      but does not refuse work to stay inside its budget, and it takes that budget from your code (2 GiB unless you set it), not from
+      the container.
     evidence:
       - { text: "how the budget is set and split", url: "/guides/sizing/" }
       - { text: "what spills and what refuses", url: "/guides/sizing/#query-memory" }
@@ -60,12 +61,14 @@ claims:
   - id: live-results
     area: "Live results under row security"
     claim: >-
-      A materialized query is maintained on every insert, update and delete of its source, says whether it is current, and can be
-      subscribed to like a table. The server applies one set of row rules to a query, a maintained result, and a subscription's
+      By default a materialized query is maintained on every insert, update and delete of its source. It says whether it is current,
+      and can be subscribed to like a table. The server applies one set of row rules to a query, a maintained result, and a subscription's
       snapshot and live changes. A formula column keeps a value computed from other rows.
     limit: >-
-      A materialized query cannot join tables yet. A result has access rules of its own and does not inherit its source's, so write
-      them when you declare it. A subscriber away for more than 60 seconds or 10,000 changes gets a new snapshot instead of the
+      A result is updated just after its source's commit, not inside it, and catches up in the background after a bulk load. A
+      materialized query cannot join tables yet. A result has access rules of its own and does not inherit its source's, so write
+      them when you declare it. A named query applies the caller's row condition to its main table; a table it joins is read as the
+      query's author wrote it. A subscriber away for more than 60 seconds or 10,000 changes gets a new snapshot instead of the
       changes it missed. The embedded engine trusts its process and applies no access rules.
     evidence:
       - { text: "materialized queries", url: "/guides/materialized/" }
@@ -97,14 +100,15 @@ claims:
     area: "Built and operated by an agent"
     claim: >-
       Databases, schemas, queries and access rules are declared in files. `aouda plan` says whether a server would accept them and what
-      a running server would change, before anything is applied. A refusal carries a code, and an access refusal names its remedy.
-      `whoami` and `policy explain` answer what a credential may do and why.
+      a running server would change, before anything is applied, and refuses a public statement that would read a row-restricted table
+      with no condition. A refusal carries a code, and an access refusal tells a signed-in caller its remedy. `whoami` and `policy explain` answer what a credential may do and why.
     limit: >-
       There is no MCP server yet; until one ships an agent uses the CLI, HTTP or an SDK. The plan names each role and principal that
-      changes; it does not judge whether a change widens access.
+      changes; beyond that rule for public statements it does not judge whether a change widens access.
     evidence:
       - { text: "plan a declaration", url: "/guides/plan/" }
       - { text: "the declaration file", url: "/guides/declaration/" }
+      - { text: "what the public may not be given", url: "/auth/authorization/#public-reach" }
       - { text: "whoami and remedy", url: "/auth/whoami/" }
       - { text: "rules for AI agents", url: "/guides/build-apps/#rules-for-ai-agents" }
     numbers: []
@@ -145,6 +149,7 @@ not_today:
   - "No SQL and no Python client: .NET, TypeScript and HTTP only."
   - "No managed cloud: you host it."
   - "No scale-out across machines: one primary holds all of a database's data."
+  - "No transaction across tables for ordinary writes: each write commits one table. A multi-table bulk load commits together."
   - "No full-text search."
   - "Pre-1.0: contracts and formats can change between minor versions, without backward compatibility."
 

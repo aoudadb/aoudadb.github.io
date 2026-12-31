@@ -17,7 +17,7 @@ search_exclude: true
 
 ## Claims, evidence and limits
 {% for c in p.claims %}
-- {{ c.area }}: {{ c.claim }}{% for n in c.numbers %}{% if n.value %} {{ n.label | capitalize }}: {{ n.value }} {{ n.unit }} ({{ n.version }}).{% endif %}{% endfor %} Limit: {{ c.limit }} Evidence: {% for e in c.evidence %}[{{ e.text }}]({{ e.url | absolute_url }}){% unless forloop.last %}, {% endunless %}{% endfor %}.
+- {{ c.area }}: {{ c.claim }}{% for n in c.numbers %}{% if n.value %} {{ n.value }} {{ n.unit }} {{ n.label }} ({{ n.version }}).{% endif %}{% endfor %} Limit: {{ c.limit }} Evidence: {% for e in c.evidence %}[{{ e.text }}]({{ e.url | absolute_url }}){% unless forloop.last %}, {% endunless %}{% endfor %}.
 {%- endfor %}
 {% for g in p.pages %}
 ## {{ g.group }}

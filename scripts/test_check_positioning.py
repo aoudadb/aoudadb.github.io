@@ -14,18 +14,18 @@ sys.modules["check_positioning"] = cp
 _spec.loader.exec_module(cp)
 
 BASE = "https://example.test"
-CONFIG = {"url": BASE, "description": "One line."}
+CONFIG = {"url": BASE, "description": "One line.", "footer_content": "Aouda &mdash; a database"}
 DATA = {
     "tagline": "A database", "description": "One line.", "kind": "An engine.", "licence": "L.", "mcp": "M.",
-    "paragraph": "An app's tables and `its` rules.",
+    "paragraph": "An app's tables and `its` rules.", "early_access": {"status": "Early."}, "not_today": ["No SQL."],
     "claims": [{
         "id": "memory", "area": "Memory", "claim": "It holds a ceiling.", "limit": "Not when embedded.",
         "evidence": [{"text": "sizing", "url": "/guides/sizing/#ceiling"}],
         "numbers": [{"id": "kills", "value": None, "unit": None, "version": None, "runs": None, "scoreboard": None}],
     }],
 }
-INDEX = ("<h1 id=\"a\">A</h1><p>An app\u2019s tables and <code>its</code> rules.</p><p>It holds a\nceiling.</p><p>Not when embedded.</p>")
-LLMS = f"# A\n\n> An app's tables and `its` rules.\n\n- It holds a ceiling. Limit: Not when embedded. [sizing]({BASE}/guides/sizing/#ceiling)\n"
+INDEX = ("<head><meta name=\"description\" content=\"A database\" /></head><p>An engine. L. Early. No SQL.</p><h1 id=\"a\">A</h1><p>An app\u2019s tables and <code>its</code> rules.</p><p>It holds a\nceiling.</p><p>Not when embedded.</p>")
+LLMS = f"# A\n\n> An app's tables and `its` rules.\n\n- An engine. L. M. Early. No SQL.\n- It holds a ceiling. Limit: Not when embedded. [sizing]({BASE}/guides/sizing/#ceiling)\n"
 FULL = (f"# A\n\n## Contents\n\n- [Home]({BASE}/) (1 KB)\n- [Sizing]({BASE}/guides/sizing/) (1 KB)\n\nLeft out, read on the site:\n\n"
         f"- [Changelog]({BASE}/CHANGELOG/)\n\n===== {BASE}/ =====\n\nhome\n\n===== {BASE}/guides/sizing/ =====\n\ntext [x]({BASE}/)\n")
 
@@ -65,7 +65,11 @@ class DataTests(unittest.TestCase):
                          self.check(with_number(value=0, unit="kills", version="1.0.0", scoreboard="M-1")))
 
     def test_the_config_description_must_be_the_files(self):
-        self.assertEqual(["_config.yml: `description` is not positioning.yml's"], self.check(DATA, {"description": "Another."}))
+        self.assertEqual(["_config.yml: `description` is not positioning.yml's"], self.check(DATA, dict(CONFIG, description="Another.")))
+
+    def test_a_footer_that_tells_another_story_is_reported(self):
+        self.assertEqual(["_config.yml: `footer_content` does not carry positioning.yml's tagline"],
+                         self.check(DATA, dict(CONFIG, footer_content="Aouda &mdash; something else")))
 
     def test_what_must_not_be_said_is_reported(self):
         for said in ("Zero maintenance.", "The fastest engine.", "AI-native.", "It replaces Redis.", "A Valkey replacement.",
@@ -104,6 +108,16 @@ class SiteTests(unittest.TestCase):
         self.write("index.html", INDEX.replace("Not when embedded.", ""))
         self.assertEqual(["index.html: claim memory's limit is not positioning.yml's"], self.check())
 
+    def test_a_dropped_not_today_or_licence_or_mcp_line_is_reported(self):
+        self.write("llms.txt", LLMS.replace("L. M. Early. No SQL.", "Early."))
+        self.assertEqual(["llms.txt: `licence` is not positioning.yml's",
+                          "llms.txt: what it does not do today (No SQL....) is not positioning.yml's",
+                          "llms.txt: `mcp` is not positioning.yml's"], self.check())
+
+    def test_a_first_page_described_in_other_words_is_reported(self):
+        self.write("index.html", INDEX.replace('content="A database"', 'content="A columnar engine"'))
+        self.assertEqual(["index.html: its description is not positioning.yml's tagline"], self.check())
+
     def test_a_forbidden_phrase_written_on_the_page_itself_is_reported(self):
         self.write("index.html", INDEX + "<p>Zero maintenance</p>")
         self.assertEqual(1, len(self.check()))
@@ -132,7 +146,12 @@ class SiteTests(unittest.TestCase):
 
     def test_liquid_or_a_relative_link_left_in_llms_full_is_reported(self):
         self.write("llms-full.txt", FULL + "{{ site.url }} {% if x %} [a](/b/)\n")
-        self.assertEqual(["llms-full.txt: Liquid left in it", "llms-full.txt: a link that is not absolute"], self.check())
+        self.assertEqual(["llms-full.txt: Liquid left in it", "llms-full.txt: /b/ is not an absolute link"], self.check())
+
+    def test_a_link_split_over_two_lines_or_to_no_page_in_llms_full_is_reported(self):
+        self.write("llms-full.txt", FULL + f"[a\nb](../guides/sizing.md#ceiling) [c]({BASE}/gone/) [d](https://other.test/x)\n")
+        self.assertEqual(["llms-full.txt: ../guides/sizing.md#ceiling is not an absolute link",
+                          f"llms-full.txt: {BASE}/gone/: no such page"], self.check())
 
     def test_a_site_that_was_not_built_is_reported(self):
         os.remove(os.path.join(self._tmp.name, "llms-full.txt"))

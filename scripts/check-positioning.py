@@ -4,16 +4,17 @@
     python3 scripts/check-positioning.py [--root DIR] [--site DIR]
 
 The file (always):
-- a paragraph, a tagline and a description, and _config.yml's description is the file's;
+- a paragraph, a tagline and a description; _config.yml's description is the file's and its footer carries the tagline;
 - every claim has an id, an area, a claim, a limit and at least one evidence link;
 - a number with a value has its unit, its scoreboard row, the version it was measured on and three runs or more;
 - nothing in it is on the list of what must not be said, or names a private path or host.
 
 The built site (with --site, the directory `jekyll build` wrote):
-- the paragraph, every claim and every limit stand on the first page and in llms.txt as the file has them;
+- the paragraph, every claim and every limit, and what it is, what it does not do today, the access and licence lines stand on the first
+  page and in llms.txt as the file has them, and the first page's description is the tagline;
 - every link of llms.txt and every evidence link resolves, its #anchor included (check-anchors.py reads .html only);
-- llms.txt is short: at most 45 lines that are not blank, and 10 KB;
-- llms-full.txt holds or names every page of the site, with no Liquid and no relative link to a page left in it.
+- llms.txt is short: at most 45 lines that are not blank, and 12 KB;
+- llms-full.txt holds or names every page of the site, with no Liquid and no relative link left in it, and its links into the site resolve.
 
 An empty `early_access_contact` in _config.yml is a NOTE, not a failure: the maintainer fills it in before the site is published.
 
@@ -31,7 +32,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MAX_LINES = 45
-MAX_BYTES = 10 * 1024
+MAX_BYTES = 12 * 1024
 MIN_RUNS = 3
 
 # What the evidence does not carry yet, and what is private. A phrase leaves this list in the change that brings its evidence.
@@ -92,6 +93,8 @@ def check_data(data: dict, config: dict) -> list[str]:
             out.append(f"positioning.yml: no `{key}`")
     if config.get("description") != data.get("description"):
         out.append("_config.yml: `description` is not positioning.yml's")
+    if not _empty(data.get("tagline")) and data["tagline"].lower().removeprefix("the ") not in html.unescape(config.get("footer_content") or "").lower():
+        out.append("_config.yml: `footer_content` does not carry positioning.yml's tagline")
     claims = data.get("claims") or []
     if not claims:
         out.append("positioning.yml: no claims")
@@ -153,11 +156,18 @@ def check_site(data: dict, config: dict, site: str) -> list[str]:
 
     for name in ("index.html", "llms.txt"):
         text = plain(texts[name])
-        wanted = [("the paragraph", data["paragraph"])]
+        wanted = [("the paragraph", data["paragraph"]), ("`kind`", data["kind"]), ("`licence`", data["licence"]),
+                  ("the early-access status", data["early_access"]["status"])]
+        wanted += [(f"what it does not do today ({line[:30]}...)", line) for line in data["not_today"]]
+        wanted += [("`mcp`", data["mcp"])] if name == "llms.txt" else []
         for claim in data["claims"]:
             wanted += [(f"claim {claim['id']}", claim["claim"]), (f"claim {claim['id']}'s limit", claim["limit"])]
         out += [f"{name}: {what} is not positioning.yml's" for what, sentence in wanted if plain(sentence) not in text]
         out += forbidden(name, text)
+
+    described = re.search(r'<meta name="description" content="([^"]*)"', texts["index.html"])
+    if not described or plain(described.group(1)) != plain(data["tagline"]):
+        out.append("index.html: its description is not positioning.yml's tagline")
 
     for claim in data["claims"]:
         for link in claim["evidence"]:
@@ -181,8 +191,12 @@ def check_site(data: dict, config: dict, site: str) -> list[str]:
     for name in ("llms.txt", "llms-full.txt"):
         if re.search(r"\{%-?\s*\w+|\{\{-?\s*(site|page|p)\.", texts[name]):
             out.append(f"{name}: Liquid left in it")
-    if re.search(r"\]\(/", full):
-        out.append("llms-full.txt: a link that is not absolute")
+    for target in sorted(set(re.findall(r"\]\(((?!https?:|mailto:|tel:)[^)\s]*)\)", full))):
+        out.append(f"llms-full.txt: {target} is not an absolute link")
+    for target in sorted(set(re.findall(r"\]\(([^)\s]+)\)", full))):
+        problem = resolve(site, ids, target[len(base):]) if target.startswith(base + "/") else None
+        if problem:
+            out.append(f"llms-full.txt: {target}: {problem}")
     contents = full.split("\n===== ", 1)[0]
     for url in sorted(ids):
         listed = f"]({base}{url})" in contents
