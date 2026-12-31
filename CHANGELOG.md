@@ -13,6 +13,10 @@ Public, user-facing release notes. Engine phase status lives in the server
 
 ## Unreleased
 
+- **[Operating Aouda with an agent](ai/index.md)** replaces the capability audit that stood at `/ai/`. It is the loop an agent runs: declare, plan, apply, check access, act on a refusal, read memory and materialized-query status, with `aouda plan` as a merge gate for a public statement with no condition over a restricted table, and the changes that open rows and pass that gate.
+- **[Local CLI testing](ai/local-cli-testing.md)** has a recipe for the current CLI (`--dev-admin`, `--state-dir`). `aouda start --help` prints help and starts nothing; pages that said otherwise are corrected.
+- **[Plan a declaration](guides/plan.md)** says that an offline plan does not look up declared materialized queries (BL-2206) or the tables of a database with no declared schema, and that a plan reads one environment's overlay; its CI job names the environment.
+- **[Policy](auth/authorization.md#public-reach)** says that the public-reach check asks for a condition, not what it says, and that it does not cover the tables a named query joins when the `execute` has a condition (BL-2208).
 - **An About page says how mature Aouda is.** [About](about.md): the latest release and the history of releases, each with its protocol version and data-directory format; what a 0.x release may break; high availability and what its test gate measured for 0.19.0; the supported platform; the licence of each artefact; and how to ask for early access.
 - **A dump of 0.19.0 does not load into 0.20.x, and the pages now say so.** `aouda load` in 0.20.x reads dump version 2 only (`DUMP_VERSION_REFUSED: found=1 expected=2`), and a 0.19.0 server refuses the 0.20.x `aouda dump`. [Upgrading](guides/upgrading.md) and [Dump and load](guides/dump-load.md) told operators to cross that way.
 - **`Aouda.Cli`, the `aouda` tool, is BSL 1.1, not MIT.** [Distribution and licensing](clients/distribution.md) listed it with the MIT packages; the package carries the engine.
