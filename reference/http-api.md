@@ -1624,6 +1624,7 @@ The endpoint performs a fast foreground switch, then returns `204`. All cleanup 
 
 1. **Foreground (synchronous, completes before 204):**
    - Verifies the database is in `Active` state (→ `404` if not found).
+   - Refuses while a restore of that database runs: `409 BACKUP_IN_PROGRESS`, the message naming the backup set; nothing was changed — drop it when the restore has ended (**Freeze-1, next train**). A restore waits for a drop that was already pending (above, `BACKUP_IN_PROGRESS`).
    - Removes the engine from query routing.
    - Persists `Dropping` state in `databases.json` (atomic write).
    - Writes a `DropDatabase` job record to `pending_jobs.json` (atomic write, crash-safe).
@@ -7124,7 +7125,7 @@ Every error the backup controller raises is a JSON body with `error` (the messag
 
 | Code | Status | Raised by |
 |------|--------|-----------|
-| `BACKUP_IN_PROGRESS` | 409 | trigger, restore, prune: another backup, restore or prune is running; restore also while a declaration reload runs |
+| `BACKUP_IN_PROGRESS` | 409 | trigger, restore, prune: another backup, restore or prune is running; restore also while a declaration reload runs; restore also while a drop of a database it restores is still finishing after the restore's 30 s wait (nothing was changed; retry when the drop has ended — **Freeze-1, next train**); `DELETE /api/databases/{db}` while a restore of that database runs (nothing was changed; drop it when the restore has ended — **Freeze-1, next train**) |
 | `BACKUP_NOT_FOUND` | 404 | `{id}`, restore: no such set, or no complete set at or before `targetTime` |
 | `BACKUP_SET_INCOMPLETE` | 409 | restore: the set has no completion record, or a member has no manifest |
 | `BACKUP_SET_REFUSED` | 400 | restore: the set record is of another version or damaged |
