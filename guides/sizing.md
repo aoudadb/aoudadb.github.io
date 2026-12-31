@@ -533,7 +533,7 @@ segment's key columns and covers it before it writes — a one-off cost per segm
 The old limit that stopped a map growing once key maps and resident query state held 40 % of the database's budget is
 gone: what bounds the map is the memory budget itself.
 
-(since 0.20.0; replaced by the pages above in **0.20.0**, which grow a page at a time and leave nothing
+(until 0.20.0, whose pages above replaced it: they grow a page at a time and leave nothing
 to pay for twice) **A map's growth is paid for before it happens.** When loading a segment's keys makes the map's
 dictionaries grow, they hold their old arrays and their new ones at once until the next collection; the load now asks the governor
 for both before it allocates anything, grows each dictionary once to the size it needs, and gives the old arrays' share back when
@@ -835,8 +835,7 @@ nothing reads it.
 only. Previously both built a hot segment for every segment written, without consulting the hot
 ceiling — one of the ways a large historical load could fill RAM. Set `HotAndCold` to restore the
 previous behaviour; the bytes are still checked against the ceiling. A load's hot copies take hot-tier memory
-from the moment each segment is written, not from the commit, and a load that fails gives them back
-.
+from the moment each segment is written, not from the commit, and a load that fails gives them back.
 
 🔎 Ordinary **tabular** bulk loads were always cold-only and are unaffected.
 
@@ -1552,8 +1551,7 @@ until its last segment was read. A version now keeps none, and such a read lets 
 has planned and not yet read are still held while it runs. A materialized query's build of 64 segments or
 more on one worker — which is when memory is short: its second worker was refused, or it resumed on half its workers — no longer plans
 them all first: it plans each segment as it reaches it, as a build on several workers does, and holds one segment's page indexes at a
-time; so does a read of a windowed result's history below its horizon, which folds each piece of time from the source on one worker
-.
+time; so does a read of a windowed result's history below its horizon, which folds each piece of time from the source on one worker.
 
 ## Which rungs are actually running
 

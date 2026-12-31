@@ -185,7 +185,7 @@ Key characteristics:
 
 - **Columnar storage** — Data is stored column-by-column, not row-by-row. This makes analytical queries (filtering, aggregation, projection) significantly faster because the engine only reads the columns needed.
 - **Configurable memory residency** — You control what stays in memory. Hot data can live in uncompressed arrays (`int[]`, `double[]`, `string[]`) for sub-millisecond access. Cold data is encoded per 2,048-row vector — frame-of-reference and delta bit-packing, run-length, ALP for doubles, sorted dictionaries for strings (**ColumnarRead, 0.3.0**) and can remain on disk, loaded on demand. For large datasets like time-series or logs, only a small working set needs to be in memory.
-- **Schema on first insert, when you turn it on** — In embedded mode (`AutoCreateSchema`, on by default) an insert into a missing table creates it. A server does so only when `Aouda:Schema:InferenceMode` is `Inferred` or `Open`; it is `Off` by default, and an insert into a missing table is then `404 TABLE_NOT_FOUND`. Explicit schemas are always supported.
+- **Schema on first insert, when you turn it on** — In embedded mode (`AutoCreateSchema`, on by default) the first typed insert (a C# class) into a missing table creates it. A server does so only when `Aouda:Schema:InferenceMode` is `Inferred` or `Open`; it is `Off` by default, and an insert into a missing table is then `404 TABLE_NOT_FOUND`. Explicit schemas are always supported.
 - **Zero index management** — The engine maintains zone maps on every column's pages and, for primary-key lookups, sparse key indexes and page blooms. There is no index DDL: you never create, tune, or rebuild an index.
 - **Dual deployment** — Run it embedded in your process (like SQLite) or as a standalone server (like PostgreSQL).
 
@@ -2026,7 +2026,7 @@ await client.branches.delete("feature-x");
 
 ### Backup and Restore
 
-- **[Backup and Restore](backup.md)** — Incremental backups to local filesystem or S3 (including S3-compatible services such as MinIO and LocalStack). One set per backup (every database, no quiesce), exact and point-in-time restore, a retention policy and prune (none by default), the `aouda backup` CLI, and both SDKs. Replication is not supported yet: run one node and rely on backups ([Restore to a new host](../guides/restore-to-a-new-host.md)).
+- **[Backup and Restore](backup.md)** — Incremental backups to local filesystem or S3 (including S3-compatible services such as MinIO and LocalStack). One set per backup (every database, no quiesce), exact and point-in-time restore, a retention policy and prune (none by default), the `aouda backup` CLI, and both SDKs. A backup is needed beside [replication](../guides/replication.md) too: a replica copies a mistaken delete as faithfully as any other write ([Restore to a new host](../guides/restore-to-a-new-host.md)).
 
 ### Authentication & Authorization
 

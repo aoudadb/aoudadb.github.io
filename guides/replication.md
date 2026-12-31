@@ -9,7 +9,7 @@ parent: "Guides"
 Replication is supported: a replica set
 elects its primary, fails over without losing an acknowledged `w:majority` write, and replicates every table of a replicated database —
 **tables without a primary key included, which are the default Aouda offers**. Every number on this page was measured in the HA lab gate
-of the release that made replication supported (three to five members in containers over mutual TLS, a fault injected under write load, every member's rows compared
+of 0.19.0 (three to five members in containers over mutual TLS, a fault injected under write load, every member's rows compared
 afterwards).
 
 - [The shapes a set can take](#the-shapes-a-set-can-take) — pick one first

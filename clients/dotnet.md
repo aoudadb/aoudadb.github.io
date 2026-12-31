@@ -81,7 +81,7 @@ application.
 | `ServerUrl` | (required) | The server's base URL. |
 | `DatabaseName` | (required) | Every data and schema call is scoped to this database. |
 | `Timeout` | 30 s | Deadline for one request. Bulk load uses its own, `BulkLoadOptions.RequestTimeout` (§7). |
-| `RefreshAwaitTimeout` | 120 s | How long an awaited materialized-query refresh (`RefreshAsync(name, awaitCompletion: true)`, `RefreshManyAsync`, `RefreshTableAsync`, `RefreshAndWaitAsync`) waits on the server. Sent as the request's `waitMs` — the server waits the shorter of it and its own `RefreshAwaitTimeout` — and the call's deadline is this plus 30 s, not `Timeout`. Until this train the client cut an awaited refresh at `Timeout` (30 s) while the server waited 120 s, and threw `AoudaTimeoutException` although the refresh went on. Must be positive. A caller-supplied `HttpClient`'s own `Timeout` caps every call (100 s by default), so with one the window sent is held under that `Timeout` less 30 s (none left: the server answers `Scheduled` at once, with the refresh's id). |
+| `RefreshAwaitTimeout` | 120 s | How long an awaited materialized-query refresh (`RefreshAsync(name, awaitCompletion: true)`, `RefreshManyAsync`, `RefreshTableAsync`, `RefreshAndWaitAsync`) waits on the server. Sent as the request's `waitMs` — the server waits the shorter of it and its own `RefreshAwaitTimeout` — and the call's deadline is this plus 30 s, not `Timeout`. Before 0.20.0 the client cut an awaited refresh at `Timeout` (30 s) while the server waited 120 s, and threw `AoudaTimeoutException` although the refresh went on. Must be positive. A caller-supplied `HttpClient`'s own `Timeout` caps every call (100 s by default), so with one the window sent is held under that `Timeout` less 30 s (none left: the server answers `Scheduled` at once, with the refresh's id). |
 | `RetryPolicy` | `RetryPolicy.Default` (3 retries, exponential backoff; `Aouda.Client.Resilience`) | Retries of transient failures; see §8 for what a write may and may not repeat. `RetryPolicy.None` turns retries off. |
 | `CircuitBreakerPolicy` | `CircuitBreakerPolicy.Default` (opens after 5 failures in 30 s) | While open, calls fail at once with `CircuitBreakerOpenException`. `CircuitBreakerPolicy.Disabled` turns it off. |
 | `AuthFailurePolicy` (**BL-1386, 0.11.0**) | nothing happens | Opt-in: `FailFast` throws `AoudaAuthenticationFatalException` for a rejected key instead of a failure a caller may retry later; `OnSustained` is called once after `SustainedAfter` (default 3) failures in a row. See [Getting Started](../getting-started/index.md#a-rejected-key-is-not-a-retry-bl-1386-0110). |
@@ -1506,7 +1506,7 @@ the client's session like `AUTH_REFRESH_TOKEN_INVALID`: the SDK clears its token
 realtime transports stop reconnecting — sign in again for that database. See
 [Sessions](../reference/http-api/access.md#sessions).
 
-### MFA and password reset (**Hub-1, next train**)
+### MFA and password reset
 
 A password sign-in of an account that holds an active factor answers an `aal1` session with `MfaRequired = true` and `MfaFactors`
 (`MfaFactor(Id, Type, MaskedPhone, Status, CreatedAt)`). Step it up with a challenge and a code; `VerifyFactorAsync` adopts the new

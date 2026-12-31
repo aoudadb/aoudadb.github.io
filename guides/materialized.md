@@ -367,7 +367,7 @@ If you create a materialized query from a spec and no other options:
 | `SubscriptionManagerOptions.MaxQueueDepth` | `10000` | Queue bound for async MQ update processing; past it a query's batches go to its lane's backlog (**WorkloadCore S09, 0.3.0**) |
 | `SubscriptionManagerOptions.ProcessingBatchSize` | `100` | Batch size for update queue drain |
 | `SubscriptionManagerOptions.MaintenanceBacklogMaxBytes` | `64 MiB` per update lane | (**WorkloadCore S09, 0.3.0**) The backlog a lagging query's batches wait in, charged on the memory budget. Only past it is an update lost: the query is marked stale and rebuilt |
-| `BulkLoadOptions.PostLoadMqBehavior` | `Auto` | Affected MQs of all four types are brought current by the server after the commit, in the background, by the table's deferred pass, started at the commit — while the table is loading, once it is quiet (2 s) or at the 60 s bound (**LoadSpeed M.3, 0.4.0**) (**WorkloadCore S10, 0.3.0**; a query the pass cannot fold or replay is rebuilt by a background job after it, **WorkloadCore S17, 0.3.0**); `:commit` waits for them up to `mqWaitMs` (30 s in 0.3.0; **0 — no wait — from the 0.4.0**, LoadSpeed M.2) and reports `mqStatus` (**WorkloadCore S09, 0.3.0**) — in 0.2.0 such a table's queries were written in the load's own commit, before `:commit` returned (**ColumnarCore S12**); wait, do not `:refresh`. `Deferred` left them behind until the table's pass ([Bulk load — deferred loads](bulk-load.md#deferred-loads-and-the-tables-pass)); (**LoadSpeed K31, 0.4.0**) it is folded into `Auto` and refused `400` |
+| `BulkLoadOptions.PostLoadMqBehavior` | `Auto` | Affected MQs of all four types are brought current by the server after the commit, in the background, by the table's deferred pass, started at the commit — while the table is loading, once it is quiet (2 s) or at the 60 s bound (**LoadSpeed M.3, 0.4.0**) (**WorkloadCore S10, 0.3.0**; a query the pass cannot fold or replay is rebuilt by a background job after it, **WorkloadCore S17, 0.3.0**); `:commit` waits for them up to `mqWaitMs` (30 s in 0.3.0; **0 — no wait — from 0.4.0**, LoadSpeed M.2) and reports `mqStatus` (**WorkloadCore S09, 0.3.0**) — in 0.2.0 such a table's queries were written in the load's own commit, before `:commit` returned (**ColumnarCore S12**); wait, do not `:refresh`. `Deferred` left them behind until the table's pass ([Bulk load — deferred loads](bulk-load.md#deferred-loads-and-the-tables-pass)); (**LoadSpeed K31, 0.4.0**) it is folded into `Auto` and refused `400` |
 
 ### 2.3.1 Where a materialized query's result lives {#where-a-materialized-querys-result-lives}
 
@@ -1625,8 +1625,8 @@ TypeScript client's `waitUntilCovered(names, token)` are the same loop.
 
 **Covered is not "the rebuild finished".** Covered says the result holds every change up to the token, and a query that already
 covered the token when you refreshed it stays covered while its rebuild runs (above), so the list says `covered: true` — and a `202`
-can come with every query covered — before that rebuild has published. To know your refresh itself is done, follow its own id
-: both `:refresh` forms answer a `refreshId`, and each query's status lists its recent refreshes by id
+can come with every query covered — before that rebuild has published. To know your refresh itself is done, follow its own id:
+both `:refresh` forms answer a `refreshId`, and each query's status lists its recent refreshes by id
 (`refreshes`: `pending`, then `complete`, `failed` with that refresh's own failure, or `refused`). Wait until your record is `complete`
 and the query is `covered: true` — or send `"await": true` and take its `200`. `RefreshAndWaitAsync` (C#) waits so; `refreshAndWait`
 (TypeScript) waits so too.
@@ -2099,8 +2099,8 @@ heap limit the server bound (80 % of it live, 90 % committed or the GC's working
 **`Error`** at once with the reason; it waited for ever before. A moment when the room is smaller — the
 limit as the native reserve lowered it, or the limit less the GC overhead measured at the last compacting collections — is a **wait**,
 never `Error`: the requeue says what it waits for and is served when the limit or the overhead moves back. Until `GB1` that moving
-reading was the bound, and at a 768 MiB ceiling four queries went to `Error` when it dipped under their 64 MiB for a moment
-. Two of the figures that wait reads come only from the GC's **compacting** full collections —
+reading was the bound, and at a 768 MiB ceiling four queries went to `Error` when it dipped under their 64 MiB for a moment.
+Two of the figures that wait reads come only from the GC's **compacting** full collections —
 the bytes it kept committed after the last one, and the overhead measured over the last twelve — and an idle server may have none
 for an hour, so the wait never ended though the live heap had room (at a 768 MiB ceiling eight requeues waited 20 minutes and more
 each, on free memory the GC kept committed). A requeue — or a failed apply's wait to be rebuilt whole — that has waited a minute on those figures, with the live heap leaving room

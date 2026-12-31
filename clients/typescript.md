@@ -1496,7 +1496,7 @@ an `AoudaConflictError` (it was a plain `AoudaApiError`).
 `AoudaConflictError` and re-sent under a `retryPolicy`: nothing was read, and the next read is bound to the
 query's current result. The server answers it when the query was dropped and re-created with other columns during the read (or its
 result rebuilt more than four times during it); it was `500 INTERNAL_ERROR` on `/query` and `400 INVALID_REQUEST` on
-`materializedQueries.query` (removed:), which were not re-sent. A subscription whose subscribe is refused it subscribes again, fresh, as it does on
+`materializedQueries.query` (removed), which were not re-sent. A subscription whose subscribe is refused it subscribes again, fresh, as it does on
 `MQ_NOT_READY` — five times between two snapshots that land, after 250, 500, 1000, 2000 and 4000 ms, on a budget of its own — and the
 sixth refusal goes to `onError` (before, the first ended the subscription).
 
@@ -1986,7 +1986,7 @@ await client.tables.createTable({
 // Add a column
 await client.tables.addColumn('users', { database: 'mydb', name: 'phone', type: 'String' });
 
-// Add a Decimal(p,s) column — precision and scale, both required from the 0.4.0 (server 0.2.0, @aouda/client 0.2.0)
+// Add a Decimal(p,s) column — precision and scale, both required from 0.4.0 (server 0.2.0, @aouda/client 0.2.0)
 await client.tables.addColumn('users', { database: 'mydb', name: 'balance', type: 'Decimal', precision: 18, scale: 2 });
 
 // Rename a column
@@ -3474,8 +3474,8 @@ await client.materializedQueries.drop('filter');
 // refresh() and refreshMany() alike — it is never read as "scheduled".
 const answer = await client.materializedQueries.refresh('filter', { await: true });
 // answer.status: "complete" | "scheduled"; answer.token: the database's position when the refresh was accepted
-// (since 0.20.0; breaking: refresh() resolved the bare string before); answer.refreshId: this refresh's own id
-//, whose outcome is the status's `refreshes` record under it.
+// (since 0.20.0; breaking: refresh() resolved the bare string before); answer.refreshId: this refresh's own id,
+// whose outcome is the status's `refreshes` record under it.
 // With await: true the call sends waitMs (default 120000, the server's default window; set it per call)
 // and its own deadline is that plus 30 s, so a refresh of 30–120 s answers "scheduled" with its token and id rather than timing out.
 

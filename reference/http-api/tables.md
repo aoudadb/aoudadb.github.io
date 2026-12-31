@@ -810,8 +810,8 @@ them — so a row cap set on a pinned table does nothing and reports no error. T
 often on materialized query result tables, where the temperature was declared on the query rather
 than here: see [Hot/Cold Storage](../../guides/hot-cold.md#mq-result-tables).
 
-🔎 **Enforcement is a convergence target reached by a periodic sweep, not an instantaneous ceiling**
-— a burst can exceed the target between sweeps. The process ceiling is the hard one.
+🔎 **The row cap and the filter are targets a periodic sweep converges on, not instantaneous limits** — a burst can exceed
+them between sweeps. A tier's `ceiling`, above, is a limit, and so is the process's memory limit.
 
 (**Horizon, 0.5.0**) The policy detail carries `retention` and `horizon` (the instant, UTC, below which the table's rows are
 gone) when the table has retention; both are omitted otherwise. It always carries `memoryIntent`,

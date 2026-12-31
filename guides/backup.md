@@ -174,7 +174,7 @@ instant** (`targetTime`).
   longer does — an archive enabled after the bulk-load store released the load, a replica that archives, a promoted node with a new
   destination — ships the segment without them and records the load in the archive; a point-in-time restore through it that would
   replay the load is refused before anything changes (`PITR_WINDOW_UNAVAILABLE`, HTTP 409), naming the job and its commit time.
-  Restore to a target before that time, or from a backup taken after the load. Before this train the
+  Restore to a target before that time, or from a backup taken after the load. Before 0.20.0 the
   restore staged the archive and was refused at the open.
   An `os` load made after the backup is **not** restored (BL-1717).
 - **A table without a primary key** restores exactly to every target: each of its rows keeps an

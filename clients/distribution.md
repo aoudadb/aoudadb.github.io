@@ -500,7 +500,7 @@ _Updated 2026-04-08 after P14/P16 completion._
 
 - ~~BL-032~~ — ✅ **Resolved (P14)**: extracted `Aouda.Schema.Contract` assembly; `Aouda.Abstractions` package no longer ships engine DLLs.
 - ~~BL-033~~ — ✅ **Resolved (P14)**: embedded persistent-path re-open verified via `EmbeddedPersistenceTests`; shutdown flush in `CompactionWorker`.
-- ~~No Docker image distribution~~ — ✅ **Resolved (P16)**: official `Dockerfile` (Alpine-based), `docker-compose.yml` (single node + Studio), `docker-compose.cluster.yml` (3-node cluster + witness + Studio). See [Docker](../deployment/docker.md).
+- ~~No Docker image distribution~~ — ✅ **Resolved (P16)**: official `Dockerfile` (Alpine-based), `docker-compose.yml` (single node + Studio), `docker-compose.cluster.yml` (two data members, their witness and Studio). See [Docker](../deployment/docker.md).
 - ~~No CLI distribution~~ — ✅ **Resolved (P16)**: `aouda start`, `aouda stop`, schema/database subcommands. See `guides/cloud-hub.md` §3.
 - ~~No Kubernetes deployment~~ — ✅ **Resolved (P16)**: Helm chart (`charts/aouda-cluster/`) with StatefulSet, headless Service, PVCs, ConfigMap. Studio and witness optional. See [Kubernetes](../deployment/kubernetes.md).
 - Cloud/distribution phase intent from ADR 0022 — **still open**. Hub (organisations, a registry of servers, an identity token a server exchanges) is built on the principals model ([Cloud and Hub §6](../guides/cloud-hub.md#aouda-hub), **Hub-1, next train**); **managed clusters are not available** ([§7](../guides/cloud-hub.md#7-managed-cloud)): the control plane and the operator are a preview. Billing/payment deferred.

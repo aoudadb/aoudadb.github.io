@@ -191,11 +191,20 @@ The compose file takes one declaration: an operator in a declaration file, `aoud
 
 ### Docker Compose — Cluster
 
-`docker-compose.cluster.yml` is an example of a replica set to start from. It lays out two data members, their arbiter (the witness) and Studio:
+`docker-compose.cluster.yml`, in the server's source tree, is an example of a replica set to start from. It lays out two data members, their arbiter (the witness) and Studio.
+It builds the server image as `aouda/server:local`, and the members authenticate each other with mutual TLS, so build the image and mint the
+certificates once, before the first `up`. The directory belongs to the image's user (uid 1654), which writes the keys and reads them:
 
 ```bash
+docker compose -f docker-compose.cluster.yml build aouda-primary
+mkdir -p replication-tls && sudo chown 1654 replication-tls
+docker run --rm --entrypoint dotnet -v "$PWD/replication-tls:/out" aouda/server:local Aouda.Server.dll \
+  replication certs --member aouda-primary:5433 --member aouda-replica1:5433 --member aouda-witness:5433 --out /out/set
+
 docker compose -f docker-compose.cluster.yml up
 ```
+
+The certificates are valid 90 days. The file's own header, up to 0.20.1, still says replication is not supported; that text is out of date.
 
 - Two data members (`aouda-primary`, `aouda-replica1`) and the witness `aouda-witness`, named set-wide by every member as the arbiter (`AOUDA_REPLICASET__TIEBREAKER__ARBITER`), with a volume of its own
 - Replication settings passed as environment variables
@@ -232,11 +241,14 @@ No replication environment variables set. Single-node standalone operation.
 
 ### Cluster Mode (3+ Nodes)
 
-`replicaCount: 3` runs a replica set of three data members.
+`replicaCount: 3` runs a replica set of three data members. The chart renders a set only with `replicationTls.secretName`, the Secret that
+holds the members' certificates: [how to make it](../deployment/kubernetes.md#cluster-size-and-storage).
 
 ```yaml
 # values.yaml
 replicaCount: 3
+replicationTls:
+  secretName: aouda-replication-tls
 ```
 
 With `replicaCount > 1` the chart renders these replication settings:
@@ -248,16 +260,19 @@ With `replicaCount > 1` the chart renders these replication settings:
 ### Witness Node
 
 ```yaml
-# values.yaml
+# values.yaml: two data members and the witness, each with its certificate in the Secret
+replicaCount: 2
 witness:
   enabled: true
+replicationTls:
+  secretName: aouda-replication-tls
 ```
 
 The witness is the set's arbiter: a one-replica **StatefulSet** with a small persistent volume
 (`witness.persistence.size`, default `1Gi`) for its election state, and a dedicated ClusterIP Service whose name is its member address. Every
 data pod names it as a member and as `AOUDA_REPLICASET__TIEBREAKER__ARBITER`. It is never a Deployment: a Deployment's rolling update starts the
 new pod before the old one is gone, and two arbiters answering as one member can grant two candidates the same term. The chart refuses
-`witness.enabled` unless `replicaCount` is even (2, 4, …), as every member would refuse that shape at start. Before this train: a Deployment on
+`witness.enabled` unless `replicaCount` is even (2, 4, …), as every member would refuse that shape at start. Before 0.19.0 it was a Deployment on
 an `emptyDir`.
 
 ### Studio in Helm

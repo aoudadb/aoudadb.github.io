@@ -1,5 +1,24 @@
 {
   "components": {
+    "responses": {
+      "Refusal": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ProtocolError"
+                },
+                {
+                  "$ref": "#/components/schemas/AuthErrorPayload"
+                }
+              ]
+            }
+          }
+        },
+        "description": "Any other status is a refusal. 401 and 403 carry an AuthErrorPayload, most others a ProtocolError; see the error codes in the HTTP API reference."
+      }
+    },
     "schemas": {
       "AddColumnRequest": {
         "properties": {
@@ -283,13 +302,10 @@
             ]
           },
           "references": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/OptionalString"
-              },
-              {
-                "type": "null"
-              }
+            "description": "null clears the value; a missing member leaves it as it is.",
+            "type": [
+              "string",
+              "null"
             ]
           },
           "type": {
@@ -437,8 +453,14 @@
           },
           "right": {
             "$ref": "#/components/schemas/ScalarExprNode"
+          },
+          "type": {
+            "const": "arithmetic"
           }
         },
+        "required": [
+          "type"
+        ],
         "type": "object"
       },
       "AsOfMatch": {
@@ -2006,8 +2028,14 @@
               "boolean",
               "null"
             ]
+          },
+          "type": {
+            "const": "call"
           }
         },
+        "required": [
+          "type"
+        ],
         "type": "object"
       },
       "CapabilitiesResponse": {
@@ -2075,8 +2103,14 @@
           },
           "table": {
             "type": "string"
+          },
+          "type": {
+            "const": "cellRef"
           }
         },
+        "required": [
+          "type"
+        ],
         "type": "object"
       },
       "ClusterConfigResponse": {
@@ -2239,8 +2273,14 @@
               "$ref": "#/components/schemas/ScalarExprNode"
             },
             "type": "array"
+          },
+          "type": {
+            "const": "coalesce"
           }
         },
+        "required": [
+          "type"
+        ],
         "type": "object"
       },
       "CodeTokenRequest": {
@@ -2295,8 +2335,14 @@
               "string",
               "null"
             ]
+          },
+          "type": {
+            "const": "colRef"
           }
         },
+        "required": [
+          "type"
+        ],
         "type": "object"
       },
       "ColumnDefinition": {
@@ -2670,10 +2716,16 @@
           "then": {
             "$ref": "#/components/schemas/ScalarExprNode"
           },
+          "type": {
+            "const": "conditional"
+          },
           "when": {
             "$ref": "#/components/schemas/ScalarExprNode"
           }
         },
+        "required": [
+          "type"
+        ],
         "type": "object"
       },
       "ConsistencyTokenResponse": {
@@ -3727,7 +3779,7 @@
         "type": "object"
       },
       "DerivedSpec": {
-        "description": "Read by a converter the wire snapshot does not describe member by member (opaque converter DerivedSpecJsonConverter).",
+        "description": "A derived column's expression: see the schema guide.",
         "type": "object"
       },
       "DiffSummary": {
@@ -4391,8 +4443,14 @@
           },
           "then": {
             "$ref": "#/components/schemas/ScalarExprNode"
+          },
+          "type": {
+            "const": "ifParam"
           }
         },
+        "required": [
+          "type"
+        ],
         "type": "object"
       },
       "IndexInfo": {
@@ -4673,14 +4731,6 @@
       },
       "Join": {
         "properties": {
-          "kind": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/JoinType"
-              }
-            ],
-            "readOnly": true
-          },
           "match": {
             "anyOf": [
               {
@@ -4704,14 +4754,18 @@
             "$ref": "#/components/schemas/Source"
           },
           "type": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/JoinType"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "description": "Default inner; asof is reserved.",
+            "enum": [
+              "inner",
+              "left",
+              "right",
+              "full",
+              "cross",
+              "semi",
+              "anti",
+              "asof"
+            ],
+            "type": "string"
           }
         },
         "type": "object"
@@ -4732,29 +4786,6 @@
           }
         },
         "type": "object"
-      },
-      "JoinType": {
-        "enum": [
-          6,
-          7,
-          4,
-          3,
-          0,
-          1,
-          2,
-          5
-        ],
-        "type": "integer",
-        "x-enum-varnames": [
-          "Anti",
-          "AsOf",
-          "Cross",
-          "Full",
-          "Inner",
-          "Left",
-          "Right",
-          "Semi"
-        ]
       },
       "JwkEntry": {
         "properties": {
@@ -4944,8 +4975,14 @@
       },
       "LiteralScalarExpr": {
         "properties": {
+          "type": {
+            "const": "literal"
+          },
           "value": {}
         },
+        "required": [
+          "type"
+        ],
         "type": "object"
       },
       "LogIntakeStoppedEntry": {
@@ -5000,8 +5037,7 @@
         "type": "object"
       },
       "LongPollMessageJson": {
-        "description": "Read by a converter the wire snapshot does not describe member by member (opaque converter LongPollMessageJsonConverter).",
-        "type": "object"
+        "description": "A value of its own form: see the HTTP API reference."
       },
       "LongPollPollResponse": {
         "properties": {
@@ -5073,69 +5109,6 @@
               "string",
               "null"
             ]
-          }
-        },
-        "type": "object"
-      },
-      "MaterializedQueryCreateBody": {
-        "properties": {
-          "contentType": {
-            "readOnly": true,
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "contentTypeRefused": {
-            "readOnly": true,
-            "type": "boolean"
-          },
-          "currency": {
-            "readOnly": true,
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "isAccepted": {
-            "readOnly": true,
-            "type": "boolean"
-          },
-          "name": {
-            "readOnly": true,
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "refusals": {
-            "items": {
-              "$ref": "#/components/schemas/QuerySpecRefusal"
-            },
-            "readOnly": true,
-            "type": "array"
-          },
-          "spec": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/QuerySpec"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "readOnly": true
-          },
-          "window": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/MaterializedQueryWindow"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "readOnly": true
           }
         },
         "type": "object"
@@ -5255,11 +5228,6 @@
               "string",
               "null"
             ]
-          },
-          "coveredThroughPosition": {
-            "format": "int64",
-            "readOnly": true,
-            "type": "integer"
           },
           "createdUtc": {
             "format": "date-time",
@@ -6258,9 +6226,6 @@
             "readOnly": true,
             "type": "string"
           },
-          "causeValue": {
-            "$ref": "#/components/schemas/MqRebuildCause"
-          },
           "publishedUtc": {
             "format": "date-time",
             "type": [
@@ -6274,45 +6239,6 @@
           }
         },
         "type": "object"
-      },
-      "MqRebuildCause": {
-        "enum": [
-          14,
-          15,
-          0,
-          8,
-          4,
-          12,
-          13,
-          11,
-          6,
-          1,
-          5,
-          3,
-          9,
-          2,
-          7,
-          10
-        ],
-        "type": "integer",
-        "x-enum-varnames": [
-          "BacklogBound",
-          "CommitTooLarge",
-          "Create",
-          "Currency",
-          "Definition",
-          "FailedApply",
-          "InexactChange",
-          "Load",
-          "LostResult",
-          "Refresh",
-          "Requeue",
-          "Restart",
-          "SeedNotAdmitted",
-          "SkipLoad",
-          "Unrouted",
-          "Upstream"
-        ]
       },
       "MqRebuildCounts": {
         "properties": {
@@ -7406,18 +7332,6 @@
         },
         "type": "object"
       },
-      "OptionalString": {
-        "properties": {
-          "value": {
-            "readOnly": true,
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "type": "object"
-      },
       "OrderItem": {
         "properties": {
           "descending": {
@@ -7433,15 +7347,41 @@
         "type": "object"
       },
       "PageValue": {
-        "description": "Read by a converter the wire snapshot does not describe member by member (opaque converter PageValueJsonConverter).",
-        "type": "object"
+        "anyOf": [
+          {
+            "format": "int64",
+            "type": "integer"
+          },
+          {
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "type": {
+                "const": "param"
+              }
+            },
+            "required": [
+              "type",
+              "name"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "An integer, or a parameter of a named query: {\"type\": \"param\", \"name\": ...}."
       },
       "ParamScalarExpr": {
         "properties": {
           "name": {
             "type": "string"
+          },
+          "type": {
+            "const": "param"
           }
         },
+        "required": [
+          "type"
+        ],
         "type": "object"
       },
       "PartitionKeyEntry": {
@@ -8373,107 +8313,6 @@
         },
         "type": "object"
       },
-      "QuerySpecBody": {
-        "properties": {
-          "contentType": {
-            "readOnly": true,
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "contentTypeRefused": {
-            "readOnly": true,
-            "type": "boolean"
-          },
-          "read": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/QuerySpecReadResult_QuerySpec_"
-              }
-            ],
-            "readOnly": true
-          },
-          "spec": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/QuerySpec"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "readOnly": true
-          },
-          "tables": {
-            "items": {
-              "type": "string"
-            },
-            "readOnly": true,
-            "type": "array"
-          }
-        },
-        "type": "object"
-      },
-      "QuerySpecReadResult_QuerySpec_": {
-        "properties": {
-          "isAccepted": {
-            "readOnly": true,
-            "type": "boolean"
-          },
-          "refusal": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/QuerySpecRefusal"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "readOnly": true
-          },
-          "refusals": {
-            "items": {
-              "$ref": "#/components/schemas/QuerySpecRefusal"
-            },
-            "readOnly": true,
-            "type": "array"
-          },
-          "value": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/QuerySpec"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "readOnly": true
-          }
-        },
-        "type": "object"
-      },
-      "QuerySpecRefusal": {
-        "properties": {
-          "code": {
-            "type": "string"
-          },
-          "message": {
-            "type": "string"
-          },
-          "param": {
-            "readOnly": true,
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "path": {
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
       "QueryStats": {
         "properties": {
           "executionMs": {
@@ -8898,19 +8737,25 @@
         "additionalProperties": false,
         "properties": {
           "ceiling": {
+            "description": "A number of bytes, \"all\" (pin), or \"<n>%\" of the database's memory budget.",
             "type": [
+              "integer",
               "string",
               "null"
             ]
           },
           "floor": {
+            "description": "A number of bytes, \"all\" (pin), or \"<n>%\" of the database's memory budget.",
             "type": [
+              "integer",
               "string",
               "null"
             ]
           },
           "pin": {
+            "description": "A number of bytes, \"all\" (pin), or \"<n>%\" of the database's memory budget.",
             "type": [
+              "integer",
               "string",
               "null"
             ]
@@ -9494,8 +9339,23 @@
         "type": "object"
       },
       "ScenariosDeclaration": {
-        "description": "Read by a converter the wire snapshot does not describe member by member (opaque converter ScenariosDeclarationJsonConverter).",
-        "type": "object"
+        "anyOf": [
+          {
+            "type": "boolean"
+          },
+          {
+            "properties": {
+              "live": {
+                "type": "boolean"
+              },
+              "values": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        ],
+        "description": "true or false, or {\"live\": true, \"values\": \"<values table>\"}."
       },
       "SchemaApplyResponse": {
         "properties": {
@@ -11523,13 +11383,6 @@
               "null"
             ]
           },
-          "other": {
-            "additionalProperties": {},
-            "type": [
-              "object",
-              "null"
-            ]
-          },
           "start": {},
           "table": {
             "type": "string"
@@ -12084,7 +11937,7 @@
     "url": "https://aoudadb.github.io/reference/http-api/"
   },
   "info": {
-    "description": "The wire surface of the Aouda server, written from the engine's wire snapshot: every route, its parameters, the statuses it answers and the types of its bodies. It says what a route takes and returns; what it is for, what a refusal means and how the engine behaves are in the HTTP API reference, https://aoudadb.github.io/reference/http-api/, which is the canonical contract. The realtime protocol (WebSocket messages) and the bulk-load frame format are described there, not here. Wire protocol version 5, release 0.20.1.",
+    "description": "The wire surface of the Aouda server, written from the engine's wire snapshot: every route, its parameters, the statuses the route declares and the types of its bodies. A declared list is not complete: any route can also answer a refusal the server makes before or around it, such as 401 and 403 (access), 429 (a rate limit), 503 (starting, or out of room; `Retry-After` when a retry can succeed) and 500, which each operation's `default` response stands for. It says what a route takes and returns; what it is for, what a refusal means and how the engine behaves are in the HTTP API reference, https://aoudadb.github.io/reference/http-api/, which is the canonical contract. The realtime protocol (WebSocket messages) and the bulk-load frame format are described there, not here. Wire protocol version 5, release 0.20.1.",
     "title": "Aouda HTTP API",
     "version": "0.20.1",
     "x-aouda-protocol-version": 5,
@@ -12105,6 +11958,9 @@
               }
             },
             "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -12128,6 +11984,9 @@
               }
             },
             "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -12162,6 +12021,9 @@
               }
             },
             "description": "Service Unavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -12185,6 +12047,9 @@
               }
             },
             "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -12218,6 +12083,9 @@
               }
             },
             "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -12254,6 +12122,9 @@
           },
           "404": {
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -12277,6 +12148,9 @@
               }
             },
             "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -12322,6 +12196,9 @@
           },
           "503": {
             "description": "Service Unavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -12370,6 +12247,9 @@
           },
           "503": {
             "description": "Service Unavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -12428,6 +12308,9 @@
           },
           "503": {
             "description": "Service Unavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -12451,6 +12334,9 @@
               }
             },
             "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -12485,6 +12371,9 @@
           },
           "400": {
             "description": "Bad Request"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -12508,6 +12397,9 @@
               }
             },
             "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -12531,6 +12423,9 @@
               }
             },
             "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -12565,6 +12460,9 @@
           },
           "400": {
             "description": "Bad Request"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -12610,6 +12508,9 @@
           },
           "503": {
             "description": "Service Unavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -12649,6 +12550,9 @@
           },
           "503": {
             "description": "Service Unavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -12672,6 +12576,9 @@
               }
             },
             "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -12695,6 +12602,9 @@
               }
             },
             "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -12728,6 +12638,9 @@
               }
             },
             "description": "Conflict"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -12771,6 +12684,9 @@
               }
             },
             "description": "Conflict"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -12794,6 +12710,9 @@
               }
             },
             "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -12829,6 +12748,9 @@
           },
           "409": {
             "description": "Conflict"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -12852,6 +12774,9 @@
               }
             },
             "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -12875,6 +12800,9 @@
               }
             },
             "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -12928,6 +12856,9 @@
           },
           "400": {
             "description": "Bad Request"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -12972,6 +12903,9 @@
           },
           "400": {
             "description": "Bad Request"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -12998,6 +12932,9 @@
           },
           "503": {
             "description": "Service Unavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -13024,6 +12961,9 @@
           },
           "503": {
             "description": "Service Unavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -13061,6 +13001,9 @@
           },
           "503": {
             "description": "Service Unavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -13094,6 +13037,9 @@
               }
             },
             "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -13120,6 +13066,9 @@
           },
           "503": {
             "description": "Service Unavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -13166,6 +13115,9 @@
           },
           "503": {
             "description": "Service Unavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -13192,6 +13144,9 @@
           },
           "503": {
             "description": "Service Unavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -13229,6 +13184,9 @@
           },
           "503": {
             "description": "Service Unavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -13262,6 +13220,9 @@
               }
             },
             "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -13315,6 +13276,9 @@
               }
             },
             "description": "Conflict"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -13338,6 +13302,9 @@
               }
             },
             "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -13361,6 +13328,9 @@
               }
             },
             "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -13467,6 +13437,9 @@
               }
             },
             "description": "OK (a body written by hand: member names and JSON kinds only)"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -13526,6 +13499,9 @@
               }
             },
             "description": "OK (a body written by hand: member names and JSON kinds only)"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -13637,6 +13613,9 @@
               }
             },
             "description": "OK (a body written by hand: member names and JSON kinds only)"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -13719,6 +13698,9 @@
               }
             },
             "description": "OK (a body written by hand: member names and JSON kinds only)"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -13782,6 +13764,9 @@
               }
             },
             "description": "OK (a body written by hand: member names and JSON kinds only)"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -13799,7 +13784,7 @@
               "schema": {}
             }
           },
-          "description": "none (reload the declaration file), or with dryRun=true json: a declaration candidate (DeclarationCandidateReader)",
+          "description": "none (reload the declaration file), or with dryRun=true json: a declaration candidate",
           "required": false
         },
         "responses": {
@@ -14005,6 +13990,9 @@
               }
             },
             "description": "OK (a body written by hand: member names and JSON kinds only)"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -14038,6 +14026,9 @@
               }
             },
             "description": "Created"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -14077,6 +14068,9 @@
           },
           "404": {
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -14113,6 +14107,9 @@
           },
           "401": {
             "description": "Unauthorized"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -14156,6 +14153,9 @@
           },
           "404": {
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -14195,6 +14195,9 @@
           },
           "404": {
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -14224,6 +14227,9 @@
           },
           "400": {
             "description": "Bad Request"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -14250,6 +14256,9 @@
           },
           "401": {
             "description": "Unauthorized"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -14260,9 +14269,9 @@
         ]
       }
     },
-    "/api/auth/sessions/{id:guid}": {
+    "/api/auth/sessions/{id}": {
       "delete": {
-        "operationId": "deleteApiAuthSessionsIdGuid",
+        "operationId": "deleteApiAuthSessionsId",
         "parameters": [
           {
             "in": "path",
@@ -14283,6 +14292,9 @@
           },
           "404": {
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -14322,6 +14334,9 @@
           },
           "403": {
             "description": "Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -14345,6 +14360,9 @@
               }
             },
             "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -14390,6 +14408,9 @@
           },
           "429": {
             "description": "Too Many Requests"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -14429,6 +14450,9 @@
           },
           "404": {
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -14560,6 +14584,9 @@
           },
           "404": {
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -14691,6 +14718,9 @@
               }
             },
             "description": "OK (a body written by hand: member names and JSON kinds only)"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -14725,6 +14755,9 @@
         "responses": {
           "204": {
             "description": "No Content"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -14766,6 +14799,9 @@
               }
             },
             "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -14901,6 +14937,9 @@
               }
             },
             "description": "OK (a body written by hand: member names and JSON kinds only)"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -15024,6 +15063,9 @@
               }
             },
             "description": "Created (a body written by hand: member names and JSON kinds only)"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -15058,6 +15100,9 @@
         "responses": {
           "204": {
             "description": "No Content"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -15205,6 +15250,9 @@
               }
             },
             "description": "OK (a body written by hand: member names and JSON kinds only)"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -15377,6 +15425,9 @@
               }
             },
             "description": "OK (a body written by hand: member names and JSON kinds only)"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -15446,6 +15497,9 @@
               }
             },
             "description": "OK (a body written by hand: member names and JSON kinds only)"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -15557,6 +15611,9 @@
               }
             },
             "description": "OK (a body written by hand: member names and JSON kinds only)"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -15598,6 +15655,9 @@
               }
             },
             "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -15649,6 +15709,9 @@
               }
             },
             "description": "Created"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -15698,6 +15761,9 @@
               }
             },
             "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -15739,6 +15805,9 @@
               }
             },
             "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -15788,6 +15857,9 @@
               }
             },
             "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -15878,6 +15950,9 @@
               }
             },
             "description": "Created (a body written by hand: member names and JSON kinds only)"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -15920,6 +15995,9 @@
         "responses": {
           "204": {
             "description": "No Content"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -15954,6 +16032,9 @@
         "responses": {
           "204": {
             "description": "No Content"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -16040,6 +16121,9 @@
               }
             },
             "description": "OK (a body written by hand: member names and JSON kinds only)"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -16082,6 +16166,9 @@
         "responses": {
           "204": {
             "description": "No Content"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -16149,6 +16236,9 @@
               }
             },
             "description": "OK (a body written by hand: member names and JSON kinds only)"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -16236,6 +16326,9 @@
               }
             },
             "description": "Created (a body written by hand: member names and JSON kinds only)"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -16270,6 +16363,9 @@
         "responses": {
           "204": {
             "description": "No Content"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -16340,6 +16436,9 @@
               }
             },
             "description": "OK (a body written by hand: member names and JSON kinds only)"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -16435,6 +16534,9 @@
               }
             },
             "description": "OK (a body written by hand: member names and JSON kinds only)"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -16482,6 +16584,9 @@
               }
             },
             "description": "OK (a body written by hand: member names and JSON kinds only)"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -16572,6 +16677,9 @@
               }
             },
             "description": "OK (a body written by hand: member names and JSON kinds only)"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -16605,6 +16713,9 @@
               }
             },
             "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -16656,6 +16767,9 @@
               }
             },
             "description": "Conflict"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -16699,6 +16813,9 @@
               }
             },
             "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -16734,6 +16851,9 @@
         "responses": {
           "204": {
             "description": "No Content"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -16788,6 +16908,9 @@
               }
             },
             "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -16841,6 +16964,9 @@
           },
           "202": {
             "description": "Accepted"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -16878,6 +17004,9 @@
               }
             },
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -16919,6 +17048,9 @@
               }
             },
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -16990,6 +17122,9 @@
               }
             },
             "description": "Conflict"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -17026,6 +17161,9 @@
           },
           "404": {
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -17063,6 +17201,9 @@
           },
           "404": {
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -17097,6 +17238,9 @@
               }
             },
             "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -17141,6 +17285,9 @@
           },
           "400": {
             "description": "Bad Request"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -17151,9 +17298,9 @@
         ]
       }
     },
-    "/api/databases/{db}/auth/admin/native-clients/{id:guid}": {
+    "/api/databases/{db}/auth/admin/native-clients/{id}": {
       "delete": {
-        "operationId": "deleteApiDatabasesDbAuthAdminNativeClientsIdGuid",
+        "operationId": "deleteApiDatabasesDbAuthAdminNativeClientsId",
         "parameters": [
           {
             "in": "path",
@@ -17179,6 +17326,9 @@
           },
           "404": {
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -17228,6 +17378,9 @@
           },
           "401": {
             "description": "Unauthorized"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -17278,6 +17431,9 @@
           },
           "404": {
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -17322,6 +17478,9 @@
               }
             },
             "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -17366,6 +17525,9 @@
               }
             },
             "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -17400,6 +17562,9 @@
               }
             },
             "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -17411,9 +17576,9 @@
         ]
       }
     },
-    "/api/databases/{db}/auth/mfa/factors/{id:guid}": {
+    "/api/databases/{db}/auth/mfa/factors/{id}": {
       "delete": {
-        "operationId": "deleteApiDatabasesDbAuthMfaFactorsIdGuid",
+        "operationId": "deleteApiDatabasesDbAuthMfaFactorsId",
         "parameters": [
           {
             "in": "path",
@@ -17443,6 +17608,9 @@
               }
             },
             "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -17487,6 +17655,9 @@
               }
             },
             "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -17540,6 +17711,9 @@
           },
           "404": {
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -17590,6 +17764,9 @@
           },
           "404": {
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -17634,6 +17811,9 @@
               }
             },
             "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -17678,6 +17858,9 @@
               }
             },
             "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -17715,6 +17898,9 @@
           },
           "401": {
             "description": "Unauthorized"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -17726,9 +17912,9 @@
         ]
       }
     },
-    "/api/databases/{db}/auth/sessions/{id:guid}": {
+    "/api/databases/{db}/auth/sessions/{id}": {
       "delete": {
-        "operationId": "deleteApiDatabasesDbAuthSessionsIdGuid",
+        "operationId": "deleteApiDatabasesDbAuthSessionsId",
         "parameters": [
           {
             "in": "path",
@@ -17757,6 +17943,9 @@
           },
           "404": {
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -17813,6 +18002,9 @@
           },
           "429": {
             "description": "Too Many Requests"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -17863,6 +18055,9 @@
           },
           "404": {
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -17919,6 +18114,9 @@
           },
           "429": {
             "description": "Too Many Requests"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -17969,6 +18167,9 @@
           },
           "423": {
             "description": "Locked"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -18016,6 +18217,9 @@
               }
             },
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -18044,7 +18248,7 @@
             }
           },
           "description": "json {name, from}",
-          "required": false
+          "required": true
         },
         "responses": {
           "201": {
@@ -18086,6 +18290,9 @@
               }
             },
             "description": "Conflict"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -18140,6 +18347,9 @@
               }
             },
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -18199,6 +18409,9 @@
               }
             },
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -18279,6 +18492,9 @@
               }
             },
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -18360,6 +18576,9 @@
               }
             },
             "description": "Service Unavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -18398,7 +18617,7 @@
             }
           },
           "description": "json {database, table, columns, data, absent} (column arrays)",
-          "required": false
+          "required": true
         },
         "responses": {
           "200": {
@@ -18440,6 +18659,9 @@
               }
             },
             "description": "Conflict"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -18520,6 +18742,9 @@
               }
             },
             "description": "Conflict"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -18555,11 +18780,15 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/QuerySpecBody"
+                "$ref": "#/components/schemas/QuerySpec",
+                "required": [
+                  "database",
+                  "from"
+                ]
               }
             }
           },
-          "description": "json: a QuerySpec (docs/api/query-spec.schema.json), read by QuerySpecReader",
+          "description": "json: a QuerySpec",
           "required": true
         },
         "responses": {
@@ -18622,6 +18851,9 @@
               }
             },
             "description": "Conflict"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -18685,6 +18917,9 @@
               }
             },
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -18736,6 +18971,9 @@
               }
             },
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -18783,7 +19021,7 @@
             }
           },
           "description": "json or ndjson batches {seq, columns, data, absent} (column arrays), or column-batch frames (frame media-type, frame magic)",
-          "required": false
+          "required": true
         },
         "responses": {
           "200": {
@@ -18825,6 +19063,9 @@
               }
             },
             "description": "Conflict"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -18906,6 +19147,9 @@
               }
             },
             "description": "Conflict"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -18989,6 +19233,9 @@
               }
             },
             "description": "Conflict"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -19062,6 +19309,9 @@
               }
             },
             "description": "Conflict"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -19095,6 +19345,9 @@
               }
             },
             "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -19180,6 +19433,9 @@
               }
             },
             "description": "Service Unavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -19243,6 +19499,9 @@
               }
             },
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -19326,6 +19585,9 @@
               }
             },
             "description": "Service Unavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -19369,6 +19631,9 @@
               }
             },
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -19412,6 +19677,9 @@
               }
             },
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -19422,9 +19690,9 @@
         ]
       }
     },
-    "/api/databases/{db}/jobs/{jobId:guid}": {
+    "/api/databases/{db}/jobs/{jobId}": {
       "get": {
-        "operationId": "getApiDatabasesDbJobsJobIdGuid",
+        "operationId": "getApiDatabasesDbJobsJobId",
         "parameters": [
           {
             "in": "path",
@@ -19464,6 +19732,9 @@
               }
             },
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -19538,6 +19809,9 @@
               }
             },
             "description": "Conflict"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -19563,11 +19837,38 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/MaterializedQueryCreateBody"
+                "additionalProperties": false,
+                "properties": {
+                  "currency": {
+                    "enum": [
+                      "current",
+                      "rebuild"
+                    ],
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "spec": {
+                    "$ref": "#/components/schemas/QuerySpec",
+                    "required": [
+                      "database",
+                      "from"
+                    ]
+                  },
+                  "window": {
+                    "$ref": "#/components/schemas/MaterializedQueryWindow"
+                  }
+                },
+                "required": [
+                  "name",
+                  "spec"
+                ],
+                "type": "object"
               }
             }
           },
-          "description": "json: {name, spec, window?, currency?}, the spec a QuerySpec (docs/api/query-spec.schema.json), read by QuerySpecReader",
+          "description": "json: {name, spec, window?, currency?}, the spec a QuerySpec",
           "required": true
         },
         "responses": {
@@ -19613,6 +19914,9 @@
               }
             },
             "description": "Conflict"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -19657,6 +19961,9 @@
               }
             },
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -19706,6 +20013,9 @@
               }
             },
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -19777,6 +20087,9 @@
               }
             },
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -19840,6 +20153,9 @@
               }
             },
             "description": "Bad Request"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -19921,6 +20237,9 @@
               }
             },
             "description": "Conflict"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -19991,6 +20310,9 @@
               }
             },
             "description": "Bad Request"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -20079,6 +20401,9 @@
               }
             },
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -20116,6 +20441,9 @@
               }
             },
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -20159,11 +20487,15 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/QuerySpecBody"
+                "$ref": "#/components/schemas/QuerySpec",
+                "required": [
+                  "database",
+                  "from"
+                ]
               }
             }
           },
-          "description": "json: a QuerySpec (docs/api/query-spec.schema.json), read by QuerySpecReader",
+          "description": "json: a QuerySpec",
           "required": true
         },
         "responses": {
@@ -20206,6 +20538,9 @@
               }
             },
             "description": "Misdirected Request"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -20285,6 +20620,9 @@
               }
             },
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -20374,6 +20712,9 @@
               }
             },
             "description": "Service Unavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -20473,6 +20814,9 @@
               }
             },
             "description": "Service Unavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -20502,8 +20846,8 @@
               "schema": {}
             }
           },
-          "description": "json {schema, options}: schema is the schema document (document schema), options {allowDestructive, dryRun}",
-          "required": false
+          "description": "json {schema, options}: schema is the schema document, options {allowDestructive, dryRun}",
+          "required": true
         },
         "responses": {
           "200": {
@@ -20545,6 +20889,9 @@
               }
             },
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -20582,8 +20929,8 @@
               "schema": {}
             }
           },
-          "description": "json: the schema document (document schema)",
-          "required": false
+          "description": "json: the schema document",
+          "required": true
         },
         "responses": {
           "200": {
@@ -20625,6 +20972,9 @@
               }
             },
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -20668,6 +21018,9 @@
               }
             },
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -20732,6 +21085,9 @@
               }
             },
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -20765,6 +21121,9 @@
               }
             },
             "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -20795,7 +21154,7 @@
             }
           },
           "description": "json: the seed document {tables}, a table {columns, data, absent} (column arrays)",
-          "required": false
+          "required": true
         },
         "responses": {
           "200": {
@@ -20837,6 +21196,9 @@
               }
             },
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -20894,6 +21256,9 @@
               }
             },
             "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -20935,6 +21300,9 @@
               }
             },
             "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -20996,6 +21364,9 @@
               }
             },
             "description": "Conflict"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -21050,6 +21421,9 @@
               }
             },
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -21099,6 +21473,9 @@
               }
             },
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -21178,6 +21555,9 @@
               }
             },
             "description": "Conflict"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -21229,6 +21609,9 @@
               }
             },
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -21310,6 +21693,9 @@
               }
             },
             "description": "Service Unavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -21391,6 +21777,9 @@
               }
             },
             "description": "Conflict"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -21473,6 +21862,9 @@
               }
             },
             "description": "Conflict"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -21560,6 +21952,9 @@
               }
             },
             "description": "Conflict"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -21624,6 +22019,9 @@
               }
             },
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -21705,6 +22103,9 @@
               }
             },
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -21786,6 +22187,9 @@
               }
             },
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -21867,6 +22271,9 @@
               }
             },
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -21938,6 +22345,9 @@
               }
             },
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -22009,6 +22419,9 @@
               }
             },
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -22090,6 +22503,9 @@
               }
             },
             "description": "Not Acceptable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -22171,6 +22587,9 @@
               }
             },
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -22242,6 +22661,9 @@
               }
             },
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -22313,6 +22735,9 @@
               }
             },
             "description": "Service Unavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -22384,6 +22809,9 @@
               }
             },
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -22453,6 +22881,9 @@
               }
             },
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -22520,7 +22951,7 @@
             }
           },
           "description": "json {database, table, writeConcern, identityInsert, columns, data, absent, shape} (column arrays), or column-batch frames (frame media-type, frame magic): one data frame, then the end frame",
-          "required": false
+          "required": true
         },
         "responses": {
           "200": {
@@ -22552,6 +22983,9 @@
               }
             },
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -22633,6 +23067,9 @@
               }
             },
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -22684,6 +23121,9 @@
               }
             },
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -22735,6 +23175,9 @@
               }
             },
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -22816,6 +23259,9 @@
               }
             },
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -22905,6 +23351,9 @@
               }
             },
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -22994,6 +23443,9 @@
               }
             },
             "description": "Conflict"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -23083,6 +23535,9 @@
               }
             },
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -23154,6 +23609,9 @@
               }
             },
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -23247,6 +23705,9 @@
               }
             },
             "description": "Service Unavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -23340,6 +23801,9 @@
               }
             },
             "description": "Service Unavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -23391,6 +23855,9 @@
               }
             },
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -23434,6 +23901,9 @@
               }
             },
             "description": "Not Found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -23488,6 +23958,9 @@
               }
             },
             "description": "Service Unavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -23521,6 +23994,9 @@
               }
             },
             "description": "OK: websocket upgrade: realtime messages"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -23545,6 +24021,9 @@
               }
             },
             "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -23568,6 +24047,9 @@
               }
             },
             "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -23601,6 +24083,9 @@
               }
             },
             "description": "Forbidden"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -23634,6 +24119,9 @@
               }
             },
             "description": "Service Unavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [
@@ -23668,6 +24156,9 @@
               }
             },
             "description": "Service Unavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Refusal"
           }
         },
         "tags": [

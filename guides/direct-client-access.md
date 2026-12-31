@@ -259,7 +259,7 @@ curl -i -X POST https://data.example.com/api/databases/trading/query \
 
 - Bare internet exposure (no edge).
 - A hosted OAuth authorization server (login page, social login, consent) / token introspection. (Native sign-in through the
-  browser with a PKCE code ships in the 0.4.0 — **NativeClients**.)
+  browser with a PKCE code ships in 0.4.0 — **NativeClients**.)
 - Per-identity quotas on the admin listener (operators use the existing global concurrency limiter).
 - Subscriptions and named-query batches with no credential (`anonymous` runs named queries and mutations over HTTP, one per request).
 
