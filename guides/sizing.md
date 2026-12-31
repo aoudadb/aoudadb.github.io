@@ -1344,7 +1344,7 @@ larger budget succeeds), and the restart goes on to the next source's queries.
 budget or a full heap do not shrink it (the 512 MB host-availability floor and "tightening" are gone). Give the server a
 container memory limit and it derives its budget from that grant.
 
-## A query's memory: a join spills, the other stages refuse {#query-memory}
+## A query's memory: what spills and what refuses {#query-memory}
 
 One `/query` (a named query, a batch slot, a materialized-query read) is **one grant**: every stage of its
 plan charges the same read budget, so the stages add up. A client read runs in the `Interactive` work class. What a stage does when its

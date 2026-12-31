@@ -34,8 +34,8 @@ package built for `net10.0` does not restore into a `net8.0` project, so an appl
 
 A server speaks **one** protocol version, and so does every SDK release: `3` in 0.18.0, `4` in 0.19.0, `5` from the next train (**MqConverge, next train**: the wire moved after 0.19.0). It travels in the
 `X-Aouda-Protocol-Version` header of every HTTP and long-poll request and in the realtime `auth` message's `protocol_version`, and the
-server answers with its own in every response's header and in `auth_ok.protocol.version` ([HTTP API: Protocol
-Version](../reference/http-api.md#protocol-version)).
+server answers with its own in every response's header and in `auth_ok.protocol.version`
+([HTTP API: Protocol Version](../reference/http-api.md#protocol-version)).
 
 **An SDK and a server of different protocol versions do not talk.** The request is refused — `400 PROTOCOL_VERSION_UNSUPPORTED` on
 HTTP, `auth_error` of that code on the socket — and both SDKs end for good on it (`AoudaProtocolVersionException` in C#,

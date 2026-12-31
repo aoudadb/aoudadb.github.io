@@ -1066,8 +1066,8 @@ Last verification date (UTC): `2026-09-10`.
 - Partial-bucket accrual across `:commit` is deferred (P45, `BL-381`):
   - A commit-per-batch bulk-load client still caps its largest possible segment at the batch size divided
     by the routing keys it spans, even with steady-state coalescing and spill-and-merge both in place.
-  - User impact: for that client shape, prefer fewer, longer bulk-load sessions (see [Sizing a
-    session](bulk-load.md#sizing-a-session-fewer-longer-one-commit)) over relying on this to be fixed
+  - User impact: for that client shape, prefer fewer, longer bulk-load sessions (see
+    [Sizing a session](bulk-load.md#sizing-a-session-fewer-longer-one-commit)) over relying on this to be fixed
     automatically.
 - The 64 KB page-size default is validated on one measured shape (P45):
   - The default was chosen by measuring a ten-`Int64`-column segment; a table with wide `String` columns

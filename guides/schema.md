@@ -1152,8 +1152,8 @@ is `Int32` unless the enum says otherwise — so `enum RoomType { Direct, Group,
 `"type": "Int32"`, not `"Byte"`, however small its values are. Declaring `Byte` there leaves the
 schema and the model permanently disagreeing: a typed insert of a value that does not fit the column is the
 server's refusal rather than a silent narrowing, and nothing migrates the column on its own. Either declare `Int32`, or give the enum a `: byte` base. Full mapping table and the
-reasoning: [Getting started § how a C# property becomes a column
-type](../getting-started/index.md#how-a-c-property-becomes-a-column-type).
+reasoning:
+[Getting started § how a C# property becomes a column type](../getting-started/index.md#how-a-c-property-becomes-a-column-type).
 
 
 #### PartitionKeyEntry (entry in `partitionKey`)
