@@ -347,7 +347,7 @@ Standard ASP.NET Core configuration — no Aouda-specific mechanism:
 
 ```bash
 # Everything at Information
-AOUDA__LOGGING__LOGLEVEL__DEFAULT=Information
+Logging__LogLevel__Default=Information
 
 # Or one category, which is usually what you want - restating the shipped levels beside it (below)
 Logging__LogLevel__Default=Warning

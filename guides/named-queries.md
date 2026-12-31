@@ -109,7 +109,7 @@ A definition is `{ "spec", "params", "count", "orderByChoices", "freshness", "ve
 <!-- the form of golden: named-apply (spec, params, orderByChoices); the page's own tables and names -->
 ```json
 {
-  "$schema": "https://aouda.io/schema/v1.json",
+  "$schema": "https://aoudadb.github.io/schemas/aouda-schema.v1.json",
   "database": "trading",
   "tables": {
     "EquityQuote": {

@@ -1116,7 +1116,7 @@ What a [query spec](#post-apidatabasesdbquery) — on `POST …/query`, the bran
 | `BRANCH_BUSY` | 409 | A branch create or delete could not run now — a backup capturing the branch set (or, a delete, uploading the branch), a create or delete of the same branch that is still running (a delete of a branch another request is still creating or deleting is this), or a create that could not take its cut of the database: a flush still running, an open write, the cut past its hold, segment retirements that kept moving. The message names which; nothing was changed; no `Retry-After`. Retry |
 | `BRANCH_SET_DAMAGED` | 500 | `branches.json` or `branch-segment-refs.json` in the database's catalog is damaged (not JSON, `{}`, `null`, a row without a name, a key that is not `table:segment`); the message names the file. Every branch route refuses rather than read it as "no branches", and the database keeps every segment a branch may read. No retry helps: restore the file from a backup, or repair it |
 | `EXACT_RESTORE_REFUSED` | 500 | The first open after an exact restore, or a branch's first query or insert, cannot load the write buffers it holds (a damaged file); the files are kept. For a branch: delete it and create it again. For a restore: restore the backup again |
-| `MERGE_CONFLICT` | 409 | Branch merge has conflicts that must be resolved or forced |
+| *(no code)* | 409 | A branch merge with conflicts answers `409` with the `MergeResult` as its body (`hasConflicts: true`, `conflicts`), not an error envelope; resolve them or force the merge |
 | `NOT_FOUND` | 404 | Generic not-found (used when a more specific code is not available) |
 | `PARTITION_FILTER_REQUIRED` | 400 | A source that is a partitioned table is missing the required partition-key filter. The guard is applied **per source**, and `path` is the source (`/from`, `/joins/0/source`): `crossPartitionAccess` on that source (`from.crossPartitionAccess`, `source.crossPartitionAccess`; on a named-query call or an export, `crossPartitionAccess` in the body) waives it for that source and nothing else; on the data-plane listener it is not accepted and the guard decides (**BL-1227, 0.9.0**) |
 | `NAMED_QUERY_NOT_FOUND` | 404 | Named-query name is unknown. On the **data-plane listener**, a caller who may not `execute` it (no credential included) also uses this code (same `ProtocolError` envelope as unknown). On the admin listener that refusal is `403 AUTH_POLICY_DENIED`; no credential there is `401 AUTH_CREDENTIAL_MISSING`. A table `read` does not `execute` the artifact (**BL-1464, 0.16.0**). A batch slot the caller may not execute is this code in that slot, on both listeners. |
@@ -1222,8 +1222,8 @@ Auth errors use the shape of [the auth error envelope](#auth-error-envelope), wh
 | Code | HTTP Status | Description |
 |------|-------------|-------------|
 | `MISDIRECTED_REQUEST` | 421 | Request sent to wrong server based on **role** (read preference). Distinct from `TOKEN_FETCH_PRIMARY`. |
-| `WRITE_NOT_ALLOWED` | 403 | Write operations not allowed on this server |
-| `NOT_PRIMARY` | 421 | Server is not the primary |
+| `READ_ONLY` | 503 | This node does not accept writes (a replica, or a node that is not the primary): send the write to the primary (`GET /admin/replication/topology`) |
+| `NOT_PRIMARY` | 421 | A writer fenced in the middle of a write: it is no longer the primary of its term; retry on the new primary |
 | `PROMOTE_REFUSED` | 409 | An operator's promote changed nothing; `details.reason` says why ([promote](#post-adminclusterpromote)) |
 | `STEP_DOWN_REFUSED` | 409 | A switchover did not step down: `not primary`, `replica behind` with `details.databases`, or `check failed`; `details.writable` says whether the node is still the writer of its term, `details.demotedBy` why not |
 | `REPLICA_APPLY_STOPPED` | 503 | This node's copy of the database is a replica whose apply is stopped: a frame of its log could not be applied, or its stream failed its integrity check twice at one position. Every read of the database is refused here — no answer is served from a state the node knows is behind a frame it cannot apply. The message names the database, the position and the cause; no `Retry-After`, and the SDKs do not retry it: read from the primary or another member. An operator removes the cause and restarts the node (the apply retries from its replay position), or bootstraps the database again. [`GET /admin/replication/status`](#get-adminreplicationstatus) shows the stop, and `/health` reports the node unhealthy. |
@@ -6077,7 +6077,7 @@ changed every row its `where` matched with a `200`. A delete operation with `set
 
 **Common Notes for All Mutation Endpoints:**
 
-- All mutation endpoints require write permissions (`[RequireWritePermission]` on the server). Requests to non-primary replicas return `WRITE_NOT_ALLOWED` (403) or `NOT_PRIMARY` (421).
+- All mutation endpoints require write permissions (`[RequireWritePermission]` on the server). A request to a node that cannot accept writes (a replica) is answered `503 READ_ONLY`; a writer fenced in the middle of a write is answered `421 NOT_PRIMARY`.
 - All mutation endpoints use `encodeURIComponent()` for the table name in the URL path.
 - Standard error codes (`INTERNAL_ERROR`, `SERVICE_UNAVAILABLE`, etc.) apply as described in the Error Codes section above.
 - For the full user guide with SDK examples and patterns, see [guides/bulk-mutations.md](../guides/bulk-mutations.md).

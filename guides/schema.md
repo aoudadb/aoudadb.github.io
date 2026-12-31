@@ -466,7 +466,7 @@ This is a full, versioned example set you can keep in git and run end-to-end.
 
 ```json
 {
-  "$schema": "https://aouda.io/schema/v1.json",
+  "$schema": "https://aoudadb.github.io/schemas/aouda-schema.v1.json",
   "database": "commerce",
   "tables": {
     "customers": {
@@ -513,7 +513,7 @@ Changes from v1:
 
 ```json
 {
-  "$schema": "https://aouda.io/schema/v1.json",
+  "$schema": "https://aoudadb.github.io/schemas/aouda-schema.v1.json",
   "database": "commerce",
   "tables": {
     "customers": {
@@ -578,7 +578,7 @@ Changes from v2:
 
 ```json
 {
-  "$schema": "https://aouda.io/schema/v1.json",
+  "$schema": "https://aoudadb.github.io/schemas/aouda-schema.v1.json",
   "database": "commerce",
   "tables": {
     "customers": {
@@ -908,7 +908,7 @@ describe the behaviour before that. A security member of the 0.14 access model i
 
 | Field | JSON key | Type | Required | Notes |
 |---|---|---|---|---|
-| `$schema` | `$schema` | `string` | No | JSON Schema URL for IDE validation. Use `"https://aouda.io/schema/v1.json"`. |
+| `$schema` | `$schema` | `string` | No | JSON Schema URL for IDE validation. Use `"https://aoudadb.github.io/schemas/aouda-schema.v1.json"`. |
 | `database` | `database` | `string` | Yes (for diff/apply) | Target database name. Must match the `--database` / `AOUDA_DATABASE` value. |
 | `tables` | `tables` | `object` | No | Map of table name → `TableDefinition`. Omit tables to leave them untouched. |
 | `settings` | `settings` | `SchemaSettings` | No | Database-level settings. |

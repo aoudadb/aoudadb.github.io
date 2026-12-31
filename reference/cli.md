@@ -202,7 +202,7 @@ It does not know a runtime principal (it names `aouda whoami` and `aouda plan --
 
 ## `schema`
 
-`schema diff`, `apply`, `export`, `validate`, `history`, `seed`, under `schema`. `validate` needs a running server (exit `0` in sync, `1` drift, `2` error). A check with no server is `plan`. `schema diff --access` is not a flag.
+`schema diff`, `apply`, `export`, `validate`, `history`, under `schema`. (`schema seed` is listed by `--help` and is not implemented: it exits `2`; seed through [`POST …/schema/seed`](http-api.md#schema-seed).) `validate` needs a running server (exit `0` in sync, `1` drift, `2` error). A check with no server is `plan`. `schema diff --access` is not a flag.
 
 ## `init`
 
@@ -316,7 +316,7 @@ concluding nothing was written.
 | `status` | Is it running, where, which version, what memory budget. |
 | `doctor` | Findings for an install that will not start. |
 | `service install` / `uninstall` | Register with systemd or the Windows service manager. The data directory is not touched on uninstall. |
-| `databases` (`db`) | `list`, `get`, `create`, `drop`, `quarantine`, `unquarantine`, `inspect`. |
+| `databases` | `list`, `get`, `create`, `drop`, `quarantine`, `unquarantine`, `inspect`. The alias `db` has only `quarantine`, `unquarantine` and `inspect`: use `databases` for the rest. |
 | `table backfill` | Offline backfill. Takes the data-directory lock. Refused on a replica-set member's data directory (`MEMBER_DATA_DIRECTORY_REFUSED`, exit 1). |
 | `replication clear-member --data-dir <dir>` | Clear the member mark of a stopped member's data directory, so an offline tool, the embedded engine or a server with no replica-set configuration may write on it. Refused while a server holds the directory. The directory must not rejoin its set as it is: start a member on an empty data directory. Exit 0, 1, 64. |
 | `replication adopt-term --data-dir <survivor> --from <dir or file>` | A tie-breaker lost for good (a set of two data members and an arbiter or a lease, the primary and the tie-breaker lost together): persist on the stopped survivor the last term the tie-breaker knew — `--from` is the arbiter's data directory, its `replication/election.state`, or the lease object of the set's highest generation (`<key>.g<n>`, downloaded from the store) — so every by-hand term it takes after you reconfigure it to the two-member shape is above every term the old pair could have used. Offline (it takes the data directory's lock); it never lowers a term and changes nothing else. A source this build does not read is refused by name (`FILE_FORMAT_REFUSED: kind=election-state …`, `TIEBREAKER_LEASE_REFUSED reason=…`), and so is a tie-breaker's state that was never seeded: then follow [the runbook](../guides/replication.md)'s re-root branch. Exit 0 (adopted, or nothing to adopt), 1, 64. |
@@ -324,7 +324,7 @@ concluding nothing was written.
 | `bulk-load` | Load several tables from JSONL, one commit. |
 | `mq refresh` | Refresh a materialized query; prints the refresh's `token` (in `--json` too) — wait for the queries to be covered for it ([Waiting for a refresh](../guides/materialized.md#waiting-for-a-refresh)). With one name and `--await`, a `complete` answer is checked against the query's status: a query that ended in `Error` is reported as a failed refresh, with its error (`--json`: `state` and `error`), and the command exits non-zero (since 0.20.0; it printed "completed"). |
 | `budget get` / `set` | The process memory budget. |
-| `generate <language>` | Client bindings from a schema file, with pinned named-artifact hashes. |
+| `generate <language>` | Client bindings (`typescript` or `csharp`) for the named queries and mutations of a schema file. It emits types only: no hashes. |
 
 The first operator is `init`, the declaration, or `--dev-admin`.
 

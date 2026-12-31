@@ -32,7 +32,7 @@ In your project root, create `aouda.schema.json`:
 
 ```json
 {
-  "$schema": "https://aouda.io/schema/v1.json",
+  "$schema": "https://aoudadb.github.io/schemas/aouda-schema.v1.json",
   "database": "myapp",
   "tables": {
     "users": {
@@ -150,7 +150,7 @@ An entry is a query **spec** plus its settings: the spec says what is kept, and 
 
 ```json
 {
-  "$schema": "https://aouda.io/schema/v1.json",
+  "$schema": "https://aoudadb.github.io/schemas/aouda-schema.v1.json",
   "database": "trading",
   "tables": { },
   "materializedQueries": {
@@ -307,7 +307,7 @@ dotnet aouda schema export --server http://localhost:5433 --database myapp --out
 npx @aouda/client schema export --server http://localhost:5433 --database myapp --output aouda.schema.json
 ```
 
-Then add `"$schema": "https://aouda.io/schema/v1.json"` at the top and set `database` to your database name. Commit this file; it becomes your desired state.
+Then add `"$schema": "https://aoudadb.github.io/schemas/aouda-schema.v1.json"` at the top and set `database` to your database name. Commit this file; it becomes your desired state.
 
 ### Step 2: Choose `InferenceMode`, and keep the file's tables `declarative`
 

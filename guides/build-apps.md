@@ -70,7 +70,7 @@ aouda databases create --name tasks
 
 ```json
 {
-  "$schema": "https://aouda.io/schema/v1.json",
+  "$schema": "https://aoudadb.github.io/schemas/aouda-schema.v1.json",
   "database": "tasks",
   "tables": {
     "Task": {
@@ -265,7 +265,7 @@ Steps 1–4 are load-bearing: everything after them assumes the schema file exis
 
 ```json
 {
-  "$schema": "https://aouda.io/schema/v1.json",
+  "$schema": "https://aoudadb.github.io/schemas/aouda-schema.v1.json",
   "database": "appdb",
   "tables": {
     "Order": {
@@ -307,9 +307,9 @@ What each choice buys you, in the order you should think about it:
 | Durability | `durability.level` | What a write survives: `strict` (WAL forced to disk), `unlogged` (no WAL; (**Lead S26c, 0.6.0**) emptied by an open that does not follow a clean close if it was being changed) or `memory` (no files at all); omitted, the table inherits its database's level (default `strict`); `strict` may be named in a database at `os`, where that table's writes are synced to the WAL at each commit. Replaces `walEnabled` (**Lead S26, 0.6.0**). [Write path durability](write-durability.md#durability-levels-lead-s26-060) |
 | Browser visibility | A named query, and an `execute` statement in `aouda.json` | Closed by default: `anonymous` and signed-up users may run nothing until a statement says so. A table has no switch of its own |
 
-Indexes are deliberately absent: zone maps, bloom filters, and sparse primary-key indexes are maintained for you and there is no index DDL to get wrong. See [Primary key indexing and memory](pk-indexing.md) for what that costs in RAM and how to bound it.
+Indexes are deliberately absent: zone maps and, for primary-key lookups, sparse key indexes and page blooms are maintained for you, and there is no index DDL to get wrong. See [Primary key indexing and memory](pk-indexing.md) for what that costs in RAM and how to bound it.
 
-**Alternatives.** Prototyping, or you do not yet know the shape? **Schema-on-write** creates tables and columns on first insert — see [Schema lifecycle](schema.md) for inference modes, and `schema export` when you are ready to freeze what you discovered into a file. Writing a single-process .NET app or a test suite? **Embedded mode** runs the engine in-process with no server and no network at all.
+**Alternatives.** Prototyping, or you do not yet know the shape? A server creates a table on first insert only when `Aouda:Schema:InferenceMode` is `Inferred` or `Open` (it is `Off` by default; an insert into a missing table is `404 TABLE_NOT_FOUND`) — see [Schema lifecycle](schema.md) for inference modes, and `schema export` when you are ready to freeze what you discovered into a file. Writing a single-process .NET app or a test suite? **Embedded mode** runs the engine in-process with no server and no network at all.
 
 #### 2. Put the schema in git and gate it in CI
 

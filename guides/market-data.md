@@ -46,7 +46,7 @@ All tables, materialized queries, and named queries for the market-data fixture 
 
 ```json
 {
-  "$schema": "https://aouda.io/schema/v1.json",
+  "$schema": "https://aoudadb.github.io/schemas/aouda-schema.v1.json",
   "database": "finance",
   "tables": {
     "quotes": {

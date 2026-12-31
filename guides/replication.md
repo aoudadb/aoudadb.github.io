@@ -131,7 +131,7 @@ and the schema file, `market.aouda.schema.json` beside it, declares the table â€
 
 ```json
 {
-  "$schema": "https://aouda.io/schema/v1.json",
+  "$schema": "https://aoudadb.github.io/schemas/aouda-schema.v1.json",
   "database": "market",
   "tables": {
     "quotes": {

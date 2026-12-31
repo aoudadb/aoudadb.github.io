@@ -185,8 +185,8 @@ Key characteristics:
 
 - **Columnar storage** — Data is stored column-by-column, not row-by-row. This makes analytical queries (filtering, aggregation, projection) significantly faster because the engine only reads the columns needed.
 - **Configurable memory residency** — You control what stays in memory. Hot data can live in uncompressed arrays (`int[]`, `double[]`, `string[]`) for sub-millisecond access. Cold data is encoded per 2,048-row vector — frame-of-reference and delta bit-packing, run-length, ALP for doubles, sorted dictionaries for strings (**ColumnarRead, 0.3.0**) and can remain on disk, loaded on demand. For large datasets like time-series or logs, only a small working set needs to be in memory.
-- **Schema-on-write** — Tables and columns are created automatically when you first insert data. No upfront schema design required, though explicit schemas are supported.
-- **Zero index management** — The engine automatically maintains zone maps, bloom filters, and sparse primary indexes. You never create, tune, or rebuild an index.
+- **Schema on first insert, when you turn it on** — In embedded mode (`AutoCreateSchema`, on by default) an insert into a missing table creates it. A server does so only when `Aouda:Schema:InferenceMode` is `Inferred` or `Open`; it is `Off` by default, and an insert into a missing table is then `404 TABLE_NOT_FOUND`. Explicit schemas are always supported.
+- **Zero index management** — The engine maintains zone maps on every column's pages and, for primary-key lookups, sparse key indexes and page blooms. There is no index DDL: you never create, tune, or rebuild an index.
 - **Dual deployment** — Run it embedded in your process (like SQLite) or as a standalone server (like PostgreSQL).
 
 Aouda is **not** a key-value store. It supports typed columns (Int32, Int64, Double, Decimal, String, Boolean, Timestamp, Guid), predicates (`=`, `!=`, `>`, `>=`, `<`, `<=`, `Between`, `In`, `IsNull`), projections, aggregations (SUM, COUNT, MIN, MAX), ordering, and pagination.
@@ -295,7 +295,7 @@ using static Aouda.Abstractions.Query.Ex;       // Col, Literal, Eq, Gte, And, �
 // Open an ephemeral database — data goes to a temp directory and is cleaned up on dispose
 await using IAoudaDatabase db = await AoudaEmbedded.OpenDatabaseAsync();
 
-// Insert data — table "orders" is created automatically (schema-on-write)
+// Insert data — an embedded database creates the table "orders" on first insert (AutoCreateSchema is on)
 await db.GetTable("orders").InsertAsync(new Dictionary<string, object?>
 {
     ["id"] = 1,
@@ -667,7 +667,7 @@ using static Aouda.Abstractions.Query.Ex;       // Col, Literal, Eq, Lt, …
 // Connect to the server and target a specific database
 var client = new AoudaClient("http://localhost:5433", "myapp");
 
-// Insert data — table is auto-created if schema-on-write is enabled
+// Insert data — the table must exist (create it with `aouda schema apply`), or set AutoCreateSchema = true on the client
 await client.GetTable("products").InsertAsync(new Dictionary<string, object?>
 {
     ["id"] = 1,

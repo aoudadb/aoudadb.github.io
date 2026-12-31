@@ -1,0 +1,653 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://aoudadb.github.io/schemas/aouda-schema.v1.json",
+  "title": "Aouda Schema",
+  "description": "Schema file format for Aouda declarative schema management (aouda.schema.json). See ADR 0019. The server reads a document strictly (BL-1460): member names are case-sensitive and a member this format does not list is refused with SCHEMA_UNKNOWN_MEMBER, never ignored. This file lists exactly the members the server reads (a test keeps it so); the server's verdict is the reference.",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "JSON Schema URL for IDE validation. Use https://aoudadb.github.io/schemas/aouda-schema.v1.json or a relative path to this file."
+    },
+    "database": {
+      "type": "string",
+      "description": "Database name."
+    },
+    "extends": {
+      "type": "string",
+      "description": "Overlay files only (aouda.schema.<env>.json): the base file name this overlay extends, e.g. \"aouda.schema.json\"."
+    },
+    "tables": {
+      "type": "object",
+      "description": "Table definitions keyed by table name.",
+      "additionalProperties": {
+        "$ref": "#/definitions/TableDefinition"
+      }
+    },
+    "settings": {
+      "$ref": "#/definitions/SchemaSettings"
+    },
+    "namedQueries": {
+      "type": "object",
+      "description": "Named-query templates keyed by unique name. The name is the identity; omitting a name from this map deletes the definition.",
+      "additionalProperties": {
+        "$ref": "#/definitions/NamedQueryDefinition"
+      }
+    },
+    "namedMutations": {
+      "type": "object",
+      "description": "Named-mutation templates keyed by unique name. The name is the identity; omitting a name from this map deletes the definition. No definer/runAs/security field.",
+      "additionalProperties": {
+        "$ref": "#/definitions/NamedMutationDefinition"
+      }
+    },
+    "materializedQueries": {
+      "type": "object",
+      "description": "Materialized queries keyed by name. Identity is the name (the result table is this name). Null/omitted map is unmanaged; an empty object drops every MQ.",
+      "additionalProperties": {
+        "$ref": "#/definitions/MaterializedQueryDefinition"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "definitions": {
+    "TableDefinition": {
+      "type": "object",
+      "required": [ "columns" ],
+      "properties": {
+        "columns": {
+          "type": "object",
+          "description": "Column definitions keyed by column name. At least one column required.",
+          "minProperties": 1,
+          "additionalProperties": {
+            "$ref": "#/definitions/ColumnDefinition"
+          }
+        },
+        "partitionKey": {
+          "type": "array",
+          "description": "Partition key columns with optional functions.",
+          "items": {
+            "$ref": "#/definitions/PartitionKeyEntry"
+          }
+        },
+        "partitionStorage": {
+          "type": "string",
+          "description": "Partition storage mode for a partitioned table. Only meaningful when partitionKey is non-empty. Omit to accept the default (Auto for a newly created table); against an existing table a differing value is reported by schema diff and never auto-applied.",
+          "enum": [ "Auto", "Dedicated", "Shared" ]
+        },
+        "initialBucketCount": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "P45 S07 (ADR 0009 amendment): initial hash-bucket count for a table whose effective storage mode is Auto or Shared. Only meaningful when partitionKey is non-empty. Omit to accept the derived default (16 when every partition-key column has a bounded time-truncation partitionFunction, 128 otherwise). Immutable after table creation — a differing value against an existing table is reported by schema diff and never auto-applied."
+        },
+        "promotionRowThreshold": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "P45 S07 (ADR 0009 amendment): row-count threshold for auto-promotion from shared to dedicated storage. Only meaningful when partitionKey is non-empty. Omit to accept the engine default (10,000,000). Mutable after creation."
+        },
+        "promotionByteThreshold": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "P45 S07 (ADR 0009 amendment): byte-size threshold for auto-promotion from shared to dedicated storage. Only meaningful when partitionKey is non-empty. Omit to accept the engine default (1,000,000,000). Mutable after creation."
+        },
+        "pkUniqueness": {
+          "type": "string",
+          "description": "P45 S07 (ADR 0009 amendment): PK-uniqueness enforcement level. Not partition-key-scoped. Omit to accept the engine default (Strict). Mutable after creation.",
+          "enum": [ "Strict", "Recent", "BestEffort" ]
+        },
+        "clusterColumns": {
+          "type": "array",
+          "description": "Cluster ordering columns. Each must be a column of this table (BL-1460: one that is not is refused).",
+          "items": { "type": "string" }
+        },
+        "policy": {
+          "$ref": "#/definitions/TablePolicy"
+        },
+        "durability": {
+          "$ref": "#/definitions/TableDurability"
+        },
+        "description": {
+          "type": "string",
+          "description": "Documentation for the table, in this file only. Not stored in the catalog, not diffed and not exported: changing or removing it is not drift and needs no migration. (A column's description, by contrast, is stored and diffed.)"
+        },
+        "culture": { "type": "string" },
+        "schemaEvolution": {
+          "type": "string",
+          "description": "Query-2 S20 (ADR 0020 CS-9): who may change the table's shape. declarative (the default when omitted: schema apply only; explicit DDL is refused 409 SCHEMA_EVOLUTION_FORBIDDEN), inferred (also explicit DDL, and writes that add a column) or open (as inferred, and a write may widen a column). Set on create and adopted on an existing table the file names.",
+          "enum": [ "declarative", "inferred", "open" ]
+        },
+        "scenarios": {
+          "type": "boolean",
+          "description": "Scenarios S05 (ADR 0079 D-9): true for a scenario table, whose rows are stored overrides. The table holds the fixed shape: scenario, key, table, column (String, the primary key in that order), value (String, not null), basedOn (String, nullable) and basedOnKnown (Bool, not null), no Expression column, a Strict key; other columns may be added. Each row is validated at commit (FORMULA_OVERRIDE_INVALID). Fixed at create: an apply that would change it on an existing table is refused (SCENARIO_TABLE_INVALID)."
+        },
+        "checks": {
+          "type": "object",
+          "description": "Named check constraints. Empty WhereClause is rejected at apply.",
+          "additionalProperties": { "$ref": "#/definitions/WhereClause" }
+        },
+        "transforms": {
+          "type": "array",
+          "description": "Ordered route/tee transforms. All entries on a table must share one kind.",
+          "items": { "$ref": "#/definitions/TableTransform" }
+        },
+        "kind": {
+          "type": "string",
+          "enum": [ "edge" ],
+          "description": "'edge' for a graph edge table, declared with 'edge'; an ordinary table states no kind. Fixed at create: a difference is reported by schema diff and never applied."
+        },
+        "edge": {
+          "type": "object",
+          "description": "An edge table's configuration, with kind 'edge': its source and destination columns (two distinct Int64 columns of the table), its label and whether it keeps a CSC mirror. An edge table declares no Vector or MdVector column; its other members (defaults, descriptions, checks, a culture …) are made after the edge create, and an apply that cannot make one fails naming it.",
+          "required": [ "src", "dst" ],
+          "properties": {
+            "src": { "type": "string", "minLength": 1 },
+            "dst": { "type": "string", "minLength": 1 },
+            "label": { "type": "string" },
+            "storeCsc": { "type": "boolean", "default": false }
+          },
+          "additionalProperties": false
+        }
+      },
+      "dependencies": {
+        "kind": [ "edge" ],
+        "edge": [ "kind" ]
+      },
+      "additionalProperties": false
+    },
+    "ColumnDefinition": {
+      "type": "object",
+      "required": [ "type" ],
+      "properties": {
+        "type": {
+          "type": "string",
+          "description": "Aouda data type. Required.",
+          "enum": [
+            "Int32", "Double", "Byte", "Int16", "Int64", "Bool",
+            "Timestamp", "Date", "String", "UInt16", "UInt32", "UInt64",
+            "Decimal", "Guid", "Float32",
+            "Double[]", "Float32[]", "Int32[]", "Int64[]", "Byte[]", "String[]",
+            "Expression", "Vector", "MdVector"
+          ]
+        },
+        "primaryKey": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Position in composite primary key (1-based). Omit if not part of PK."
+        },
+        "autoIncrement": {
+          "type": "boolean",
+          "default": false
+        },
+        "nullable": {
+          "type": "boolean",
+          "default": false
+        },
+        "references": {
+          "type": "string",
+          "pattern": "^[a-zA-Z_][a-zA-Z0-9_]*\\.[a-zA-Z_][a-zA-Z0-9_]*$",
+          "description": "Foreign key reference as table.column."
+        },
+        "partitionFunction": {
+          "type": "string",
+          "enum": [
+            "None", "TruncateToDay", "TruncateToHour", "TruncateToMinute", "TruncateToWeek",
+            "TruncateToMonth", "TruncateToYear"
+          ],
+          "description": "Partition function for this column when used in partition key."
+        },
+        "default": { "type": "string" },
+        "description": { "type": "string" },
+        "holds": {
+          "type": "string",
+          "enum": ["principal"],
+          "description": "The column holds a principal id of the database's governing auth database (AccessAdmin S01). Metadata only: no write is checked against it, deleting a principal is never refused for it and changes no row. Only on a Guid column, never with 'references' (SCHEMA_HOLDS_INVALID). A derived identity 'subject' column holds one without the marker; declare it there only if you want the export to carry it."
+        },
+        "derived": {
+          "description": "Write-time derived expression, identity source or server-time stamp. Stored, not virtual. Callers may not supply this column (except service-role override of an identity column).",
+          "oneOf": [
+            { "$ref": "#/definitions/ScalarExprNode" },
+            {
+              "type": "object",
+              "required": ["identity"],
+              "additionalProperties": false,
+              "properties": {
+                "identity": {
+                  "type": "string",
+                  "description": "Identity source: 'subject' or 'claim:<name>'."
+                }
+              }
+            },
+            {
+              "type": "object",
+              "required": ["serverTime"],
+              "additionalProperties": false,
+              "properties": {
+                "serverTime": {
+                  "type": "string",
+                  "enum": ["insert", "write"],
+                  "description": "Stamp the primary's UTC clock, read once per write request, on a Timestamp column: 'insert' on the row's first write only, 'write' on every insert, update and upsert. No caller value is accepted on any path. Not a key, unique, auto-increment or defaulted column; ALTER-added stamps must be nullable and read null for older rows."
+                }
+              }
+            }
+          ]
+        },
+        "unique": {
+          "type": "boolean",
+          "default": false,
+          "description": "Per-column unique constraint. Nulls are distinct. Cannot be set on a primary-key or auto-increment column."
+        },
+        "precision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 38,
+          "description": "Decimal(p,s): total digits, 1 to 38. With 'scale', on type 'Decimal' only: the column is stored as a scaled 64-bit integer for p <= 18 and a scaled 128-bit integer for 19 <= p <= 38 (ADR 0077 D-2; such a column cannot be a primary-key, unique, cluster or partition column). Omit both for an undeclared Decimal (System.Decimal)."
+        },
+        "scale": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18,
+          "description": "Decimal(p,s): digits after the decimal point, 0 to 18 and at most 'precision'. Declared together with 'precision'."
+        },
+        "drives": {
+          "type": "string",
+          "minLength": 1,
+          "description": "With type 'Expression' (and only with it): the column of the same table this Expression column drives. A row's value in the Expression column is its formula; a row with a formula has its driven column computed, a row without one is an input (ADR 0072). The Expression column is nullable and carries no key, default, unique, reference or derivation; the driven column is a nullable scalar that nothing else computes or drives."
+        },
+        "vector": {
+          "type": "object",
+          "description": "With type 'Vector' (required there; also allowed on 'MdVector'): the vector column's configuration. Fixed at create: a vector column is declared with its table, takes no key, default, constraint or derivation, and a difference is reported by schema diff and never applied.",
+          "required": [ "dimensions", "distance", "quantization", "ivfCells" ],
+          "properties": {
+            "dimensions": { "type": "integer", "minimum": 1 },
+            "distance": { "type": "string", "enum": [ "Cosine", "L2", "DotProduct" ] },
+            "quantization": { "type": "string", "enum": [ "None", "RaBitQ", "PQ", "SQ" ] },
+            "ivfCells": { "type": "integer", "minimum": 0 },
+            "embeddingModel": { "type": "string" },
+            "embeddingModelVersion": { "type": "string" },
+            "matryoshkaDims": { "type": "integer", "minimum": 1 }
+          },
+          "additionalProperties": false
+        },
+        "mdVector": {
+          "type": "object",
+          "description": "With type 'MdVector' (required there; also allowed on 'Vector'): the multi-vector column's configuration. Fixed at create, as 'vector'.",
+          "required": [ "dimensions", "maxTokens", "distance" ],
+          "properties": {
+            "dimensions": { "type": "integer", "minimum": 1 },
+            "maxTokens": { "type": "integer", "minimum": 1 },
+            "distance": { "type": "string", "enum": [ "Cosine", "L2", "DotProduct" ] },
+            "fde": { "type": "boolean", "default": true }
+          },
+          "additionalProperties": false
+        }
+      },
+      "dependencies": {
+        "precision": ["scale"],
+        "scale": ["precision"],
+        "drives": { "properties": { "type": { "const": "Expression" } } }
+      },
+      "if": { "properties": { "type": { "const": "Expression" } }, "required": ["type"] },
+      "then": { "required": ["drives"] },
+      "additionalProperties": false
+    },
+    "WhereClause": {
+      "type": "object",
+      "properties": {
+        "and": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/Condition" }
+        },
+        "or": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/Condition" }
+        },
+        "groups": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/WhereClause" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "Condition": {
+      "type": "object",
+      "required": [ "column" ],
+      "properties": {
+        "column": { "type": "string" },
+        "op": {
+          "type": "string",
+          "description": "Filter operator. 'like' takes a SQL LIKE pattern ('%' any sequence, '_' one character, '\\' escapes) and requires a String column; matching is ordinal/case-sensitive. Check constraints and transform 'when' clauses accept only eq/ne/gt/gte/lt/lte.",
+          "enum": ["eq", "ne", "gt", "gte", "lt", "lte", "in", "nin", "like"]
+        },
+        "value": {},
+        "ignoreCase": {
+          "type": "boolean",
+          "description": "BL-461: when true, eq/ne/in/nin/like match case-insensitively (OrdinalIgnoreCase). String columns only; rejected on gt/gte/lt/lte and on non-String columns. Omitted/false is the pre-existing ordinal-only behavior."
+        }
+      },
+      "additionalProperties": false
+    },
+    "ScalarExprNode": {
+      "description": "An expression node; 'type' names its kind and decides its other members.",
+      "oneOf": [
+        { "$ref": "#/definitions/ScalarLiteral" },
+        { "$ref": "#/definitions/ScalarColRef" },
+        { "$ref": "#/definitions/ScalarArithmetic" },
+        { "$ref": "#/definitions/ScalarCoalesce" },
+        { "$ref": "#/definitions/ScalarConditional" },
+        { "$ref": "#/definitions/ScalarParam" },
+        { "$ref": "#/definitions/ScalarCall" }
+      ]
+    },
+    "ScalarLiteral": {
+      "type": "object",
+      "required": [ "type" ],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "literal" },
+        "value": { "description": "The constant: a string, number, boolean or null." }
+      }
+    },
+    "ScalarColRef": {
+      "type": "object",
+      "required": [ "type", "col" ],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "colRef" },
+        "col": { "type": "string", "description": "A column of the same row." }
+      }
+    },
+    "ScalarArithmetic": {
+      "type": "object",
+      "required": [ "type", "op", "left", "right" ],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "arithmetic" },
+        "op": { "type": "string", "description": "+, -, * or /." },
+        "left": { "$ref": "#/definitions/ScalarExprNode" },
+        "right": { "$ref": "#/definitions/ScalarExprNode" }
+      }
+    },
+    "ScalarCoalesce": {
+      "type": "object",
+      "required": [ "type", "args" ],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "coalesce" },
+        "args": { "type": "array", "items": { "$ref": "#/definitions/ScalarExprNode" } }
+      }
+    },
+    "ScalarConditional": {
+      "type": "object",
+      "required": [ "type", "when", "then", "else" ],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "conditional" },
+        "when": { "$ref": "#/definitions/ScalarExprNode", "description": "A predicate: an expression of type Bool (a call of eq, ne, gt, gte, lt, lte, and, or, not; a Bool column or literal). TRUE takes then; FALSE or UNKNOWN takes else." },
+        "then": { "$ref": "#/definitions/ScalarExprNode" },
+        "else": { "$ref": "#/definitions/ScalarExprNode" }
+      }
+    },
+    "ScalarParam": {
+      "type": "object",
+      "required": [ "type", "name" ],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "param" },
+        "name": { "type": "string", "description": "A declared parameter (named queries' selectExpr and named mutations' setExpr)." }
+      }
+    },
+    "ScalarCall": {
+      "type": "object",
+      "required": [ "type", "fn", "args" ],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "call" },
+        "fn": { "type": "string", "description": "An allowlisted function, case-sensitive: upper, lower, trim, concat, substring, round, roundTo, cast, min, max, abs, if, dateTrunc, dateBin, datePart, dateAdd, dateDiff (and now() in a SET expression); the predicates eq, ne, gt, gte, lt, lte, and, or, not, isNull, isNotNull, in, nin, like (a conditional's when is one)." },
+        "args": { "type": "array", "items": { "$ref": "#/definitions/ScalarExprNode" } },
+        "ignoreCase": { "type": "boolean", "description": "eq, ne, in, nin and like over strings: compare ignoring case (ordinal). Refused on any other function." }
+      }
+    },
+    "WritePredicate": {
+      "description": "A named mutation's where (ADR 0076 D-16): an expression of type Bool naming the rows. An ifParam may stand alone or as a conjunct of a top-level and; it is legal nowhere else.",
+      "anyOf": [
+        { "$ref": "#/definitions/ScalarExprNode" },
+        { "$ref": "#/definitions/ScalarIfParam" },
+        { "$ref": "#/definitions/WriteAnd" }
+      ]
+    },
+    "WriteAnd": {
+      "type": "object",
+      "required": [ "type", "fn", "args" ],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "call" },
+        "fn": { "const": "and" },
+        "args": { "type": "array", "items": { "$ref": "#/definitions/WritePredicate" } }
+      }
+    },
+    "ScalarIfParam": {
+      "type": "object",
+      "required": [ "type", "param", "then" ],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "ifParam" },
+        "param": { "type": "string", "description": "An optional declared parameter: absent, the conjunct is dropped; supplied, then applies." },
+        "then": { "$ref": "#/definitions/ScalarExprNode" }
+      }
+    },
+    "OrderItem": {
+      "type": "object",
+      "required": [ "expr" ],
+      "additionalProperties": false,
+      "properties": {
+        "expr": { "$ref": "#/definitions/ScalarExprNode", "description": "A delete's order: a column reference ({\"type\": \"colRef\", \"col\": ...})." },
+        "descending": { "type": "boolean", "default": false }
+      }
+    },
+    "TableTransform": {
+      "type": "object",
+      "required": [ "name", "kind", "when", "to" ],
+      "properties": {
+        "name": { "type": "string" },
+        "kind": { "type": "string", "enum": [ "route", "tee" ] },
+        "when": { "$ref": "#/definitions/WhereClause" },
+        "to": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "PartitionKeyEntry": {
+      "type": "object",
+      "required": [ "column" ],
+      "properties": {
+        "column": { "type": "string" },
+        "function": {
+          "type": "string",
+          "enum": [
+            "None", "TruncateToDay", "TruncateToHour", "TruncateToMinute", "TruncateToWeek",
+            "TruncateToMonth", "TruncateToYear"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "TablePolicy": {
+      "type": "object",
+      "properties": {
+        "storageTemperature": {
+          "type": "string",
+          "enum": [ "Auto", "HotOnly", "ColdPreferred" ],
+          "description": "Storage temperature policy for this table."
+        },
+        "retention": {
+          "type": "object",
+          "required": ["keep"],
+          "additionalProperties": false,
+          "description": "Horizon S10 (ADR 0063 D-10): keep rows for this long past their time on the first cluster column (a Timestamp or Date); older rows are not returned, not written and dropped by whole segments. Cannot be removed once declared.",
+          "properties": {
+            "keep": { "type": "string", "pattern": "^(100000|[1-9][0-9]{0,4})[mhdw]$" }
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "TableDurability": {
+      "type": "object",
+      "properties": {
+        "level": { "type": "string", "enum": ["strict", "unlogged", "memory"] },
+        "replicationFactor": { "type": "integer", "minimum": 1 }
+      },
+      "additionalProperties": false
+    },
+    "SchemaSettings": {
+      "type": "object",
+      "properties": {
+        "durability": {
+          "type": "object",
+          "properties": {
+            "replicationFactor": { "type": "integer", "minimum": 1 }
+          },
+          "additionalProperties": false
+        },
+        "allowTruncatingTimestampToDate": {
+          "type": "boolean",
+          "default": false,
+          "description": "Allow a column type change from Timestamp to Date, which drops the time of day (P36 S08). Off by default."
+        }
+      },
+      "additionalProperties": false
+    },
+    "NamedQueryDefinition": {
+      "type": "object",
+      "required": ["spec"],
+      "additionalProperties": false,
+      "description": "A named query: a query spec with holes (ADR 0076 D-12, D-19; Query-3 S05). The members of the retired form (table, where, select, selectExpr, joins, orderBy, distinct, aggregates, groupBy, perKey, limit, offset, limitParam, offsetParam) are refused QUERY_FORM_RETIRED by name.",
+      "properties": {
+        "spec": {
+          "type": "object",
+          "description": "The query, in the NamedSpec form of the query spec (docs/api/query-spec.schema.json, $defs/NamedSpec: no database, no params values, no after), read by the spec's own reader. select is required; limit is an integer or a param whose declaration has a max; offset an integer or a param whose declaration has a max."
+        },
+        "params": {
+          "type": "object",
+          "description": "The declared parameters by name. A param node the spec names and params does not declare is typed by its context.",
+          "additionalProperties": { "$ref": "#/definitions/NamedQueryParamConstraint" }
+        },
+        "count": { "type": "boolean", "description": "Return totalMatches. Only with one source, no group and no distinct; over a partitioned table the where fixes every partition key by a required equality." },
+        "orderByChoices": {
+          "type": "array",
+          "maxItems": 32,
+          "description": "The orders an execute's orderByIndex picks; each replaces spec.orderBy.",
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "object", "description": "An OrderItem of the query spec: {expr, descending?, nulls?}." }
+          }
+        },
+        "version": { "type": "string" },
+        "deprecatedAt": { "type": "string" },
+        "sunsetAt": { "type": "string" },
+        "freshness": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "readYourWrites": { "type": "boolean" },
+            "maxLagBytes": { "type": "integer", "minimum": 0 },
+            "maxStalenessMs": { "type": "number", "minimum": 0 },
+            "waitMs": { "type": "integer", "minimum": 0, "maximum": 30000 },
+            "onExceeded": { "type": "string", "enum": ["wait", "fetchPrimary", "fail"] }
+          }
+        }
+      }
+    },
+    "NamedMutationDefinition": {
+      "type": "object",
+      "required": ["op", "table"],
+      "additionalProperties": false,
+      "properties": {
+        "op": { "type": "string", "enum": ["insert", "upsert", "update", "delete"] },
+        "table": { "type": "string" },
+        "where": { "$ref": "#/definitions/WritePredicate" },
+        "set": { "type": "object", "description": "Column -> literal value, or {\"param\": \"<name>\"}." },
+        "setExpr": { "type": "object", "additionalProperties": { "$ref": "#/definitions/ScalarExprNode" } },
+        "values": { "type": "object", "description": "Column -> literal value, or {\"param\": \"<name>\"}." },
+        "returning": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "limit": { "type": "integer", "minimum": 1, "maximum": 10000 },
+        "orderBy": { "type": "array", "items": { "$ref": "#/definitions/OrderItem" } },
+        "limitParam": { "type": "string" },
+        "batchParam": {
+          "type": "string",
+          "description": "Names a parameter carrying an array of row-argument objects (op: insert only). Requires maxItems on that parameter."
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/definitions/NamedQueryParamConstraint" }
+        },
+        "version": { "type": "string" },
+        "deprecatedAt": { "type": "string" },
+        "sunsetAt": { "type": "string" }
+      }
+    },
+    "NamedQueryParamConstraint": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "required": {
+          "type": "boolean",
+          "description": "Whether the caller must supply this argument. Omitted: required, except a parameter an ifParam names or the spec's limit / offset parameter (whose unbound value is its max / 0). An ifParam over a parameter declared required: true is refused NAMED_QUERY_OPTIONAL_PREDICATE_INVALID. A named mutation's parameter is required when omitted."
+        },
+        "min": { "type": "number" },
+        "max": { "type": "number" },
+        "enum": { "type": "array" },
+        "maxLength": { "type": "integer", "minimum": 0 },
+        "maxItems": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "MaterializedQueryDefinition": {
+      "type": "object",
+      "required": ["spec"],
+      "additionalProperties": false,
+      "description": "A materialized query: a query spec under the Maintainable restriction (ADR 0076 D-16; Query-3 S09). The server derives the result's type from the spec: a filter (where, select), a group's aggregates, a pick of one row per group (descending: the latest; ascending: the first), a pick of n rows per group. The members of the retired form (type, sourceTable, groupBy, orderBy, descending, select, aggregates, predicate, computed, n) are refused QUERY_FORM_RETIRED by name.",
+      "properties": {
+        "spec": {
+          "type": "object",
+          "description": "The query, in the NamedSpec form of the query spec (docs/api/query-spec.schema.json, $defs/NamedSpec: no database), read by the spec's own reader. One source table (from.table), no join; a computed output's type is its top-level cast's, or the binder's."
+        },
+        "updateMode": { "$ref": "#/definitions/MaterializedQueryUpdateMode" },
+        "storage": { "$ref": "#/definitions/MaterializedQueryStorage" },
+        "maxCoalesceMs": { "type": "integer", "minimum": 0, "maximum": 60000 },
+        "window": { "$ref": "#/definitions/MaterializedQueryWindow" },
+        "currency": { "$ref": "#/definitions/MaterializedQueryCurrency" }
+      }
+    },
+    "MaterializedQueryCurrency": {
+      "description": "Lead S27b (ADR 0066 D-4): how the result is kept. current (the default): maintained off the commit. rebuild: never maintained incrementally; a change to a source leaves it behind (never routed) until it is rebuilt, once its sources are quiet or on :refresh. Not with updateMode sync or maxCoalesceMs. A change of level replaces the query.",
+      "type": "string",
+      "enum": ["current", "rebuild"]
+    },
+    "MaterializedQueryWindow": {
+      "type": "object",
+      "required": ["keep"],
+      "additionalProperties": false,
+      "properties": {
+        "keep": { "type": "string", "pattern": "^(100000|[1-9][0-9]{0,4})[mhdw]$" },
+        "column": { "type": "string" }
+      }
+    },
+    "MaterializedQueryUpdateMode": {
+      "type": "string",
+      "enum": ["async", "sync"]
+    },
+    "MaterializedQueryStorage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "storageTemperature": {
+          "type": "string",
+          "enum": ["Auto", "HotOnly", "ColdPreferred"]
+        }
+      }
+    }
+  }
+}
