@@ -158,7 +158,8 @@ distance a nearest-neighbour search ranks it by:
   nothing changed.
 - **Every write checks the value**: one of another length is `400 VECTOR_DIMENSION_MISMATCH` (naming the row, the column and both
   lengths), and an all-zero value under `cosine`, which has no direction, is `400 VECTOR_ZERO_UNDER_COSINE` — on `POST …/rows`,
-  `PATCH …/rows`, a batch, an upsert, a named mutation and a bulk load (at `:append`, the frame whole). Nothing of the call is written.
+  `PATCH …/rows`, a batch, an upsert, a named mutation, a realtime `stream_rows` frame (the `error` frame's code) and a bulk load (at
+  `:append`, the frame whole). Nothing of the call is written.
   A `null` is a row with no vector; an all-zero value is fine under `l2` and `dot`.
 
 Otherwise the column is an ordinary `Float32[]` column: written, read, subscribed to, backed up and dumped with its row.
