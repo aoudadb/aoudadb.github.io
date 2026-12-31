@@ -2636,6 +2636,7 @@ a browser read `Retry-After` as `null` on every 429 / 503).
 (ADR 0077 `D-3`, `D-4`) **A decimal goes out at its output's type, never by its values** (the answer's `types` and `X-Aouda-Column-Types` name it): kind 8 at the scale `s` for an output typed `Decimal(p ≤ 18, s)`, kind 10 at `s` for one typed `Decimal(p > 18, s)` — a wide column, and **every computed decimal**: a `sum` and every decimal arithmetic result is `Decimal(38,s)`, so kind 10 — and a table export writes a wide column as kind 10. A decimal answer never falls back to JSON. A frame reader must therefore read kind 10 (a reader that knows only kind 8 meets it for every `sum`). (**LoadSpeed S13, 0.4.0**) The 128-bit `System.Decimal` kind (6) is retired and never sent; up to 0.3.x a decimal column's kind was chosen from the values it held, and an empty or all-null `Decimal(p,s)` column, or an undeclared `Decimal`, could come as kind 6; up to this train a computed decimal went at its largest value's scale, or as JSON when no 64-bit integer held it.
 
 `X-Aouda-Column-Types` tells a reader how to narrow a cell back to its type: `Int32`, `UInt64`, `Float32`, `Date`, `Guid`, and a decimal as `Decimal(p,s)` in full (the frame itself carries the scale only). A frame carries IEEE values for a non-finite float, and no text form: the JSON body's `"NaN"` strings and ISO text belong to JSON. (**BL-035, 0.9.0**) It names an array column by its array type (`["Int64","Double[]","String[]"]`).
+
 **After 1.0: which kinds a response may carry** (**Freeze-1, next train**; ADR 0092 `D-3`). The set a reader can rely on is
 [the frozen set](#what-acb2-freezes-at-10): column kinds `{0, 1, 2, 3, 4, 5, 8, 9, 10}`, element kinds `{1 … 6}`, flag bits `{0, 1, 2}`, frame kinds
 `{0, 1}`. A later 1.x release may add a column kind, an element kind, a flag bit or a frame kind, or raise a reader limit (a narrower integer kind, a
@@ -9706,7 +9707,7 @@ S:  09 00      06   00000000 02000000 02000000   00000000 01000000 02000000   78
   unscaled integers and one scale per column.
 
 <a id="what-acb2-freezes-at-10"></a>
-**What 1.0 freezes (**Freeze-1, next train**; ADR 0092 `D-2`).** At 1.0 the column-batch frame is the one binary encoding of rows on HTTP:
+**What 1.0 freezes** (**Freeze-1, next train**; ADR 0092 `D-2`). At 1.0 the column-batch frame is the one binary encoding of rows on HTTP:
 the default of both SDKs, the body of every frame write and the row format of `aouda dump`. Its layout is frozen as it is written above,
 and **nothing in this list changes within 1.x**:
 
@@ -9717,7 +9718,7 @@ and **nothing in this list changes within 1.x**:
 | Column kinds | `{0, 1, 2, 3, 4, 5, 8, 9, 10}` — `Null`, `Int64`, `Double`, `Bool`, `String`, `Timestamp`, `ScaledDecimal`, `Array`, `ScaledDecimal128`. `6` is retired and refused by name; `7` is never on the wire |
 | Array element kinds | `{1, 2, 3, 4, 5, 6}` — `Int32`, `Int64`, `Float32`, `Double`, `Byte`, `String` |
 | Flag bits | `{0, 1, 2}` — nulls, absent, unsigned; a reader refuses any other bit by number (*unknown flags 8*) |
-| The end frame | Its required fields `rowCount`, `status` and, when `status` is `"error"`, `error.code` and `error.message`. **A reader keeps every other field and ignores one it does not know**, so the end frame can gain a field and never one an older reader must refuse |
+| The end frame | Its required fields `rowCount`, `status` and, when `status` is `"error"`, `error.code` and `error.message`; `status` is `"ok"` or `"error"`, and a reader refuses any other value. **A reader keeps every other field and ignores one it does not know**, so the end frame can gain a field and never one an older reader must refuse |
 | The reader's limits | 1,000,000 rows and 4,096 columns a frame; a column name of 1 to 1,024 UTF-8 bytes; a string value up to 16 MB; 256 MB decoded a frame, checked before any allocation; an end frame payload up to 1 MiB; an array value up to 65,536 elements and 1,048,576 bytes of elements; a timestamp within what a `DateTime` holds. **A writer never exceeds them**, and raising one is gated as a new kind is ([below](#column-batch-frame-response)) |
 | The refusals | An unknown column kind, element kind, flag bit or frame kind is refused naming the number; an `ACB1` body is refused `415 FRAME_VERSION_UNSUPPORTED` |
 | Names | The media type `application/vnd.aouda.column-batch-v2` and the format name `column-batch-v2` (`:begin`'s `acceptedAppendFormats`) |
