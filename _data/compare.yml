@@ -1,0 +1,482 @@
+# The comparison, written once. compare.md renders it; no other page restates a cell.
+#
+# Rules, enforced by scripts/check-compare.py (in scripts/ci.sh):
+# - a statement about another product has a `text`, the `url` of that product's own page (under its `sources`), and the `quote` it rests on,
+#   word for word. Where their documentation has nothing, `not_found` names what was searched instead of a quote;
+# - a statement about Aouda has a `text` and a `url` on this site;
+# - no speed, latency or price: those need a measurement with its method, and belong on the benchmarks page.
+#
+# Changing a statement means reading its source again. `python3 scripts/check-compare.py --fetch` reads every source and reports each quote
+# that is gone. When all have been read again, move `read` to that day.
+
+read: "2026-12-31"
+
+products:
+  postgresql:
+    name: PostgreSQL
+    version: "19"
+    sources: ["https://www.postgresql.org/"]
+  redis:
+    name: Redis
+    version: "Open Source 8.12"
+    sources: ["https://redis.io/"]
+  valkey:
+    name: Valkey
+    version: "9.2.2"
+    sources: ["https://valkey.io/"]
+  supabase:
+    name: Supabase
+    version: "hosted platform and self-hosted"
+    sources: ["https://supabase.com/docs/", "https://github.com/supabase/"]
+  firestore:
+    name: Firebase (Cloud Firestore)
+    version: "hosted service"
+    sources: ["https://firebase.google.com/docs/"]
+  convex:
+    name: Convex
+    version: "hosted service and self-hosted"
+    sources: ["https://docs.convex.dev/"]
+  materialize:
+    name: Materialize
+    version: "current documentation"
+    sources: ["https://materialize.com/docs/", "https://raw.githubusercontent.com/MaterializeInc/"]
+  risingwave:
+    name: RisingWave
+    version: "current documentation"
+    sources: ["https://docs.risingwave.com/"]
+  clickhouse:
+    name: ClickHouse
+    version: "current documentation"
+    sources: ["https://clickhouse.com/"]
+  questdb:
+    name: QuestDB
+    version: "10.4"
+    sources: ["https://questdb.com/docs/"]
+  duckdb:
+    name: DuckDB
+    version: "2.0"
+    sources: ["https://duckdb.org/"]
+
+# Shown before the groups: a reader who should go elsewhere learns it first.
+choose_something_else:
+  - id: sql-and-bi
+    when: "You need SQL, or a BI tool on top"
+    why: "Aouda has no SQL. A query is a JSON spec or an SDK builder, so a tool that speaks SQL cannot read it."
+    url: /guides/query/#what-one-query-can-do
+    instead:
+      - product: postgresql
+        text: "a general-purpose SQL database"
+        url: https://www.postgresql.org/docs/current/tutorial-sql.html
+        quote: "Chapter 2. The SQL Language"
+      - product: clickhouse
+        text: "SQL over a columnar store, across many servers"
+        url: https://clickhouse.com/docs/get-started/about/distinctive-features
+        quote: "declarative query language based on SQL"
+  - id: python-notebooks
+    when: "You work in Python or in notebooks"
+    why: "Aouda has clients for .NET and TypeScript, and HTTP. It has no Python client."
+    url: /clients/
+    instead:
+      - product: duckdb
+        text: "runs inside the Python process and reads data frames"
+        url: https://duckdb.org/docs/2.0/guides/python/sql_on_pandas.html
+        quote: "Pandas DataFrames stored in local variables can be queried as if they are regular tables within DuckDB"
+  - id: managed-cloud
+    when: "You want someone else to run it"
+    why: "There is no managed Aouda. You host it, watch it and back it up."
+    url: /deployment/
+    instead:
+      - product: supabase
+        text: "a hosted Postgres with authentication, realtime and an API"
+        url: https://supabase.com/docs/guides/database/overview
+        quote: "Every Supabase project gets a full Postgres database, not a Postgres abstraction"
+      - product: firestore
+        text: "a hosted document database with live queries"
+        url: https://firebase.google.com/docs/firestore/query-data/listen
+        quote: "You can listen to a document with the onSnapshot() method"
+      - product: convex
+        text: "a hosted backend where every query is live"
+        url: https://docs.convex.dev/realtime
+        quote: "Convex is automatically realtime!"
+  - id: full-text-search
+    when: "Full-text search is part of the product"
+    why: "Aouda has none. The nearest it offers is a prefix condition on a normalized column."
+    url: /guides/build-apps/
+    instead:
+      - product: postgresql
+        text: "text search with ranking, in the database"
+        url: https://www.postgresql.org/docs/current/textsearch-intro.html
+        quote: "sort them by relevance to the query"
+      - product: redis
+        text: "full-text search over hashes and JSON"
+        url: https://redis.io/docs/latest/develop/ai/search-and-query/
+        quote: "Incremental indexing on JSON and hash documents Vector search Full-text search"
+  - id: scale-out
+    when: "One machine will not hold the data or the writes"
+    why: "Aouda does not shard. One primary holds all of a database's data; replicas are copies of it."
+    url: /guides/replication/
+    instead:
+      - product: clickhouse
+        text: "shards a table across servers"
+        url: https://clickhouse.com/docs/get-started/about/distinctive-features
+        quote: "data can reside on different shards"
+      - product: redis
+        text: "shards keys across nodes"
+        url: https://redis.io/docs/latest/operate/oss_and_stack/management/scaling/
+        quote: "data is automatically sharded across multiple Redis nodes"
+  - id: transactions
+    when: "One write must change several tables, or nothing"
+    why: "An ordinary Aouda write commits one table, and a batch of writes is not one transaction. Only a bulk load commits several tables together."
+    url: /guides/bulk-mutations/#7-batch-mutation
+    instead:
+      - product: postgresql
+        text: "transactions over any number of tables"
+        url: https://www.postgresql.org/docs/current/tutorial-transactions.html
+        quote: "bundles multiple steps into a single, all-or-nothing operation"
+      - product: convex
+        text: "each mutation is a serializable transaction"
+        url: https://docs.convex.dev/database/advanced/occ
+        quote: "provides true serializability"
+  - id: live-joins
+    when: "The live result has to join tables"
+    why: "A maintained result in Aouda reads one table. A query can join; a result that is kept current cannot."
+    url: /guides/materialized/
+    instead:
+      - product: materialize
+        text: "maintains any SQL join"
+        url: https://materialize.com/docs/sql/select/join/
+        quote: "we support all types of SQL joins"
+      - product: risingwave
+        text: "maintains joins over streams and tables"
+        url: https://docs.risingwave.com/processing/sql/joins
+        quote: "RisingWave supports these regular join types"
+  - id: offline
+    when: "A phone or browser must keep working offline"
+    why: "Aouda's clients talk to a server. They have no offline store: a new read or a write needs the connection."
+    url: /clients/typescript/
+    instead:
+      - product: firestore
+        text: "a local cache that syncs when the device is back"
+        url: https://firebase.google.com/docs/firestore/manage-data/enable-offline
+        quote: "supports offline data persistence"
+  - id: settled-contracts
+    when: "You need settled contracts, or packages you can install today without asking"
+    why: "Aouda is before 1.0 and in early access. A release may change an API or the data format, and data then moves by a dump and a load."
+    url: /guides/upgrading/
+    instead:
+      - product: postgresql
+        text: "a stable release line and public packages"
+        url: https://www.postgresql.org/support/versioning/
+        quote: "supports a major version for 5 years after its initial release"
+
+groups:
+  - id: postgres-and-redis
+    title: "PostgreSQL with Redis"
+    products: [postgresql, redis]
+    intro: "The usual stack: a relational database, a cache in front of it, and code that keeps the two in step and tells clients what changed."
+    rows:
+      - label: "Who may read which row"
+        claim: live-results
+        aouda: { text: "A row condition on a role or principal, applied by the server to queries, maintained results and subscriptions. A result needs statements of its own.", url: "/auth/authorization/#row-conditions" }
+        cells:
+          postgresql: { text: "Row security policies in the database. The table's owner normally bypasses them.", url: "https://www.postgresql.org/docs/current/ddl-rowsecurity.html", quote: "the table's owner is typically not subject to row security policies" }
+          redis: { text: "ACLs limit a user's commands and key patterns. Which rows a cached value may show is your code's decision.", url: "https://redis.io/docs/latest/operate/oss_and_stack/management/security/acl/", quote: "limited in terms of the commands that can be executed and the keys that can be accessed" }
+      - label: "A stored result after the source changes"
+        claim: live-results
+        aouda: { text: "Updated just after each insert, update and delete, by default. One source table, no joins.", url: "/guides/materialized/" }
+        cells:
+          postgresql: { text: "A materialized view changes when you refresh it, and a refresh replaces its contents. It may join.", url: "https://www.postgresql.org/docs/current/sql-refreshmaterializedview.html", quote: "completely replaces the contents of a materialized view" }
+          redis: { text: "In the cache-aside pattern the application fills and invalidates the cache. Redis Data Integration, made for Redis Enterprise, follows the database for it.", url: "https://redis.io/solutions/caching/", quote: "The application handles all data operations when you use a cache-aside pattern", also: [{ url: "https://redis.io/docs/latest/integrate/redis-data-integration/", quote: "keeps your Redis cache in sync with a primary system-of-record database" }, { url: "https://redis.io/docs/latest/integrate/redis-data-integration/", quote: "help Redis customers sync Redis Enterprise with live data" }] }
+      - label: "Telling a client that something changed"
+        claim: live-results
+        aouda: { text: "A subscription sends a snapshot, then each change, under the same row rules. After more than 60 seconds or 10,000 changes away it sends a new snapshot.", url: "/guides/real-time/" }
+        cells:
+          postgresql: { text: "NOTIFY carries a message of under 8,000 bytes to sessions that listen. Logical decoding streams every row change, and a slot can replay it. The connection to a browser is yours to build.", url: "https://www.postgresql.org/docs/current/sql-notify.html", quote: "it must be shorter than 8000 bytes", also: [{ url: "https://www.postgresql.org/docs/current/logicaldecoding-explanation.html", quote: "a slot represents a stream of changes that can be replayed to a client in the order they were made" }] }
+          redis: { text: "Pub/Sub delivers at most once; a message sent while a client is away is lost. Streams keep messages.", url: "https://redis.io/docs/latest/develop/pubsub/", quote: "at-most-once message delivery semantics", also: [{ url: "https://redis.io/docs/latest/develop/pubsub/", quote: "Messages in streams are persisted" }] }
+      - label: "When memory is short"
+        claim: memory-control
+        aouda: { text: "The server counts work against one ceiling: joins, groups and distincts spill, and what still does not fit is refused with a code. The embedded engine and `aouda dev` spill but do not refuse.", url: "/guides/sizing/#query-memory" }
+        cells:
+          postgresql: { text: "Sorts and hashes spill at work_mem, a limit per operation and not for the server.", url: "https://www.postgresql.org/docs/current/runtime-config-resource.html", quote: "the total memory used could be many times the value of work_mem", also: [{ url: "https://www.postgresql.org/docs/current/runtime-config-resource.html", quote: "before writing to temporary disk files" }] }
+          redis: { text: "At maxmemory it evicts keys or returns an error, by the policy you choose.", url: "https://redis.io/docs/latest/develop/reference/eviction/", quote: "Keys are not evicted but the server will return an error when you try to execute commands that cache new data" }
+      - label: "Transactions"
+        aouda: { text: "One table per write. A multi-table bulk load commits together.", url: "/guides/bulk-mutations/#7-batch-mutation" }
+        cells:
+          postgresql: { text: "Full transactions over any number of tables.", url: "https://www.postgresql.org/docs/current/tutorial-transactions.html", quote: "bundles multiple steps into a single, all-or-nothing operation" }
+          redis: { text: "MULTI runs commands as one block, with no rollback. It does not span the relational database.", url: "https://redis.io/docs/latest/develop/using-commands/transactions/", quote: "Redis does not support rollbacks of transactions" }
+      - label: "Upkeep"
+        claim: no-tuning
+        aouda: { text: "No index to create and no vacuum to schedule. The price: no secondary index either, so a filter off the key is a scan that skips row groups.", url: "/guides/query/#how-a-query-runs" }
+        cells:
+          postgresql: { text: "Vacuuming, which the autovacuum daemon often covers, and the indexes you choose.", url: "https://www.postgresql.org/docs/current/routine-vacuuming.html", quote: "PostgreSQL databases require periodic maintenance known as vacuuming" }
+          redis: { text: "An eviction policy that fits how the application reads its keys.", url: "https://redis.io/docs/latest/develop/reference/eviction/", quote: "You should choose an eviction policy that fits the way your app accesses keys" }
+    better:
+      text: "PostgreSQL has SQL, transactions across tables, secondary indexes, full-text search and extensions. Redis has clients for many languages and a set of data types of its own."
+      sources:
+        - { product: postgresql, text: "indexes", url: "https://www.postgresql.org/docs/current/indexes-intro.html", quote: "it can use a more efficient method for locating matching rows" }
+        - { product: postgresql, text: "extensions", url: "https://www.postgresql.org/docs/current/extend-extensions.html", quote: "Packaging Related Objects into an Extension" }
+        - { product: redis, text: "data types", url: "https://redis.io/docs/latest/develop/data-types/compare-data-types/", quote: "store a collection of unique strings with associated scores" }
+    choose_them: "you need transactions across tables, SQL, or a stack your team and your tools already know."
+    choose_aouda: "most of your code is there to keep a cache, stored results and live screens in step with the tables, and one table per write is enough."
+
+  - id: supabase
+    title: "Supabase"
+    products: [supabase]
+    intro: "The nearest in purpose: a database a browser can read under row rules, with realtime and authentication."
+    rows:
+      - label: "Row rules"
+        claim: live-results
+        aouda: { text: "Row conditions, applied by the server to every read. A named query applies the caller's condition to its main table; a joined table is read as the query's author wrote it.", url: "/auth/authorization/#row-conditions" }
+        cells:
+          supabase: { text: "Postgres row level security, which the generated API is built to work with.", url: "https://supabase.com/docs/guides/api", quote: "The API is configured to work with Postgres's Row Level Security" }
+      - label: "Live changes under those rules"
+        claim: live-results
+        aouda: { text: "The snapshot and every change, deletes included, are filtered by the same conditions.", url: "/guides/real-time/#who-may-subscribe-and-what-a-subscription-sees" }
+        cells:
+          supabase: { text: "Postgres Changes applies RLS to inserts and updates, not to deletes. Broadcast, the method they recommend, is sent by a trigger you write, deletes too, under policies on its own messages table.", url: "https://supabase.com/docs/guides/realtime/postgres-changes", quote: "DELETE events are the exception, because Realtime can't apply RLS to them", also: [{ url: "https://supabase.com/docs/guides/realtime/subscribing-to-database-changes", quote: "This is the recommended method for scalability and security" }, { url: "https://supabase.com/docs/guides/realtime/subscribing-to-database-changes", quote: "To automatically send messages when a record is created, updated, or deleted, we can attach a Postgres trigger to any table" }, { url: "https://supabase.com/docs/guides/realtime/authorization", quote: "by adding Row Level Security policies to the `realtime.messages` table" }] }
+      - label: "Changes missed while away"
+        claim: live-results
+        aouda: { text: "Replayed for up to 60 seconds or 10,000 changes, then a new snapshot.", url: "/guides/real-time/" }
+        cells:
+          supabase: { text: "Delivery is not guaranteed. Private Broadcast channels can replay stored messages to a client that joins.", url: "https://github.com/supabase/realtime", quote: "The server does not guarantee that every message will be delivered to your clients", also: [{ url: "https://supabase.com/docs/guides/realtime/broadcast", quote: "Replay lets a client that joins a private channel later get messages sent earlier" }] }
+      - label: "Stored results"
+        claim: live-results
+        aouda: { text: "Kept current by the engine, with read statements of their own. No joins.", url: "/guides/materialized/#232-who-may-read-a-result-its-own-statements" }
+        cells:
+          supabase: { text: "Postgres materialized views, refreshed by you. RLS cannot protect them, and their adviser warns when the API can reach one.", url: "https://supabase.com/docs/guides/observability/advisors", quote: "Materialized views can't be protected by Row-Level Security, so all their data is visible to every API user" }
+      - label: "SQL and transactions"
+        aouda: { text: "No SQL. One table per write.", url: "/guides/query/#what-one-query-can-do" }
+        cells:
+          supabase: { text: "All of Postgres.", url: "https://supabase.com/docs/guides/database/overview", quote: "Every Supabase project gets a full Postgres database, not a Postgres abstraction" }
+      - label: "Who runs it"
+        aouda: { text: "You do.", url: "/deployment/" }
+        cells:
+          supabase: { text: "They do, or you: it can be self-hosted, without some of the platform's features.", url: "https://supabase.com/docs/guides/self-hosting", quote: "Some features of the managed platform aren't available when self-hosting" }
+      - label: "Working with an AI agent"
+        claim: agent-operation
+        aouda: { text: "A declaration in files, a plan before an apply, and refusals with codes. No MCP server yet.", url: "/guides/plan/" }
+        cells:
+          supabase: { text: "An official MCP server.", url: "https://supabase.com/docs/guides/ai-tools/mcp", quote: "Once connected, your AI assistants can interact with and query your Supabase projects" }
+    better:
+      text: "Supabase is Postgres, so it has SQL, joins and transactions. It is also a hosted platform, with file storage, functions, an MCP server, and client libraries in more languages, C# among them."
+      sources:
+        - { product: supabase, text: "storage", url: "https://supabase.com/docs/guides/storage", quote: "Use Supabase to store and serve files" }
+        - { product: supabase, text: "functions", url: "https://supabase.com/docs/guides/functions", quote: "Edge Functions are serverless TypeScript functions" }
+        - { product: supabase, text: "client libraries", url: "https://supabase.com/docs/guides/api/rest/client-libs", quote: "C# supabase-csharp Docs" }
+    choose_them: "you want Postgres, or a platform that someone else runs."
+    choose_aouda: "you host it yourself, the screens are live totals and lists over changing tables, and you would rather not refresh those totals, or write the triggers that send the changes."
+
+  - id: firebase-and-convex
+    title: "Firebase and Convex"
+    products: [firestore, convex]
+    intro: "Backends built around live queries. The Firebase column is about Cloud Firestore."
+    rows:
+      - label: "Who may read"
+        claim: live-results
+        aouda: { text: "A condition filters: the caller gets the rows it may see.", url: "/auth/authorization/#row-conditions" }
+        cells:
+          firestore: { text: "Security rules allow or refuse a whole query. They do not filter it.", url: "https://firebase.google.com/docs/firestore/security/rules-query", quote: "security rules are not filters" }
+          convex: { text: "Your server functions decide, in code.", url: "https://docs.convex.dev/auth/overview", quote: "any authorization rules you can define in code" }
+      - label: "Live queries"
+        claim: live-results
+        aouda: { text: "One table or one maintained result per subscription: no join, group or distinct in the subscription itself.", url: "/guides/browser-tier-read-limits/#subscription-restrictions-live" }
+        cells:
+          firestore: { text: "Listeners on a document or a query. The Enterprise edition's Pipeline operations can join, but realtime belongs to its Core operations.", url: "https://firebase.google.com/docs/firestore/query-data/listen", quote: "listen to the results of a query", also: [{ url: "https://firebase.google.com/docs/firestore/enterprise/pipelines-overview", quote: "Perform server-side joins across collections and subcollections" }, { url: "https://firebase.google.com/docs/firestore/enterprise/pipelines-overview", quote: "To utilize Realtime and Offline, developers can use the Firestore Core operations" }] }
+          convex: { text: "Every query function is live. A join is code inside the function.", url: "https://docs.convex.dev/realtime", quote: "Convex is automatically realtime!" }
+      - label: "Live totals"
+        claim: live-results
+        aouda: { text: "Subscribe to a maintained aggregate.", url: "/guides/materialized/" }
+        cells:
+          firestore: { text: "Count, sum and average exist, but not in a listener.", url: "https://firebase.google.com/docs/firestore/query-data/aggregation-queries", quote: "You can't use aggregation queries with real-time listeners and offline queries" }
+          convex: { text: "Written in JavaScript inside the query, within a limit on the documents one function may scan; or kept by their Aggregate component, which every write to the table must update.", url: "https://docs.convex.dev/database/reading-data/", quote: "there is no specific query language for complex logic like a join, an aggregation, or a group by", also: [{ url: "https://docs.convex.dev/production/state/limits", quote: "Documents scanned 32,000" }, { url: "https://docs.convex.dev/recipes/what-to-use-when", quote: "stay correct unless every write to the source table updates it too" }] }
+      - label: "Transactions"
+        aouda: { text: "One table per write.", url: "/guides/bulk-mutations/#7-batch-mutation" }
+        cells:
+          firestore: { text: "Atomic across documents.", url: "https://firebase.google.com/docs/firestore/manage-data/transactions", quote: "either all of the operations succeed, or none of them are applied" }
+          convex: { text: "Serializable, for every mutation.", url: "https://docs.convex.dev/database/advanced/occ", quote: "provides true serializability" }
+      - label: "Indexes"
+        claim: no-tuning
+        aouda: { text: "None to declare. A filter off the key is a scan that skips row groups, and no index can be added to help it.", url: "/guides/query/#how-a-query-runs" }
+        cells:
+          firestore: { text: "Basic ones are automatic; other queries need theirs created. In the Enterprise edition indexes are optional.", url: "https://firebase.google.com/docs/firestore/query-data/indexing", quote: "The indexes required for the most basic queries are automatically created for you", also: [{ url: "https://firebase.google.com/docs/firestore/enterprise/pipelines-overview", quote: "indexes are optional and are not automatically created for single fields" }] }
+          convex: { text: "Declared in the schema.", url: "https://docs.convex.dev/database/reading-data/indexes/", quote: "Indexes are defined as part of your Convex schema" }
+      - label: "Where it runs"
+        aouda: { text: "On your machine, or embedded in a .NET process.", url: "/getting-started/" }
+        cells:
+          firestore: { text: "In Google's cloud. The local emulators are for development only.", url: "https://firebase.google.com/docs/emulator-suite", quote: "Do not attempt to use these emulators as" }
+          convex: { text: "In their cloud, or self-hosted.", url: "https://docs.convex.dev/self-hosting", quote: "you can run the Convex backend on your own servers" }
+    better:
+      text: "Firestore works offline and has clients for phones. Convex makes any query live, joins in code included, its mutations are serializable transactions, and it has an MCP server. Both are hosted for you."
+      sources:
+        - { product: firestore, text: "offline data", url: "https://firebase.google.com/docs/firestore/manage-data/enable-offline", quote: "supports offline data persistence" }
+        - { product: firestore, text: "client libraries", url: "https://firebase.google.com/docs/firestore/client/libraries", quote: "Firebase supports SDKs for Android, iOS, and web" }
+        - { product: convex, text: "joins in code", url: "https://docs.convex.dev/database/reading-data/", quote: "Instead, you can write the complex logic in JavaScript!" }
+        - { product: convex, text: "MCP server", url: "https://docs.convex.dev/ai/convex-mcp-server", quote: "Convex MCP Server" }
+    choose_them: "you build for phones that go offline (Firestore), or you want the backend written as TypeScript functions with nothing to host (Convex)."
+    choose_aouda: "you must host the data yourself, the backend is .NET, or the live screens are totals over many rows."
+
+  - id: materialize-and-risingwave
+    title: "Materialize and RisingWave"
+    products: [materialize, risingwave]
+    intro: "Streaming databases. They keep far richer results current than Aouda does."
+    rows:
+      - label: "What can be kept current"
+        claim: live-results
+        aouda: { text: "Filters, aggregates, a pick per key and top-N, over one table.", url: "/guides/materialized/" }
+        cells:
+          materialize: { text: "SQL views, with every kind of join.", url: "https://materialize.com/docs/sql/select/join/", quote: "we support all types of SQL joins" }
+          risingwave: { text: "SQL views, joins included, following updates and deletes.", url: "https://docs.risingwave.com/processing/deletes-and-updates", quote: "any materialized views built on that table will be updated accordingly" }
+      - label: "How fresh and consistent a read is"
+        aouda: { text: "A result follows its source's commit by a moment. A write returns a token, and a read that carries it waits until the write is visible. A join reads each table at its own instant.", url: "/guides/freshness/" }
+        cells:
+          materialize: { text: "Strict serializable by default, across views.", url: "https://materialize.com/docs/serve-results/isolation-level/", quote: "Provides serializability and linearizability" }
+          risingwave: { text: "A read sees the last checkpoint, by default one second apart.", url: "https://docs.risingwave.com/reference/fault-tolerance", quote: "data is always fetched from the last checkpoint" }
+      - label: "Sending changes to a client"
+        claim: live-results
+        aouda: { text: "WebSocket subscriptions that a browser may open, under row rules.", url: "/guides/real-time/" }
+        cells:
+          materialize: { text: "SUBSCRIBE streams changes over a SQL connection. A WebSocket API that carries it, and resuming from retained history, are in private preview.", url: "https://materialize.com/docs/sql/subscribe/", quote: "streams updates from a source, table, view, or materialized view as they occur", also: [{ url: "https://materialize.com/docs/serve-results/durable-subscriptions/", quote: "PREVIEW This feature is in private preview" }, { url: "https://materialize.com/docs/integrations/websocket-api/", quote: "PREVIEW This feature is in private preview" }, { url: "https://materialize.com/docs/integrations/websocket-api/", quote: "This is the case for SUBSCRIBE queries" }] }
+          risingwave: { text: "A subscription, read through a SQL cursor that waits for the next change, within its retention window.", url: "https://docs.risingwave.com/serve/subscription", quote: "Incremental data is only available within the subscription's `retention` window", also: [{ url: "https://docs.risingwave.com/get-started/recipes/subscription-push", quote: "receive push notifications in your app without polling" }] }
+      - label: "Who may read which row"
+        claim: live-results
+        aouda: { text: "Row conditions in the engine.", url: "/auth/authorization/#row-conditions" }
+        cells:
+          materialize: { text: "Privileges on objects, granted to roles.", url: "https://materialize.com/docs/security/self-managed/access-control/", not_found: "a row-level policy in the access control pages" }
+          risingwave: { text: "Not native. They document views combined with access control.", url: "https://docs.risingwave.com/operate/row-level-security", quote: "While RisingWave does not natively support Row Security Policies" }
+      - label: "The application's own writes"
+        aouda: { text: "Inserts, updates and deletes, one table at a time.", url: "/guides/bulk-mutations/" }
+        cells:
+          materialize: { text: "Tables take writes; a transaction block of inserts is for one table.", url: "https://materialize.com/docs/sql/begin/", quote: "An insert-only transaction block only contains INSERT statements that insert into the same table" }
+          risingwave: { text: "Tables take writes. No read-write transactions.", url: "https://docs.risingwave.com/processing/deletes-and-updates", quote: "RisingWave does not support transactions" }
+      - label: "When memory is short"
+        claim: memory-control
+        aouda: { text: "The server spills a query or a rebuild, or refuses it with a code.", url: "/guides/sizing/#query-memory" }
+        cells:
+          materialize: { text: "A cluster spills to disk, and past that its replica is killed and restarts.", url: "https://materialize.com/docs/clusters/troubleshoot-clusters/memory-spike/", quote: "makes Materialize spill to disk, which slows the cluster down, or triggers an out-of-memory (OOM) kill and replica restart" }
+          risingwave: { text: "Memory is a cache over shared storage, and the least-used entries leave it. Their troubleshooting guide covers out-of-memory errors.", url: "https://docs.risingwave.com/troubleshoot/troubleshoot-oom", quote: "the least-used entries will be removed when memory becomes insufficient", also: [{ url: "https://docs.risingwave.com/troubleshoot/troubleshoot-oom", quote: "This guide aims to help you identify the root causes of OOM errors and efficiently resolve the issues" }] }
+      - label: "Licence of the self-hosted build"
+        aouda: { text: "BSL 1.1 for the engine and MIT for the clients today.", url: "/" }
+        cells:
+          materialize: { text: "BSL 1.1, with limits on memory and disk unless you buy a licence.", url: "https://raw.githubusercontent.com/MaterializeInc/materialize/main/LICENSE", quote: "must remain below 24GiB" }
+          risingwave: { text: "Apache 2.0. Some features need a licence key.", url: "https://docs.risingwave.com/get-started/premium-features", quote: "freely available under the Apache License (Version 2.0)" }
+    better:
+      text: "Both maintain SQL views with joins, and read event streams and other databases directly. Aouda does neither. Clients of PostgreSQL can query both. Materialize gives strict serializable reads by default, and has MCP servers built in."
+      sources:
+        - { product: materialize, text: "sources", url: "https://materialize.com/docs/sql/create-source/", quote: "a particular external data source (e.g., PostgreSQL, Kafka)" }
+        - { product: materialize, text: "SQL clients", url: "https://materialize.com/docs/serve-results/sql-clients/", quote: "Materialize is wire-compatible with PostgreSQL" }
+        - { product: materialize, text: "MCP servers", url: "https://materialize.com/docs/developer-tools/mcp-server/", quote: "Materialize provides built-in Model Context Protocol (MCP) servers" }
+        - { product: risingwave, text: "sources and clients", url: "https://docs.risingwave.com/get-started/intro", quote: "Native CDC from PostgreSQL, MySQL, and others" }
+    choose_them: "the live result joins tables or streams, or the data already lives in Kafka or another database."
+    choose_aouda: "the live results read one table each, and you want the tables, the results, the row rules and the browser's connection in one engine."
+
+  - id: analytics-engines
+    title: "ClickHouse, QuestDB and DuckDB"
+    products: [clickhouse, questdb, duckdb]
+    intro: "Columnar engines for analytics. We have published no speed comparison with them, so this page makes no claim about speed."
+    rows:
+      - label: "Query language"
+        aouda: { text: "A JSON spec or an SDK builder. No SQL.", url: "/guides/query/#what-one-query-can-do" }
+        cells:
+          clickhouse: { text: "SQL.", url: "https://clickhouse.com/docs/get-started/about/distinctive-features", quote: "declarative query language based on SQL" }
+          questdb: { text: "SQL, also over the PostgreSQL protocol.", url: "https://questdb.com/docs/query/overview/", quote: "Queries can be written into many applications using existing drivers and clients of the PostgreSQL or REST-ful ecosystems" }
+          duckdb: { text: "SQL.", url: "https://duckdb.org/docs/2.0/sql/introduction.html", quote: "SQL dialect closely follows the conventions of the PostgreSQL dialect" }
+      - label: "A stored result after an update or a delete"
+        claim: live-results
+        aouda: { text: "Follows both, by default.", url: "/guides/materialized/" }
+        cells:
+          clickhouse: { text: "An incremental view follows inserts only. A refreshable view runs its query again on a schedule.", url: "https://clickhouse.com/docs/reference/statements/create/view", quote: "Any changes to existing data of source table (like update, delete, drop partition, etc.) does not change the materialized view", also: [{ url: "https://clickhouse.com/docs/reference/statements/create/view", quote: "Periodically runs the corresponding query and stores its result into a table" }] }
+          questdb: { text: "A materialized view follows updates: a refresh recomputes the time ranges they changed. Rows that leave with a dropped partition stay in it. A live view (beta), for window functions, is invalidated by an update.", url: "https://questdb.com/docs/concepts/materialized-views/", quote: "the view keeps the rows it computed from the removed data", also: [{ url: "https://questdb.com/docs/concepts/materialized-views/", quote: "Refresh recomputes the time ranges they change" }, { url: "https://questdb.com/docs/concepts/live-views/", quote: "An UPDATE that changes base-table rows invalidates the view" }, { url: "https://questdb.com/docs/concepts/live-views/", quote: "Live views are currently released as beta" }] }
+          duckdb: { text: "A view is run each time it is read.", url: "https://duckdb.org/docs/2.0/sql/statements/create_view.html", quote: "The view is not physically materialized. Instead, the query is run every time the view is referenced in a query" }
+      - label: "Who may read which row"
+        claim: live-results
+        aouda: { text: "Row conditions, for writers and readers.", url: "/auth/authorization/#row-conditions" }
+        cells:
+          clickhouse: { text: "Row policies, meant for users who only read.", url: "https://clickhouse.com/docs/reference/statements/create/row-policy", quote: "Row policies should only be relied on for users with read-only access across the server" }
+          questdb: { text: "Through a view that filters, with access control from the Enterprise edition.", url: "https://questdb.com/docs/security/rbac/", quote: "For row-level security, create a view that filters rows, then grant access to the view" }
+          duckdb: { text: "None in process that we found. The Quack server checks a token and calls an authorization callback; the default one admits every query, and you may write your own.", url: "https://duckdb.org/docs/2.0/quack/security.html", quote: "The server requires an authentication token", also: [{ url: "https://duckdb.org/docs/2.0/quack/security.html", quote: "authorization callbacks the server runs on every connection and every query" }, { url: "https://duckdb.org/docs/2.0/quack/security.html", quote: "The default authorization callback, quack_nop_authorization, returns the query text unchanged for every query" }] }
+      - label: "Sending changes to a client"
+        claim: live-results
+        aouda: { text: "Subscriptions to a table or a result.", url: "/guides/real-time/" }
+        cells:
+          clickhouse: { text: "A streaming query, an experimental feature, waits and returns new rows as they are inserted. Live views are deprecated.", url: "https://clickhouse.com/docs/reference/statements/select/streaming", quote: "then waits for new rows and returns them as they are inserted", also: [{ url: "https://clickhouse.com/docs/reference/statements/select/streaming", quote: "Streaming queries are an experimental feature" }, { url: "https://clickhouse.com/docs/reference/statements/create/view", quote: "This feature is deprecated and will be removed in the future" }] }
+          questdb: { text: "No push that we found: a client queries for new rows.", url: "https://questdb.com/docs/llms.txt", not_found: "a subscription or a push to clients in the documentation index" }
+          duckdb: { text: "The server does not push.", url: "https://duckdb.org/docs/2.0/quack/overview.html", quote: "The server does not initiate interactions via pushing" }
+      - label: "An acknowledged write after a power loss, by default"
+        aouda: { text: "Kept: synced to disk before the answer, unless you chose a lower level.", url: "/guides/write-durability/#durability-levels-lead-s26-060" }
+        cells:
+          clickhouse: { text: "Not synced by default; a setting turns it on. A cluster also has its replicas.", url: "https://clickhouse.com/docs/reference/settings/merge-tree-settings/fsync.md", quote: "Default 0 Do fsync for every inserted part, so the data is durable when the INSERT query is acknowledged" }
+          questdb: { text: "Not synced by default; the sync and adaptive commit modes survive it.", url: "https://questdb.com/docs/concepts/durability/", quote: "The default mode, `nosync`, flushes nothing", also: [{ url: "https://questdb.com/docs/concepts/durability/", quote: "The `adaptive` mode makes commits to WAL tables survive a power loss" }] }
+          duckdb: { text: "A commit is written to storage, and database files are synced by default; a setting turns the sync off.", url: "https://duckdb.org/docs/2.0/sql/statements/transactions.html", quote: "to write it to persistent storage", also: [{ url: "https://duckdb.org/docs/2.0/configuration/overview.html", quote: "How to synchronize database file changes to stable storage" }, { url: "https://duckdb.org/docs/2.0/configuration/overview.html", quote: "FULL uses fullfsync on macOS. Available as of DuckDB 2.0.0. VARCHAR STANDARD" }] }
+      - label: "Memory limits"
+        claim: memory-control
+        aouda: { text: "One ceiling for the server process, and a residency you declare per table. Joins, groups and distincts spill to disk.", url: "/guides/sizing/" }
+        cells:
+          clickhouse: { text: "A server limit, 90% of memory by default. Joins and groups spill to disk past a share of it. The limit per query is off by default when you host it yourself.", url: "https://clickhouse.com/docs/reference/settings/server-settings/settings/max-server-memory-usage.md", quote: "the server may consume 90% of the available memory", also: [{ url: "https://clickhouse.com/docs/reference/settings/session-settings/max-memory-usage.md", quote: "Default 0 Cloud default value: depends on the amount of RAM on the replica" }, { url: "https://clickhouse.com/docs/reference/settings/session-settings/max-bytes.md", quote: "automatic spilling may still occur via max_bytes_ratio_before_external_join (which defaults to 0.5)" }, { url: "https://clickhouse.com/docs/reference/settings/session-settings/max-bytes.md", quote: "Default 0.5 The ratio of available memory that is allowed for GROUP BY" }] }
+          questdb: { text: "A process-wide limit on native memory, on by default.", url: "https://questdb.com/docs/configuration/cairo-engine/", quote: "on by default at 90% of the memory visible to the JVM" }
+          duckdb: { text: "A limit of 80% of RAM by default, and larger work spills to disk.", url: "https://duckdb.org/docs/2.0/guides/performance/how_to_tune_workloads.html", quote: "Larger-than-memory workloads are supported by spilling to disk", also: [{ url: "https://duckdb.org/docs/2.0/configuration/overview.html", quote: "80% of RAM" }] }
+      - label: "More than one machine"
+        aouda: { text: "Replica sets, with automatic failover from three voters. No sharding.", url: "/guides/replication/" }
+        cells:
+          clickhouse: { text: "Shards and replicas.", url: "https://clickhouse.com/docs/get-started/about/distinctive-features", quote: "data can reside on different shards" }
+          questdb: { text: "Replication in the Enterprise edition.", url: "https://questdb.com/docs/high-availability/overview/", quote: "Primary-replica replication is a QuestDB Enterprise feature" }
+          duckdb: { text: "One process writes a database file. Others write to it through that process's Quack server.", url: "https://duckdb.org/docs/2.0/connect/concurrency.html", quote: "one process can both read and write to the database", also: [{ url: "https://duckdb.org/docs/2.0/connect/concurrency.html", quote: "from multiple processes is supported through the Quack remote protocol" }] }
+    better:
+      text: "All three have SQL. ClickHouse spreads one table over many servers. QuestDB has operators made for time series. DuckDB reads Parquet files and data frames in place, with no server to run."
+      sources:
+        - { product: clickhouse, text: "shards", url: "https://clickhouse.com/docs/get-started/about/distinctive-features", quote: "All shards are used to run a query in parallel, transparently for the user" }
+        - { product: questdb, text: "time series", url: "https://questdb.com/docs/", quote: "SQL is extended with time-series operators" }
+        - { product: duckdb, text: "Parquet", url: "https://duckdb.org/docs/2.0/data/parquet/overview.html", quote: "Read a single Parquet file" }
+        - { product: duckdb, text: "data frames", url: "https://duckdb.org/docs/2.0/guides/python/sql_on_pandas.html", quote: "Pandas DataFrames stored in local variables can be queried" }
+    choose_them: "analysts will write SQL, the work is large scans over history, or the data outgrows one machine (ClickHouse)."
+    choose_aouda: "an application writes, updates and deletes the rows, and its users watch the totals change under row rules."
+
+  - id: redis-and-valkey
+    title: "Redis and Valkey"
+    products: [redis, valkey]
+    intro: "In-memory key-value stores. We have published no latency comparison with either, so if latency is why you are looking, measure it on your own keys first."
+    rows:
+      - label: "Protocol and languages"
+        aouda: { text: "Its own HTTP and WebSocket API, with .NET and TypeScript clients. Not the Redis protocol, so existing Redis clients and tools do not work.", url: "/clients/" }
+        cells:
+          redis: { text: "The Redis protocol, with clients for many languages.", url: "https://redis.io/docs/latest/develop/clients/", quote: "Lettuce (Java) go-redis (Go) Predis (PHP) redis-rs (Rust)" }
+          valkey: { text: "The same protocol, with clients of its own.", url: "https://valkey.io/clients/", quote: "GLIDE is a multi-language client" }
+      - label: "Expiry"
+        claim: queryable-cache
+        aouda: { text: "A retention rule on a time column. No expiry per key.", url: "/guides/retention/" }
+        cells:
+          redis: { text: "A timeout on each key.", url: "https://redis.io/docs/latest/commands/expire/", quote: "After the timeout has expired, the key will automatically be deleted" }
+          valkey: { text: "A timeout on each key.", url: "https://valkey.io/commands/expire/", quote: "After the timeout has expired, the key will automatically be deleted" }
+      - label: "Asking a question that is not a key"
+        claim: queryable-cache
+        aouda: { text: "Typed columns: filters, joins, groups and aggregates.", url: "/guides/query/#what-one-query-can-do" }
+        cells:
+          redis: { text: "Redis Search: indexes over hashes and JSON, with aggregations and full text.", url: "https://redis.io/docs/latest/develop/ai/search-and-query/", quote: "Incremental indexing on JSON and hash documents" }
+          valkey: { text: "By key. A search module adds numeric, tag and text queries.", url: "https://valkey.io/topics/indexing/", quote: "natively, Valkey only offers primary key access", also: [{ url: "https://valkey.io/topics/search/", quote: "Numeric, Tag, and Full-text searches" }] }
+      - label: "An acknowledged write after a crash"
+        aouda: { text: "Four levels, per database or table, from memory only to synced on every commit. The default is synced.", url: "/guides/write-durability/#durability-levels-lead-s26-060" }
+        cells:
+          redis: { text: "Snapshots, an append-only file, both or neither. The file is synced every second unless you choose otherwise.", url: "https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/", quote: "With the default policy of fsync every second, write performance is still great", also: [{ url: "https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/", quote: "You can disable persistence completely" }] }
+          valkey: { text: "The same choices and the same default.", url: "https://valkey.io/topics/persistence/", quote: "With the default policy of fsync every second" }
+      - label: "When memory is full"
+        claim: memory-control
+        aouda: { text: "Rows move to disk and stay readable. A pinned table refuses writes instead, unless you let it demote, and a memory-only table has no disk to move to.", url: "/guides/hot-cold/" }
+        cells:
+          redis: { text: "Keys are evicted, or writes get an error, by policy.", url: "https://redis.io/docs/latest/develop/reference/eviction/", quote: "Keys are not evicted but the server will return an error when you try to execute commands that cache new data" }
+          valkey: { text: "The same choice of policies.", url: "https://valkey.io/topics/lru-cache/", quote: "New values aren't saved when memory limit is reached" }
+      - label: "More than one machine"
+        aouda: { text: "Replica sets, with automatic failover from three voters. No sharding.", url: "/guides/replication/" }
+        cells:
+          redis: { text: "Cluster mode shards keys.", url: "https://redis.io/docs/latest/operate/oss_and_stack/management/scaling/", quote: "data is automatically sharded across multiple Redis nodes" }
+          valkey: { text: "Cluster mode shards keys.", url: "https://valkey.io/topics/cluster-tutorial/", quote: "data is automatically sharded across multiple Valkey nodes" }
+      - label: "Licence"
+        aouda: { text: "BSL 1.1 for the engine and MIT for the clients today.", url: "/" }
+        cells:
+          redis: { text: "RSALv2, SSPLv1 or AGPLv3, your choice, from version 8.", url: "https://redis.io/legal/licenses/", quote: "Our tri-license includes RSALv2, SSPLv1, and AGPLv3" }
+          valkey: { text: "BSD.", url: "https://valkey.io/", quote: "open source (BSD)" }
+    better:
+      text: "Both have lists, sets, sorted sets and streams, which Aouda has no equal of, expiry per key, and clusters that shard. Redis lists clients for many more languages than Aouda has."
+      sources:
+        - { product: redis, text: "data types", url: "https://redis.io/docs/latest/develop/data-types/compare-data-types/", quote: "store a sequence of entries, each with a set of field-value pairs" }
+        - { product: valkey, text: "data types", url: "https://valkey.io/topics/data-types/", quote: "Sorted Sets are collections of unique strings that maintain order by each string's associated score" }
+    choose_them: "you need a shared cache, sessions, rate limits or queues across services, or expiry per key."
+    choose_aouda: "a .NET process wants a typed table in its own memory that it can filter and aggregate, or the cache exists only to hold results Aouda would keep current."
