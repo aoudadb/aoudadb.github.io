@@ -6,15 +6,6 @@ parent: "Clients"
 
 # Aouda Functionality: Distribution and Licensing
 
-Document status: Approved baseline
-Primary owner: Aouda maintainers
-Last updated: 2026-04-08
-
-Coverage phases: P4, P8, P11, P13
-Primary task folders: `docs/tasks/P4/`, `docs/tasks/P8/`, `docs/tasks/P11/`, `docs/tasks/P13/`
-Primary ADRs: `docs/decisions/0022-licensing-and-distribution-strategy.md`, `docs/decisions/0024-testing-package.md`
-Related functionality docs: `docs/dev/Functionality-Overview.md`, `docs/dev/Functionality-Testing-And-DX.md`, `docs/dev/Functionality-Auth-And-Authorization.md`
-
 ## Start Here
 
 If your question is "How do I install and run Aouda artifacts now?", start with:

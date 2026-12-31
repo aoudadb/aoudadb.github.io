@@ -6,14 +6,6 @@ parent: "Guides"
 
 # Aouda Functionality: Schema Lifecycle and Evolution
 
-Document status: Approved baseline
-Primary owner: Aouda maintainers
-Last updated: 2026-05-22
-
-Coverage phases: P4, P7, P8, P14
-Primary task folders: `docs/tasks/P4/`, `docs/tasks/P7/`, `docs/tasks/P8/`, `docs/tasks/P14/`
-Related functionality docs: `docs/dev/Functionality-Overview.md`, `docs/dev/Functionality-HotCold-And-Memory.md`, `docs/dev/Functionality-RealTime-Streaming.md`
-
 ## Start Here
 
 If your question is "How do I manage schema safely right now?":

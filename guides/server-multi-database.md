@@ -6,15 +6,6 @@ parent: "Guides"
 
 # Aouda Functionality: Server Process and Multi-Database Lifecycle
 
-Document status: Complete  
-Primary owner: Engineering  
-Last updated: 2026-08-13
-
-Coverage phases: P4 (Server & Clients), P6, P7, P16  
-Primary task folders: `docs/tasks/P4-Server-And-Clients-COMPLETION.md`, `docs/tasks/P6-COMPLETION.md`, `docs/tasks/P7-COMPLETION.md`, `docs/tasks/P16-COMPLETION.md`  
-Primary ADRs: `docs/decisions/0006-target-scope.md`, `docs/decisions/0026-aouda-cloud-and-hub-architecture.md`  
-Related functionality docs: `docs/dev/Functionality-HotCold-And-Memory.md`, `docs/dev/Functionality-Partitioning-And-Multitenancy.md`, `docs/dev/Functionality-Replication-And-Clustering.md`, `docs/dev/Functionality-Storage-And-Persistence.md`, `docs/dev/Functionality-Write-Path-Durability.md`
-
 ---
 
 ## Start Here

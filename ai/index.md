@@ -6,14 +6,6 @@ has_children: true
 
 # Aouda Functionality: AI-Native Usage Model
 
-Document status: Approved baseline
-Primary owner: Aouda maintainers
-Last updated: 2026-04-08
-
-Coverage phases: P12, P14
-Primary task folders: `docs/tasks/P12/`, `docs/tasks/P14/`
-Related functionality docs: `docs/dev/Functionality-Overview.md`, `docs/dev/Functionality-Auth-And-Authorization.md`, `docs/dev/Functionality-Schema-Lifecycle.md`
-
 ## Start Here
 
 If your question is "How should an AI agent **build an application** on Aouda?", the answer is one page: **[How to build apps effortlessly with Aouda](../guides/build-apps.md)**, and specifically its [Rules for AI agents](../guides/build-apps.md#rules-for-ai-agents) section — reading order, hard do/never rules, the per-screen decision procedure, the structured error contract, and a self-verification checklist. Point your agent at that URL before it writes any code.

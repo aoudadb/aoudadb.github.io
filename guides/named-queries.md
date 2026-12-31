@@ -6,9 +6,6 @@ parent: "Guides"
 
 # Named queries and mutations
 
-Document status: Complete (BL-188 S09)  
-Last updated: 2026-12-08
-
 A **named query** is a server-authored, parameterized query template. The client sends a **name** plus arguments. It cannot name tables, columns, or functions. Identity is injected from the validated principal — it is never an argument.
 
 A named query is a **query spec with holes**: the same `spec` that `POST /query` takes (`from`, `joins`, `where`, `group`, `select`, `orderBy`, `limit`, …), with `param` nodes where the caller's arguments go and `ifParam` nodes around the predicates that are optional. The validator and the binder that check an ad-hoc query check a definition at `schema/apply`, so a definition is refused with the same code, at the same member, as the ad-hoc query would be.

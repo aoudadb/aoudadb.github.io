@@ -6,10 +6,6 @@ parent: "Guides"
 
 # Market Data and Stock Quotes
 
-Document status: Approved baseline  
-Primary owner: Aouda maintainers  
-Last updated: 2026-12-08
-
 This guide walks through a complete financial market-data workload on Aouda: quote ticks, OHLC candles, a paged screener, and real-time ranking — all from a **browser-tier caller** on the data-plane listener, holding no key. Every recipe in §§2–8 is executable against the published conformance fixture.
 
 **Related guides:**

@@ -6,8 +6,7 @@ parent: "Guides"
 
 # Build a live financial model (**ADR 0072, 0.14.0**)
 
-Document status: written for the 0.14.0. Everything on this page is **new** and marked **(ADR 0072, 0.14.0)**; none of it is in a
-released build.
+Everything on this page arrived in 0.14.0 and is marked **(ADR 0072, 0.14.0)**.
 
 This guide builds a small but complete live model: a three-year profit-and-loss statement for two departments, a balance-sheet line that
 reads it, a department-scoped row condition, and a live view that moves when someone types a number. It uses nothing but ordinary tables

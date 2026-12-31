@@ -6,15 +6,6 @@ parent: "Guides"
 
 # Aouda Functionality: Storage and Persistence
 
-Document status: Approved baseline
-Primary owner: Aouda maintainers
-Last updated: 2026-06-23
-
-Coverage phases: P3, P4, P6, P11, P30
-Primary task folders: `docs/tasks/P3/`, `docs/tasks/P4/`, `docs/tasks/P6/`, `docs/tasks/P11/`, `docs/tasks/P30/`
-Primary ADRs: `docs/decisions/0001-column-per-file.md`, `docs/decisions/0002-json-catalog-persistence.md`, `docs/decisions/0003-write-ahead-log.md`, `docs/decisions/0005-persistence-policies.md`, `docs/decisions/0016-wal-lifecycle-management.md`, `docs/decisions/0035-temperature-aware-replication-and-backup.md`
-Related functionality docs: `docs/dev/Functionality-Overview.md`, `docs/dev/Functionality-HotCold-And-Memory.md`, `docs/dev/Functionality-Schema-Lifecycle.md`
-
 ## Start Here
 
 If your question is "How does Aouda persist data and recover after restart?", start with:

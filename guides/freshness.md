@@ -6,9 +6,6 @@ parent: "Guides"
 
 # Freshness and replica consistency
 
-Document status: Complete (P38 S07)
-Last updated: 2026-08-21
-
 Aouda issues **one** consistency token on every write, returns it on every read, and accepts it on every read. A node that has not applied that position does not answer — it waits, forwards, or returns a typed error. Freshness is also a **declared** property of a named query, reviewable in `aouda schema diff` (`UpdateNamedQueryFreshness`).
 
 **Wire contract:** [HTTP API — Consistency tokens](../reference/http-api.md#consistency-tokens-and-freshness). **ADR:** [0042](https://github.com/aoudadb/aouda/blob/main/docs/decisions/0042-freshness-and-replica-consistency.md).

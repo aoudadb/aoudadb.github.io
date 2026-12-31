@@ -6,15 +6,6 @@ parent: "Guides"
 
 # Aouda Functionality: Hot/Cold Storage and Memory Control
 
-Document status: Approved baseline
-Primary owner: Aouda maintainers
-Last updated: 2026-08-13
-
-Coverage phases: P3, P6, P7, P30, BL-091
-Primary task folders: `docs/tasks/P3/`, `docs/tasks/P6/`, `docs/tasks/P7/`, `docs/tasks/P30/`
-Primary ADRs: `docs/decisions/0007-hot-vs-cold-storage.md`, `docs/decisions/0011-memory-prioritization.md`, `docs/decisions/0012-memory-footprint-reduction.md`, `docs/decisions/0034-unified-in-memory-tiering.md`, `docs/decisions/0035-temperature-aware-replication-and-backup.md`
-Related functionality docs: `docs/dev/Functionality-Overview.md`, `docs/dev/Functionality-RealTime-Streaming.md`, `docs/dev/Functionality-Schema-Lifecycle.md`
-
 ## Start Here
 
 If your question is "How do I use hot/cold and memory controls now?", start with:

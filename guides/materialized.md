@@ -6,15 +6,6 @@ parent: "Guides"
 
 # Aouda Functionality: Materialized Queries
 
-Document status: Approved baseline
-Primary owner: Aouda maintainers
-Last updated: 2026-09-09
-
-Coverage phases: P4, P10, P11, P28, P31, P46
-Primary task folders: `docs/tasks/P4/`, `docs/tasks/P10/`, `docs/tasks/P11/`, `docs/tasks/P28/`, `docs/tasks/P31/`, `docs/tasks/P46/`
-Primary ADRs: `docs/decisions/0015-materialized-queries.md`, `docs/decisions/0020-real-time-streaming.md`, `docs/decisions/0036-bulk-load-mq-refresh.md`
-Related functionality docs: `docs/dev/Functionality-Overview.md`, `docs/dev/Functionality-Query-Execution.md`, `docs/dev/Functionality-RealTime-Streaming.md`, `docs/dev/Functionality-Storage-And-Persistence.md`
-
 ## Start Here
 
 > **A materialized query is a query spec.** You define one with the same `QuerySpec` that `POST …/query` takes — `from`, `where`, `group`, `select` — and the server **derives** what kind of result it is (a filter, an aggregate, a latest- or first-row per key, a top-N per group) from the spec's shape: [2.1.3](#defining-a-materialized-query). The create body is `{name, spec, window?, currency?}`; the members of the earlier shape (`sourceTable`, `type`, `config`, `configJson`, `version`) are refused `400 QUERY_FORM_RETIRED`.

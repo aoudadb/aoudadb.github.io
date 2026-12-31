@@ -6,15 +6,6 @@ parent: "Guides"
 
 # Aouda Functionality: Time-series and Clustering
 
-Document status: Approved baseline
-Primary owner: Aouda maintainers
-Last updated: 2026-10-04
-
-Coverage phases: P4, P8, P28
-Primary task folders: `docs/tasks/P4/`, `docs/tasks/P8/`, `docs/tasks/P28/`
-Primary ADRs: `docs/decisions/0014-time-series-clustering-optimization.md`, `docs/decisions/0009-partitioning-multitenancy.md`
-Related functionality docs: `docs/dev/Functionality-Overview.md`, `docs/dev/Functionality-Partitioning-And-Multitenancy.md`, `docs/dev/Functionality-Query-Execution.md`, `docs/dev/Functionality-Schema-Lifecycle.md`
-
 ## Start Here
 
 If your question is "How do I use time-series clustering now?", start with:

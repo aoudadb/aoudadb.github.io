@@ -6,10 +6,6 @@ parent: "Guides"
 
 # Aouda Functionality: Real-Time Streaming
 
-Document status: Approved baseline
-Primary owner: Aouda maintainers
-Last updated: 2026-12-08
-
 ## Start Here
 
 If your question is "How do I use streaming now?", start with:

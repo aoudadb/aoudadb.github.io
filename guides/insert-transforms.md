@@ -6,9 +6,6 @@ parent: "Guides"
 
 # Insert-time transforms and constraints
 
-Document status: Complete (P37)  
-Last updated: 2026-08-19
-
 Tier 1 transforms are **declarative**. They run on REST insert/update/upsert and on the WebSocket write-stream path. No user code, no loops, no HTTP calls.
 
 If a hop only normalizes, validates, derives, or routes rows, it belongs here — [division of responsibility](division-of-responsibility.md). If it resolves an ISIN or quarantines a failed lookup, it does not.

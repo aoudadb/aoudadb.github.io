@@ -6,15 +6,6 @@ parent: "Guides"
 
 # Aouda Functionality: Bulk Load
 
-Document status: Complete
-Primary owner: Engineering
-Last updated: 2026-12-08
-
-Coverage phases: P20, BL (Post20-S1, Post20-S3), P31, P46
-Primary task folders: `docs/tasks/P20/`, `docs/tasks/BL-COMPLETION.md`, `docs/tasks/P31/`, `docs/tasks/P46/`
-Primary ADRs: `docs/decisions/0030-bulk-load-replication.md`, `docs/decisions/0036-bulk-load-mq-refresh.md`
-Related functionality docs: `docs/dev/Functionality-Write-Path-Durability.md`, `docs/dev/Functionality-Replication-And-Clustering.md`, `docs/dev/Functionality-Server-And-Multi-Database.md`, `docs/dev/Functionality-TypeScript-Client.md`, `docs/dev/Functionality-Studio.md`, `docs/dev/Functionality-Graph-And-Vector.md`
-
 ---
 
 ## Start Here
@@ -226,8 +217,7 @@ a warning for the first failed retry and every tenth after it, naming the job.
 
 > **Do not hand-refresh an MQ after a Bulk Load.** With `postLoadMqBehavior: "auto"` (the default),
 > affected materialized queries are brought current after the commit, in the background, by the
-> table's pass, which starts at the commit — or, while the table is loading, once it has gone quiet (**LoadSpeed M.3, next
-> train**) (**WorkloadCore S10, 0.3.0**; until S10 most were
+> table's pass, which starts at the commit — or, while the table is loading, once it has gone quiet (**WorkloadCore S10, 0.3.0**; until S10 most were
 > accumulated during the load's own pass and published, and in 0.2.0 a table of aggregates and
 > latest / first-per-key queries was written before the load returned, **ColumnarCore S12**) — there is nothing left to trigger. `:commit` waits for them up to `mqWaitMs`
 > (by default not at all, **LoadSpeed M.2, 0.4.0**) and says in `mqStatus` whether they were current; read with the commit's `token` to wait for them. Calling `POST .../materialized-queries/{name}:refresh` yourself

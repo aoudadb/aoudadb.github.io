@@ -6,15 +6,6 @@ parent: "Guides"
 
 # Aouda Functionality: Graph and Vector Storage
 
-Document status: Complete
-Primary owner: Engineering
-Last updated: 2026-05-19
-
-Coverage phases: P20, BL (Post20-S2)
-Primary task folders: `docs/tasks/P20/`, `docs/tasks/P20/BL-Post20-S2-Stage4-ADR-And-Roadmap.md`
-Primary ADRs: `docs/decisions/0027-columnar-native-graph-and-vector.md`, `docs/decisions/0031-stage4-frozen-tier.md`
-Related functionality docs: `docs/dev/Functionality-Storage-And-Persistence.md`, `docs/dev/Functionality-HotCold-And-Memory.md`, `docs/dev/Functionality-Write-Path-Durability.md`, `docs/dev/Functionality-Auth-And-Authorization.md`
-
 ---
 
 ## Start Here

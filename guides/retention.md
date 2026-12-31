@@ -6,16 +6,6 @@ parent: "Guides"
 
 # Aouda Functionality: Table Retention and Deleting Before a Time
 
-Document status: New (**Horizon, 0.5.0**)
-Primary owner: Aouda maintainers
-Last updated: 2026-10-17
-
-Coverage phases: Horizon (`S09`, `S10`, `S11`, `S12`)
-Primary ADR: `docs/decisions/0063-time-horizons-windowed-results-retention-and-deleting-by-segment.md` (`D-9`, `D-10`, `D-11`)
-Related: [Materialized Queries](materialized.md) (windowed results, and the history a query keeps over a table with retention),
-[Real-time Streaming](real-time.md#horizons-and-range-deletes), [Bulk Load](bulk-load.md#loading-a-table-with-retention),
-[Time-series and Clustering](time-series.md), [HTTP API](../reference/http-api.md)
-
 Everything on this page is new in 0.5.0 (**Horizon, 0.5.0**). Nothing here exists in 0.4.0.
 
 ---

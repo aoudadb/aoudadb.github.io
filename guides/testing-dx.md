@@ -6,15 +6,6 @@ parent: "Guides"
 
 # Aouda Functionality: Testing and Developer Experience
 
-Document status: Approved baseline
-Primary owner: Aouda maintainers
-Last updated: 2026-05-22
-
-Coverage phases: P7, P11, P12, P13
-Primary task folders: `docs/tasks/P7/`, `docs/tasks/P11/`, `docs/tasks/P12/`, `docs/tasks/P13/`
-Primary ADRs: `docs/decisions/0024-testing-package.md`, `docs/decisions/0023-authentication-and-authorization.md`, `docs/decisions/0022-licensing-and-distribution-strategy.md`
-Related functionality docs: `docs/dev/Functionality-Overview.md`, `docs/dev/Functionality-Auth-And-Authorization.md`, `docs/dev/Functionality-Write-Path-Durability.md`
-
 ## Start Here
 
 If your question is "How do I test my app with Aouda now?", start with:

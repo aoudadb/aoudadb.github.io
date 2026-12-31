@@ -6,14 +6,6 @@ parent: "Guides"
 
 # Aouda Functionality: Partitioning and Multitenancy
 
-Document status: Approved baseline
-Primary owner: Aouda maintainers
-Last updated: 2026-10-27
-
-Coverage phases: P4, P6, P7, P12, P14, P45
-Primary task folders: `docs/tasks/P4/`, `docs/tasks/P6/`, `docs/tasks/P7/`, `docs/tasks/P12/`, `docs/tasks/P14/`, `docs/tasks/P45/`
-Related functionality docs: `docs/dev/Functionality-Overview.md`, `docs/dev/Functionality-Auth-And-Authorization.md`, `docs/dev/Functionality-Storage-And-Persistence.md`, `docs/tasks/P45/P45-PruningAndShape-Overview.md`, `docs/dev/Partitioning-Ingest-And-Pruning-Analysis.md` (both in the `aouda` engine repository)
-
 ## Start Here
 
 If your question is "Should this table be partitioned at all?" — start there, because it is the decision

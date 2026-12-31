@@ -6,9 +6,6 @@ parent: "Guides"
 
 # Direct client access and listeners
 
-Document status: Complete (P40 S09)  
-Last updated: 2026-08-21
-
 Aouda serves **two browser populations with different trust**. The distinction is a property of the **listener** a client connects to — not of a route, an origin header, or a credential negotiated per request.
 
 | Population | Who | Listener | Surface |

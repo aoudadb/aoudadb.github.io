@@ -6,8 +6,7 @@ parent: "Guides"
 
 # Formulas: computed cells in ordinary tables (**ADR 0072, 0.14.0**)
 
-Document status: written for the 0.14.0. Everything on this page is **new** and marked **(ADR 0072, 0.14.0)**; none of it is in a
-released build.
+Everything on this page arrived in 0.14.0 and is marked **(ADR 0072, 0.14.0)**.
 
 A table may declare an **`Expression` column** that drives another column of the same table. In a row whose formula is null the driven
 column is an ordinary **input**, written like any value. In a row with a **formula** — an expression that may read other rows, of this

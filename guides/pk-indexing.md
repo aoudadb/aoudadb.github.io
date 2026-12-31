@@ -6,15 +6,6 @@ parent: "Guides"
 
 # Aouda Functionality: Primary-Key Indexing and Memory
 
-Document status: Complete
-Primary owner: Engineering
-Last updated: 2026-05-19
-
-Coverage phases: PreP4, P17, P18
-Primary task folders: `docs/tasks/PreP4-COMPLETION.md`, `docs/tasks/P17-COMPLETION.md`, `docs/tasks/P18-COMPLETION.md`
-Primary ADRs: `docs/decisions/0028-pk-indexing-memory-model.md`, `docs/decisions/0008-indexing-strategy.md`, `docs/decisions/0021-hra-flush-freeze-and-swap.md`
-Related functionality docs: `docs/dev/Functionality-HotCold-And-Memory.md`, `docs/dev/Functionality-Storage-And-Persistence.md`, `docs/dev/Functionality-Write-Path-Durability.md`
-
 ---
 
 ## Start Here

@@ -6,9 +6,6 @@ parent: "Guides"
 
 # What a browser-tier read cannot do
 
-Document status: Complete (P40 S09)  
-Last updated: 2026-12-08
-
 A **browser-tier** caller is `anonymous` (no credential) or an end user's session on the **data-plane listener**. It cannot compose an ad-hoc query spec. It sends a named-query **name** plus arguments. A named query is a [query spec](../reference/http-api.md#named-queries) with parameters; every limit below is a rule about what that spec may hold, checked at `schema/apply`. This page is the list that page should have been: what that surface refuses, why, and what to do instead.
 
 Enumerable tables below are generated from the validators that enforce them. If a table and the engine disagree, the engine wins and this page is stale — pinned by `BrowserTierReadLimitsDocsTests`.

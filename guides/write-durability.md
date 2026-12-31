@@ -6,8 +6,6 @@ parent: "Guides"
 
 # Aouda Functionality: Write Path Durability
 
-Last updated: 2026-11-21 (Durability-1)
-
 ## Start Here
 
 - "What does each level survive, and what does it lose?" — [Durability levels](#durability-levels-lead-s26-060) and
