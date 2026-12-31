@@ -196,7 +196,7 @@ Parameter 's' (String[] column 'S'): An array value holds at most 1,048,576 byte
 - one row must fit one WAL segment. The segment size follows the disk's free space when the database opens:
   64 MiB with about 10 GiB free or more, as little as 16 MiB on a small disk. A row over it is refused before anything is
   written, and the table is untouched, but over HTTP the refusal is a `500 INTERNAL_ERROR` (BL-1264). An insert's, an update's and
-  an upsert's (a merge's) rows are written to the log as frames of at most 64 KiB and may span segments (**MemExact, next train**):
+  an upsert's (a merge's) rows are written to the log as frames of at most 64 KiB and may span segments:
   a crash inside them replays none of the write and keeps the rows it would have replaced. An HTTP write usually meets the
   request-body limit first.
 - a WebSocket `stream_rows` message holds at most `Aouda:WebSocket:StreamingWrites:MaxBatchBytes` (1 MiB by default) of JSON, so
@@ -358,7 +358,7 @@ and the values themselves are the [answer forms](../reference/http-api.md#data-t
 A column of any other type is not named, and `column_types` is left out of a message that holds none of these, so a table without arrays,
 timestamps, decimals or such values is unchanged. A client reads the value by its entry: a column named `Timestamp` holds text, one named
 with an array type holds an array, one not named holds a scalar. A materialized query's result is read through `/query` like any table
-((**MemExact, next train**): its own endpoint, which answered `columnTypes` the same way, is retired). MessagePack keeps `-0`; long-poll carries the same fields. A `latestPerKey` subscription delivers array
+(: its own endpoint, which answered `columnTypes` the same way, is retired). MessagePack keeps `-0`; long-poll carries the same fields. A `latestPerKey` subscription delivers array
 payload columns like any other.
 
 ### The data-plane listener

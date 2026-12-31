@@ -6,13 +6,10 @@ parent: "Guides"
 
 # Replication and failover
 
-{: .warning }
-**Replication is not supported in any release of Aouda yet.** A replica cannot catch up after a disconnect, keeps streamed rows only in memory, and a primary's election and failover are not proven; run one node per database and protect data with [backups](backup.md). This page describes the code as it stands.
-
-The rest of this page describes replication as the current release ships it: a replica set that
+Replication is supported: a replica set
 elects its primary, fails over without losing an acknowledged `w:majority` write, and replicates every table of a replicated database —
 **tables without a primary key included, which are the default Aouda offers**. Every number on this page was measured in the HA lab gate
-of that train (three to five members in containers over mutual TLS, a fault injected under write load, every member's rows compared
+of the release that made replication supported (three to five members in containers over mutual TLS, a fault injected under write load, every member's rows compared
 afterwards).
 
 - [The shapes a set can take](#the-shapes-a-set-can-take) — pick one first
@@ -26,7 +23,7 @@ afterwards).
 - [Membership is static](#membership-is-static) and [one build on every member](#one-build-on-every-member)
 - [What a member reports](#what-a-member-reports)
 - [Configuration reference](#configuration-reference)
-- [What the gate measured](#what-the-gate-measured) and [what is not in this train](#what-is-not-in-this-train)
+- [What the gate measured](#what-the-gate-measured) and [what is not included](#what-is-not-included)
 - [Troubleshooting](#troubleshooting)
 
 ## The shapes a set can take
@@ -559,7 +556,7 @@ row for the failover drills, 5 for the others, over mutual TLS, at a 5 s electio
 - **Recorded:** re-images per failover, a replaced member's time without a vote, election handshakes during a storm (0.69–1.07 a second
   over the set, nothing after it while the members hear each other).
 
-## What is not in this train
+## What is not included
 
 - **Membership changes at runtime** — a set is changed by configuration and restart.
 - **Truncating a deposed primary's tail in place** — it re-images instead (measured above).

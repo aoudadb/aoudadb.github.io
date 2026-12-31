@@ -73,7 +73,7 @@ At a high level, Aouda does this:
 3. Aouda stores the result as a normal catalog table (same namespace as other tables).
 4. New writes to the source table emit change events.
 5. The materialized-query maintainer applies only incremental changes to the result table.
-6. Reads query the result table directly (`POST …/query` with `from.table` set to the query's name; (**MemExact, next train**) the route `POST …/materialized-queries/{name}/query`, which answered it whole, is retired), or a read of the source is auto-routed there when a match exists. A result is read in its **public vocabulary**: for an **aggregate** MQ the columns are its group keys and the `as` names of its aggregates and computed outputs, never the maintenance state (`_count`, `_max_*`, `_first_*_val`) — a query that names one is refused as an unknown column.
+6. Reads query the result table directly (`POST …/query` with `from.table` set to the query's name; the route `POST …/materialized-queries/{name}/query`, which answered it whole, is retired), or a read of the source is auto-routed there when a match exists. A result is read in its **public vocabulary**: for an **aggregate** MQ the columns are its group keys and the `as` names of its aggregates and computed outputs, never the maintenance state (`_count`, `_max_*`, `_first_*_val`) — a query that names one is refused as an unknown column.
 
 What is different in Aouda vs many systems:
 - The result is a regular table, not a special hidden object type.
@@ -111,7 +111,7 @@ shapes a result can maintain incrementally (the `Maintainable` restriction). You
 and **derives the kind of result** from it. There is no `type` to choose.
 
 `POST /api/databases/{db}/materialized-queries` takes four members and answers `204` once the first build has published, or
-(**MqConverge, next train**) `202 {"status":"building"}` when that build outlasts the server's window
+ `202 {"status":"building"}` when that build outlasts the server's window
 (`Aouda:MaterializedQueries:CreateAwaitTimeout`): the build goes on, and the query reads `Building` until it publishes (`Ready`) or
 fails (`Error`). The C# client's `CreateAsync` answers `Created` or `Building`, the TypeScript client's `create()` `"created"` or `"building"`:
 
@@ -304,7 +304,7 @@ and nothing is created.
 ```
 
 **Reading the result.** `POST …/query` with `from.table` set to the query's name reads it as any table — with `where`, `orderBy`, `limit`
-and `after`, a page at a time. (**MemExact, next train**) `POST …/materialized-queries/{name}/query`, which answered the whole result in one body with no
+and `after`, a page at a time. `POST …/materialized-queries/{name}/query`, which answered the whole result in one body with no
 `limit` and no cursor, is retired (`404`), and `@aouda/client`'s `materializedQueries.query` with it: a server and its clients hold a page of a
 result, not all of it. A **windowed** result read through `/query` is
 read whole too: its part below the horizon is computed from the source ([2.11e](#reads-below-the-horizon)).
@@ -434,17 +434,17 @@ process-wide hot ceilings as any table you declared yourself.
 **A rebuild no longer holds its whole result in memory** (**WorkloadCore S14, 0.3.0**): the table a rebuild writes
 flushes into segments while it is written, for every query type (until 0.2.0 only a filter's did), so a large aggregate's
 rebuild fits a share far smaller than its result. **An `aggregate`, `latestPerKey`, `firstPerKey` or `filter` rebuild now
-writes its result straight into segments, as a bulk load does** (**MqConverge, next train**): its rows never pass through
+writes its result straight into segments, as a bulk load does**: its rows never pass through
 the table's write buffer or its key index, and nothing is spilled and merged for them; each segment is written with its key
 files before the new result is published, and the result's key map is loaded when a keyed write or read first needs it,
-as a bulk-loaded table's is. A `topNPerGroup` rebuild does too (**MqConverge, next train**; until then it wrote through the buffer,
+as a bulk-loaded table's is. A `topNPerGroup` rebuild does too (since 0.20.0; until then it wrote through the buffer,
 flushing as above).
 
-**An `aggregate`, `latestPerKey`, `firstPerKey`, `topNPerGroup` or `filter` rebuild is a batch build** (**MqConverge, next train**): a create, a
+**An `aggregate`, `latestPerKey`, `firstPerKey`, `topNPerGroup` or `filter` rebuild is a batch build**: a create, a
 `:refresh`, a pooled refresh, a requeued or a restart's rebuild reads the source in its one scan, and a few workers fold it, each
 holding a fixed few MB whatever the result's size — no accumulator of every group and nothing written to `_build_runs/`; groups
 that do not fit a worker go to partition files, removed when the build ends (and at the next open after a crash that left no resume
-point, below). (**MemExact, next train**) They are written where every query spills — the database's `tmp/spill`, or
+point, below). They are written where every query spills — the database's `tmp/spill`, or
 `Aouda:Spill:Directories` — through the same spill facility: their disk reserved 2 MiB at a time before it is written, the floor
 `Aouda:Spill:FloorBytes` kept free for the database's own writes, a full directory failing the build with `DISK_FULL` by name, at
 the reservation of the extent it could not have (not part-way through a write), and the bytes counted on the memory accounts. Before, they were
@@ -455,10 +455,10 @@ not yet written are held inside its fixed share too (a quarter of it), plus the 
 result in few segments; when the budget refuses that, the rows are handed to the writer there, never held past the grant. A worker's
 rows cut there go on in the segments they were filling; only the small pieces the build keeps to write together at its end can become a
 few segments of their own. A build holds no more than its workers' shares and what the budget granted.
-The finished groups and rows are written into segments as above. An `aggregate` with no computed output has its finished groups handed to the writer as columns, straight from the workers' fold (**MqConverge BO2, next train**): no row is built for a group on the way and the writer copies a column at a time, so a build whose groups are nearly its rows (a minute candle with no window over years of history) allocates about a quarter of the memory for each group that it did; any other query's rows are handed one at a time, as before. A result without a window has **each segment in its key order**, whichever worker or partition finished them (**MqConverge, next train**; until then a build on more than one worker wrote its workers' groups mixed, and its segments carried no key order for a read to use). The build reads the source's segments in the order of their keys (**MqConverge, next train**), so when their key ranges do not overlap each worker's result segments continue one another: a few segments a worker. **Rows still in the source's write buffer** — a trickle of commits landing during the build — are read first and their groups noted, and the segments are still folded in order: a group the buffer also holds is finished together with the buffer's rows (**MqConverge, next train**; until then one buffered row made every group fold by its key's hash, and a daily candle of two million groups was written in about a thousand segments). A buffer of more rows than a worker holds groups is not read first, and the build folds by hash. A build that folds by hash (overlapping segments, a grouping that skips the sort's first column, a large buffer) writes each of its partitions in key order as one run of segments — a few segments a partition, not one for each table of groups it merged (**MqConverge, next train**). A windowed result, whose segments are cut by time, is still written a segment a time slice in no key order, and so is a `topNPerGroup`'s, which is keyed by its source's key (or by its content, below). Every query of these types over one source shares the scan.
-**A batch build resumes** (**MqConverge, next train**). It reads its source a few million rows at a time, and after each such
+The finished groups and rows are written into segments as above. An `aggregate` with no computed output has its finished groups handed to the writer as columns, straight from the workers' fold: no row is built for a group on the way and the writer copies a column at a time, so a build whose groups are nearly its rows (a minute candle with no window over years of history) allocates about a quarter of the memory for each group that it did; any other query's rows are handed one at a time, as before. A result without a window has **each segment in its key order**, whichever worker or partition finished them (since 0.20.0; until then a build on more than one worker wrote its workers' groups mixed, and its segments carried no key order for a read to use). The build reads the source's segments in the order of their keys, so when their key ranges do not overlap each worker's result segments continue one another: a few segments a worker. **Rows still in the source's write buffer** — a trickle of commits landing during the build — are read first and their groups noted, and the segments are still folded in order: a group the buffer also holds is finished together with the buffer's rows (since 0.20.0; until then one buffered row made every group fold by its key's hash, and a daily candle of two million groups was written in about a thousand segments). A buffer of more rows than a worker holds groups is not read first, and the build folds by hash. A build that folds by hash (overlapping segments, a grouping that skips the sort's first column, a large buffer) writes each of its partitions in key order as one run of segments — a few segments a partition, not one for each table of groups it merged. A windowed result, whose segments are cut by time, is still written a segment a time slice in no key order, and so is a `topNPerGroup`'s, which is keyed by its source's key (or by its content, below). Every query of these types over one source shares the scan.
+**A batch build resumes**. It reads its source a few million rows at a time, and after each such
 chunk it checkpoints: the groups its workers hold go to their partition files, the result rows written so far are committed, and
-a resume point naming both and the source segments read is written under `tmp/batchfold/cursors/`. (**MemExact, next train**) The
+a resume point naming both and the source segments read is written under `tmp/batchfold/cursors/`. The
 partition files a resume point names are sealed at the checkpoint — each file's pages listed in it, checked by checksum, synced to disk —
 and are kept in the spill directory (a directory `durable-…` of the build's own) across a close or a crash while a resume point names
 them; a file whose list does not check makes the resume point unusable, and the build reads from the first row. A resume point of the
@@ -470,11 +470,11 @@ at most half the workers. The resume point is not used, and the build reads its 
 merged into another) or an older segment was compacted away (the source's segments moved under the ones it read), when a segment was
 added since — a flush of the write buffer, a load — whose rows fall in the key range of a segment it folded in key order, when the source's
 write buffer now holds rows of a group a segment it folded in key order already wrote (that segment wrote the
-group without them, **MqConverge, next train**). A segment folded in key order leaves its first and last group open for the rest of the
+group without them, **0.20.0**). A segment folded in key order leaves its first and last group open for the rest of the
 source, so a trickle into new groups does not stop a resume, nor does a trickle at the newest time into a table partitioned by series
 (each segment holds one series, and a candle's open bucket is its segment's last group): the buffer's rows are folded with the rest.
 Nor does a flush of the trickle between two attempts: the resume point names the segments it read by id, and a segment added since
-outside those ranges is read as one it had not read, wherever it sorts (**MqConverge RC1, next train**; before, such a flush made every
+outside those ranges is read as one it had not read, wherever it sorts (since 0.20.0; before, such a flush made every
 build of the source start over). A write buffer of more rows than a worker's residual table holds is not probed, and then a segment folded
 in key order can no longer be shown to hold its groups alone: the build starts over, and its line says so. A group with a null key, or one of a grouping whose queries are top-N with no
 aggregate (a top-N's result is keyed by its source's key or its content), counts as written. The resume point is also not used when a query's definition,
@@ -487,10 +487,10 @@ by the pass, as before — also into a result that is still empty, such as a `fi
 windowed query while history below its window loads, which a whole build at every load would have read in full each time. A
 query built on such a query's result (a `topNPerGroup` over a rollup) is rebuilt from the new result once it publishes, as after any
 whole build of its upstream: until then it is behind, and a `:commit` that waits for the load's queries (`mqWaitMs`) does not wait
-for it — `mqStatus` is `"behind"` as soon as the others are current (**MqConverge, next train**). Every
-column type a query can group, order or aggregate by is folded (**MqConverge, next train**; until then a group-by over a `Double`, a `min`,
+for it — `mqStatus` is `"behind"` as soon as the others are current. Every
+column type a query can group, order or aggregate by is folded (since 0.20.0; until then a group-by over a `Double`, a `min`,
 `max` or order over a string or a bool, an unsigned, `Date`, `Guid` or `Decimal128` column and more than four group-by parts were not).
-A query over another query's windowed result is a batch build too (**MqConverge, next train**): its source's stored segments and
+A query over another query's windowed result is a batch build too: its source's stored segments and
 the part computed from the source below them are folded once, in one scan with the result's other readers; so is a query that
 selects an array column, whose values are carried through the fold as they are stored. A query the batch build cannot build — one
 that carries a `Vector` column (selects it, or keeps the whole row of a source that has one), or groups by more than 64 parts — is
@@ -556,7 +556,7 @@ with `Invalid storageTemperature '…' on materialized query '…'`, not at quer
 | Your result is… | Declare | What you get |
 |---|---|---|
 | **Large, historical, append-shaped** — candles, rollups, daily aggregates, anything keyed by a time bucket | **`ColdPreferred`** | No hot segment is ever created, at any ceiling. The bytes are on disk; the page cache serves the recent end. This is the right default for most analytical results. |
-| **Genuinely small and read on every request** — a few thousand keys at most, a dashboard header, a per-user summary | **`HotOnly`**, bounded by `residency.hot.ceiling`, or a **`residency.hot.pin`** (**MemExact, next train**) | A pin of bytes is a reservation, admitted or refused `409 RESIDENCY_PIN_REFUSED` with the numbers when you declare it on the result table ([sizing](sizing.md#declaring-residency-in-bytes-memexact-next-train)). A result's maintenance is **never refused** for its pin (**WorkloadCore S14, 0.3.0**; a refusal used to leave the query stale until a rebuild): past its budget it keeps being maintained, and under heap pressure its segments are demoted last, as `hotOnlyBackstop: DemoteAnyway` would. |
+| **Genuinely small and read on every request** — a few thousand keys at most, a dashboard header, a per-user summary | **`HotOnly`**, bounded by `residency.hot.ceiling`, or a **`residency.hot.pin`** | A pin of bytes is a reservation, admitted or refused `409 RESIDENCY_PIN_REFUSED` with the numbers when you declare it on the result table ([sizing](sizing.md#declaring-residency-in-bytes-memexact-next-train)). A result's maintenance is **never refused** for its pin (**WorkloadCore S14, 0.3.0**; a refusal used to leave the query stale until a rebuild): past its budget it keeps being maintained, and under heap pressure its segments are demoted last, as `hotOnlyBackstop: DemoteAnyway` would. |
 | **Recent hot, historical cold** — a live feed whose tail is queried constantly and whose history is queried rarely | **`Auto`** + `residency.memoryRowCap` | The maintenance sweep demotes least-recently-accessed segments first, so the cap self-scales without your knowing the arrival rate. |
 | **You genuinely do not know** | **`Auto`** (or declare nothing) | Hot while the tier has room, cold when it does not. The engine decides per flush. |
 
@@ -568,7 +568,7 @@ sweep.
 
 ⚠️ The `storage` block on a `materializedQueries` entry accepts **`storageTemperature` only**. There
 is no `residency` key there, so `memoryRowCap`, `memoryFilter`, `hotOnlyBackstop` and the tiers' declarations (`residency.hot`,
-`.keyMap`, `.keyCache` — **MemExact, next train**) cannot be declared alongside the query.
+`.keyMap`, `.keyCache` — **0.20.0**) cannot be declared alongside the query.
 
 Set them on the **result table** afterwards, through the ordinary table-policy endpoint — the result
 table's name is the query's name:
@@ -585,7 +585,7 @@ Content-Type: application/json
 
 Sentinel convention applies as it does on any table: omitted means *leave unchanged*, `0` **clears**
 a `memoryRowCap`, `""` clears a `memoryFilter`, `{}` clears a residency tier. A declaration on the result table is the query's: a
-rebuild or a refresh builds the result again and carries it (**MemExact, next train**). See
+rebuild or a refresh builds the result again and carries it. See
 [Hot/Cold Storage](hot-cold.md#211-api-and-cli-coverage-reference-complete--gap-aware).
 
 ⚠️ **A destructive schema replace recreates the result table**, and the policy you set by hand does
@@ -659,18 +659,18 @@ the source answers it.
   `window: { keep }`. Its result keeps only the groups at or after its horizon, maintenance builds nothing below it, a read below it
   is computed from the source, and expiry drops whole segments without writing. See [2.11e](#windows).
 - Planner integration:
-  - Auto-routing from a read of the source table (a spec read, `POST …/query`) to a matching MQ in `Ready` state — and, since **ColumnarRead S18**, only when it is current ([routing](#routing-a-read-to-a-maintained-result)). (**MqConverge CT1, next train**) A query `Rebuilding` over a result it had published counts as `Ready` here, by the same rule as a token's. The answer says where it came from: `stats.routedTo`.
+  - Auto-routing from a read of the source table (a spec read, `POST …/query`) to a matching MQ in `Ready` state — and, since **ColumnarRead S18**, only when it is current ([routing](#routing-a-read-to-a-maintained-result)). A query `Rebuilding` over a result it had published counts as `Ready` here, by the same rule as a token's. The answer says where it came from: `stats.routedTo`.
   - Routing decision visibility: the engine's `ExplainRoutingAsync`. A read has no per-read routing switch, because a routed answer is the table's answer.
 - Streaming behavior:
   - Subscribe to MQ results through normal table subscription path.
   - No protocol-level MQ target-kind required.
 - MQ rebuild (P31 / ADR 0036, ingest-fed path P46):
-  - `engine.RefreshMaterializedQueryAsync(name, ct)`: explicit on-demand full rebuild using a shadow-build pattern (still a scan of the source). The result table remains readable throughout (with stale data). State transitions `Rebuilding` → `Ready`; errors transition to `Error` (never left in `Rebuilding`). (**MqConverge, next train**) A rebuild its `ct` cancels is no error: each query it was rebuilding goes back to the state it left — `Ready` over the result it served, with the holes it had and one for any commit that landed while it ran, which its heal owns (or `Error`, with its own message) — and the call throws the cancellation. Its `ct` cancels the rebuild only when the call started its source's scan; one that joined a running scan stops only its wait (one scan of a source at a time, [2.11b](#211b-what-a-rebuild-costs-and-what-bounds-it)). Before, the query was left in `Error`, and nothing rebuilt it but another `:refresh`. Background work that was waiting on the rebuild the call started — a refused rebuild's requeue, a bulk load's pass — asks for a rebuild again rather than ending with it, so an `Auto` load's `MqRebuildCompleted` does not fail for another caller's cancellation (**MqConverge, next train**).
-  - Auto after `BulkLoadAsync`: (**WorkloadCore S10, 0.3.0**) when `PostLoadMqBehavior.Auto` (the default), the load records a pending job and the table's [deferred pass](#deferred-loads) starts at its commit and brings affected materialized queries of **all four types** (`Aggregate`, `Filter`, `LatestPerKey`/`FirstPerKey`, `TopNPerGroup`) current: a fold of the load's segments for every query the fold can plan, the load's rows applied as inserts for any other query directly over the table, a rebuild for the rest (**WorkloadCore S17, 0.3.0**: a background rebuild job, started after the pass, not inside it). (**MqConverge, next train**) An `Aggregate`, `LatestPerKey`, `FirstPerKey` or `Filter` query over a table that held nothing before the loads the pass applies — the first load after its create over an empty table — is not folded: a load into an empty source is a whole build, and the pass hands it to that rebuild job, which builds it by the [batch build](#where-a-materialized-querys-result-lives). A result that stays empty over a table that holds rows (a filter that matches nothing yet) is maintained by the pass like any other. Multi-table and transform loads take the same path. The load does no materialized-query work while its rows stream and is not paced to a drain. Before S10 the queries accumulated during the load's own pass over rows and were published by shadow-swap at commit (the ingest-fed path, P46), with the exception that follows. (**BatchFirst S12, 0.1.40**) When every query over the table is an `Aggregate` or `LatestPerKey`/`FirstPerKey` the engine can fold, the load was folded after its commit by the table's [deferred pass](#deferred-loads) instead, started at once — from the fold the load made while its segments were written (gone in **WorkloadCore S10**: the pass reads the load's segments), or, for a load whose fold the memory governor refused, that spilled, or whose table's queries changed during it, from its segments. (**WorkloadCore S09, 0.3.0**) Every `Auto` load's maintenance runs after the commit point, in the background, and `mqRebuildStatus` at commit is `Pending` or `InProgress`; `:commit` waits for the queries up to `mqWaitMs` and reports `mqStatus`. In 0.2.0 (**ColumnarCore S12**) such a load wrote its queries before it returned, with `mqRebuildStatus` `completed`. `MqRebuildCompleted` waits for it and for the queries built on the results, and each query is visibly behind (`isStale`, `currentLagMs`, `pendingDeferredJobs`, `current: false`) until it is done. The work under `MqRebuildStatus.InProgress` reads only the load's segments, not a second full scan of the table; a query the pass can neither fold nor apply is rebuilt, by a background rebuild job after the pass (**WorkloadCore S17, 0.3.0**), and `MqRebuildCompleted` waits for that rebuild too. Source tables at durability `memory` (`MemoryOnly` before **Lead S26, 0.6.0**) are a no-op — a bulk load into one is refused. **Do not** also call `:refresh` for those tables — wait on `MqRebuildCompleted` / `mqRebuildStatus` instead ([Bulk load — do not hand-refresh](bulk-load.md)).
+  - `engine.RefreshMaterializedQueryAsync(name, ct)`: explicit on-demand full rebuild using a shadow-build pattern (still a scan of the source). The result table remains readable throughout (with stale data). State transitions `Rebuilding` → `Ready`; errors transition to `Error` (never left in `Rebuilding`). A rebuild its `ct` cancels is no error: each query it was rebuilding goes back to the state it left — `Ready` over the result it served, with the holes it had and one for any commit that landed while it ran, which its heal owns (or `Error`, with its own message) — and the call throws the cancellation. Its `ct` cancels the rebuild only when the call started its source's scan; one that joined a running scan stops only its wait (one scan of a source at a time, [2.11b](#211b-what-a-rebuild-costs-and-what-bounds-it)). Before, the query was left in `Error`, and nothing rebuilt it but another `:refresh`. Background work that was waiting on the rebuild the call started — a refused rebuild's requeue, a bulk load's pass — asks for a rebuild again rather than ending with it, so an `Auto` load's `MqRebuildCompleted` does not fail for another caller's cancellation.
+  - Auto after `BulkLoadAsync`: (**WorkloadCore S10, 0.3.0**) when `PostLoadMqBehavior.Auto` (the default), the load records a pending job and the table's [deferred pass](#deferred-loads) starts at its commit and brings affected materialized queries of **all four types** (`Aggregate`, `Filter`, `LatestPerKey`/`FirstPerKey`, `TopNPerGroup`) current: a fold of the load's segments for every query the fold can plan, the load's rows applied as inserts for any other query directly over the table, a rebuild for the rest (**WorkloadCore S17, 0.3.0**: a background rebuild job, started after the pass, not inside it). An `Aggregate`, `LatestPerKey`, `FirstPerKey` or `Filter` query over a table that held nothing before the loads the pass applies — the first load after its create over an empty table — is not folded: a load into an empty source is a whole build, and the pass hands it to that rebuild job, which builds it by the [batch build](#where-a-materialized-querys-result-lives). A result that stays empty over a table that holds rows (a filter that matches nothing yet) is maintained by the pass like any other. Multi-table and transform loads take the same path. The load does no materialized-query work while its rows stream and is not paced to a drain. Before S10 the queries accumulated during the load's own pass over rows and were published by shadow-swap at commit (the ingest-fed path, P46), with the exception that follows. (**BatchFirst S12, 0.1.40**) When every query over the table is an `Aggregate` or `LatestPerKey`/`FirstPerKey` the engine can fold, the load was folded after its commit by the table's [deferred pass](#deferred-loads) instead, started at once — from the fold the load made while its segments were written (gone in **WorkloadCore S10**: the pass reads the load's segments), or, for a load whose fold the memory governor refused, that spilled, or whose table's queries changed during it, from its segments. (**WorkloadCore S09, 0.3.0**) Every `Auto` load's maintenance runs after the commit point, in the background, and `mqRebuildStatus` at commit is `Pending` or `InProgress`; `:commit` waits for the queries up to `mqWaitMs` and reports `mqStatus`. In 0.2.0 (**ColumnarCore S12**) such a load wrote its queries before it returned, with `mqRebuildStatus` `completed`. `MqRebuildCompleted` waits for it and for the queries built on the results, and each query is visibly behind (`isStale`, `currentLagMs`, `pendingDeferredJobs`, `current: false`) until it is done. The work under `MqRebuildStatus.InProgress` reads only the load's segments, not a second full scan of the table; a query the pass can neither fold nor apply is rebuilt, by a background rebuild job after the pass (**WorkloadCore S17, 0.3.0**), and `MqRebuildCompleted` waits for that rebuild too. Source tables at durability `memory` (`MemoryOnly` before **Lead S26, 0.6.0**) are a no-op — a bulk load into one is refused. **Do not** also call `:refresh` for those tables — wait on `MqRebuildCompleted` / `mqRebuildStatus` instead ([Bulk load — do not hand-refresh](bulk-load.md)).
   - `BulkLoadJobHandle.MqRebuildStatus` enum (`Pending / InProgress / Completed / Skipped / Failed`) and `MqRebuildCompleted` Task for callers that need to await completion before querying.
   - Replica rebuild: `BulkLoadReplicaCoordinator.MqRebuildScheduler` delegate triggers rebuild after all bulk-load segments are fetched on the replica.
   - HTTP: `POST /api/databases/{db}/materialized-queries/{name}:refresh` with `?await=true/false`.
-  - C# client: `client.MaterializedQueries.RefreshAsync(name, awaitCompletion, ct)` — (**MqConverge, next train**) it returns the outcome and the refresh's `Token`; wait for it with `WaitUntilCoveredAsync(names, token)`.
+  - C# client: `client.MaterializedQueries.RefreshAsync(name, awaitCompletion, ct)` — it returns the outcome and the refresh's `Token`; wait for it with `WaitUntilCoveredAsync(names, token)`.
   - TypeScript client: `client.materializedQueries.refresh(name, { await: true })`.
   - CLI: `aouda mq refresh <name> [--await]`; `--skip-mq-refresh` flag on `aouda table bulk-load`.
   - **Pooled refresh (BL-474)**: several queries over one source table are rebuilt from a *single*
@@ -687,10 +687,10 @@ the source answers it.
     applies, not the database log head. A bulk-load job the snapshot did not read stays owed, and the refresh does not claim
     current over it.
   - **Memory budget**: a rebuild's workers hold a fixed share each, and groups that do not fit go to partition files
-    (**MqConverge, next train**: every rebuild is a batch build; until then a build that outgrew its grant partitioned and
+    (since 0.20.0: every rebuild is a batch build; until then a build that outgrew its grant partitioned and
     spilled through its build table, **WorkloadCore S12, 0.3.0**), so it is never retired for its size; a rebuild
     refused for capacity leaves the query readable, stale and requeued, never in `Error` — unless it can never fit, which
-    is `Error` with the reason (**MqConverge, next train**). See
+    is `Error` with the reason. See
     [§2.11b](#211b-what-a-rebuild-costs-and-what-bounds-it).
 
 ### Planned / proposed
@@ -794,7 +794,7 @@ Note: TypeScript and HTTP management surfaces for MQ lifecycle (create/drop/list
     Equity trade results cost 59.1 CPU-s per million rows at `rebuild` against 36.4 at `current`, because a rebuild reads the
     source row by row and writes the whole result through the insert path (BL-1148).
   - A `:commit` that waits for its queries (`mqWaitMs`) does not wait for a `rebuild` query: its rebuild runs after the commit,
-    when the source is quiet. (**MqConverge CT1, next train**) For the same reason a `rebuild` query is not covered for a token once
+    when the source is quiet. For the same reason a `rebuild` query is not covered for a token once
     a newer commit has landed, until a rebuild publishes with no commit during it ([waiting for a refresh](#waiting-for-a-refresh)).
     A read that presents a token (`?at_least=`) to a `rebuild` query waits until the query is current,
     which takes the quiet period (2 s) plus the rebuild: with the default `waitMs` (250 ms) such a read right after a write answers
@@ -837,7 +837,7 @@ Note: TypeScript and HTTP management surfaces for MQ lifecycle (create/drop/list
   - **Ties and nulls.** A maintained `first` / `last` decides as the same query does when it is read: when two rows have the same order value, **the source's primary key breaks the tie** — `first` takes the row with the least key, `last` the row with the greatest, and a null part of the key sorts as the largest. A row whose order value is `null` is no candidate. A floating-point `NaN` is above every number. The same order and tie rule hold on every path — incremental maintenance, a bulk load, `:refresh` and a rebuild after a restart.
   - **Strings are compared by code point** in a maintained `first` / `last` order, in a `pick`'s order (latest, first, top-N) and in the key parts of a tie, as the query compares them. `min` and `max` of a **string** in an aggregate are the exception: a result still orders them by the server's culture, where a query orders by code point, so a read of the source with such a `min` / `max` is not routed to the result ([routing](#routing-a-read-to-a-maintained-result)).
 - Shadow-build rebuild (P31):
-  - When `RefreshMaterializedQueryAsync` is called, a new maintainer is constructed from scratch and the result table is rebuilt via a full source-table scan. The old result table remains readable (with stale data) throughout. After rebuild, the new maintainer atomically replaces the old one and state transitions to `Ready`. Errors transition to `Error`; the rebuild window is never left as `Rebuilding` on any code path. (**MqConverge, next train**) A rebuild its caller cancels goes back to the state it left instead.
+  - When `RefreshMaterializedQueryAsync` is called, a new maintainer is constructed from scratch and the result table is rebuilt via a full source-table scan. The old result table remains readable (with stale data) throughout. After rebuild, the new maintainer atomically replaces the old one and state transitions to `Ready`. Errors transition to `Error`; the rebuild window is never left as `Rebuilding` on any code path. A rebuild its caller cancels goes back to the state it left instead.
 
 Invariants:
 
@@ -845,7 +845,7 @@ Invariants:
 - Name collisions are checked in both directions:
   - table create cannot reuse existing MQ name,
   - MQ create cannot reuse existing table name.
-- Auto-routing only applies when a matching MQ is found, `Ready` (**MqConverge CT1, next train**: or `Rebuilding` over a result it had published) and current; otherwise the query reads its table. A routed
+- Auto-routing only applies when a matching MQ is found, `Ready` (since 0.20.0: or `Rebuilding` over a result it had published) and current; otherwise the query reads its table. A routed
   answer is the table's answer, to the last cell ([routing](#routing-a-read-to-a-maintained-result)).
 
 ### Routing a read to a maintained result
@@ -876,7 +876,7 @@ retention is not routed at all (**Known limitation (BL-1061)**, [2.11e](#queries
 commit (**WorkloadCore S09, 0.3.0**; an insert used to write some inside its own commit) — and after a bulk load's
 publish later still. A query is routed to a result only when
 the result is `Ready`, not stale, has nothing queued, and has incorporated every WAL record that can change a table's rows up
-to the moment the read starts. (**MqConverge CT1, next train**) A result `Rebuilding` over one it had published is read by the same rule
+to the moment the read starts. A result `Rebuilding` over one it had published is read by the same rule
 (the published result is the one read until the rebuild publishes), but no proof runs while it rebuilds, so it is current only until
 something is written to the log — any write to the database, or the rebuild's own: it commits the rows it builds into a private table
 before it publishes. A read that starts after that goes to the table until the rebuild publishes. A result that is behind is not read — **the table is** — so a routed read never misses a commit
@@ -887,11 +887,11 @@ check, not an answer.
 A **stale** result (a `Skip` load, a dropped update) is readable by name and is **no longer routed to** until a
 refresh clears the mark (it was before: a stale result answered for its source without the rows it was missing).
 
-(**MqConverge, next train**) **Staleness is a ledger of holes.** A query's stale mark is a list of holes, each a WAL position
+ **Staleness is a ledger of holes.** A query's stale mark is a list of holes, each a WAL position
 and a scope: the groups a lost or failed update touched (a commit past the maintenance backlog's bound, an apply that failed
 part-way, a change it could not apply exactly, a commit no memory grant could hold), the source partition values those groups
 fall in, or the whole query (a `"skip"` load, a query it is built on that is behind). A `filter` query's hole is the source
-rows' primary keys (**MqConverge, next train**; it was always the whole query), and whole over a source without one or whose key
+rows' primary keys (since 0.20.0; it was always the whole query), and whole over a source without one or whose key
 does not name one row (`pkUniqueness` `recent` / `bestEffort`). `isStale` is
 the ledger not being empty, the query's frontier stops at its first hole, and it is not `current` until the ledger is empty.
 The status's `repair` summarises it (`scope`, `holes`, `groupsUnderRepair` / `partitionsUnderRepair`;
@@ -899,12 +899,12 @@ The status's `repair` summarises it (`scope`, `holes`, `groupsUnderRepair` / `pa
 the whole query, past 256 partition values or 256 holes the whole query — and charged on the memory budget, never refused: it
 coarsens, it never forgets a hole. The ledger is held in memory on each node, so a replica's is its own.
 
-(**MqConverge, next train**) **A hole of groups is repaired by reading those groups.** When every hole of a query is a set of
+ **A hole of groups is repaired by reading those groups.** When every hole of a query is a set of
 groups or of partition values, the engine reads the source rows of just those — a plain group column by its value (a null one as
 `IS NULL`), a `truncateTo*` bucket as its time range, inside the query's window — and rewrites them, deleting any group that no
 longer has a row. Every type is repaired: an `aggregate`, `latestPerKey` or `firstPerKey` query by its groups, a `topNPerGroup`
 query by its groups (re-ranked; a row that fell out of a group's top N is removed — over a source whose key does not name one row,
-each copy of a key ranked and written on its own, **MqConverge, next train**), a `filter` query by its source's primary key
+each copy of a key ranked and written on its own, **0.20.0**), a `filter` query by its source's primary key
 (a row that left the filter is removed), and a hole that coarsened to partition values by those partitions. The repairs of one
 source that are due together share **one** scan, each still writing only its own groups. A query built on a repaired result is
 brought current by the repair's changes, as by any write, not rebuilt; a change it cannot apply exactly (a deleted maximum) is a
@@ -916,9 +916,9 @@ done exactly — a whole hole, a `filter` query over a source without a primary 
 query that keeps its groups resident — is healed by a whole-query rebuild; so is a repair that fails. A query whose rebuild is
 already running is left to that rebuild (if a hole lands after its snapshot, it finishes stale and the hole is healed after it — by a
 repair of that hole's groups when it is one, not a second whole rebuild: the rebuild heals every hole recorded before its snapshot,
-**MqConverge, next train**), and a
+**0.20.0**), and a
 query a `skip` load left stale waits for your `:refresh` even when an apply to it fails: the refresh heals every hole at once. A repair
-that is waiting for memory waits (it is not turned into a whole rebuild). A repair's memory is its grant (**MqConverge, next train**): the
+that is waiting for memory waits (it is not turned into a whole rebuild). A repair's memory is its grant: the
 groups it reads and the rows it will write are charged to it as they grow, and one whose groups need more than its grant can grow to while
 other work waits for memory gives the grant back and is asked again for what it measured. A repair whose groups pass 65,536, or whose state
 passes 64 MiB — a hole that coarsened to partition values selects every group of those partitions, and a `topNPerGroup` repair holds every
@@ -928,14 +928,14 @@ others' groups too, so a repair stopped there is first asked again on a scan of 
 for its neighbour's. A holed query a bulk load is bringing current — a load at
 its commit point, or a load its table's [deferred pass](#deferred-loads) still owes it — is left to the load: the pass folds the load
 into the result like any other batch (a holed query keeps taking them), and the hole's groups are repaired after the pass, with the
-load's rows in (**MqConverge, next train**; until then such a query was rebuilt whole, the load's rows with it, for a hole of a few
+load's rows in (since 0.20.0; until then such a query was rebuilt whole, the load's rows with it, for a hole of a few
 groups). The status's `repairs` counts them
 (`started`, `groupsRepaired`, `rowsRead`; [Status response](../reference/http-api.md)) beside the whole rebuilds, and how each
-started repair ended (**MqConverge, next train**): `published`, `gaveBack` (it gave its memory grant back to an apply waiting for
+started repair ended: `published`, `gaveBack` (it gave its memory grant back to an apply waiting for
 room, and is asked again once that apply's wait for memory has ended; or the log refused its publish above its line, and it is asked
 again once the log is below it; or the groups it read needed more memory than its grant could grow to, and it is asked again for that
 much; or the scan it shared with other queries' repairs passed a repair's bound, and it is asked again on a scan of its own,
-**MqConverge, next train** — it never waits for any of these holding its grant, and never reads the source again while the apply
+**0.20.0** — it never waits for any of these holding its grant, and never reads the source again while the apply
 waits; a repair refused its grant at its start behind an apply of its own queue likewise asks again once that apply's wait has ended), `deferred` (a load owns the query; asked again after the load's pass) or `abandoned` (healed by a whole
 rebuild). `started` is their sum, plus one while a repair runs.
 
@@ -998,7 +998,7 @@ the table, and create the query again over the new name.
 
 A **primary-key change** of the source — a key cleared, changed or gained through a schema apply — marks every result of the table stale and rebuilds it too, because a result's identity follows its source's. A `filter` whose source loses its key rebuilds key-less (rows are then identified by their content), and a key column the result lacks is added. A change that would leave a `topNPerGroup` result without a source key is **refused** with `MATERIALIZED_QUERY_NEEDS_SOURCE_KEY` (a `Failed` entry in a schema apply, whose `reason` starts with the code; the code has no HTTP status of its own): no retry satisfies it — drop the `topNPerGroup` queries first, or keep a primary key.
 
-**A source whose key does not name one row** (**MqConverge, next train**). A `filter`'s and a `topNPerGroup`'s result is keyed by its
+**A source whose key does not name one row**. A `filter`'s and a `topNPerGroup`'s result is keyed by its
 source's key only when that key names one row — a `strict` table ([PK indexing](pk-indexing.md)). Over a `recent` or `bestEffort`
 source the result has no key and identifies a row by its content, so a key the source holds twice (two bulk loads of it, a
 `bestEffort` insert, a copy sealed cold under `recent`) is two result rows, exactly as the source's own read returns them; an insert, a
@@ -1136,7 +1136,7 @@ Key implementation anchors:
    - New maintainer atomically replaces the old one.
    - MQ state transitions to `Ready`.
 5. Error handling:
-   - If the rebuild fails, state transitions to `Error`. A rebuild **refused memory** is the exception: the queries stay `Ready`, marked stale and deferred (**IngestAtSpeed S03, 0.1.40**; see 2.11c). (**MqConverge, next train**) So is a rebuild its caller cancels (an embedded `RefreshMaterializedQueryAsync(name, ct)`, a create's second build): each query goes back to the state it left.
+   - If the rebuild fails, state transitions to `Error`. A rebuild **refused memory** is the exception: the queries stay `Ready`, marked stale and deferred (**IngestAtSpeed S03, 0.1.40**; see 2.11c). So is a rebuild its caller cancels (an embedded `RefreshMaterializedQueryAsync(name, ct)`, a create's second build): each query goes back to the state it left.
    - The rebuild window is never left in `Rebuilding` on any code path.
 6. Observability:
    - `BulkLoadJobHandle.MqRebuildStatus` tracks rebuild state.
@@ -1266,7 +1266,7 @@ var latest = await client.QueryAsync(
 // Stats.RoutedTo names that result, and is null when the table answered
 ```
 
-Expected result: the query is created (`204`) and eventually `Ready`. (**MqConverge, next train**) A create whose first build outlasts the server's wait window (`Aouda:MaterializedQueries:CreateAwaitTimeout`, 20 s) answers `202` and builds on: `CreateAsync` returns `MaterializedQueryCreateOutcome.Building`, the query reads `Building` until it publishes, and `CreateAndWaitAsync(name, spec, …, timeout)` creates and waits for `Ready` (it throws `MaterializedQueryCreateFailedException` if the build ends in `Error`). The build runs on the server, so neither the request's timeout nor the client's cancellation stops it; a server's shutdown does, and the query is built at the next start. `CreateAsync(name, spec, window, currency)` takes the window and the
+Expected result: the query is created (`204`) and eventually `Ready`. A create whose first build outlasts the server's wait window (`Aouda:MaterializedQueries:CreateAwaitTimeout`, 20 s) answers `202` and builds on: `CreateAsync` returns `MaterializedQueryCreateOutcome.Building`, the query reads `Building` until it publishes, and `CreateAndWaitAsync(name, spec, …, timeout)` creates and waits for `Ready` (it throws `MaterializedQueryCreateFailedException` if the build ends in `Error`). The build runs on the server, so neither the request's timeout nor the client's cancellation stops it; a server's shutdown does, and the query is built at the next start. `CreateAsync(name, spec, window, currency)` takes the window and the
 currency as members of the create body; a spec the `Maintainable` restriction refuses is an `AoudaException` with its code and its path
 (`/spec/…`). The embedded engine's `CreateMaterializedQueryAsync(name, spec, …)` takes the same spec. There is no switch that turns routing
 off for a read; a routed answer is the table's answer.
@@ -1483,7 +1483,7 @@ const sub = client.query("latest_per_key").subscribe({
 
 Expected result: query and subscription both work through regular table APIs.
 
-Common mistake: the dedicated `client.materializedQueries.*` API is for lifecycle management (create/drop/list/status); reading result rows uses the normal query or subscribe path (`client.query(name)`; (**MemExact, next train**) `client.materializedQueries.query(name)`, which read it whole, is removed).
+Common mistake: the dedicated `client.materializedQueries.*` API is for lifecycle management (create/drop/list/status); reading result rows uses the normal query or subscribe path (`client.query(name)`; `client.materializedQueries.query(name)`, which read it whole, is removed).
 
 ### HTTP / protocol examples
 
@@ -1530,7 +1530,7 @@ GET /api/databases/shop/materialized-queries/latest_per_key
 DELETE /api/databases/shop/materialized-queries/latest_per_key
 ```
 
-**Read the result** — as the table it is, through `/query` (**MemExact, next train**: the route
+**Read the result** — as the table it is, through `/query` (since 0.20.0: the route
 `POST …/materialized-queries/{name}/query`, which answered the whole result in one body, is retired and answers `404`):
 
 ```http
@@ -1637,7 +1637,7 @@ The `mqRebuildStatus` field is returned in `GET /api/databases/appdb/bulk-load/{
 | Create a first-per-key or top-N MQ (ascending `pick` of one row; `pick` of `n`) | Same | Same | Same endpoint | Implemented | The kind is derived from the spec |
 | Declare MQs in schema file | `schema apply` of `materializedQueries` | `npx @aouda/client schema apply` (raw JSON) | `POST /schema/diff` and `/schema/apply` | Implemented (BL-174) | Name identity; omit map = unmanaged; `{}` drops all; replace is drop+create |
 | Generic create/drop/list/status | `CreateMaterializedQueryAsync(name, spec, …)`, `DropMaterializedQueryAsync`, `ListMaterializedQueriesAsync`, `GetMaterializedQueryStatusAsync` | `client.materializedQueries.create/drop/list/status` | `GET/POST/DELETE /api/databases/{db}/materialized-queries[/{name}]` | Implemented | Full TS + HTTP surface shipped in P16 |
-| Query MQ results | `QueryAsync(Query.From(queryName)…)` and `QueryMaterializedAsync(...)` | `client.query(queryName)…execute()` / `.pages()` | `POST /api/databases/{db}/query` (`from.table` = the name) | Implemented | A spec read of the result as a table, a page at a time ((**MemExact, next train**): the dedicated MQ query endpoint, which read the whole result, and `materializedQueries.query` are retired) |
+| Query MQ results | `QueryAsync(Query.From(queryName)…)` and `QueryMaterializedAsync(...)` | `client.query(queryName)…execute()` / `.pages()` | `POST /api/databases/{db}/query` (`from.table` = the name) | Implemented | A spec read of the result as a table, a page at a time (: the dedicated MQ query endpoint, which read the whole result, and `materializedQueries.query` are retired) |
 | Subscribe MQ results | `GetTable(queryName).SubscribeAsync()`, or `SubscribeAsync(spec)` | `client.query(queryName).subscribe(...)` | the table `subscribe` message with `spec` = `{database, from: {table: queryName}}` | Implemented | No MQ-specific target type; the spec is held to the `Live` restriction ([above](#subscribing-to-a-result)) |
 | Auto-routing base query to MQ | `QueryAsync(spec)` routes; `ClientQueryStats.RoutedTo` | `result.stats.routedTo` reports a route | `POST …/query` routes automatically; `stats.routedTo` (**ColumnarRead S18, 0.3.0**) | Partial | Routing logic is server-side engine behavior; no surface has a flag to bypass it, since routing never changes an answer. `…/query/count` is gone: a count is an aggregate of the spec |
 | Explain routing decision | `ExplainRoutingAsync(...)` | Missing | Missing | Partial | .NET diagnostic API only |
@@ -1661,14 +1661,13 @@ three times.
 
 **This is the recommended shape whenever you refresh by hand.**
 
-### Waiting for a refresh: wait for its `token` (**MqConverge, next train**) {#waiting-for-a-refresh}
+### Waiting for a refresh: wait for its `token` {#waiting-for-a-refresh}
 
 **Both `:refresh` forms return a `token`** — the database's position when the server accepted the refresh — and a query is
 **covered** for it once its result holds every change up to that position (its status's `coveredThrough` is at or past it, it is
 `Ready` and has no hole). Covered **stays** covered while no hole opens: a commit that arrives after the refresh does not undo it,
 and neither does a rebuild — a `:refresh` of a query that was already covered for a token leaves it covered for that token while the
-rebuild runs, since the result it had published stays the one that is read until the new one replaces it (**MqConverge CT1, next
-train**; before, a rebuild made the query covered for no token until it published). A first build, or the rebuild of a query in
+rebuild runs, since the result it had published stays the one that is read until the new one replaces it (since 0.20.0; before, a rebuild made the query covered for no token until it published). A first build, or the rebuild of a query in
 `Error`, has no published result and covers no token until it is `Ready`.
 Two things make a query covered for **no** token until they settle: a hole, and a bulk load into one of its sources (or into the
 source of a query it is built on) that has committed and whose rows are not yet in the result. A hole leaves `coveredThrough` where
@@ -1676,7 +1675,7 @@ it is; a load's commit lowers it below the load's position, so the load's own to
 A query over another query's result is covered only for what its upstream has applied: while the upstream rebuilds (a `:refresh`
 of it, say) or holds a hole, the query above it keeps its `coveredThrough` and is covered for no newer token until the upstream
 publishes and the query applies what the publish wrote.
-**A `currency: "rebuild"` query is the exception to "stays covered"** (**MqConverge CT1, next train**): every commit to its source opens
+**A `currency: "rebuild"` query is the exception to "stays covered"**: every commit to its source opens
 a hole (it is never maintained from the commit), so it is covered for no token from that commit until a rebuild that no commit
 interrupted publishes. Under steady writes that is never, or only for the moment between a publish and the next commit: waiting for its
 refresh's token (`?atLeast=`, `"await": true`, `WaitUntilCoveredAsync` / `waitUntilCovered`) ends only once its writers pause. Wait for a
@@ -1700,12 +1699,12 @@ TypeScript client's `waitUntilCovered(names, token)` are the same loop.
 **Covered is not "the rebuild finished".** Covered says the result holds every change up to the token, and a query that already
 covered the token when you refreshed it stays covered while its rebuild runs (above), so the list says `covered: true` — and a `202`
 can come with every query covered — before that rebuild has published. To know your refresh itself is done, follow its own id
-(**MqConverge, next train**): both `:refresh` forms answer a `refreshId`, and each query's status lists its recent refreshes by id
+: both `:refresh` forms answer a `refreshId`, and each query's status lists its recent refreshes by id
 (`refreshes`: `pending`, then `complete`, `failed` with that refresh's own failure, or `refused`). Wait until your record is `complete`
 and the query is `covered: true` — or send `"await": true` and take its `200`. `RefreshAndWaitAsync` (C#) waits so; `refreshAndWait`
-(TypeScript) waits so too (**MqConverge, next train**).
+(TypeScript) waits so too.
 
-**A query you refresh out of `Error` reads `Error` until its rebuild starts** (**MqConverge, next train**). `:refresh` is the way out
+**A query you refresh out of `Error` reads `Error` until its rebuild starts**. `:refresh` is the way out
 of `Error`, but its rebuild can wait — behind a rebuild of the same source table, or behind a pooled refresh's earlier source tables —
 and until it starts the status still says `state` `3` with the old `errorMessage`. Beside it your refresh's record says `pending`:
 that `Error` is not your refresh's outcome, so keep waiting. Once your record has ended it says what happened — `failed` with **your**
@@ -1741,8 +1740,8 @@ again. A table you keep loading into stays on `auto`, since each refresh reads t
 call, write with `InsertMany` rather than bulk load; from about 10 000 rows per job, bulk load. The numbers and the reasoning are in
 [Bulk load — loading a lot of data into tables with queries](bulk-load.md#loading-a-lot-of-data-into-tables-with-queries).
 A refresh, single or pooled, runs under the memory governor (since 0.3.0): it takes its workers' grants before it starts
-(**MqConverge, next train**: each holds its worker's fold and its scan's decode buffers, and the text the scan decodes is charged
-beside them while the scan runs), spills the groups that do not fit them to partition files (**MqConverge, next train**: a batch
+(since 0.20.0: each holds its worker's fold and its scan's decode buffers, and the text the scan decodes is charged
+beside them while the scan runs), spills the groups that do not fit them to partition files (since 0.20.0: a batch
 build's), and is refused `503` with `Retry-After` — its queries left readable and behind — when memory is short.
 
 ### What a `Skip` load leaves behind
@@ -1856,7 +1855,7 @@ materialized-query memory while it streams.
 
 The wave's reservation is made **before** it folds, from what the earlier waves measured; a refusal shrinks that wave before it folds (down to a sixteenth, which still runs), and what the fold holds beyond its reservation is charged after it. A result whose key map the budget refuses is still written at full speed: the pass reads the result's cold segments once per wave, and a refused key-map load is retried only after the memory ledger is resampled (about every 10 s).
 
-(**MemExact, next train**) A wave's fold is on pages the memory budget admitted, and is counted as the wave's own — its pages
+ A wave's fold is on pages the memory budget admitted, and is counted as the wave's own — its pages
 and its strings — while its queries are written, whatever else holds memory of the same kind. The smallest wave (one segment)
 waits for a grant instead of folding past its room: at most 30 s, then the pass's queries are deferred by name and rebuilt.
 Until a wave has measured what its rows fold into, the grant it waits for may be as small as the grant floor — the first
@@ -1922,7 +1921,7 @@ siblings succeeded. Check the `results` list rather than relying on the status c
 release review, 0.3.0**). When the server refuses a rebuild for memory, WAL capacity or a
 full heap (`MEMORY_BUDGET_EXCEEDED` or `WAL_CAPACITY_EXCEEDED`), on this route and on
 `{name}:refresh`, the refused query is not in `Error`: it stays readable with the result it had,
-is reported stale, and its rebuild is requeued for when there is room (**MqConverge, next train**: a rebuild that can never fit
+is reported stale, and its rebuild is requeued for when there is room (since 0.20.0: a rebuild that can never fit
 is `400 STATEMENT_TOO_LARGE` and the query is in `Error` with the reason, not requeued). The `503` tells you the
 refresh you asked for did not happen; retry after the `Retry-After` interval. A refusal anywhere in
 the request answers the whole request with `503`, even if other queries in it were rebuilt, because
@@ -1955,7 +1954,7 @@ aouda mq refresh EquityTradeOhlc1M,EquityTradeOhlc1H --await
 aouda mq refresh EquityTradeOhlc1M --await     # one name: the single-query route, as before
 ```
 
-`--json` prints per-name outcomes. The command exits non-zero if any query ended in `Error` — (**MqConverge, next train**) the
+`--json` prints per-name outcomes. The command exits non-zero if any query ended in `Error` — the
 one-name form too: its `complete` is checked against the query's status, and a refresh that ended in `Error` is a failure (`--json`
 adds `state` and `error`).
 
@@ -1966,13 +1965,13 @@ adds `state` and `error`).
 A scan-fed rebuild — `:refresh`, restart restore, or a schema-change rebuild — reads the **whole
 source table**, not just rows added since the last build.
 
-(**MqConverge, next train**) **Every rebuild is a batch build** ([§2.3.1](#where-a-materialized-querys-result-lives)), and its
+ **Every rebuild is a batch build** ([§2.3.1](#where-a-materialized-querys-result-lives)), and its
 memory does not grow with the result: each of its workers holds a fixed share (4 MB at most, less under a small budget), and the
-groups that do not fit a worker go to partition files in the database's spill directory (**MemExact, next train**: `tmp/spill` or
+groups that do not fit a worker go to partition files in the database's spill directory (since 0.20.0: `tmp/spill` or
 `Aouda:Spill:Directories`, as a query's; before, `tmp/batchfold/`), removed when the build ends. The
 first one or two workers may be drawn from the maintenance reserve, which holds two workers from a 128 MB share and one from 64 MB;
 with no room for the first, the rebuild is refused before it starts and requeued, as any rebuild is, and without room for a second
-it runs on one. (**MqConverge, next train**) That requeue waits for the first worker the way the worker itself asks: from the
+it runs on one. That requeue waits for the first worker the way the worker itself asks: from the
 ordinary room **or** the maintenance reserve, so it runs as soon as a running build returns a worker, even while foreground work
 holds the rest of the budget; refused at that worker again, it asks for the same worker again, not twice as much. The rebuild after
 a restart waits the same way before it starts. Either also waits for a small amount of ordinary memory beside that worker (64 KB), for
@@ -1982,22 +1981,22 @@ the remedy (raise the database's share). A `topNPerGroup`'s workers hold up to `
 holds more than that share.
 
 **High group cardinality costs disk and time, not memory**: a 1-minute-bucket rollup over years of ticks has one group per
-minute per symbol, and its groups pass through the partition files once — and, where a partition holds more groups than a worker merges at once, through its sorted runs once more (a few times for a very large one), merged in key order (**MqConverge, next train**). An hourly or daily rollup over the same data is 60× or
+minute per symbol, and its groups pass through the partition files once — and, where a partition holds more groups than a worker merges at once, through its sorted runs once more (a few times for a very large one), merged in key order. An hourly or daily rollup over the same data is 60× or
 1440× smaller.
 
-(**MemExact, next train**) **A worker's share is a limit the memory pool keeps, not a promise.** A worker's group tables are pool
+ **A worker's share is a limit the memory pool keeps, not a promise.** A worker's group tables are pool
 pages on its own account, `fold.worker.<i>`, under its grant's account in `GET /api/server/memory/accounts`; the account's limit is the
 worker's share less what the worker holds beside its tables (its part of the finished rows waiting for the writer — pages of its own
-account beside it, `fold.worker.<i>.output` (**MemExact, next train**) — its spill files' buffers, the rows it is folding), and its pages
+account beside it, `fold.worker.<i>.output` — its spill files' buffers, the rows it is folding), and its pages
 count inside the grant once. When the account has no page left for the groups a worker
 is about to fold, the worker writes its groups out to its spill files there and goes on — it never holds more than its share; a table
 that cannot take one batch's groups even empty has the worker write out its other tables too, their pages given back. If even then it
 cannot, the rebuild is refused for memory and requeued, resuming from its last checkpoint on fewer
 workers, as any rebuild refused for capacity is. String values and group keys and a carried array column's cells are still held
-outside the pages; a `topNPerGroup`'s kept rows are pages of the worker's account (**MemExact, next train**), taken as rows are offered
+outside the pages; a `topNPerGroup`'s kept rows are pages of the worker's account, taken as rows are offered
 and never refused — but they count on the account, so a worker whose kept rows fill its share writes its groups out sooner.
 
-### Removed with the in-memory build (**MqConverge, next train**)
+### Removed with the in-memory build
 
 Until this release a query over another query's windowed result, a query that selected an array column and a grouping of more
 than 64 parts were rebuilt by an older build that held one entry per group in a growing grant, split its groups into partitions
@@ -2028,15 +2027,14 @@ table's pass has not yet run (it was `mqPublishBacklog` on `GET /api/server/metr
 
 ---
 
-### Why it ran, how far it is, and whether it loops (**MqConverge, next train**) {#rebuild-loop}
+### Why it ran, how far it is, and whether it loops {#rebuild-loop}
 
 Each query's status says what its whole rebuilds were for and where the one running is:
 
 - **`rebuilds`** — every whole rebuild since the server started, by cause (`byCause`: `create`, `refresh`, `skipLoad`, `restart`,
   `requeue`, `definition`, `lostResult`, … — the full list is in the [HTTP reference](../reference/http-api.md)), `inLast30Minutes`,
   and `restartsFromRowZero` (a rebuild whose resume point no longer held — a segment it had read changed or was compacted, among the
-  cases in [§2.3.1](#where-a-materialized-querys-result-lives) — read again from the first row: one rebuild, not two; **MqConverge,
-  next train**: a batch build's resume point, counted when it had read anything). A rebuild that heals a hole is named for the hole, so a `:refresh` after a `"skip"` load counts `skipLoad`, not `refresh`.
+  cases in [§2.3.1](#where-a-materialized-querys-result-lives) — read again from the first row: one rebuild, not two; **0.20.0**: a batch build's resume point, counted when it had read anything). A rebuild that heals a hole is named for the hole, so a `:refresh` after a `"skip"` load counts `skipLoad`, not `refresh`.
 - **`lastRebuild`** — the last one's `cause`, `startedUtc` and `publishedUtc`.
 - **`rebuildProgress`** — the rows read over the rows the rebuild estimated it would read, before it began, from the source's statistics
   (its window or filter applied, so a windowed query's 100 % is its window, not the table; the estimate reads no row, so a row group the
@@ -2047,7 +2045,7 @@ Each query's status says what its whole rebuilds were for and where the one runn
   with an unwindowed one (see [2.11d](#amplification)). A windowed query rebuilt alone reads its window: a 35-day query over 120 days
   of source reads about 35 days of rows.
 
-(**MqConverge, next train**) **One scan of a source at a time, for every whole rebuild over it.** Every whole rebuild — a `:refresh`
+ **One scan of a source at a time, for every whole rebuild over it.** Every whole rebuild — a `:refresh`
 (single or [pooled](#211a-refreshing-several-queries-at-once-pooled-refresh)), a rebuild refused for capacity and retried, the restart's
 rebuild after an open, a load's [deferred pass](#deferred-loads), a hole's heal, the `rebuild`-currency coordinator — joins its source's
 next scan. While one scan of a source runs, every whole rebuild asked for a query over it waits, and the next scan rebuilds them all
@@ -2057,30 +2055,29 @@ tables of one source at once). Each query is still counted under its own cause i
 `:refresh` is a `requeue`), and a `:refresh` that joins a scan still answers its own query's capacity refusal (`503`), not another's.
 Cancelling a `:refresh` stops its wait, not the scan, which other callers share — unless the refresh started that scan itself (its source
 idle) and runs it under its own cancellation, as an embedded caller of `RefreshMaterializedQueryAsync(name, ct)` and a create's second
-build do: then the cancellation stops the scan. (**MqConverge, next train**) Each query that scan was rebuilding is left as it was before it
+build do: then the cancellation stops the scan. Each query that scan was rebuilding is left as it was before it
 began — its previous result still served, its holes its heal's (a query that was in `Error` stays in `Error` with its own message, its
 `:refresh`'s) — and a commit that landed while it ran, which the scan held for the result it did not publish, is a hole that heal brings
 in; the query is not current for that commit meanwhile. Before, each was left in `Error`, and nothing rebuilt it. A create whose second
 build is cancelled returns — or whose wait for the source's next scan is, when the source was busy: its query exists, built and
-published, stale until that heal or that scan. (**MqConverge, next train**) An embedded create cancelled **before** its first build published leaves nothing: the query is dropped, its result table with it, and the same create again works — before, it was left in `Error` and the retry was refused "already exists". A create over HTTP runs its first build with no cancellation once the query is registered (it answers `202` if the build outlasts its window). (**MqConverge, next train**) The engine's close (`DisposeAsync`, or a database's detach) ends every create still in its first build, an embedded caller's as well as a server's, and returns only once it has ended: the create throws `OperationCanceledException` and the query is built at the next open. Before, an embedded create whose caller never cancelled kept building after the close had returned and published into the closed engine. The HTTP `:refresh` routes run with no cancellation. **What a group's scan publishes, and when:** one scan
+published, stale until that heal or that scan. An embedded create cancelled **before** its first build published leaves nothing: the query is dropped, its result table with it, and the same create again works — before, it was left in `Error` and the retry was refused "already exists". A create over HTTP runs its first build with no cancellation once the query is registered (it answers `202` if the build outlasts its window). The engine's close (`DisposeAsync`, or a database's detach) ends every create still in its first build, an embedded caller's as well as a server's, and returns only once it has ended: the create throws `OperationCanceledException` and the query is built at the next open. Before, an embedded create whose caller never cancelled kept building after the close had returned and published into the closed engine. The HTTP `:refresh` routes run with no cancellation. **What a group's scan publishes, and when:** one scan
 feeds every query of the group, and each query is published once its own result is written, one after another; each is current at the
 scan's snapshot, plus the commits that landed while it ran, which were held and are applied to the new result once, at its publish. A
-commit during the scan does not restart it. (**MqConverge, next train**) A load's deferred pass that finds its queries in a scan already
+commit during the scan does not restart it. A load's deferred pass that finds its queries in a scan already
 running waits for that scan rather than queuing another behind it, and a load the scan did not read — one that committed after its
 snapshot — is folded into the published result by the table's next pass, not read by a second scan of the source (until then the
-pass queued a second whole scan of the source, and a load that committed during a scan sent its queries to one). (**MqConverge, next
-train**) The same holds when the scan was a hole's heal: its publish waits for the load it did not read, but heals the holes it did,
+pass queued a second whole scan of the source, and a load that committed during a scan sent its queries to one). The same holds when the scan was a hole's heal: its publish waits for the load it did not read, but heals the holes it did,
 and a load recorded while it runs owes no second scan for the hole that scan heals (until then such a query was read whole again by the
 next pass, and a key hole the scan had read was repaired again after it).
 
 **Three whole rebuilds of one query in thirty minutes that the engine started on its own is a loop.** It writes a `Warning` line
 (below, 2.13) and the `materializedQueries` component of `GET /health/detailed` reads `degraded`, naming the query, until the thirty
 minutes pass with fewer. A rebuild a client asked for — a `create`, a `:refresh` of a query that owed nothing, the `:refresh` after a
-`Skip` load (causes `create`, `refresh`, `skipLoad`) — does not count (**MqConverge, next train**; before, every start counted, so a
+`Skip` load (causes `create`, `refresh`, `skipLoad`) — does not count (since 0.20.0; before, every start counted, so a
 migration's create, `Skip` load refresh and check refresh read as a loop): it is still counted under its cause in `rebuilds.byCause`
 and in `rebuilds.inLast30Minutes`. A `:refresh` that heals a hole counts under the hole's cause, so it is the engine's own. A rebuild that resumes from its resume point (a build refused for capacity and retried,
 [§2.3.1](#where-a-materialized-querys-result-lives)) does not, and is not in `rebuilds.inLast30Minutes`: it reads only what it had not
-read, not the source again (**MqConverge, next train**; it is still counted under its cause in `rebuilds.byCause`). One whose resume point turns out not to hold when the build begins (`restartsFromRowZero`) reads its source from the first row, and counts. The numbers are fixed (no setting): a query rebuilt that often is reading its whole source again and
+read, not the source again (since 0.20.0; it is still counted under its cause in `rebuilds.byCause`). One whose resume point turns out not to hold when the build begins (`restartsFromRowZero`) reads its source from the first row, and counts. The numbers are fixed (no setting): a query rebuilt that often is reading its whole source again and
 again, and `rebuilds.byCause` says what keeps causing it.
 
 ## 2.11c When a query lands in `Error`
@@ -2088,7 +2085,7 @@ again, and `rebuilds.byCause` says what keeps causing it.
 `GET /api/databases/{db}/materialized-queries/{name}` returns the reason in `errorMessage`.
 
 (**WorkloadCore S12, 0.3.0**) **A query no longer lands in `Error` because its build outgrew its memory** — the build
-partitions and spills instead (2.11b; **MqConverge, next train**: a batch build's workers hold a fixed share and spill to partition files). The `Error` this section used to describe ("…was retired from its rebuild because the
+partitions and spills instead (2.11b; **0.20.0**: a batch build's workers hold a fixed share and spill to partition files). The `Error` this section used to describe ("…was retired from its rebuild because the
 build exceeded its memory budget…", with the `ReservationCeilingBytes` key to raise) is gone with that key. A rebuild refused
 memory before it starts is deferred, below; what reaches `Error` is a failure that is not about memory.
 
@@ -2119,7 +2116,7 @@ log to fall back under `T26` before it runs again, and does not double its memor
 refused this way (memory or WAL) succeeds: the definition is durable, so the query exists behind and is built once there is
 room — it used to answer `503` and leave the query in `Error`, so the retry was refused as "already exists".
 
-(**MqConverge, next train**) **A rebuild refused memory to load its source's hot segments is behind and requeued, never
+ **A rebuild refused memory to load its source's hot segments is behind and requeued, never
 `Error`.** The first access to a table since the server started loads its hot segments, under the memory budget. A rebuild
 refused that memory used to put the query in `Error`, with "hot segment(s) of table N could not be loaded". It is now a capacity
 refusal like any other: the query stays readable and behind, and its rebuild runs again once there is room. A refusal by the
@@ -2134,7 +2131,7 @@ A result's ordinary
 `MaxWalBytes`, so a result that is behind at a full WAL catches up by its apply, checkpoints, and releases the WAL it was pinning,
 without a rebuild; only a rebuild still waits.
 
-(**MqConverge, next train**) **An apply waits for a full log and for memory; it is not refused.** If the log is at `MaxWalBytes`
+ **An apply waits for a full log and for memory; it is not refused.** If the log is at `MaxWalBytes`
 when an apply is about to write, the apply waits, without holding its query's lock, until the log is back under `T26`, then
 applies; the query is not marked stale. An apply's memory is one grant that covers its batch and the result rows it reads back,
 asked before it takes the query's lock; it waits for that grant rather than being refused (see
@@ -2153,12 +2150,12 @@ lowest work class (`Maintenance`) for a grant of the room its refusal lacked, an
 Refused again, it asks for twice as much; once the ask exceeds the governed budget it stops, and the query stays behind (stale,
 readable) for a `:refresh` or a larger budget, with the reason in the log. So it is retried only when the room exists, at most
 log₂(budget ÷ floor) times, never from row 0 on a schedule. A requeued rebuild that waits past a sampling tick logs why once a minute (no room, higher-priority work ahead, the WAL, or no rebuild slot).
-(**MqConverge, next train**) Once a whole rebuild of the query has published since the refusal (the retry's own, or one that published
+ Once a whole rebuild of the query has published since the refusal (the retry's own, or one that published
 while it waited, such as a `:refresh`), the retry ends: a hole that opened after that rebuild's snapshot (an apply of the commits held
 during it that failed, or that could not be applied exactly) is healed as any other hole, a group's hole by a repair of its groups, not by
 the retry rebuilding the whole query again.
 
-(**MqConverge, next train**) **A refused rebuild waits for what refused it.** The retry above waited for a grant of governed room
+ **A refused rebuild waits for what refused it.** The retry above waited for a grant of governed room
 whatever had refused the rebuild, so a rebuild refused by something a grant cannot fix was served at once and refused again. Now
 it waits on the resource that refused it: a refusal for **room** waits in the grant queue as above; a refusal by the **managed
 heap** (the process ran out of memory while the budget had room) waits until the heap is back under the memory broker's line
@@ -2169,36 +2166,35 @@ resource. Each time the same rebuild is refused again, what it waits for doubles
 read path's ceiling, or the grant — and once that is more than the resource could ever give (the largest grant, or the whole
 `T15`, or the heap's room — below), the query is left stale and readable, counted as abandoned, until a `:refresh` rebuilds it (an
 insert into its source does not: a stale query applies every update as a current one does, and an applied update asks for no rebuild). The largest grant is read at the budget's ceiling with no measured GC overhead, not as the overhead holds the
-budget down for a moment (**MqConverge `GB1`, next train**; before, a heap ask over the lowered budget was abandoned while the
+budget down for a moment (since 0.20.0; before, a heap ask over the lowered budget was abandoned while the
 overhead was high, and nothing asked for the query again). A heap refusal that itself asked more than the heap's room could ever be on this server — the broker's line at the
 heap limit the server bound (80 % of it live, 90 % committed or the GC's working room below the limit), with nothing live — is
-**`Error`** at once with the reason; it waited for ever before (**MqConverge, next train**). A moment when the room is smaller — the
+**`Error`** at once with the reason; it waited for ever before. A moment when the room is smaller — the
 limit as the native reserve lowered it, or the limit less the GC overhead measured at the last compacting collections — is a **wait**,
 never `Error`: the requeue says what it waits for and is served when the limit or the overhead moves back. Until `GB1` that moving
 reading was the bound, and at a 768 MiB ceiling four queries went to `Error` when it dipped under their 64 MiB for a moment
-(**MqConverge `GB1`, next train**). Two of the figures that wait reads come only from the GC's **compacting** full collections —
+. Two of the figures that wait reads come only from the GC's **compacting** full collections —
 the bytes it kept committed after the last one, and the overhead measured over the last twelve — and an idle server may have none
 for an hour, so the wait never ended though the live heap had room (at a 768 MiB ceiling eight requeues waited 20 minutes and more
-each, on free memory the GC kept committed). A requeue — or a failed apply's wait to be rebuilt whole (**MqConverge `HD1`, next train**) — that has waited a minute on those figures, with the live heap leaving room
+each, on free memory the GC kept committed). A requeue — or a failed apply's wait to be rebuilt whole — that has waited a minute on those figures, with the live heap leaving room
 for what it asks under both of those lines (so that a collection, which gives back no more than what is not live, could serve it),
 now asks for **one compacting collection** — at most one a minute for the whole server — and reads them again; the server
 logs each one it forces (`heap wait: forced one compacting collection …`). None is forced while the GC's committed bytes leave
 less than its working room below the heap limit (or the runtime has just refused a lower limit, counting more than it reports), where
 a forced collection can crash the runtime: there, and so on a server below
 the [minimum ceiling](sizing.md) for its load, the wait lasts until the GC gives that memory back on its own, and the requeue's
-log line says no collection was forced and why (**MqConverge `GC1`, next train**). A batch build that ran out of heap asks what it held — its workers'
+log line says no collection was forced and why. A batch build that ran out of heap asks what it held — its workers'
 grants, or, when more, what its workers' state and its finished rows held, measured from their arrays — never what the whole heap
 grew by while it ran (other work's allocations are not its own: a load beside it no longer makes it ask more and give up sooner), and
-never more than the heap's room, since its next attempt runs on at most half the workers (**MqConverge, next train**). A rebuild that **can never fit** — its memory floor is larger than any grant the database's (or the server's) budget
+never more than the heap's room, since its next attempt runs on at most half the workers. A rebuild that **can never fit** — its memory floor is larger than any grant the database's (or the server's) budget
 could hold, the `STATEMENT_TOO_LARGE` case — is no longer retried and then left stale: the query goes to **`Error`** with the
 reason, and a `:refresh` once the budget or the rebuild's settings change clears it. An apply that ran out of heap has the
 groups it was writing repaired at once, by reading them: the repair asks for its own memory, which waits while the heap has no
 room, so nothing is rebuilt from row 0 into the same heap. Only a hole that has to be rebuilt whole (a query whose groups cannot
 be repaired, or whose repair ran out of heap too) waits for the heap to recover first, and that wait asks for the same one compacting collection as a requeued rebuild
-does, so it ends on an idle heap; while it waits, any hole of the query that can be repaired is repaired (**MqConverge `HD1`, next
-train**).
+does, so it ends on an idle heap; while it waits, any hole of the query that can be repaired is repaired.
 
-(**MqConverge, next train**) **Maintenance does not meet the read path's ceiling.** A deferred pass reads the rows it folds
+ **Maintenance does not meet the read path's ceiling.** A deferred pass reads the rows it folds
 into inside its own memory grant, as an apply does, so its reads are charged to the grant and never refused part-way. A
 rebuild's writes into its new result are covered by the rebuild's grant and are not refused part-way through the build, and a
 rebuild's scan, when another query's apply is waiting for memory, lets it go first (it releases what its sinks do not need) and
@@ -2221,10 +2217,10 @@ adds exactly its own rows and does not repair that. It therefore **no longer cle
 Before this release it did, and the query then read as current while missing whole loads. Only a
 rebuild that scans the source table clears it: `:refresh`, a fallback rebuild, or the automatic retry
 of a deferred query (**WorkloadCore S10, 0.3.0**: the requeued rebuild, served when the memory budget has room) — or, for a hole of some
-groups such as a failed apply's, a repair that reads those groups from the source (**MqConverge, next train**). If a query stays stale after a load, that is the reason, and `:refresh` (pooled
+groups such as a failed apply's, a repair that reads those groups from the source. If a query stays stale after a load, that is the reason, and `:refresh` (pooled
 with `staleOnly`) is the remedy.
 
-A query whose maintenance **failed to apply** a change is healed by the engine, not left for `:refresh`. (**MqConverge, next train**) The groups its batch touched are repaired by reading them, or the query is rebuilt whole when a repair cannot serve them; an apply is not refused for memory or the log (it waits for them), and one the managed heap gave out in has its groups repaired at once, behind a grant the heap is held to — only a hole that a whole rebuild must heal waits for the heap to recover. Before, a memory or WAL refusal waited for room as a refused rebuild does, and any other failure was rebuilt whole at once. A whole rebuild that publishes but cannot clear a hole recorded under it is followed by that hole's heal — a repair of its groups when it is one, else another whole rebuild, a bounded number of times; a query still stale after them logs "still stale after N rebuild attempt(s)" and needs a `:refresh`.
+A query whose maintenance **failed to apply** a change is healed by the engine, not left for `:refresh`. The groups its batch touched are repaired by reading them, or the query is rebuilt whole when a repair cannot serve them; an apply is not refused for memory or the log (it waits for them), and one the managed heap gave out in has its groups repaired at once, behind a grant the heap is held to — only a hole that a whole rebuild must heal waits for the heap to recover. Before, a memory or WAL refusal waited for room as a refused rebuild does, and any other failure was rebuilt whole at once. A whole rebuild that publishes but cannot clear a hole recorded under it is followed by that hole's heal — a repair of its groups when it is one, else another whole rebuild, a bounded number of times; a query still stale after them logs "still stale after N rebuild attempt(s)" and needs a `:refresh`.
 
 ## 2.11d What a query costs to maintain: the `amplification` object {#amplification}
 
@@ -2268,7 +2264,7 @@ actually run in, and the shape the remaining cost is worst on.
 | `applies` | Calls into the result applier — the batch count, not the row count |
 | `resultRowsUpserted` / `resultRowsDeleted` | Result rows physically written or removed by maintenance |
 | `rebuildSourceRowsScanned` / `rebuildResultRowsWritten` | The same, for a **rebuild** rather than incremental maintenance |
-| `rebuildSourceRowsInWindow` | (**MqConverge, next train**) The source rows its rebuilds **kept**: those inside its window, every row without one. Queries rebuilt together share one scan, and each is credited the whole scan's rows in `rebuildSourceRowsScanned`; this is what the query needed of it |
+| `rebuildSourceRowsInWindow` | The source rows its rebuilds **kept**: those inside its window, every row without one. Queries rebuilt together share one scan, and each is credited the whole scan's rows in `rebuildSourceRowsScanned`; this is what the query needed of it |
 | `sourceColumnsDecoded` | Source column *values* materialised on this query's behalf — rows scanned × the width the scan actually decodes |
 | `sourceColumnsDeclared` | Column values the query's **declaration** says it needs, over the same rows |
 | `resultRowsWritten` | Every result row this query caused to be written, maintenance **and** rebuild |
@@ -2422,7 +2418,7 @@ one result (a windowed result read through `/query` is read whole, with the read
 
 1. **At or after `H`, from the result table.** The read carries `window column ≥ H` (its snapshot's `H`), so a group still
    stored below it — built before the horizon last moved, waiting for expiry — is never returned.
-2. **Below `H`, computed from the source** by the same batch fold a rebuild of the query runs (**MqConverge, next train**: it was
+2. **Below `H`, computed from the source** by the same batch fold a rebuild of the query runs (since 0.20.0: it was
    the query's group accumulator), so a computed group is the group a rebuild would have stored. The read's predicate is pushed to the source through the bucket (`Minute >= a` becomes `Ts >= a`
    rounded up to the minute; a ticker condition carries over), so one series' day below `H` reads that series' day. A
    condition on an aggregate output (`close > 100`) is applied to the computed groups. A read whose time bound lies at or
@@ -2434,20 +2430,20 @@ What it costs is the caller's question, and visible:
   computation folded (those the read's predicate, pushed to the source, selected — not every row its scan decoded); it is absent
   when nothing was computed.
 - **A read with no time bound computes the whole history below `H`** — it asked for everything.
-- **The computed groups are charged to the read's memory budget.** (**MqConverge, next train**) The read is charged for everything a
+- **The computed groups are charged to the read's memory budget.** The read is charged for everything a
   piece holds at once: the fold's fixed working memory (a few MB at most, its scan's decode buffers among them, and no more than a
   quarter of the piece's share unless the query's plan needs more; past it the fold spills to temporary files), the text the piece's
   scan decodes beyond those buffers, as it decodes it, the piece's groups as they are written, and the copy the read scans. Before, the fold's state
   was charged but its groups were then written a second time into an uncharged copy, and at 100 million rows that copy ran the
-  server out of heap. (**MqConverge, next train**) The part is computed from **one** scan of a pinned view of the source, however
+  server out of heap. The part is computed from **one** scan of a pinned view of the source, however
   long its history, folded as a rebuild folds it (a segment that holds its series' rows in time order is grouped as it is read, and a
-  segment larger than one piece is read a row group at a time, a piece handed between two (**MqConverge, next train**): a segment of
+  segment larger than one piece is read a row group at a time, a piece handed between two: a segment of
   many series no longer goes to temporary files whole, and a segment whose every row is at or above `H` — a live trickle's, flushed —
   no longer stops the others from being grouped; nor, once it ages below `H`, do such small segments of many series' rows, however
   many a live trickle has left there: the read first notes their groups in a compact filter (about 10 bits a group, within a quarter of
   the read's share and charged to it — millions of rows at a read's share), groups the other segments as it reads them, and sends
   only the groups the filter may hold — the small segments' own, and about one in a hundred others — to temporary files, to be merged
-  with the small segments' rows (**MqConverge, next train**); rows in no such order, a row group whose groups alone outgrow a piece,
+  with the small segments' rows; rows in no such order, a row group whose groups alone outgrow a piece,
   and every segment of a source whose small segments below `H` hold more rows than that filter — until a merge folds them — go to
   temporary files past the fold's working memory and are merged), and
   handed to the read **in pieces** as its groups are finished — each scanned into the read's result and let go before the next, a
@@ -2457,23 +2453,22 @@ What it costs is the caller's question, and visible:
   read the whole source again, and the minute candles' history of 22 million rows took 20 minutes to read. Only a read ordered by the
   window column with a `LIMIT` (below) still cuts by time. A single bucket that alone outgrows the read's ceiling is refused
   `400 STATEMENT_TOO_LARGE` with no `Retry-After`, as a stored read of that size is; one refused only because other work holds the
-  memory is `503` + `Retry-After` ([sizing](sizing.md#windowed-results)). (**MqConverge, next train**) The rows the read gathers
+  memory is `503` + `Retry-After` ([sizing](sizing.md#windowed-results)). The rows the read gathers
   from the pieces are charged as they are gathered, beside the piece it holds: a read of the whole history that cannot fit its
   ceiling is refused the same way part-way through its pieces, where it used to gather them uncharged and, at 200 million rows on a
   1.5 GiB server, run the server out of heap. Page such a read with `orderBy` on the window column and a `limit`.
-  (**MqConverge, next train**) What else the read keeps while a piece is folded — a `distinct` read's set of values, a group's or an
+  What else the read keeps while a piece is folded — a `distinct` read's set of values, a group's or an
   aggregate's running state, the rows of a page — is charged beside the piece, and a piece is cut to half of what is left
-  beside it, so the read is held to one ceiling for everything at once (embedded reads too, outside a request). (**MemExact, next
-  train**) The materialized-query endpoint that read a result whole (`POST …/materialized-queries/{name}/query`) is retired (`404`):
+  beside it, so the read is held to one ceiling for everything at once (embedded reads too, outside a request). The materialized-query endpoint that read a result whole (`POST …/materialized-queries/{name}/query`) is retired (`404`):
   read the result as a table, page by page with its cursor; a client's whole read is held to its byte bound and refused
   `RESULT_TOO_LARGE` past it, never cut.
-  (**MqConverge, next train**) The same holds for a whole read of an unwindowed result: its rows are charged as they are gathered, and
+  The same holds for a whole read of an unwindowed result: its rows are charged as they are gathered, and
   the answer's arrays before they are built from them (the build holds the gathered rows and each built column at once), so a result
   that cannot fit is refused part-way, `400 STATEMENT_TOO_LARGE`. Before, such a read gathered its rows uncharged, and at 200 million rows
   on a 1.5 GiB server the read of a day-candle result ran the server out of heap building its answer (`503`).
 - **A read ordered by the window column with a `LIMIT`** (a keyset page) computes only the pieces it needs, in its own
   direction: bucket-aligned ranges of the source's time, each a scan of its own. An unordered `LIMIT` that the stored part satisfies computes nothing.
-- (**MemExact, next train**) **A page after the first** (`after`) computes from its cursor's first key on when that key is the
+- **A page after the first** (`after`) computes from its cursor's first key on when that key is the
   window's time bucket or a column the query groups by (not a decimal or a float): the groups before it are not folded again. **A page ordered by the result's key** — what a client that streams a result asks for — whose first
   column is an integer group column (`SecurityId`) computes the groups of its page: pieces of that column from the cursor, one
   value wide and doubling, stopping once the page is full. It does so where the source's statistics keep that column apart (a
@@ -2697,7 +2692,7 @@ Steps:
 3. Insert/update source-table rows.
 4. Ensure maintainer updates are flushed (`FlushSubscriptionsAsync` in .NET integration path). It returns only once the updates it
    waited for are applied (or recorded stale); a cancelled token, or an engine that is closing, makes it throw instead of returning
-   with an update still in flight (**MqConverge, next train**).
+   with an update still in flight.
 
 Expected checks:
 - Subscriber receives snapshot then incremental changes.
@@ -2744,7 +2739,7 @@ is the shape of "the latest curve per curve id" (the `LatestCurve` entry has the
   rows by every column. Give the table a key, or leave the array out of `select`.
 - **The values survive** the build, incremental maintenance, a rebuild and a restart, bit for bit.
 - **Reading it.** `POST …/query` with `from.table` set to the result reads it as a table, and its `types` name every column
-  (`Int32[]`, `Double[]`, `Timestamp`, `Decimal(p,s)` …), as for any table. (**MemExact, next train**) The result's own route, whose body named them
+  (`Int32[]`, `Double[]`, `Timestamp`, `Decimal(p,s)` …), as for any table. The result's own route, whose body named them
   in a `columnTypes` object, is retired. A subscription to the result is an
   ordinary table subscription: its `snapshot` and `change` messages carry `column_types`, and a client treats a column not named
   there as a scalar. See [Array columns](array-columns.md#subscriptions-long-poll-and-materialized-queries).
@@ -2784,10 +2779,10 @@ Monitor first:
   `readAmplification`, plus the totals behind them. See [2.11d](#amplification).
 - Why a query rebuilds, and whether it loops — `rebuilds`, `lastRebuild` and `rebuildProgress` on the status route; the
   `materializedQueries` health component is `degraded` while a query has three whole rebuilds in thirty minutes that the engine started
-  on its own, not a `create` or a client's `:refresh` (**MqConverge, next train**). See [2.11b](#rebuild-loop).
+  on its own, not a `create` or a client's `:refresh`. See [2.11b](#rebuild-loop).
 - What its applies' memory did — `applies` on the status route (waits for a memory grant, the overdraw past its reads' share of it), and the database's
-  maintenance counters in `/health/detailed`'s `materializedQueries` details, `maintenance` (**MqConverge, next train**).
-- **The log category `Aouda.MaterializedQueries`** (**MqConverge, next train**) — one line per transition of a query, held at
+  maintenance counters in `/health/detailed`'s `materializedQueries` details, `maintenance`.
+- **The log category `Aouda.MaterializedQueries`** — one line per transition of a query, held at
   `Information` by the shipped defaults (beside startup and the `:commit` line; every other category is at `Warning`):
   `HoleRecorded` (its cause and scope), `RebuildStarted` (its cause) and `RebuildPublished`, `RebuildRestartedFromRowZero` (why the
   build's resume point did not hold — the segment that changed or moved, the segment folded in key order that another now reaches into,
@@ -2799,8 +2794,8 @@ Monitor first:
   memory than its grant could grow to, asked again for that much; or because the scan it shared passed a repair's bound, asked again on a
   scan of its own), `RepairDeferred` (a load owns
   the query; asked again after the load) or `RepairAbandoned` (why it did not publish; healed by a whole rebuild), so a repair's start
-  is never its last line (**MqConverge, next train**; the three ends that do not publish wrote nothing before) — and at `Warning` `RebuildLoop` (three whole rebuilds in thirty minutes that the engine started on its own) and `GaveUp` (a rebuild refused for good, a
-  requeue abandoned, or a heal that stopped after three of its rounds failed in a row, for each query it left stale — **MqConverge, next train**; before, those queries were dropped with no line). Each names the database, the query and its fields as a message template; a cause, a hole's or a rebuild's, is
+  is never its last line (since 0.20.0; the three ends that do not publish wrote nothing before) — and at `Warning` `RebuildLoop` (three whole rebuilds in thirty minutes that the engine started on its own) and `GaveUp` (a rebuild refused for good, a
+  requeue abandoned, or a heal that stopped after three of its rounds failed in a row, for each query it left stale — **0.20.0**; before, those queries were dropped with no line). Each names the database, the query and its fields as a message template; a cause, a hole's or a rebuild's, is
   spelled as the status spells causes: `failedApply`, `lostResult`, `skipLoad`. At most one line per query and kind every 10 seconds,
   except that a repair's end goes with its start: it is written whenever its `RepairStarted` was, and held back with it, so a written
   start always has its end (until the engine closes: a repair the close cuts short writes no end). The next line of a kind says how

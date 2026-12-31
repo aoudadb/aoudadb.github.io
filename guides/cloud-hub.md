@@ -6,8 +6,8 @@ parent: "Guides"
 
 # Aouda Cloud, Hub, and Deployment
 
-{: .warning }
-**Replication is not supported in any release of Aouda yet.** A replica cannot catch up after a disconnect, keeps streamed rows only in memory, and a primary's election and failover are not proven; run one node per database and protect data with [backups](backup.md). This page describes the code as it stands.
+{: .note }
+**Replication is supported**: three data members, or two and a tie-breaker, elect a primary and fail over by themselves without losing an acknowledged `w:majority` write, and every table replicates — tables without a primary key included. See [Replication and failover](replication.md).
 
 _Domain: Server CLI, Docker, Kubernetes, Aouda Hub, Managed Cloud_
 _Status: server CLI, Docker and Helm as released; Hub on the principals model (**Hub-1, next train**); managed cloud not available_
@@ -191,7 +191,7 @@ The compose file takes one declaration: an operator in a declaration file, `aoud
 
 ### Docker Compose — Cluster
 
-`docker-compose.cluster.yml` is an example of the topology the code supports, not a deployment to run: replication is not supported, so run one node. It lays out two data members, their arbiter (the witness) and Studio (before, three data members and a witness that was no member):
+`docker-compose.cluster.yml` is an example of a replica set to start from. It lays out two data members, their arbiter (the witness) and Studio:
 
 ```bash
 docker compose -f docker-compose.cluster.yml up
@@ -232,7 +232,7 @@ No replication environment variables set. Single-node standalone operation.
 
 ### Cluster Mode (3+ Nodes)
 
-Chart reference only: `replicaCount > 1` is not supported, so keep `replicaCount: 1`.
+`replicaCount: 3` runs a replica set of three data members.
 
 ```yaml
 # values.yaml
@@ -673,8 +673,8 @@ What exists in the `aouda-hub` repository is a **preview of that control plane**
   With the default, the **stub** provisioner, a cluster is a record that moves through its states with nothing behind it: `pending`,
   `provisioning`, `running`, `scaling`, `upgrading`, `failed`, `deprovisioning`, `deleted`. Mutating calls answer `202`.
 - **A Kubernetes provisioner**, behind `Hub:Cloud:KubernetesEnabled=true`, that creates `AoudaCluster` objects for the operator in
-  `aouda-hub`'s `operator/` directory. Nothing in this phase tested it against a live cluster, and a replica set is not supported in any
-  release of Aouda ([the note at the top](#aouda-cloud-hub-and-deployment)), so a cluster of more than one node is not a thing to run.
+  `aouda-hub`'s `operator/` directory. Nothing tested it against a live cluster, and it does not form a replica set, so a cluster of more than one node
+  is not a thing to run through Hub (a [replica set](replication.md) is set up by hand or with the Helm chart).
 
 Do not build on either.
 
@@ -860,7 +860,7 @@ See [Server configuration](server-configuration.md) for precedence vs `AOUDA_COR
 | Hub unreachable | Servers continue operating normally, Studio direct-mode works |
 | No backup schedule | No scheduled backups; manual trigger via API/Studio available |
 | Single replica in Helm | Standalone mode, no replication env vars |
-| 3 replicas in Helm | Renders replication settings; not supported, keep one replica |
+| 3 replicas in Helm | A replica set of three data members |
 
 ---
 
