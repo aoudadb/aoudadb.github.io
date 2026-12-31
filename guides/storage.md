@@ -476,9 +476,9 @@ it is neither, and the sections were never separated. They are now.
    subscriber, and `archive` when one exists — see D.2). WAL is never deleted past the slowest
    consumer, by construction.
 4. **Checkpoint horizon (the `system` slot).** On each flush and periodically, the engine computes
-   a watermark from the compaction state and the WAL's own safe-redo position, writes an
-   `HraCheckpoint` frame per table, and rewrites `{db}/wal/CHECKPOINT` with that watermark as the
-   redo start position. This horizon lets crash recovery **fast-forward** past already-flushed WAL
+   a watermark from the compaction state and the WAL's own safe-redo position and rewrites
+   `{db}/wal/CHECKPOINT` with that watermark as the redo start position. (**Freeze-1, next train**) It appends nothing to the
+   log: the per-table `HraCheckpoint` frame it used to write was read by nothing, and its frame type is retired. This horizon lets crash recovery **fast-forward** past already-flushed WAL
    — it never by itself authorizes **deletion**; deletion is always `MIN(all slots)` (previous
    point), a distinction that matters because it is easy to conflate the two.
 5. **Retention worker cycle** — (**WorkloadCore S16, 0.3.0**) on demand: when the log crosses 85 % of `MaxWalBytes`
