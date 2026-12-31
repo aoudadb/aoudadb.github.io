@@ -32,6 +32,16 @@ Browser-tier apps use [named queries](guides/named-queries.md) on the [data-plan
 
 Agents standing up a throwaway local engine: [Local CLI testing (agents)](ai/local-cli-testing.md) — do not run `aouda start -h`.
 
+## Generated and copied files
+
+Three files here are not written by hand:
+
+- `reference/openapi.json` — the wire surface as OpenAPI 3.1, generated from the engine's `docs/api/wire-snapshot.txt` of a release by the engine repository's `tools/openapi/generate_openapi.py --require-shipped`. Regenerate it at every release that changes the wire; do not edit it.
+- `schemas/aouda-schema.v1.json` — the engine's `schemas/aouda-schema.v1.json` (the JSON schema of `aouda.schema.json`) with `$id` set to its published URL.
+- `schemas/aouda-declaration.v1.json` — the declaration file's JSON schema.
+
+`reference/http-api.md` is the index of the HTTP API reference; each area is a page under `reference/http-api/`. Keep a page under 250 KB, so that one fetch holds it.
+
 ## Updating docs
 
 Edit markdown **in this repository** with UTF-8-safe tools (not PowerShell `Set-Content`). **Save every page as UTF-8 without a BOM.** Jekyll does not recognise front matter that starts with a BOM, so the page is published as a raw `.md` file and its URL is a 404 — it happened twice (stripped 2026-05-21 and again 2026-10-09). The `aouda` repo's "UTF-8 with BOM" rule (its `AGENTS.md` §2.10) does **not** apply here. Match live `Aouda.Protocol` DTOs and controller routes. After HTTP-surface changes, update `reference/http-api.md` in the same change.

@@ -196,7 +196,7 @@ Parameter 's' (String[] column 'S'): An array value holds at most 1,048,576 byte
 - one row must fit one WAL segment. The segment size follows the disk's free space when the database opens:
   64 MiB with about 10 GiB free or more, as little as 16 MiB on a small disk. A row over it is refused before anything is
   written, and the table is untouched, but over HTTP the refusal is a `500 INTERNAL_ERROR` (BL-1264). An insert's, an update's and
-  an upsert's (a merge's) rows are written to the log as frames of at most 64 KiB and may span segments (**MemExact, next train**):
+  an upsert's (a merge's) rows are written to the log as frames of at most 64 KiB and may span segments:
   a crash inside them replays none of the write and keeps the rows it would have replaced. An HTTP write usually meets the
   request-body limit first.
 - a WebSocket `stream_rows` message holds at most `Aouda:WebSocket:StreamingWrites:MaxBatchBytes` (1 MiB by default) of JSON, so
@@ -249,7 +249,7 @@ Parameter 'd' (Double[] column 'D'): Element 0 of the Double[] value is NaN; arr
 
 ### `POST …/rows` and the other write bodies
 
-The write body is [column arrays](../reference/http-api.md#column-arrays-the-write-body): one array per column. An array column's
+The write body is [column arrays](../reference/http-api/data-mutation.md#column-arrays-the-write-body): one array per column. An array column's
 slot holds **one JSON array per row**, so the data is nested twice:
 
 ```text
@@ -274,7 +274,7 @@ A bad value answers `400 INVALID_REQUEST`, naming the column:
 
 ### Frames
 
-An `ACB2` frame carries an array column as [kind 9](../reference/http-api.md#the-column-batch-frame-acb2). **The frame's element
+An `ACB2` frame carries an array column as [kind 9](../reference/http-api/bulk-load.md#the-column-batch-frame-acb2). **The frame's element
 kind must be the column's own**: nothing is widened. An `Int32` run sent to a `Double[]` column, or an array sent to a scalar
 column, answers `400 INVALID_REQUEST`:
 
@@ -330,7 +330,7 @@ POST /api/databases/acdocs/named-queries/curveHistory/query   Accept: applicatio
 
 A query response with an array column is a frame when the client accepts frames. `X-Aouda-Column-Types`
 names the array types: `["Int64","Double[]","Float32[]","Int32[]","Int64[]","Byte[]","String[]"]`. The grammar is in the
-[HTTP API reference](../reference/http-api.md#the-column-batch-frame-acb2).
+[HTTP API reference](../reference/http-api/bulk-load.md#the-column-batch-frame-acb2).
 
 ### Subscriptions, long-poll and materialized queries
 
@@ -358,7 +358,7 @@ and the values themselves are the [answer forms](../reference/http-api.md#data-t
 A column of any other type is not named, and `column_types` is left out of a message that holds none of these, so a table without arrays,
 timestamps, decimals or such values is unchanged. A client reads the value by its entry: a column named `Timestamp` holds text, one named
 with an array type holds an array, one not named holds a scalar. A materialized query's result is read through `/query` like any table
-((**MemExact, next train**): its own endpoint, which answered `columnTypes` the same way, is retired). MessagePack keeps `-0`; long-poll carries the same fields. A `latestPerKey` subscription delivers array
+(since 0.20.0: its own endpoint, which answered `columnTypes` the same way, is retired). MessagePack keeps `-0`; long-poll carries the same fields. A `latestPerKey` subscription delivers array
 payload columns like any other.
 
 ### The data-plane listener

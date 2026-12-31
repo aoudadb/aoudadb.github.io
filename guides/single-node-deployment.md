@@ -6,8 +6,8 @@ parent: "Guides"
 
 # Single-node deployment
 
-{: .warning }
-**Replication is not supported in any release of Aouda yet.** A replica cannot catch up after a disconnect, keeps streamed rows only in memory, and a primary's election and failover are not proven; run one node per database and protect data with [backups](backup.md). This page describes the code as it stands.
+{: .note }
+**Replication is supported**: three data members, or two and a tie-breaker, elect a primary and fail over by themselves without losing an acknowledged `w:majority` write, and every table replicates — tables without a primary key included. See [Replication and failover](replication.md).
 
 Aouda works out of the box on one node — most deployments start here, and many stay here. This page
 covers the one setting that makes a single node a **supported** profile rather than an accident of which
@@ -55,7 +55,7 @@ or refuses, naming the job (`PITR_BULK_LOAD_UNAVAILABLE`), when its files are go
 
 - An **`os` load** made after the backup is **not** restored by a point-in-time restore (BL-1717); an exact restore of a backup taken after it is.
 - **The cost is disk.** The store holds hard links (no extra bytes while a segment lives). A merged, dropped or rebuilt segment's bytes are kept
-  until every WAL slot is past its load (**MqConverge, next train**): the last backup's point-in-time window, a replica's lag, the archive's
+  until every WAL slot is past its load: the last backup's point-in-time window, a replica's lag, the archive's
   lag, or the hot tier's next flush. Before this train they were kept until the WAL segment naming the load was reclaimed. The archive
   grows by each load's size ([Sizing](sizing.md#bulk-wal)).
 - A frameless multi-table load no longer exists: a load of several tables is all-or-nothing, and one a crash cut part-way is dropped whole at the next open and reported
@@ -76,8 +76,7 @@ With no replica, backups are how you protect data, so set them up before you nee
 
 ## What changes when a second node joins
 
-Replication is not supported, so this is a description of the code, not a step to take; see the note at the top of this page
-and of [Replication and Clustering](replication.md). The steps are:
+The steps are ([Replication and failover](replication.md) has the whole setup):
 
 1. Configure `Aouda:ReplicaSet` with the joining node(s) — see [Replication and Clustering](replication.md)
    for cluster setup. This is independent of the setting below.

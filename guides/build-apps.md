@@ -6,9 +6,6 @@ parent: "Guides"
 
 # How to build apps effortlessly with Aouda
 
-Document status: Complete (BL-183)  
-Last updated: 2026-12-08
-
 Most databases give you a place to put rows. To turn that into an application you then build a tier: a read gateway that translates HTTP into queries, a streaming relay that fans changes out to browsers, an auth proxy, an ingest worker that tidies incoming data, a rollup job, and an endpoint whose entire job is to return a total count. None of those hops add trust or make a decision. They exist because the database could not be spoken to safely from where the user is.
 
 Aouda closes that gap. Reads and writes are **server-authored named artifacts** identified by a unique name, so a browser can execute one without being able to compose a query. A separate **data-plane listener** is a different trust boundary at the socket level, not a middleware check. **Identity and row-level authorization live in the database**, so the same predicate protects HTTP, WebSocket, and batch. The **change stream** is complete enough for a browser to hold directly — paged snapshots, an explicit gap signal, resumable, survives a token refresh. The consequence is that the tiers above stop being things you deploy and become things you **declare**, in one file, under code review.
@@ -75,7 +72,7 @@ There is no database to create by hand: the declaration in step 2 names `tasks`,
 <!-- snippet: app file path=aouda.schema.json -->
 ```json
 {
-  "$schema": "https://aouda.io/schema/v1.json",
+  "$schema": "https://aoudadb.github.io/schemas/aouda-schema.v1.json",
   "database": "tasks",
   "tables": {
     "Task": {
@@ -324,7 +321,7 @@ Steps 1–4 are load-bearing: everything after them assumes the schema file exis
 
 ```json
 {
-  "$schema": "https://aouda.io/schema/v1.json",
+  "$schema": "https://aoudadb.github.io/schemas/aouda-schema.v1.json",
   "database": "appdb",
   "tables": {
     "Order": {
@@ -366,9 +363,9 @@ What each choice buys you, in the order you should think about it:
 | Durability | `durability.level` | What a write survives: `strict` (WAL forced to disk), `unlogged` (no WAL; (**Lead S26c, 0.6.0**) emptied by an open that does not follow a clean close if it was being changed) or `memory` (no files at all); omitted, the table inherits its database's level (default `strict`); `strict` may be named in a database at `os`, where that table's writes are synced to the WAL at each commit. Replaces `walEnabled` (**Lead S26, 0.6.0**). [Write path durability](write-durability.md#durability-levels-lead-s26-060) |
 | Browser visibility | A named query, and an `execute` statement in `aouda.json` | Closed by default: `anonymous` and signed-up users may run nothing until a statement says so. A table has no switch of its own |
 
-Indexes are deliberately absent: zone maps, bloom filters, and sparse primary-key indexes are maintained for you and there is no index DDL to get wrong. See [Primary key indexing and memory](pk-indexing.md) for what that costs in RAM and how to bound it.
+Indexes are deliberately absent: zone maps and, for primary-key lookups, sparse key indexes and page blooms are maintained for you, and there is no index DDL to get wrong. See [Primary key indexing and memory](pk-indexing.md) for what that costs in RAM and how to bound it.
 
-**Alternatives.** Prototyping, or you do not yet know the shape? **Schema-on-write** creates tables and columns on first insert — see [Schema lifecycle](schema.md) for inference modes, and `schema export` when you are ready to freeze what you discovered into a file. Writing a single-process .NET app or a test suite? **Embedded mode** runs the engine in-process with no server and no network at all.
+**Alternatives.** Prototyping, or you do not yet know the shape? A server creates a table on first insert only when `Aouda:Schema:InferenceMode` is `Inferred` or `Open` (it is `Off` by default; an insert into a missing table is `404 TABLE_NOT_FOUND`) — see [Schema lifecycle](schema.md) for inference modes, and `schema export` when you are ready to freeze what you discovered into a file. Writing a single-process .NET app or a test suite? **Embedded mode** runs the engine in-process with no server and no network at all.
 
 #### 2. Put the schema in git and gate it in CI
 
@@ -388,7 +385,7 @@ A database whose schema the declaration does not name takes `aouda schema apply 
 
 Add the review **now**, on day one. Adding it after ten named queries exist means approving ten findings at once, which means approving them without reading them. Ready-made workflows: [Schema CI/CD](schema-cicd.md).
 
-**Alternatives.** A pipeline without .NET can ask the server for the same schema diff, [`POST /api/databases/{db}/schema/diff`](../reference/http-api.md#post-apidatabasesdbschemadiff), with its key; `aouda plan` and `policy explain` are in the `aouda` tool (`dotnet tool install --global Aouda.Cli`). The access-surface diff (`schema diff --access`) was removed with the 0.14 access model (**BL-1464, 0.16.0**): a table carries no security, so a schema change cannot widen access by itself.
+**Alternatives.** A pipeline without .NET can ask the server for the same schema diff, [`POST /api/databases/{db}/schema/diff`](../reference/http-api/schema-and-branches.md#post-apidatabasesdbschemadiff), with its key; `aouda plan` and `policy explain` are in the `aouda` tool (`dotnet tool install --global Aouda.Cli`). The access-surface diff (`schema diff --access`) was removed with the 0.14 access model (**BL-1464, 0.16.0**): a table carries no security, so a schema change cannot widen access by itself.
 
 ### Phase 2 — Secure
 
@@ -757,7 +754,7 @@ The path above is the one that removes the most work. It is not the only support
 | Streaming is off the table entirely | Poll a named query on an interval | Latency, and permits — measure against the 60/60 s quota | [Direct client access](direct-client-access.md#quotas-and-cost) |
 | No credential may ever reach the browser | **Pattern C**: your backend holds a key and calls the same named queries | The BFF stays. You keep name identity, reviewability, and bounded cost | [Pattern C](../auth/architecture.md#pattern-c--a-backend) |
 | Users must sign in with your corporate IdP | Backend authenticates against the IdP and holds a key; or use Aouda email/password + MFA | A hosted OAuth authorization server (login page, social login, consent) and token introspection are **not shipped** | [Authentication that exists](direct-client-access.md#authentication-that-exists) |
-| Pure Node/JS CI, cannot add .NET | [`POST /api/databases/{db}/schema/diff`](../reference/http-api.md#post-apidatabasesdbschemadiff) with a key; review `aouda.json` in the pull request | `aouda plan` and `policy explain` before the merge | [Schema CI/CD](schema-cicd.md) |
+| Pure Node/JS CI, cannot add .NET | [`POST /api/databases/{db}/schema/diff`](../reference/http-api/schema-and-branches.md#post-apidatabasesdbschemadiff) with a key; review `aouda.json` in the pull request | `aouda plan` and `policy explain` before the merge | [Schema CI/CD](schema-cicd.md) |
 | Your team needs SQL | A trusted service using the query builder (`client.query(...)`, `Query.From(...)`); ad-hoc queries on admin | There is **no SQL surface** | [Query execution](query.md) |
 | Regulated: the database may not be internet-reachable | Gateway pattern — but still author reads as named queries and review both files | The extra hop. You keep every reviewability property | [Division of responsibility](division-of-responsibility.md) |
 | Native mobile or desktop app, not a browser | Identical to the browser path for data — same data-plane listener, no key, same names. Sign-in: email/password in the app, or **native sign-in through the browser** — the signed-in web front issues a PKCE code, the app redeems it for its own session, MFA carried (**NativeClients, 0.4.0**). Persist the rotated refresh token (`onTokensChanged`) | Nothing | [Native apps](../clients/typescript.md#with-authentication) · [Direct client access](direct-client-access.md) |
@@ -960,7 +957,7 @@ Before reporting the work complete:
 | Ingest throughput fell after adding transforms | Write amplification on small batches | Batch size is the tuning parameter; avoid stacking tees on a hot path |
 | `MEMORY_BUDGET_EXCEEDED` / 503 with `Retry-After` | The RSS ceiling is doing its job | [Sizing memory and WAL](sizing.md); raise the budget deliberately or demote a table. If the message says **refused by the server-level budget** (**BL-737, 0.2.0**), the database's own budget had room — raising it will not help; the message lists what holds the server's budget by category. Honour `Retry-After` either way |
 | `SCHEMA_EVOLUTION_FORBIDDEN` (409; it was `DECLARATIVE_SCHEMA_DDL_FORBIDDEN`, 400) | The table's `schemaEvolution` is `declarative` (the default of a table created without a setting, and of every table a schema file declares), and the call is HTTP DDL, or a write naming a column the table lacks — often a C# row type with a property the table does not have | Change the schema file and re-apply, or release the table: `PUT …/tables/{name}/options` with `{"schemaEvolution": "inferred"}` (`manage`). See [Schema evolution](schema.md#schema-evolution) |
-| `BULK_LOAD_SCHEMA_CHANGED` (409) | A column a bulk load pinned at `:begin` changed type or was dropped before `:commit`, or (**MemExact, MqConverge, next train**) the table's primary key changed (`details` is `table` alone; the message names both keys), or a column it pinned was made `unique`, given a `references`, a new `derived` expression or `autoIncrement`; nothing of the job is visible | Begin the load again |
+| `BULK_LOAD_SCHEMA_CHANGED` (409) | A column a bulk load pinned at `:begin` changed type or was dropped before `:commit`, or the table's primary key changed (`details` is `table` alone; the message names both keys), or a column it pinned was made `unique`, given a `references`, a new `derived` expression or `autoIncrement`; nothing of the job is visible | Begin the load again |
 | `PARTITION_KEY_FIXED` (**BL-1199, 0.9.0**) | A drop or rename of a partition-key column, or a schema document that changes a table's `partitionKey` / `partitionFunction` — the key is fixed when the table is created. Nothing was applied. | Keep the key column in the document. To change a key, drop and re-create the table |
 
 ---
@@ -982,7 +979,7 @@ Two lists. The first is *not yet*; the second is *not ever*, on purpose.
 | A SQL query surface | The query builder (`client.query(...)`, `Query.From(...)`), or named queries |
 | Full-text search | A stored `derived` normalized column plus prefix/`in` predicates |
 | Graph traversal and vector search from `@aouda/client` | The .NET client or the engine API |
-| Server-side MCP data tools | `@aouda/client` does ship cluster MCP tool types |
+| An MCP server | {{ site.data.positioning.mcp }} Until then: the CLI, the HTTP API or an SDK. `@aouda/client` carries tool definitions for cluster operations that a host can register itself; they are not a server |
 | Bare internet exposure with no edge | A thin edge — TLS, WAF, CDN |
 
 Anything above that you need should be raised rather than worked around silently; several are actively in progress. The refusal list that is generated from the enforcing validators — and therefore cannot go stale — is [What a browser-tier read cannot do](browser-tier-read-limits.md).

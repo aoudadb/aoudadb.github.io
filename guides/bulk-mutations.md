@@ -6,11 +6,6 @@ parent: "Guides"
 
 # Bulk Mutations — UPDATE, DELETE, TRUNCATE, RETURNING, and Computed Columns
 
-_Status: Shipped (P27 — S1 through S7)_
-_Primary phases: P27_
-_Primary task folder: `docs/tasks/BulkMutations-*.md`_
-_ADR: `docs/decisions/0037-bulk-mutation-expressions.md`_
-
 ---
 
 ## Start Here
@@ -610,7 +605,7 @@ above) and SET values.
 
 ⚠️ **A batch is not one transaction** (**BL-843**): each operation commits on its own, so when one fails, the operations before it
 stay applied. Re-sending the whole batch applies them again — which matters for `$mul` / `$inc`-style expression SETs like the
-ones below. [HTTP API — `rows/batch`](../reference/http-api.md#post-apidatabasesdbtablesnamerowsbatch) lists what each answer
+ones below. [HTTP API — `rows/batch`](../reference/http-api/data-mutation.md#post-apidatabasesdbtablesnamerowsbatch) lists what each answer
 means for what was applied, and what to re-send.
 
 This is useful when different subsets of rows need different transformations:
@@ -1064,39 +1059,6 @@ await client.branches.delete(backup);
 | `hasMore: true` loop never terminates | ORDER BY column is not the same column as the WHERE filter | Ensure `orderBy` targets a column with monotonically increasing or decreasing values relative to the predicate; add a time-based cutoff |
 | RETURNING returns unexpected columns | `["*"]` was used and the schema has more columns than expected | Enumerate explicit column names instead of `"*"` |
 | Computed column value is `null` | Division by zero, an overflow or a `cast` that does not fit in the expression for that row | Guard with `$ifNull` / `coalesce` or check denominator values before querying; this is intentional behavior |
-| Batch operation fails partway through | One operation in the batch returned an error | A batch is not one transaction: the operations before the failing one were applied and stay applied, and the later ones did not run. Do not re-send the whole batch unless its operations are idempotent; see [HTTP API — `rows/batch`](../reference/http-api.md#post-apidatabasesdbtablesnamerowsbatch) for what each answer means (`503 BATCH_PARTIALLY_APPLIED` names how many were applied, and `403 BATCH_ROW_DENIED_PREFIX_APPLIED` does the same when a later operation's row condition refuses — do not re-send that batch as-is) (**BL-1303, 0.9.0**) |
+| Batch operation fails partway through | One operation in the batch returned an error | A batch is not one transaction: the operations before the failing one were applied and stay applied, and the later ones did not run. Do not re-send the whole batch unless its operations are idempotent; see [HTTP API — `rows/batch`](../reference/http-api/data-mutation.md#post-apidatabasesdbtablesnamerowsbatch) for what each answer means (`503 BATCH_PARTIALLY_APPLIED` names how many were applied, and `403 BATCH_ROW_DENIED_PREFIX_APPLIED` does the same when a later operation's row condition refuses — do not re-send that batch as-is) (**BL-1303, 0.9.0**) |
 
 ---
-
-## 13. Phase Coverage Matrix
-
-| Session | Tasks | Delivered capability | Status |
-|---|---|---|---|
-| S1 | A.1–A.4 | Expression SET values — Protocol (`setExpr`), engine evaluator (`ExpressionSetEvaluator`), server validation, C# client `SetExprBuilder`, TS client `$`-operator map | Complete |
-| S2 | B.1–B.3 | TRUNCATE — `POST .../truncate`, `DatabaseOperation.Truncate` scope, C# `TruncateAsync()`, TS `.truncate()`; DELETE with LIMIT — `limit`/`orderBy` on `DeleteMessage`, `hasMore` response, C# `.Limit().DeleteAsync()`, TS `.limit().delete()` | Complete |
-| BL-106 | — | First-class TRUNCATE WAL frame (`WalTag.TruncateTable = 24`); crash recovery and replica replay; O(1) WAL records regardless of row count; no-PK table durability fix | Complete |
-| S3 | C.1–C.3 | RETURNING clause — `returning` field on `UpdateMessage`/`DeleteMessage`, secondary scan after mutation, post-update / pre-delete semantics, columnar response, C# `returning:` param, TS `{ returning: [...] }` option | Complete |
-| S4 | D.1 | Batch mutation — `POST .../rows/batch`, sequential execution (each operation commits on its own — not one transaction, BL-843), `operationResults` response, C# `.BatchAsync()`, TS `.batch()` | Complete |
-| S5 | E.1–E.3 | Studio bulk mutation panel — predicate builder, SET editor (literal + expression modes), preview count, confirm dialog, RETURNING selector, LIMIT field, result display | Complete |
-| S6 | F.1–F.2 | User documentation — this guide; cross-links in `query.md`, `getting-started/index.md`, `http-api.md`, `studio.md` | Complete |
-| S7 | BL-080 | Expression SELECT projections — computed columns beside the physical ones, server schema validation (unknown column, alias collision); since the query spec they are `select` items `{expr, as}` of the one query, and `selectExpr` is retired | Complete |
-
----
-
-## 14. References
-
-- `docs/decisions/0037-bulk-mutation-expressions.md` — primary ADR for bulk mutation design
-- `docs/dev/BulkMutations-Developer-Guide.md` — engine-level implementation guide
-- `docs/tasks/BulkMutations-Overview.md` — phase overview and session index
-- `docs/tasks/BulkMutations-S1-Expression-SET.md`
-- `docs/tasks/BulkMutations-S2-Truncate-And-Limit.md`
-- `docs/tasks/BulkMutations-S3-Returning.md`
-- `docs/tasks/BulkMutations-S4-Batch-Mutation.md`
-- `docs/tasks/BulkMutations-S5-Studio.md`
-- `docs/tasks/BulkMutations-S7-Expression-SELECT.md`
-- `docs/tasks/BL/BL-106-TruncateWalFrameAndReplay.md`
-- `src/Aouda.Protocol/Messages.cs` — `UpdateMessage`, `DeleteMessage`, `TruncateMessage`, `BatchMutationOperation`
-- `src/Aouda.Engine.Api/Internal/ExpressionSetEvaluator.cs` — the evaluator of `setExpr` values
-- `guides/query.md` — query execution guide (the query spec: `where`, `select`, `orderBy`, pages)
-- `guides/studio.md` — Studio management console guide
-- `reference/http-api.md` — complete HTTP endpoint reference

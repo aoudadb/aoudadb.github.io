@@ -33,7 +33,7 @@ The mechanics and the error codes are [Setup and flows](setup.md#password-reset)
 2. The person submits the OTP to `POST …/auth/reset-password`.
 3. Sessions minted before the reset no longer work.
 
-An administrator who holds `manage` on that principal (and covers everything it holds) can `PUT /api/auth/{authDatabase}/principals/{name}/password` instead, for an application auth database and `_serverauth` alike ([Administering a principal's account](../reference/http-api.md#principal-account)).
+An administrator who holds `manage` on that principal (and covers everything it holds) can `PUT /api/auth/{authDatabase}/principals/{name}/password` instead, for an application auth database and `_serverauth` alike ([Administering a principal's account](../reference/http-api/access.md#principal-account)).
 
 ## Onboarding
 

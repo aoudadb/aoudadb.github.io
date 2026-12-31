@@ -6,8 +6,7 @@ parent: "Guides"
 
 # Build a live financial model (**ADR 0072, 0.14.0**)
 
-Document status: written for the 0.14.0. Everything on this page is **new** and marked **(ADR 0072, 0.14.0)**; none of it is in a
-released build.
+Everything on this page arrived in 0.14.0 and is marked **(ADR 0072, 0.14.0)**.
 
 This guide builds a small but complete live model: a three-year profit-and-loss statement for two departments, a balance-sheet line that
 reads it, a department-scoped row condition, and a live view that moves when someone types a number. It uses nothing but ordinary tables
@@ -21,7 +20,7 @@ real server, with the values shown here.
 [9. Security](#step-9-who-may-see-and-write-what) · [Next](#where-to-go-next)
 
 Related: [Formulas](formulas.md) (the reference for everything used here) · [Real-time streaming](real-time.md) ·
-[Freshness](freshness.md) · [Data authorization](../auth/authorization.md) · [HTTP API](../reference/http-api.md#explain-a-formula-cell).
+[Freshness](freshness.md) · [Data authorization](../auth/authorization.md) · [HTTP API](../reference/http-api/formulas.md#explain-a-formula-cell).
 
 ---
 
@@ -185,7 +184,7 @@ declaration are in [Formulas: the column](formulas.md#the-column).
 | `Opex` | 280.00 | 320.00 | 340.00 | 260.00 | 280.00 | 300.00 |
 | `TaxRate` | 0.22 | 0.22 | 0.24 | 0.22 | 0.22 | 0.24 |
 
-**HTTP** — a write body is [column arrays](../reference/http-api.md#column-arrays-the-write-body): one array per column.
+**HTTP** — a write body is [column arrays](../reference/http-api/data-mutation.md#column-arrays-the-write-body): one array per column.
 
 ```bash
 curl -s -X POST "$AOUDA/api/databases/finance/tables/pnl/rows" "${A[@]}" -d '{
@@ -245,7 +244,7 @@ await client.table("pnl").insertMany(
 
 ## Step 3: the formulas, one per line
 
-(**ADR 0072, 0.14.0**) A formula is the [expression JSON](../reference/http-api.md#expression-node-format) of the value it
+(**ADR 0072, 0.14.0**) A formula is the [expression JSON](../reference/http-api/data-mutation.md#expression-node-format) of the value it
 computes. It reads another row with a `cellRef`: a `key` and a `column`. Here every `cellRef` leaves out the `table` (it reads its own
 table) and gives only `line`; the key columns it leaves out — `dept` and `year` — are taken from the formula's own row. So `GrossProfit`
 on the row `(Online, GrossProfit, 2027)` reads `(Online, Revenue, 2027)` and `(Online, COGS, 2027)`.
@@ -369,7 +368,7 @@ database never rounds for you. See [Types](formulas.md#types-the-driven-column-d
 moment later. Your write never waits for it. To read the values your write produced, read with the write's **consistency token**: a
 token read of a table with a formula column waits until the formulas have caught up with it.
 
-A read is a [query spec](../reference/http-api.md#post-apidatabasesdbquery): a `from`, a `select` of `{expr}` items and a
+A read is a [query spec](../reference/http-api/databases-and-queries.md#post-apidatabasesdbquery): a `from`, a `select` of `{expr}` items and a
 `where` that is one expression, `and` of two `eq` calls here. A decimal in an answer is a **string** at its column's scale (`"480.00"`),
 never a number.
 
@@ -476,8 +475,8 @@ update MarginGap:      1.67 ->    5.00
 `Margin` is computed once even though `Revenue` reaches it two ways. A formula whose value did not change sends nothing.
 
 **HTTP** — the edit is an ordinary update, whose `where` is one expression; the subscription is the ordinary
-[WebSocket](../reference/http-api.md#websocket-streaming-protocol) `subscribe` on `ws://localhost:5433/api/databases/finance/ws`. It
-carries a query `spec`, the same form a read takes, held to its [`Live` restrictions](../reference/http-api.md#subscribe):
+[WebSocket](../reference/http-api/websocket.md#websocket-streaming-protocol) `subscribe` on `ws://localhost:5433/api/databases/finance/ws`. It
+carries a query `spec`, the same form a read takes, held to its [`Live` restrictions](../reference/http-api/websocket.md#subscribe):
 
 ```json
 { "type": "auth", "token": "aouda_…", "database": "finance" }

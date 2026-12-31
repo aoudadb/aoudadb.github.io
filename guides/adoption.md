@@ -6,9 +6,6 @@ parent: "Guides"
 
 # Adopting Aouda in an existing application
 
-Document status: Complete (P37, BL-183)  
-Last updated: 2026-08-20
-
 This is the page to read when you already have an application — a frontend, a gateway, some domain services — and you want to know **what the architecture should look like now** and **what you should delete**.
 
 It is the **existing-application branch** of [How to build apps effortlessly with Aouda](build-apps.md), which is the canonical build path. The destination is identical; you arrive at it by deleting rather than by not building. If you have not read that page, start there — then come back here for the parts that only apply when there is already something in production.

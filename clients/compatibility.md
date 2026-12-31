@@ -32,7 +32,7 @@ package built for `net10.0` does not restore into a `net8.0` project, so an appl
 
 ## The protocol version: one rule
 
-A server speaks **one** protocol version, and so does every SDK release: `3` in 0.18.0, `4` in 0.19.0, `5` from the next train (**MqConverge, next train**: the wire moved after 0.19.0). It travels in the
+A server speaks **one** protocol version, and so does every SDK release: `3` in 0.18.0, `4` in 0.19.0, `5` in 0.20.0. It travels in the
 `X-Aouda-Protocol-Version` header of every HTTP and long-poll request and in the realtime `auth` message's `protocol_version`, and the
 server answers with its own in every response's header and in `auth_ok.protocol.version`
 ([HTTP API: Protocol Version](../reference/http-api.md#protocol-version)).
@@ -41,7 +41,7 @@ server answers with its own in every response's header and in `auth_ok.protocol.
 HTTP, `auth_error` of that code on the socket — and both SDKs end for good on it (`AoudaProtocolVersionException` in C#,
 `AoudaProtocolVersionError` in TypeScript): no retry, no reconnect, no fallback to long poll. An SDK also refuses a server whose
 `auth_ok` names another version, or none. **There is no window**: use the SDK release published with the server, and move the server,
-the SDKs and Studio's `@aouda/client` pin together. A request that names no version — `curl`, a probe — is served. The `aouda` CLI and the installer name their release's version (`4` in 0.19.0, `5` from the next train), so a
+the SDKs and Studio's `@aouda/client` pin together. A request that names no version — `curl`, a probe — is served. The `aouda` CLI and the installer name their release's version (`4` in 0.19.0, `5` in 0.20.0), so a
 CLI talks to a server of its own release: against another, a command prints the server's refusal and exits `1`.
 
 | Release | Protocol version | What a client of another release gets |
@@ -62,7 +62,7 @@ CLI talks to a server of its own release: against another, a command prints the 
   messages, so a subscriber keeps rows a TRUNCATE removed and never sees the rows a bulk load wrote, and after an `ended` notice the server has closed a subscription the SDK thinks is open. Both SDKs of this train handle
   them and subscribe again on `ended`.
 - A server of this train refuses the old query body of an older client, and of a request that names no version (`curl`, a probe), `400 QUERY_FORM_RETIRED`, with the `path` of the retired member, what replaces it and protocol 4. `POST …/query/count` answers `404 QUERY_FORM_RETIRED`. A client of protocol 3 never gets that far: its header is refused first.
-- The deleted codes and the retired members: [HTTP API](../reference/http-api.md#post-apidatabasesdbquery).
+- The deleted codes and the retired members: [HTTP API](../reference/http-api/databases-and-queries.md#post-apidatabasesdbquery).
 
 The protocol version moves by one for every release whose wire contract changed since the last, additive or not; every change
 between two releases shares that one bump. The server's own build holds it to that: a generated
@@ -153,14 +153,7 @@ While `@aouda/client` is `0.x`:
 
 ---
 
-## Release documentation
+## The client pages
 
-| Topic | Location |
-|-------|----------|
-| **Cross-repo bump procedure (agents)** | Shared docs repo: `Cross-Repo-Release-And-Version-Bump.md` (chain map). **This repo:** [`dev/Release-And-Version-Bump.md`](https://github.com/aoudadb/aoudadb.github.io/blob/main/dev/Release-And-Version-Bump.md). Server: `aouda/docs/dev/Release-And-Version-Bump.md`. |
-| npm Changesets + publish | [aouda-client-ts `docs/dev/Release-Process.md`](https://github.com/aouda/aouda-client-ts/blob/main/docs/dev/Release-Process.md) |
-| Studio pin + local link | [aouda-studio `docs/dev/Dependency-Policy.md`](https://github.com/aouda/aouda-studio/blob/main/docs/dev/Dependency-Policy.md) |
-| TypeScript client API | [TypeScript Client](./typescript.md) |
-| .NET client API | [.NET Client](./dotnet.md) |
-
-Dependency bumps are **manual**. Agents follow the cross-repo release doc after each `@aouda/client` publish.
+- [TypeScript client](./typescript.md)
+- [.NET client](./dotnet.md)

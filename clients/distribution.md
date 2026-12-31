@@ -6,15 +6,6 @@ parent: "Clients"
 
 # Aouda Functionality: Distribution and Licensing
 
-Document status: Approved baseline
-Primary owner: Aouda maintainers
-Last updated: 2026-04-08
-
-Coverage phases: P4, P8, P11, P13
-Primary task folders: `docs/tasks/P4/`, `docs/tasks/P8/`, `docs/tasks/P11/`, `docs/tasks/P13/`
-Primary ADRs: `docs/decisions/0022-licensing-and-distribution-strategy.md`, `docs/decisions/0024-testing-package.md`
-Related functionality docs: `docs/dev/Functionality-Overview.md`, `docs/dev/Functionality-Testing-And-DX.md`, `docs/dev/Functionality-Auth-And-Authorization.md`
-
 ## Start Here
 
 If your question is "How do I install and run Aouda artifacts now?", start with:
@@ -24,7 +15,6 @@ If your question is "How do I install and run Aouda artifacts now?", start with:
 
 If your question is "What is shipped vs not shipped in distribution and licensing?", jump to:
 - `2.4 Availability status`
-- `2.5 Phase coverage matrix`
 - `2.6 Capability coverage matrix`
 - `2.11 API and CLI coverage reference` (including missing API matrix)
 
@@ -52,50 +42,18 @@ Distribution and licensing in Aouda are product behavior, not packaging trivia.
 | If you need to know... | Go to section |
 |---|---|
 | Which artifacts exist today | `2.4 Availability status` |
-| Which phase delivered what | `2.5 Phase coverage matrix` |
 | Full capability completeness | `2.6 Capability coverage matrix` |
 | Current package/license metadata | `2.10 Configuration and settings reference` |
 | Install/run examples across SDKs and CLI | `2.11 API and CLI coverage reference`, `2.12 Scenario playbooks` |
-| Operational checks for packaging/distribution | `2.13 Operations and observability`, `2.15 Verification ledger` |
-| Known release/licensing gaps | `2.17 Testing gaps and proposed tests`, `2.18 Known gaps and undone work` |
+| Known release/licensing gaps | `2.18 Known gaps and undone work` |
 
 ### Role-based map
 
 | Role | Start with |
 |---|---|
 | App developer (.NET) | `2.3`, `2.10`, `2.11`, `2.12` |
-| SDK maintainer | `2.6`, `2.10`, `2.11`, `2.16`, `2.17` |
 | Operator / platform engineer | `2.10`, `2.12`, `2.13`, `2.14` |
 | Legal/compliance reviewer | `2.4`, `2.9`, `2.10`, `2.18` |
-| Engine/server contributor | `2.5`, `2.8`, `2.8.1`, `2.19` |
-
-### Source map
-
-- Task/report evidence:
-  - `docs/tasks/P4/P4-Integration-Distribution-Tasks.md`
-  - `docs/tasks/P8/BL031-AoudaClient-NuGetPackage-And-Docs.md`
-  - `docs/tasks/P11/P11-UnifiedDistribution-Tasks.md`
-  - `docs/tasks/P11/P11-EpicC-Task1-BSL-License-And-Repository-Setup-Report.md`
-  - `docs/tasks/P11/P11-EpicC-Task2-MIT-License-Client-Packages-Report.md`
-  - `docs/tasks/P11/P11-EpicE-E1-E2-Report.md`
-  - `docs/tasks/P13/P13-Testing-Package-Tasks.md`
-- ADR evidence:
-  - `docs/decisions/0022-licensing-and-distribution-strategy.md`
-  - `docs/decisions/0024-testing-package.md`
-- Code/package evidence:
-  - `LICENSE`, `LICENSE-MIT`
-  - `src/Aouda.Embedded/Aouda.Embedded.csproj`
-  - `src/Aouda.Abstractions/Aouda.Abstractions.csproj`
-  - `src/Aouda.Client/Aouda.Client.csproj`
-  - `src/Aouda.Cli/Aouda.Cli.csproj`
-  - `src/Aouda.Server/Aouda.Server.csproj`
-  - `src/Aouda.Testing/Aouda.Testing.csproj`
-  - `aouda-client-ts/package.json`
-- Runtime entry points:
-  - `src/Aouda.Cli/Program.cs`
-  - `src/Aouda.Server/DevServer/DevServerHost.cs`
-  - `src/Aouda.Embedded/AoudaEmbedded.cs`
-  - `src/Aouda.Embedded/Configuration/AoudaOptionsEnvOverlay.cs`
 
 ## 2.3 Defaults and zero-config behavior
 
@@ -118,7 +76,7 @@ If you do nothing except install artifacts:
 | Database name | from API / config | Create via `POST /api/databases` or appsettings `Databases` |
 | `aouda start --data-dir` | `./data` typical | Persistent server data |
 | App auth | via HTTP API | Enable with `auth.enabled` on create-database; keys in response |
-| `Aouda.Abstractions` package version | `0.1.0` (current csproj) | Stable explicit package identity while pre-1.0 |
+| `Aouda.Abstractions` package version | the release's version (the project's `<Version>`) | Set by the release that ships it |
 | `@aouda/client` license | `MIT` | No extra licensing friction for npm consumption |
 
 ## 2.4 Availability status (implementation honesty)
@@ -156,15 +114,6 @@ If you do nothing except install artifacts:
 
 Implementation drift note:
 - Several P11 report docs describe B.3/D.2 outcomes, but code symbols in this snapshot are authoritative and do not contain those public surfaces. This document follows code-and-tests truth per documentation policy.
-
-## 2.5 Phase coverage matrix
-
-| Phase | Tasks/Reports | Delivered capability | Undone/deferred | Backlog link |
-|---|---|---|---|---|
-| P4 | `P4-Integration-Distribution-Tasks.md` (Epic A/B core complete) | Server distribution path, client tiering direction, CLI/server integration baseline | Some P4-era distribution assumptions superseded by later packaging split and naming | Ongoing via P8/P11 follow-ups |
-| P8 | `BL031-AoudaClient-NuGetPackage-And-Docs.md` | Single-package NuGet strategy for Abstractions + packaging/readme approach | Task doc marked "implementation not started" in file header, later effectively executed via subsequent phases | BL-031 remains in backlog index history |
-| P11 | `P11-UnifiedDistribution-Tasks.md` + Epic C/E reports | BSL/MIT foundation files and package metadata wiring; package README improvements; `aouda dev` command and dev host path | Unified auto client mode and auto-start behavior not visible in current code snapshot | BL-032 (BL-033 closed 2026-04-03) |
-| P13 | `P13-Testing-Package-Tasks.md` | `Aouda.Testing` as MIT package for consumer integration testing distribution | Additional DX refinements remain future work | P13 follow-up items in phase docs |
 
 ## 2.6 Capability coverage matrix
 
@@ -228,8 +177,6 @@ Key implementation anchors:
   - `src/Aouda.Server/DevServer/DevServerHost.cs`
   - `src/Aouda.Embedded/AoudaEmbedded.cs`
   - `src/Aouda.Embedded/Configuration/AoudaOptionsEnvOverlay.cs`
-- Maintainer packaging guide:
-  - `docs/dev/Client-NuGet-Packaging.md`
 
 ## 2.8.1 Critical path walk-throughs (implementation-level)
 
@@ -316,7 +263,7 @@ This section includes both runtime distribution settings and package/build metad
 | Setting | Type | Default | Allowed values | Where set | Notes |
 |---|---|---|---|---|---|
 | `PackageId` | string | per project | non-empty | packable `.csproj` | Artifact identity on NuGet |
-| `Version` | string | `0.1.0` (current) | semver-like | packable `.csproj` | Overridable at pack time |
+| `Version` | string | the release's version | semver-like | packable `.csproj` | Overridable at pack time |
 | `PackageLicenseExpression` | string | varies | SPDX expression | `.csproj` | Used by MIT packages (`Aouda.Abstractions`, `Aouda.Client`, `Aouda.Cli`, `Aouda.Testing`) |
 | `PackageLicenseFile` | string | varies | package-relative file | `.csproj` | Used by BSL-oriented packages (`Aouda.Embedded`, server metadata) |
 | `PackageReadmeFile` | string | varies | package-relative file | `.csproj` | Enables NuGet package README |
@@ -436,7 +383,7 @@ Common mistake: assuming schema commands can run without server/database context
 | Intended capability | Missing API surface | Current workaround | Planned source | Priority |
 |---|---|---|---|---|
 | Unified `CreateClient` auto mode | No public `Aouda.CreateClient` + mode enum in current `src/Aouda.Embedded` | Use explicit `AoudaEmbedded` or `AoudaClient` constructors | P11 follow-up / reconciliation work | High |
-| Lightweight client package without engine internals | `Aouda.Abstractions` currently embeds multiple engine DLLs | Accept current package, monitor footprint | `docs/BACKLOG.md` BL-032 | High |
+| Lightweight client package without engine internals | `Aouda.Abstractions` currently embeds multiple engine DLLs | Accept current package, monitor footprint | — | High |
 | First-class Docker distribution | No Docker image/build pipeline | Run via dotnet CLI or server project | Future distribution tasks | Medium |
 | Formal release/publish automation contract | No documented canonical CI publish workflow in this functionality doc yet | Manual `dotnet pack` / `dotnet nuget push` / npm publish practices | Future release engineering tasks | Medium |
 
@@ -545,37 +492,6 @@ Suggested tuning sequence:
 | Local package consume fails missing dependencies | Feed missing transitive package or payload assumptions incorrect | Ensure required packages are in same feed; inspect nupkg contents |
 | Expecting unified auto client API but symbol missing | Code snapshot lacks `CreateClient` surface | Use explicit `AoudaEmbedded` / `AoudaClient` paths; track follow-up |
 
-## 2.15 Verification ledger
-
-Last verification date (UTC): `2026-04-01` (documentation evidence audit), with implementation command evidence from phase reports (`2026-03-22` to `2026-03-31`).
-
-| Verification scope | Command | Result | Date (UTC) | Notes |
-|---|---|---|---|---|
-| Embedded package packability and metadata | `dotnet pack src/Aouda.Embedded/Aouda.Embedded.csproj -c Release` | Pass (report evidence) | 2026-03-22 | P11 A/C reports include artifact verification |
-| CLI dev command integration behavior | `dotnet test tests/Aouda.Cli.Tests --verbosity minimal` | Pass (report evidence) | 2026-03-22 | Includes `DevServerIntegrationTests` |
-| Server compatibility after DevServerHost move | `dotnet test tests/Aouda.Server.Tests --verbosity minimal` | Pass (report evidence) | 2026-03-22 | Referenced in P13 report block |
-| Testing package build/distribution baseline | `dotnet build src/Aouda.Testing/Aouda.Testing.csproj` | Pass (report evidence) | 2026-03-22 | P13 report indicates clean build |
-| TypeScript package buildability | `npm run build` (in `aouda-client-ts`) | Pass (report evidence) | 2026-03-22 | From MIT licensing task report |
-
-## 2.16 Test coverage matrix
-
-| Capability | Test files / suites | Current status | Coverage strength | Notes |
-|---|---|---|---|---|
-| CLI dev distribution path | `tests/Aouda.Cli.Tests/DevServerIntegrationTests.cs` | Pass (historical report evidence) | Strong | Covers startup, API access, options, banner |
-| Embedded distribution open/create path | `tests/Aouda.Embedded.Tests/OpenDatabaseTests.cs`, `AoudaFactoryTests.cs`, `EmbeddedLifecycleTests.cs` | Pass with known skips in persistence area | Medium/Strong | Good for startup/runtime, persistence gap tracked |
-| Package metadata stability (C# artifacts) | Build/pack command evidence in P11 reports | Pass | Medium | Mostly command-level verification rather than manifest diff tests |
-| Testing package consumption | `tests/Aouda.Testing.Tests/*` | Pass (report evidence) | Medium/Strong | Validates in-process server test ergonomics |
-| TypeScript package baseline | `aouda-client-ts/tests/*` + build scripts | Pass (report evidence) | Medium | Strong functional tests in TS repo, no publish-contract test matrix yet |
-
-## 2.17 Testing gaps and proposed tests
-
-| Gap | Why it matters | Proposed test | Priority |
-|---|---|---|---|
-| No automated test asserting package license metadata parity against policy matrix | Prevents silent license drift across artifacts | Add metadata snapshot test that parses generated nuspec/package.json and compares expected license mode per artifact | High |
-| No CI assertion for "unified auto client mode intentionally absent/present" | Avoids doc/code drift around B.3/D.2 capability | Add symbol-presence contract test on `Aouda.Embedded` public API and fail on unexpected disappearance/appearance without doc update | Medium |
-| No packaged-footprint regression test for Abstractions | BL-032 is high-impact for dependency hygiene | Add nupkg content test to track size and DLL inventory; gate on expected minimal set after BL-032 | High |
-| No end-to-end release rehearsal test across NuGet + npm + tool | Distribution failures often cross artifact boundaries | Add release-candidate pipeline that packs all artifacts and runs smoke install in sample apps | Medium |
-
 ## 2.18 Known gaps and undone work
 
 _Updated 2026-04-08 after P14/P16 completion._
@@ -584,11 +500,11 @@ _Updated 2026-04-08 after P14/P16 completion._
 
 - ~~BL-032~~ — ✅ **Resolved (P14)**: extracted `Aouda.Schema.Contract` assembly; `Aouda.Abstractions` package no longer ships engine DLLs.
 - ~~BL-033~~ — ✅ **Resolved (P14)**: embedded persistent-path re-open verified via `EmbeddedPersistenceTests`; shutdown flush in `CompactionWorker`.
-- ~~No Docker image distribution~~ — ✅ **Resolved (P16)**: official `Dockerfile` (Alpine-based), `docker-compose.yml` (single node + Studio), `docker-compose.cluster.yml` (3-node cluster + witness + Studio). See [Docker](../deployment/docker.md).
+- ~~No Docker image distribution~~ — ✅ **Resolved (P16)**: official `Dockerfile` (Alpine-based), `docker-compose.yml` (single node + Studio), `docker-compose.cluster.yml` (two data members, their witness and Studio). See [Docker](../deployment/docker.md).
 - ~~No CLI distribution~~ — ✅ **Resolved (P16)**: `aouda start`, `aouda stop`, schema/database subcommands. See `guides/cloud-hub.md` §3.
 - ~~No Kubernetes deployment~~ — ✅ **Resolved (P16)**: Helm chart (`charts/aouda-cluster/`) with StatefulSet, headless Service, PVCs, ConfigMap. Studio and witness optional. See [Kubernetes](../deployment/kubernetes.md).
 - Cloud/distribution phase intent from ADR 0022 — **still open**. Hub (organisations, a registry of servers, an identity token a server exchanges) is built on the principals model ([Cloud and Hub §6](../guides/cloud-hub.md#aouda-hub), **Hub-1, next train**); **managed clusters are not available** ([§7](../guides/cloud-hub.md#7-managed-cloud)): the control plane and the operator are a preview. Billing/payment deferred.
-- ~~TypeScript client SDK packaging~~ — ✅ **Resolved (P16 Epic H)**: `@aouda/client` now has full feature parity including aggregates, extended operators, materialized queries, columnar output, admin APIs, and MCP tools. See `docs/dev/Functionality-TypeScript-Client.md`.
+- ~~TypeScript client SDK packaging~~ — ✅ **Resolved**: `@aouda/client` has aggregates, extended operators, materialized queries, columnar output, admin APIs, and MCP tool definitions.
 
 ### Remaining gaps
 
@@ -598,49 +514,3 @@ _Updated 2026-04-08 after P14/P16 completion._
 - Cloud billing/payment integration: deferred until commercial offering launches.
 - Windows installer / MSI packaging: Docker is the primary distribution mechanism.
 - `aouda backup create/list/restore` CLI subcommands: backup APIs exist but CLI wrappers not yet built.
-
-## 2.19 References
-
-- ADRs:
-  - `docs/decisions/0022-licensing-and-distribution-strategy.md`
-  - `docs/decisions/0024-testing-package.md`
-- Tasks/reports:
-  - `docs/tasks/P4/P4-Integration-Distribution-Tasks.md`
-  - `docs/tasks/P8/BL031-AoudaClient-NuGetPackage-And-Docs.md`
-  - `docs/tasks/P11/P11-UnifiedDistribution-Tasks.md`
-  - `docs/tasks/P11/P11-EpicC-Task1-BSL-License-And-Repository-Setup-Report.md`
-  - `docs/tasks/P11/P11-EpicC-Task2-MIT-License-Client-Packages-Report.md`
-  - `docs/tasks/P11/P11-EpicE-E1-E2-Report.md`
-  - `docs/tasks/P11/P11-EpicD-Task1-AoudaDev-Server-Command-Report.md`
-  - `docs/tasks/P13/P13-Testing-Package-Tasks.md`
-- Backlog:
-  - `docs/BACKLOG.md` (BL-031, BL-032); BL-033 closed — see `docs/tasks/P14/BL-033-Embedded-Persistence-Across-Reopen.md`
-- Code paths:
-  - `LICENSE`, `LICENSE-MIT`
-  - `src/Aouda.Embedded/Aouda.Embedded.csproj`
-  - `src/Aouda.Abstractions/Aouda.Abstractions.csproj`
-  - `src/Aouda.Client/Aouda.Client.csproj`
-  - `src/Aouda.Cli/Aouda.Cli.csproj`
-  - `src/Aouda.Server/Aouda.Server.csproj`
-  - `src/Aouda.Testing/Aouda.Testing.csproj`
-  - `src/Aouda.Cli/Program.cs`
-  - `src/Aouda.Cli/Commands/DevCommand.cs`
-  - `src/Aouda.Server/DevServer/DevServerHost.cs`
-  - `src/Aouda.Embedded/AoudaEmbedded.cs`
-  - `src/Aouda.Embedded/Configuration/AoudaOptionsEnvOverlay.cs`
-  - `aouda-client-ts/package.json`
-  - `docs/dev/Client-NuGet-Packaging.md`
-- Tests:
-  - `tests/Aouda.Cli.Tests/DevServerIntegrationTests.cs`
-  - `tests/Aouda.Embedded.Tests/OpenDatabaseTests.cs`
-  - `tests/Aouda.Embedded.Tests/AoudaFactoryTests.cs`
-  - `tests/Aouda.Testing.Tests/*`
-  - `aouda-client-ts/tests/*`
-
-## 2.20 What is missing from this document? (meta completeness)
-
-- This document does not include legal counsel interpretation of BSL wording; it documents implementation and declared metadata only.
-- Verification ledger primarily uses command evidence from existing phase reports; this pass did not re-run all full suites in-session.
-- Cross-repository publish automation (NuGet + npm release choreography) is described conceptually, not yet backed by a single canonical CI workflow document in this file.
-- If/when unified auto client mode is reintroduced or finalized, sections `2.4`, `2.6`, and `2.11` require immediate update.
-

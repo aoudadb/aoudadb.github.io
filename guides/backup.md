@@ -6,8 +6,6 @@ parent: "Guides"
 
 # Backup and Restore
 
-Last updated: 2026-11-26 (Durability-1)
-
 A backup is a copy of every database of the server in a destination you choose — a directory or an S3 bucket. A restore puts the
 copy back, **exactly** as it was at the backup, or **to a point in time** after it by replaying the write-ahead log (WAL). This page
 says what a backup holds, what a restore returns, what happens to retention, and what is not there.
@@ -176,7 +174,7 @@ instant** (`targetTime`).
   longer does — an archive enabled after the bulk-load store released the load, a replica that archives, a promoted node with a new
   destination — ships the segment without them and records the load in the archive; a point-in-time restore through it that would
   replay the load is refused before anything changes (`PITR_WINDOW_UNAVAILABLE`, HTTP 409), naming the job and its commit time.
-  Restore to a target before that time, or from a backup taken after the load (**MqConverge, next train**). Before this train the
+  Restore to a target before that time, or from a backup taken after the load. Before 0.20.0 the
   restore staged the archive and was refused at the open.
   An `os` load made after the backup is **not** restored (BL-1717).
 - **A table without a primary key** restores exactly to every target: each of its rows keeps an
@@ -318,7 +316,7 @@ S3 destination, credentials from the standard AWS chain (environment, `~/.aws/cr
 
 With neither `Region` nor `ServiceUrl`, the server takes the region from `AWS_REGION` or the credential profile. Failing that, it asks EC2/ECS instance
 metadata **once per process**; a host where that address does not answer spends about 16 s there, once. If no region is found, every archive operation fails
-at once with `No S3 region: …` until `Region` is set and the server restarted. Outside AWS, set `Region` (or `ServiceUrl`). (**LD13, next train**)
+at once with `No S3 region: …` until `Region` is set and the server restarted. Outside AWS, set `Region` (or `ServiceUrl`).
 
 An S3-compatible service (MinIO, LocalStack) needs `ServiceUrl` and `ForcePathStyle`. The keys below are the defaults of a **throwaway
 container**; never write a real credential into a file:
@@ -364,7 +362,7 @@ aouda backup retention --keep-last 5 --pitr-window 7d
 
 Every verb takes `--json`, and `--timeout` (default one hour for `create`, `restore` and `prune`, 30 seconds otherwise). The full option
 list is in the [CLI reference](../reference/cli.md#backup). The routes, fields and error codes are in the
-[HTTP API](../reference/http-api.md#backup-and-restore-admin-routes).
+[HTTP API](../reference/http-api/backup-and-cluster.md#backup-and-restore-admin-routes).
 
 ### HTTP
 
@@ -407,7 +405,7 @@ const schedule = await client.admin.backup.getSchedule();
 await client.admin.backup.setSchedule({ ...schedule, cronExpression: "0 2 * * *" });
 ```
 
-The MCP `aouda_backup_restore` tool restores exactly only. Studio's backup page restores exact points; from the Studio release after 0.16.0 it also
+The `aouda_backup_restore` tool definition in `@aouda/client` restores exactly only. Studio's backup page restores exact points; from the Studio release after 0.16.0 it also
 restores to a point in time, edits retention, previews a prune, labels an incomplete set and shows each error with its remedy.
 Point-in-time restore is available over HTTP, the CLI and both SDKs.
 
@@ -458,7 +456,7 @@ refused key (401 / 403) has the authentication envelope instead, and a `507 DISK
 | Restore of a set one database failed | `BACKUP_SET_INCOMPLETE` 409 | Restore another set; a prune removes it |
 | A set record of another version | `BACKUP_SET_REFUSED` 400 | Restore with the build that took it |
 | A target at or before the backup, or in the future; or a PITR of an exact-restore-only set | `BACKUP_TARGET_TIME_INVALID` 400 | Pick a target after the set's last cut, or restore the set exactly |
-| The archive does not cover the window, or an archived segment of it is not the whole segment its entry spans (the message names the segment's seq and what was found), or the window replays a bulk load the archive holds no files for (the message names the job and its commit time; **MqConverge, next train**) | `PITR_WINDOW_UNAVAILABLE` 409 | Pick a target before the segment (or the load's commit), restore exactly, or point `--archive` at the archive's destination. Nothing was changed — unless the message ends *The database '…' refuses to open (RESTORE_INCOMPLETE) until a restore of it completes*: the staging found the segment after the database's backup files were restored. Restore it again (to an earlier target, exactly, or once the archive is whole) |
+| The archive does not cover the window, or an archived segment of it is not the whole segment its entry spans (the message names the segment's seq and what was found), or the window replays a bulk load the archive holds no files for (the message names the job and its commit time; **0.20.0**) | `PITR_WINDOW_UNAVAILABLE` 409 | Pick a target before the segment (or the load's commit), restore exactly, or point `--archive` at the archive's destination. Nothing was changed — unless the message ends *The database '…' refuses to open (RESTORE_INCOMPLETE) until a restore of it completes*: the staging found the segment after the database's backup files were restored. Restore it again (to an earlier target, exactly, or once the archive is whole) |
 | A point-in-time restore that cannot be resumed (a keyless table whose rows an interrupted open flushed before their deletes were read) | (no longer refused — such a delete names its rows by identity, which the flushed rows keep, and the next open resumes the restore) | Nothing: the next open resumes it |
 | A schema change that cannot fit in one WAL segment | no code of its own: the route's error, a table create `500`, with *A catalog change of N bytes (F frames) cannot fit in a B-byte segment: a change is logged in one, which holds M bytes of it. Nothing was changed.* | Nothing was changed: the table, column or rule was not saved and nothing was logged. No route can reach this limit with the default 64 MB segment |
 | A bulk load committed before the target is not in the store | `PITR_BULK_LOAD_UNAVAILABLE` 409 | Restore before the load's commit (the message names the job) or from a later backup |
@@ -476,7 +474,7 @@ refused key (401 / 403) has the authentication envelope instead, and a `507 DISK
 | A blob of the set or the WAL archive does not match its key | `BACKUP_BLOB_DAMAGED` 409, naming the file and the set | Restore another set: the destination's copy is damaged. The database the restore stopped in refuses to open until a restore of it completes |
 | A database whose restore did not complete | `RESTORE_INCOMPLETE`: the database is quarantined (an embedded open throws; an unquarantine answers 503 `RESTORE_INCOMPLETE`) | Run the restore again, or restore another set; a restore that completes clears it |
 | An S3 error on first use | `AmazonServiceException` in the log | Check the bucket, the region and the credential chain |
-| `No S3 region: set the S3 Region …` | neither `Region` nor `ServiceUrl` is configured, and no region in `AWS_REGION`, the profile or instance metadata | Set `Region` (or `ServiceUrl` for an S3-compatible store) and restart (**LD13, next train**) |
+| `No S3 region: set the S3 Region …` | neither `Region` nor `ServiceUrl` is configured, and no region in `AWS_REGION`, the profile or instance metadata | Set `Region` (or `ServiceUrl` for an S3-compatible store) and restart |
 
 ## 11. Formats and upgrading
 

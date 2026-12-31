@@ -181,7 +181,8 @@ pages:
       - { title: "Deployment", url: "/deployment/", note: "Docker, Linux, Windows, Kubernetes" }
   - group: "Reference"
     items:
-      - { title: "HTTP API", url: "/reference/http-api/", note: "every route and error code; large" }
+      - { title: "HTTP API", url: "/reference/http-api/", note: "every route and error code, one page for each area" }
+      - { title: "OpenAPI", url: "/reference/openapi.json", note: "the wire surface as OpenAPI 3.1: routes, parameters, statuses, body types" }
       - { title: "CLI", url: "/reference/cli/", note: "every command" }
       - { title: ".NET client", url: "/clients/dotnet/", note: "Aouda.Client" }
       - { title: "TypeScript client", url: "/clients/typescript/", note: "@aouda/client" }

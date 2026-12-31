@@ -14,7 +14,7 @@ The same spec is the body of every other read: the branch route, a named query's
 materialized query's `spec` each take it, or a stated restriction of it ([Named queries](named-queries.md),
 [Real-time streaming](real-time.md), [Materialized queries](materialized.md)). What you learn here carries over to all of
 them. The exact members, codes and value forms are in the
-[HTTP reference](../reference/http-api.md#post-apidatabasesdbquery); this guide shows what a query can do.
+[HTTP reference](../reference/http-api/databases-and-queries.md#post-apidatabasesdbquery); this guide shows what a query can do.
 
 Every example below is one of the wire contract's tested request and answer pairs, on its small fixture tables
 (`customers`, `orders` and `regions`; `trades` and `instruments`). The same query follows in C# (`Query.From(…)`, `Ex`,
@@ -948,10 +948,10 @@ A `200` is one JSON object of column arrays:
 | `rowCount` | Rows in this page. |
 | `nextCursor` | The cursor of the next page, when there is one (above). |
 | `warnings` | `QUERY_PAGE_CUT` when a page that cannot page was cut by `limit`. |
-| `stats` | `rowsScanned`, `rowsReturned`, `segmentsAccessed`, `executionMs`; `routedTo` when a materialized result answered; `spilledBytes` when a join or (**MemExact, next train**) a group or a distinct spilled. |
+| `stats` | `rowsScanned`, `rowsReturned`, `segmentsAccessed`, `executionMs`; `routedTo` when a materialized result answered; `spilledBytes` when a join or a group or a distinct spilled. |
 | `token` | A consistency token for read-your-writes. |
 
-Values are written in one form each ([the reference](../reference/http-api.md#post-apidatabasesdbquery) has them all): an integer is
+Values are written in one form each ([the reference](../reference/http-api/databases-and-queries.md#post-apidatabasesdbquery) has them all): an integer is
 a number; a **decimal is a string** with exactly its scale (`"187.5000"`); a `Timestamp` is ISO 8601 text in UTC with a `Z` and up to
 seven fraction places (`"2026-11-30T15:30:00.1234567Z"`); a `Date` is `yyyy-MM-dd`; a float that is not finite is the string
 `"NaN"`, `"Infinity"` or `"-Infinity"`; a null is `null`. The JSON answer is always column arrays: the `format` query parameter is
@@ -982,7 +982,7 @@ runs; a refusal that depends on the data (an overflow, a memory refusal, a cross
 | A state the query was too big for | `400 STATEMENT_TOO_LARGE`: it can never fit; narrow it |
 | The server short of memory right now | `503 MEMORY_BUDGET_EXCEEDED` with `Retry-After`: retry after that interval |
 | A query whose spill passed its allowance (`Aouda:Query:MaxSpillBytes`) | `400 QUERY_SPILL_LIMIT_EXCEEDED` |
-| (**MemExact, next train**) A query whose spill found its directory full | `507 DISK_FULL` (with `Retry-After`) |
+| A query whose spill found its directory full | `507 DISK_FULL` (with `Retry-After`) |
 
 **What an old client gets.** The shape before protocol 4 is refused by name, and the answer says what to send instead:
 
@@ -1045,16 +1045,16 @@ query, `any` / `all`, array functions and the zone argument of the date function
 - **A maintained result can answer.** A query over one source whose shape a current [materialized query](materialized.md#routing-a-read-to-a-maintained-result)
   holds is read from it (`stats.routedTo`); the answer is the table's, to the last cell. A query with a join is never routed.
 - **Read preference and consistency.** `readPreference`, `at_least`, `waitMs` and the other consistency parameters are query
-  parameters or headers of the route ([reference](../reference/http-api.md#post-apidatabasesdbquery)).
+  parameters or headers of the route ([reference](../reference/http-api/databases-and-queries.md#post-apidatabasesdbquery)).
 
-What to watch on [`GET /api/admin/metrics`](../reference/http-api.md#admin-metrics): `aouda.query.rows_scanned_total` (by `tier`),
+What to watch on [`GET /api/admin/metrics`](../reference/http-api/health-and-metrics.md#admin-metrics): `aouda.query.rows_scanned_total` (by `tier`),
 `row_groups_read_total`, `row_groups_pruned_total`, `segments_pruned_total` (by `reason`) and `parallel_scans_total`. A query that
 reads more cold rows than expected shows in `rows_scanned_total{tier="cold"}`; one that prunes nothing shows in
 `row_groups_pruned_total`.
 
 ## See also
 
-- [HTTP API: `POST /api/databases/{db}/query`](../reference/http-api.md#post-apidatabasesdbquery): every member, code and value form.
+- [HTTP API: `POST /api/databases/{db}/query`](../reference/http-api/databases-and-queries.md#post-apidatabasesdbquery): every member, code and value form.
 - [Named queries](named-queries.md): the same spec stored in the declaration, with parameters, a count and a fixed order choice.
 - [Materialized queries](materialized.md): a spec maintained as a table.
 - [Real-time streaming](real-time.md): a spec as a subscription.

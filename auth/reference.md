@@ -12,19 +12,19 @@ Exact request and response JSON, status codes and defaults are in the [HTTP API]
 
 | You are doing | Method and path | The HTTP API section |
 |---|---|---|
-| Who is this credential? | `GET /api/auth/whoami` | [whoami](../reference/http-api.md#get-apiauthwhoami) |
-| Principals, roles, signup, credentials | `/api/auth/{authDatabase}/…` | [Access routes](../reference/http-api.md#access-routes) |
-| Mint a stored key | `POST …/principals/{name}/keys` | [Stored keys](../reference/http-api.md#stored-keys) |
-| Mint a limited key | `POST /api/auth/keys` | [Limited keys](../reference/http-api.md#limited-keys) |
-| Exchange an OIDC token | `POST /api/auth/oidc/token` | [OIDC exchange](../reference/http-api.md#oidc-exchange) |
-| Sign in, refresh, sign out | `POST /api/databases/{db}/auth/signin` and the siblings | [Sessions](../reference/http-api.md#sessions) |
-| A person's devices; end one | `GET …/auth/sessions`, `DELETE …/auth/sessions/{id}`, `POST …/auth/signout` | [Sessions are devices](../reference/http-api.md#sessions-are-devices) |
-| A principal's sessions, as an administrator; the audit log | `GET` / `DELETE /api/auth/{authDatabase}/principals/{name}/sessions[/{id}]`, `GET /api/auth/{authDatabase}/audit-log` | [Sessions of a principal](../reference/http-api.md#principal-sessions), [Audit log](../reference/http-api.md#audit-log) |
-| Sign a native app in through the browser | `…/auth/admin/native-clients`, `POST …/auth/authorize`, `POST …/auth/token` | [Native sign-in](../reference/http-api.md#native-sign-in-through-the-browser) |
+| Who is this credential? | `GET /api/auth/whoami` | [whoami](../reference/http-api/access.md#get-apiauthwhoami) |
+| Principals, roles, signup, credentials | `/api/auth/{authDatabase}/…` | [Access routes](../reference/http-api/access.md#access-routes) |
+| Mint a stored key | `POST …/principals/{name}/keys` | [Stored keys](../reference/http-api/access.md#stored-keys) |
+| Mint a limited key | `POST /api/auth/keys` | [Limited keys](../reference/http-api/access.md#limited-keys) |
+| Exchange an OIDC token | `POST /api/auth/oidc/token` | [OIDC exchange](../reference/http-api/access.md#oidc-exchange) |
+| Sign in, refresh, sign out | `POST /api/databases/{db}/auth/signin` and the siblings | [Sessions](../reference/http-api/access.md#sessions) |
+| A person's devices; end one | `GET …/auth/sessions`, `DELETE …/auth/sessions/{id}`, `POST …/auth/signout` | [Sessions are devices](../reference/http-api/access.md#sessions-are-devices) |
+| A principal's sessions, as an administrator; the audit log | `GET` / `DELETE /api/auth/{authDatabase}/principals/{name}/sessions[/{id}]`, `GET /api/auth/{authDatabase}/audit-log` | [Sessions of a principal](../reference/http-api/access.md#principal-sessions), [Audit log](../reference/http-api/access.md#audit-log) |
+| Sign a native app in through the browser | `…/auth/admin/native-clients`, `POST …/auth/authorize`, `POST …/auth/token` | [Native sign-in](../reference/http-api/access.md#native-sign-in-through-the-browser) |
 | Password and MFA | `…/auth/reset-password`, `…/auth/mfa/…` | [Password and MFA](setup.md) |
-| A principal's password, invite and MFA factors, as an administrator | `PUT …/principals/{name}/password`, `POST …/principals/{name}/invite`, `…/principals/{name}/mfa/…` under `/api/auth/{authDatabase}`; `POST /api/auth/reset-password` redeems a `_serverauth` invite | [Administering a principal's account](../reference/http-api.md#principal-account) |
-| Read the declaration | `GET /api/admin/declaration` and `…/export` | [Declaration view](../reference/http-api.md#get-apiadmindeclaration) |
-| Apply the declaration file to a running server | `POST /api/admin/reload`, `GET /api/admin/reload` | [Reload](../reference/http-api.md#post-apiadminreload) |
+| A principal's password, invite and MFA factors, as an administrator | `PUT …/principals/{name}/password`, `POST …/principals/{name}/invite`, `…/principals/{name}/mfa/…` under `/api/auth/{authDatabase}`; `POST /api/auth/reset-password` redeems a `_serverauth` invite | [Administering a principal's account](../reference/http-api/access.md#principal-account) |
+| Read the declaration | `GET /api/admin/declaration` and `…/export` | [Declaration view](../reference/http-api/access.md#get-apiadmindeclaration) |
+| Apply the declaration file to a running server | `POST /api/admin/reload`, `GET /api/admin/reload` | [Reload](../reference/http-api/access.md#post-apiadminreload) |
 
 The administrator's routes name a principal by its name (an email address for a person), never by its id.
 
@@ -59,9 +59,9 @@ One row per code of this model. The body is `{ "error", "message", "requestId", 
 | `AUTH_CREDENTIAL_NOT_FOUND` | 404 |
 | `DECLARED_IN_CONFIGURATION` | 409 |
 
-Password-reset and MFA codes (`AUTH_RESET_*`, `AUTH_MFA_*`) are [Setup and flows](setup.md). `AUTH_MFA_UNSUPPORTED` (`400`) is the administrator's MFA routes asked of `_serverauth`, and `AUTH_SELF_SERVICE_REQUIRED` (`400`) the administrator's password, invite, factor enrol or factor removal asked of the caller's own principal: [the HTTP reference](../reference/http-api.md#principal-account).
+Password-reset and MFA codes (`AUTH_RESET_*`, `AUTH_MFA_*`) are [Setup and flows](setup.md). `AUTH_MFA_UNSUPPORTED` (`400`) is the administrator's MFA routes asked of `_serverauth`, and `AUTH_SELF_SERVICE_REQUIRED` (`400`) the administrator's password, invite, factor enrol or factor removal asked of the caller's own principal: [the HTTP reference](../reference/http-api/access.md#principal-account).
 
-The codes of sessions, native sign-in and the rate limits are older than this model and carry `{ "error", "message", "requestId" }` and sometimes a `suggestion`, no `remedy`. Each one's meaning is in the [HTTP API](../reference/http-api.md#authentication-errors-4xx).
+The codes of sessions, native sign-in and the rate limits are older than this model and carry `{ "error", "message", "requestId" }` and sometimes a `suggestion`, no `remedy`. Each one's meaning is in the [HTTP API](../reference/http-api/error-codes.md#authentication-errors-4xx).
 
 | Code | Status | Where |
 |---|---|---|
@@ -114,11 +114,11 @@ The issuer of the **server** auth database's tokens (`/api/auth/signin`, setup) 
 
 **Ending a session** revokes its refresh tokens and refuses its access tokens on the next request. It ends when it signs out (`POST …/auth/signout` ends **this** session; `{ "scope": "others" }` every other one; `{ "scope": "global" }` all), when the principal ends it from another device, when an administrator ends it (any auth database: `DELETE /api/auth/{authDatabase}/principals/{name}/sessions/{id}` or `…/sessions`), when a spent refresh token is presented again (read as theft, so the whole session ends, the access token it last issued included: a client keeps the refresh token each refresh returns, not the one it first stored), when the password changes or is reset, when an operator removes one of the principal's MFA factors, and when the principal is disabled or deleted.
 
-An open realtime connection is held to the same rule: a WebSocket is closed within one heartbeat (20 seconds by default), and a long-poll session answers its next request `401`. [Realtime: a revoked or expired credential](../reference/http-api.md#realtime-revoked-credential) has the codes, the timing and what a write in flight may have done.
+An open realtime connection is held to the same rule: a WebSocket is closed within one heartbeat (20 seconds by default), and a long-poll session answers its next request `401`. [Realtime: a revoked or expired credential](../reference/http-api/websocket.md#realtime-revoked-credential) has the codes, the timing and what a write in flight may have done.
 
 > **Signing out is per device.** A client that signs a principal out everywhere sends `{ "scope": "global" }`.
 
-Routes, bodies, the list of what ends a session and the admin routes: [Sessions are devices](../reference/http-api.md#sessions-are-devices).
+Routes, bodies, the list of what ends a session and the admin routes: [Sessions are devices](../reference/http-api/access.md#sessions-are-devices).
 
 ## The token allowance
 
@@ -126,7 +126,7 @@ Routes, bodies, the list of what ends a session and the admin routes: [Sessions 
 
 A session used on a database outside its allowance is `403 AUTH_POLICY_DENIED`, remedy `none`, `reason: credential-limit`. A refresh at a database outside it is refused before the refresh token is spent. A refresh and an MFA step-up keep the allowance and never widen it; sign-up gives the database signed up on. `AUTH_DATABASE_NOT_IN_ALLOWANCE` is not produced.
 
-One sign-in that covers several applications is the allowance doing its job: name them in `databases`, or leave it out. A session with no limit can reach every database its auth database governs, so databases that share an auth database share their principals and their sign-in ([Auth databases](principals.md#auth-databases)). The rules in full: [The token allowance](../reference/http-api.md#the-token-allowance).
+One sign-in that covers several applications is the allowance doing its job: name them in `databases`, or leave it out. A session with no limit can reach every database its auth database governs, so databases that share an auth database share their principals and their sign-in ([Auth databases](principals.md#auth-databases)). The rules in full: [The token allowance](../reference/http-api/access.md#the-token-allowance).
 
 ## Native sign-in through the browser
 
@@ -139,7 +139,7 @@ One sign-in that covers several applications is the allowance doing its job: nam
 
 ⚠️ **Do not let the web front approve without asking.** A page that calls `authorize` as soon as it loads hands a session, at `aal2` if the person did MFA, to whatever app opened it with its own challenge. On a phone another app can register the same private-use scheme (RFC 8252 §8.6), so prefer a claimed `https` link there.
 
-A code is consumed before anything else is checked: a wrong verifier, client or redirect URI, or an expired code, each spends it, and the app starts again. Redeemed twice, it ends the session the first redemption opened. Both routes share the sign-in [rate limit](#rate-limiting). A code carries the allowance of the web session, or the part of it `authorize`'s `databases` names; redeemed on a database outside it, it is `403 AUTH_POLICY_DENIED` and is spent. The routes, the redirect rules and every code: [Native sign-in](../reference/http-api.md#native-sign-in-through-the-browser). Recipes for a desktop and a phone app: [Native apps](setup.md#native-apps-sign-in-through-the-browser).
+A code is consumed before anything else is checked: a wrong verifier, client or redirect URI, or an expired code, each spends it, and the app starts again. Redeemed twice, it ends the session the first redemption opened. Both routes share the sign-in [rate limit](#rate-limiting). A code carries the allowance of the web session, or the part of it `authorize`'s `databases` names; redeemed on a database outside it, it is `403 AUTH_POLICY_DENIED` and is spent. The routes, the redirect rules and every code: [Native sign-in](../reference/http-api/access.md#native-sign-in-through-the-browser). Recipes for a desktop and a phone app: [Native apps](setup.md#native-apps-sign-in-through-the-browser).
 
 ## Rate limiting
 

@@ -6,15 +6,6 @@ parent: "Guides"
 
 # Aouda Functionality: Storage and Persistence
 
-Document status: Approved baseline
-Primary owner: Aouda maintainers
-Last updated: 2026-06-23
-
-Coverage phases: P3, P4, P6, P11, P30
-Primary task folders: `docs/tasks/P3/`, `docs/tasks/P4/`, `docs/tasks/P6/`, `docs/tasks/P11/`, `docs/tasks/P30/`
-Primary ADRs: `docs/decisions/0001-column-per-file.md`, `docs/decisions/0002-json-catalog-persistence.md`, `docs/decisions/0003-write-ahead-log.md`, `docs/decisions/0005-persistence-policies.md`, `docs/decisions/0016-wal-lifecycle-management.md`, `docs/decisions/0035-temperature-aware-replication-and-backup.md`
-Related functionality docs: `docs/dev/Functionality-Overview.md`, `docs/dev/Functionality-HotCold-And-Memory.md`, `docs/dev/Functionality-Schema-Lifecycle.md`
-
 ## Start Here
 
 If your question is "How does Aouda persist data and recover after restart?", start with:
@@ -24,7 +15,6 @@ If your question is "How does Aouda persist data and recover after restart?", st
 
 If your question is "What is implemented vs missing?", jump to:
 - `2.4 Availability status`
-- `2.5 Phase coverage matrix`
 - `2.6 Capability coverage matrix`
 - `2.11 API and CLI coverage reference`
 - `2.18 Known gaps and undone work`
@@ -56,7 +46,6 @@ Aouda is in-memory-first at execution time, but production use requires durable 
 | Where files live on disk | `2.7 Core concepts and mental model` + `2.8 How Aouda implements it` |
 | Default persistence behavior | `2.3 Defaults and zero-config behavior` |
 | What is shipped vs planned vs reserved | `2.4 Availability status` |
-| Which phase delivered what | `2.5 Phase coverage matrix` |
 | End-to-end capability truth | `2.6 Capability coverage matrix` |
 | Full config settings and defaults | `2.10 Configuration and settings reference` |
 | HTTP/.NET/TypeScript coverage | `2.11 API and CLI coverage reference` |
@@ -69,57 +58,6 @@ Aouda is in-memory-first at execution time, but production use requires durable 
 |---|---|
 | App developer | `2.3`, `2.11`, `2.12` |
 | Operator/SRE | `2.10`, `2.13`, `2.14` |
-| SDK maintainer | `2.11`, `2.17`, `2.18` |
-| Engine contributor | `2.5`, `2.8`, `2.16`, `2.19` |
-
-### Source map
-
-- Task/report evidence:
-  - `docs/tasks/P3/P3-Task7-HotSegmentPersistence-Report.md`
-  - `docs/tasks/P3/P3-BugFix-HotSegmentPersistence-AllDataTypes-Report.md`
-  - `docs/tasks/P4/P4-EpicD-Task1-BackupManifest-Report.md`
-  - `docs/tasks/P4/P4-EpicD-Task3-IncrementalBackupEngine-Report.md`
-  - `docs/tasks/P4/P4-EpicD-Task5-BackupLifecycleManagement-Report.md`
-  - `docs/tasks/P4/P4-EpicI-Task2-WalArchiveWorker-Report.md`
-  - `docs/tasks/P4/P4-EpicI-Task5-BackupIntegration-Report.md`
-  - `docs/tasks/P6/P6-EpicA-Task4-TableNameBasedDirectoryStorage-Report.md`
-  - `docs/tasks/P6/P6-EpicA-Task5-PerTableWalAndReplicationControl-Report.md`
-  - `docs/tasks/P6/P6-EpicE-Task1-PerDatabaseWalReplication-Report.md`
-- Core code:
-  - `src/Aouda.Engine.Storage/StorageConstants.cs`
-  - `src/Aouda.Engine.Storage/Layout/ServerDirectoryLayout.cs`
-  - `src/Aouda.Engine.Storage/Layout/DatabaseDirectoryLayout.cs`
-  - `src/Aouda.Engine.Catalog/CatalogStore.cs`
-  - `src/Aouda.Engine.Wal/WalWriter.cs`
-  - `src/Aouda.Engine.Storage/Bootstrap/StorageBootstrap.cs`
-  - `src/Aouda.Engine.Storage/WalIntegration/WalReplayDriver.cs`
-  - `src/Aouda.Engine.Storage/Backup/BackupEngine.cs`
-  - `src/Aouda.Engine.Storage/Backup/RestoreEngine.cs`
-  - `src/Aouda.Engine.Storage/Backup/BackupSetRetention.cs`
-  - `src/Aouda.Engine.Storage/WalIntegration/Archive/WalArchiveWorker.cs`
-  - `src/Aouda.Server/Configuration/AoudaServerOptions.cs`
-  - `src/Aouda.Server/Configuration/DatabaseConfigSection.cs`
-  - `src/Aouda.Server/Controllers/DatabasesController.cs`
-  - `src/Aouda.Server/Controllers/ReplicationController.cs`
-  - `src/Aouda.Server/Controllers/MetricsController.cs`
-- TypeScript client code (cross-repo):
-  - `../aouda-client-ts/src/databases.ts`
-  - `../aouda-client-ts/src/admin/server.ts`
-  - `../aouda-client-ts/src/types.ts`
-- Tests:
-  - `tests/Aouda.Engine.Catalog.Tests/CatalogPersistenceTests.cs`
-  - `tests/Aouda.Engine.Catalog.Tests/CatalogWalTests.cs`
-  - `tests/Aouda.Engine.Storage.Tests/EndToEndRestartTests.cs`
-  - `tests/Aouda.Engine.Storage.Tests/WalReplayDriverTests.cs`
-  - `tests/Aouda.Engine.Storage.Tests/WalCheckpointIntegrationTests.cs`
-  - `tests/Aouda.Engine.Storage.Tests/WalFastForwardRestartTests.cs`
-  - `tests/Aouda.Engine.Storage.Tests/WalRetentionTests.cs`
-  - `tests/Aouda.Engine.Storage.Tests/Backup/BackupEngineIntegrationTests.cs`
-  - `tests/Aouda.Engine.Storage.Tests/Backup/RestoreIntegrationTests.cs`
-  - `tests/Aouda.Engine.Storage.Tests/Backup/Durability1S12RetentionTests.cs`
-  - `tests/Aouda.Engine.Storage.Tests/Backup/PitrFromArchivedWalTests.cs`
-  - `tests/Aouda.Server.Tests/ConfigurationIntegrationTests.cs`
-  - `../aouda-client-ts/tests/databases.test.ts`
 
 ## 2.3 Defaults and zero-config behavior
 
@@ -194,16 +132,6 @@ If you run server defaults and do not set per-database overrides:
 - Some persistence-policy ADR concepts (`DiskOnly`, full policy matrix) are not exposed as explicit end-user policy enums in current HTTP/TS surfaces.
 
 > **Note (P30):** the memory-only mode is fully enforced end-to-end (P30 S2): such tables write nothing to disk — no `.hot`, `.col`, `.hra`, or WAL records. This is no longer a "reserved" surface. (**Lead S26, 0.6.0**) It is now the `memory` durability level (was `MemoryOnly`); see [durability levels](write-durability.md#durability-levels-lead-s26-060) and `guides/hot-cold.md §2.4`.
-
-## 2.5 Phase coverage matrix
-
-| Phase | Tasks/Reports | Delivered capability | Undone/deferred | Backlog link |
-|---|---|---|---|---|
-| P3 | `P3-Task7-HotSegmentPersistence-Report.md`, `P3-BugFix-HotSegmentPersistence-AllDataTypes-Report.md` | Hot segment file persistence, restart survival semantics, integrity checks, all core data types for hot persistence | Further file-format enhancements (for example mmap/compression tiers) out of scope | No dedicated open backlog item from these reports |
-| P4 | `P4-EpicD-Task1/3/5-*Report.md`, `P4-EpicI-Task2/5-*Report.md` | Backup manifest/hash infra, incremental backup engine, lifecycle retention/GC, slot integration; WAL archive worker class | Server HTTP backup/restore later shipped in P16; worker started in BL-186 S05 | BL-186 (closed) |
-| P6 | `P6-EpicA-Task4-*Report.md`, `P6-EpicA-Task5-*Report.md`, `P6-EpicE-Task1-*Report.md` | Table-name directory storage, per-table WAL/replication controls, per-database replication WAL multiplexing | Per-database checkpoint sync still deferred | Not mapped to explicit BL item in `docs/BACKLOG.md` |
-| P11 | `P11-Fix-WalRoundtripTests-UniqueTempPath-Report.md` | WAL test reliability hardening in persistence test paths | No new feature surface; test stability work only | N/A |
-| P30 | `MemTiering-S12-Backup-HRA-Coverage.md` | Backup now includes HRA snapshot (`.hra`) and mutable keyed tier (`.mkt`) files — **Gap C closed**. Both added to backup manifest and restore path. Full row coverage for all durability modes. | Streaming HRA snapshot (BL-105) deferred | ADR 0035 |
 
 ## 2.6 Capability coverage matrix
 
@@ -530,7 +458,7 @@ The local PITR window remains write volume even when archiving is off. Archiving
 beyond that bound. See [Backup and restore §1](backup.md#1-what-is-and-is-not-available).
 
 Observability: `aouda.wal.archived_bytes_total`, `aouda.wal.archive_errors_total` and, per database, `aouda.wal.archive_lag_bytes` are on
-[`GET /api/admin/metrics`](../reference/http-api.md#admin-metrics) (there is no `GET /api/metrics`);
+[`GET /api/admin/metrics`](../reference/http-api/health-and-metrics.md#admin-metrics) (there is no `GET /api/metrics`);
 `WalArchiveHealthCheck` degrades when archiving is configured but the worker has not completed a cycle.
 
 Primary tests:
@@ -795,45 +723,6 @@ Suggested tuning sequence:
 | Open refused with a `JsonException` loading an empty `wal/slots.json` after a clean close, or over an empty materialized-query `definition.json` after two coalescing-window changes at once or a cancelled one | Fixed (**BL-933, BL-935, 0.3.0**): two writers' saves of one file could overlap through a shared temp file and leave it empty. Every file an open reads is now written whole (its own temp file, fsync, rename, directory fsync), one writer at a time | Upgrade. A database already left that way: restore from a backup. An empty or unreadable slot file is still refused at open — it is a bug if it happens, not a state to tolerate |
 | PITR target fails | Window closed (write volume since last backup, or archive gap); backup not PITR-eligible (`walPosition` 0); or target at/before backup `createdUtc` | Take a newer backup, enable archiving, or pick a later `targetTime`. Exact restore (no `targetTime`) is unaffected |
 
-## 2.15 Verification ledger
-
-Last verification date (UTC): `2026-03-31` (doc synthesis pass uses task-report command evidence plus code/test cross-check).
-
-| Verification scope | Command | Result | Date (UTC) | Notes |
-|---|---|---|---|---|
-| Hot segment persistence + restart semantics | `dotnet test tests/Aouda.Engine.Storage.Tests --filter "FullyQualifiedName~HotSegmentPersistenceTests" --verbosity minimal` | Pass (per P3 Task7 report) | 2026-01-xx | Covers restart + file integrity path |
-| Backup manifest engine package | `dotnet test tests/Aouda.Engine.Storage.Tests --filter "FullyQualifiedName~BackupManifest" --verbosity minimal` | Pass (per Task D1 report) | 2026-01-28 | Manifest/hash coverage |
-| Incremental backup orchestration | `dotnet test tests/Aouda.Engine.Storage.Tests --filter "FullyQualifiedName~BackupEngine" --verbosity minimal` | Pass (35 tests in report) | 2026-01-29 | Includes parallel and integration paths |
-| Backup lifecycle retention/GC | `dotnet test tests/Aouda.Engine.Storage.Tests --filter "FullyQualifiedName~Lifecycle" --verbosity minimal` | Pass (42 tests in report) | 2026-01-29 | Dry-run/execute + safety checks |
-| WAL archive worker | `dotnet test tests/Aouda.Engine.Storage.Tests --filter "FullyQualifiedName~WalArchiveWorker" --verbosity minimal` | Pass (report indicates 66+ coverage) | 2026-02-02 | Archive cycle, cleanup, slot update |
-| Per-database WAL replication | `dotnet test tests/Aouda.Engine.Replication.Tests --verbosity minimal` | Pass (`497/497` per report) | 2026-02-17 | Includes v2 per-db protocol tests |
-| Server config + DB create options | `dotnet test tests/Aouda.Server.Tests --filter "FullyQualifiedName~ConfigurationIntegrationTests" --verbosity minimal` | Pass (suite targeted in phase work) | 2026-02-xx | Confirms config binding/validation paths |
-| TS database API bindings | `npm test -- tests/databases.test.ts` (in `../aouda-client-ts`) | Pass (phase-level client coverage) | 2026-02-xx | Confirms create/list/get/drop API contracts |
-
-## 2.16 Test coverage matrix
-
-| Capability | Test files / suites | Current status | Coverage strength | Notes |
-|---|---|---|---|---|
-| Catalog persistence round-trip | `CatalogPersistenceTests.cs`, `CatalogWalTests.cs` | Pass | Strong | Snapshot + catalog WAL paths |
-| Restart + WAL replay correctness | `EndToEndRestartTests.cs`, `WalReplayDriverTests.cs`, `WalCheckpointIntegrationTests.cs` | Pass | Strong | Core durability behavior |
-| WAL retention and lifecycle | `WalRetentionTests.cs`, slot/lifecycle tests from P4/P6 packages | Pass | Medium/Strong | Good functional coverage |
-| Table-name directory storage | P6 Task4 report-linked tests + `TablePathValidatorTests.cs` | Pass | Strong | Path validation and directory lookup |
-| Per-table durability control | `TableDurabilityTests.cs`, `TableDurabilityPersistenceTests.cs` | Pass | Strong | Override + inheritance + persistence |
-| Backup engine | `BackupEngineTests.cs`, `BackupEngineParallelTests.cs`, `BackupEngineIntegrationTests.cs`, `BackupEngineSlotTests.cs` | Pass | Strong | Full/incremental/slot semantics |
-| Restore + PITR | `RestoreIntegrationTests.cs`, `Bl186S06PitrRecoveryPathTests.cs`, `Bl186S07PitrHttpTests.cs` | Pass | Strong | Exact restore + recovery-path PITR over HTTP |
-| Backup retention/GC | `Durability1S12RetentionTests.cs` | Pass | Strong | Whole-set keep/delete, incremental bases kept, dry-run safety, archived WAL and a blob younger than the cutoff never collected |
-| Server persistence config path | `ConfigurationIntegrationTests.cs` | Pass | Medium | Validation and startup config behavior |
-| TS persistence-adjacent API contracts | `../aouda-client-ts/tests/databases.test.ts`, `../aouda-client-ts/tests/admin.test.ts` | Pass | Medium | Client HTTP contract coverage |
-
-## 2.17 Testing gaps and proposed tests
-
-| Gap | Why it matters | Proposed test | Priority |
-|---|---|---|---|
-| Limited cross-surface test: engine backup completion reflected through server metrics in realistic host wiring | Confirms observability parity and avoids stale assumptions | Add integration harness that runs backup engine in host context and asserts `/api/admin/metrics` backup counters | Medium |
-| Per-database checkpoint sync limitation not guarded by dedicated regression test | Future changes could silently regress or mislead | Add replication integration test documenting and asserting current first-db checkpoint behavior until upgraded | Medium |
-| No TS SDK tests for table durability override APIs (because surface missing) | API parity gap can drift unnoticed | Add TODO contract tests when table durability endpoints are introduced | Medium |
-| No doc-driven automated verification artifact for this domain | Manual ledger can become stale | Add CI job summary artifact for storage/persistence verification suites | Medium |
-
 ## 2.18 Known gaps and undone work
 
 - Public backup/restore orchestration surface:
@@ -845,62 +734,3 @@ Last verification date (UTC): `2026-03-31` (doc synthesis pass uses task-report 
 - Persistence-policy ADR breadth:
   - ADR 0005 policy language (`MemoryOnly`, `DiskOnly`, `Hybrid`) is broader than currently explicit HTTP/TS policy modeling.
   - User impact: policy intent should be mapped to actual shipped knobs (the `durability` level — `strict`, `os`, `unlogged`, `memory` — and table/db options), not ADR labels alone.
-
-## 2.19 References
-
-- ADRs:
-  - `docs/decisions/0001-column-per-file.md`
-  - `docs/decisions/0002-json-catalog-persistence.md`
-  - `docs/decisions/0003-write-ahead-log.md`
-  - `docs/decisions/0005-persistence-policies.md`
-  - `docs/decisions/0016-wal-lifecycle-management.md`
-- Task docs/reports:
-  - `docs/tasks/P3/P3-Task7-HotSegmentPersistence-Report.md`
-  - `docs/tasks/P3/P3-BugFix-HotSegmentPersistence-AllDataTypes-Report.md`
-  - `docs/tasks/P4/P4-EpicD-Task1-BackupManifest-Report.md`
-  - `docs/tasks/P4/P4-EpicD-Task3-IncrementalBackupEngine-Report.md`
-  - `docs/tasks/P4/P4-EpicD-Task5-BackupLifecycleManagement-Report.md`
-  - `docs/tasks/P4/P4-EpicI-Task2-WalArchiveWorker-Report.md`
-  - `docs/tasks/P4/P4-EpicI-Task5-BackupIntegration-Report.md`
-  - `docs/tasks/P6/P6-EpicA-Task4-TableNameBasedDirectoryStorage-Report.md`
-  - `docs/tasks/P6/P6-EpicA-Task5-PerTableWalAndReplicationControl-Report.md`
-  - `docs/tasks/P6/P6-EpicE-Task1-PerDatabaseWalReplication-Report.md`
-- Code paths:
-  - `src/Aouda.Engine.Storage/StorageConstants.cs`
-  - `src/Aouda.Engine.Storage/Layout/ServerDirectoryLayout.cs`
-  - `src/Aouda.Engine.Storage/Layout/DatabaseDirectoryLayout.cs`
-  - `src/Aouda.Engine.Storage/Registry/DatabaseRegistryStore.cs`
-  - `src/Aouda.Engine.Catalog/CatalogStore.cs`
-  - `src/Aouda.Engine.Wal/WalWriter.cs`
-  - `src/Aouda.Engine.Storage/Bootstrap/StorageBootstrap.cs`
-  - `src/Aouda.Engine.Storage/Backup/BackupEngine.cs`
-  - `src/Aouda.Engine.Storage/Backup/RestoreEngine.cs`
-  - `src/Aouda.Engine.Storage/Backup/BackupSetRetention.cs`
-  - `src/Aouda.Engine.Storage/WalIntegration/Archive/WalArchiveWorker.cs`
-  - `src/Aouda.Server/Configuration/AoudaServerOptions.cs`
-  - `src/Aouda.Server/Configuration/DatabaseConfigSection.cs`
-  - `src/Aouda.Server/Controllers/DatabasesController.cs`
-  - `src/Aouda.Server/Controllers/ReplicationController.cs`
-  - `src/Aouda.Server/Controllers/MetricsController.cs`
-  - `../aouda-client-ts/src/databases.ts`
-  - `../aouda-client-ts/src/admin/server.ts`
-- Test files:
-  - `tests/Aouda.Engine.Catalog.Tests/CatalogPersistenceTests.cs`
-  - `tests/Aouda.Engine.Catalog.Tests/CatalogWalTests.cs`
-  - `tests/Aouda.Engine.Storage.Tests/EndToEndRestartTests.cs`
-  - `tests/Aouda.Engine.Storage.Tests/WalReplayDriverTests.cs`
-  - `tests/Aouda.Engine.Storage.Tests/WalCheckpointIntegrationTests.cs`
-  - `tests/Aouda.Engine.Storage.Tests/Backup/BackupEngineIntegrationTests.cs`
-  - `tests/Aouda.Engine.Storage.Tests/Backup/RestoreIntegrationTests.cs`
-  - `tests/Aouda.Engine.Storage.Tests/Backup/Durability1S12RetentionTests.cs`
-  - `tests/Aouda.Engine.Storage.Tests/Backup/PitrFromArchivedWalTests.cs`
-  - `tests/Aouda.Server.Tests/ConfigurationIntegrationTests.cs`
-  - `../aouda-client-ts/tests/databases.test.ts`
-  - `../aouda-client-ts/tests/admin.test.ts`
-
-## 2.20 What is missing from this document? (meta completeness)
-
-- This doc intentionally avoids claiming complete server-admin backup orchestration because controller-level surfaces are not yet first-class.
-- Verification ledger entries are sourced from phase report command evidence plus code/test audit in this pass; they should be refreshed with live reruns when formalizing release docs.
-- If backup/restore HTTP APIs are introduced, sections `2.10`, `2.11`, `2.12`, and `2.14` must be updated immediately to remove current API-gap warnings.
-

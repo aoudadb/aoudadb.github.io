@@ -6,14 +6,6 @@ parent: "Guides"
 
 # Aouda Functionality: Schema Lifecycle and Evolution
 
-Document status: Approved baseline
-Primary owner: Aouda maintainers
-Last updated: 2026-05-22
-
-Coverage phases: P4, P7, P8, P14
-Primary task folders: `docs/tasks/P4/`, `docs/tasks/P7/`, `docs/tasks/P8/`, `docs/tasks/P14/`
-Related functionality docs: `docs/dev/Functionality-Overview.md`, `docs/dev/Functionality-HotCold-And-Memory.md`, `docs/dev/Functionality-RealTime-Streaming.md`
-
 ## Start Here
 
 If your question is "How do I manage schema safely right now?":
@@ -25,7 +17,6 @@ If your question is "How do I manage schema safely right now?":
 
 If your question is "What is shipped vs planned?":
 - `2.4 Availability status`
-- `2.5 Phase coverage matrix`
 - `2.6 Capability coverage matrix`
 - `2.11 API and CLI coverage reference` (including missing API matrix)
 - `2.18 Known gaps and undone work`
@@ -58,13 +49,12 @@ Aouda's schema lifecycle combines both worlds:
 |---|---|
 | What defaults apply if I do nothing? | `2.3 Defaults and zero-config behavior` |
 | What is actually available today? | `2.4 Availability status` |
-| Which phase delivered what? | `2.5 Phase coverage matrix` |
 | Which capabilities are full/partial/missing? | `2.6 Capability coverage matrix` |
 | How schema changes execute internally | `2.8 How Aouda implements it` |
 | Which configs, flags, and env vars exist | `2.10 Configuration and settings reference` |
 | Full API surface and current gaps | `2.11 API and CLI coverage reference` |
 | Practical rollout patterns | `2.12 Scenario playbooks` |
-| What still needs work | `2.17 Testing gaps and proposed tests`, `2.18 Known gaps and undone work` |
+| What still needs work | `2.18 Known gaps and undone work` |
 
 ### Role-based map
 
@@ -72,40 +62,6 @@ Aouda's schema lifecycle combines both worlds:
 |---|---|
 | App developer | `2.3`, `2.11`, `2.12` |
 | Operator / release engineer | `2.10`, `2.12`, `2.13`, `2.14` |
-| SDK maintainer | `2.11`, `2.17`, `2.18` |
-| Engine contributor | `2.5`, `2.8`, `2.16`, `2.19` |
-
-### Source map
-
-- Task/report evidence:
-  - `docs/tasks/P4/P4-EpicA-Task3-SchemaManagementApi-Report.md`
-  - `docs/tasks/P7/BL025-Fix2-AddColumnColdBackfill-Report.md`
-  - `docs/tasks/P8/P8-DeclarativeSchemaManagement-Tasks.md`
-  - `docs/tasks/P8/P8-EpicC-Task4-RestApiEndpoints-Report.md`
-  - `docs/tasks/P8/P8-EpicF-Task2-CatalogLevelBranchIsolation-Report.md`
-  - `docs/tasks/P8/P8-EpicF-Task3-BranchDiffAndMerge-Report.md`
-  - `docs/tasks/P8/P8-EpicF-Task4-CopyOnWriteSegmentSharing-Report.md`
-- Core code:
-  - `src/Aouda.Server/Controllers/TablesController.cs`
-  - `src/Aouda.Server/Controllers/SchemaController.cs`
-  - `src/Aouda.Server/Controllers/BranchController.cs`
-  - `src/Aouda.Server/Configuration/SchemaOptions.cs`
-  - `src/Aouda.Cli/Program.cs`
-  - `src/Aouda.Cli/Commands/SchemaCommandHandler.cs`
-  - `src/Aouda.Client/SchemaOperations.cs`
-  - `src/Aouda.Engine.Schema/Diff/SchemaDiffEngine.cs`
-  - `src/Aouda.Engine.Schema/Apply/SchemaApplyEngine.cs`
-  - `src/Aouda.Engine.Schema/Export/SchemaExporter.cs`
-- Test evidence:
-  - `tests/Aouda.Server.Tests/SchemaControllerIntegrationTests.cs`
-  - `tests/Aouda.Cli.Tests/SchemaCommandHandlerTests.cs`
-  - `tests/Aouda.Client.Tests/Schema/SchemaApiTests.cs`
-  - `tests/Aouda.Engine.Schema.Tests/Diff/SchemaDiffEngineTests.cs`
-  - `tests/Aouda.Engine.Schema.Tests/Apply/SchemaApplyEngineTests.cs`
-  - `tests/Aouda.Engine.Storage.Tests/ColdColumnBackfillTests.cs`
-  - `tests/Aouda.Engine.Schema.Tests/Branching/BranchMergeTests.cs`
-
----
 
 ## 2.3 Defaults and zero-config behavior
 
@@ -190,7 +146,7 @@ read null) and is added before the write's rows are validated, in the same reque
   (`Int32` → `Int64`, an integer or `Float32` → `Double`, …) — the change `PATCH …/columns/{col}` makes, authorized and refused as an add is. A text value in a number column, a narrowing
   and a conversion that rewrites data are never inferred; on `inferred` the same write is the type mismatch it always was.
 - **A bulk load's columns are fixed at its `:begin`.** `:begin` takes a `shape` for a job of one table and adds those columns; a frame naming any other column its table lacks is refused whole.
-  A job whose pinned column changed type, or went away, or (**MemExact, MqConverge, next train**) the table's primary key changed (`details` is `table` alone; the message names both keys), or a column it pinned was made `unique`, given a `references`, a new `derived` expression or `autoIncrement`, before `:commit` is refused `409 BULK_LOAD_SCHEMA_CHANGED` (naming table, column and both types — for a rule, what it was and is now), nothing visible — begin it again.
+  A job whose pinned column changed type, or went away, or the table's primary key changed (`details` is `table` alone; the message names both keys), or a column it pinned was made `unique`, given a `references`, a new `derived` expression or `autoIncrement`, before `:commit` is refused `409 BULK_LOAD_SCHEMA_CHANGED` (naming table, column and both types — for a rule, what it was and is now), nothing visible — begin it again.
   A column added meanwhile does not refuse it.
 
 **The C# client changes no table.** Its schema reconcile — `AutoReconcileSchema`, `ReconcilePolicy` and their `Safe` / `Unsafe` policies, which
@@ -241,16 +197,6 @@ row type that is an array adds no column (a write adds none); a column the row t
 - .NET CLI `schema seed` command is still a stub even though server seed endpoint exists.
 - First-class branch/seed wrappers on `ISchemaOperations` are not present.
 - Dedicated "validate" HTTP endpoint is not present (CLI validate composes diff locally).
-
----
-
-## 2.5 Phase coverage matrix
-
-| Phase | Tasks/Reports | Delivered capability | Undone/deferred | Backlog link |
-|---|---|---|---|---|
-| P4 | `P4-EpicA-Task3-SchemaManagementApi-Report.md` | Core imperative table/column/policy HTTP management | Declarative desired-state not yet in this phase | N/A |
-| P7 | `BL025-Fix2-AddColumnColdBackfill-Report.md` | Correct add-column behavior over cold segments with aligned backfill | Further performance tuning can continue | N/A |
-| P8 | `P8-DeclarativeSchemaManagement-Tasks.md`, C.4 report, F.2/F.3/F.4 reports | Declarative schema diff/apply/export/history, migration history, CLI integration, branch isolation/merge/COW sharing | `InferenceMode` inference deferred (since built: `Inferred` / `Open`); CLI seed command still stub on .NET tool | `docs/BACKLOG.md` (BL-022) |
 
 ---
 
@@ -357,7 +303,7 @@ Key anchors:
 > applying an **older** copy of the file (a rollback, a stale artifact baked into a deploy image, a
 > second service applying its own version) is enough. The same holds for whole tables.
 > A document that would leave a table with no columns does not run that drop: it is `400 INVALID_REQUEST`
-> and applies nothing (**BL-1178, 0.9.0**). Only a table whose columns the document changes is judged (**next train**).
+> and applies nothing (**BL-1178, 0.9.0**). Only a table whose columns the document changes is judged.
 >
 > This matters most in pipelines that hard-set `allowDestructive: true` for an environment. Two
 > habits make it safe:
@@ -520,7 +466,7 @@ This is a full, versioned example set you can keep in git and run end-to-end.
 
 ```json
 {
-  "$schema": "https://aouda.io/schema/v1.json",
+  "$schema": "https://aoudadb.github.io/schemas/aouda-schema.v1.json",
   "database": "commerce",
   "tables": {
     "customers": {
@@ -567,7 +513,7 @@ Changes from v1:
 
 ```json
 {
-  "$schema": "https://aouda.io/schema/v1.json",
+  "$schema": "https://aoudadb.github.io/schemas/aouda-schema.v1.json",
   "database": "commerce",
   "tables": {
     "customers": {
@@ -632,7 +578,7 @@ Changes from v2:
 
 ```json
 {
-  "$schema": "https://aouda.io/schema/v1.json",
+  "$schema": "https://aoudadb.github.io/schemas/aouda-schema.v1.json",
   "database": "commerce",
   "tables": {
     "customers": {
@@ -857,9 +803,9 @@ Operations that still produce warnings (not changes) in v1:
 
 > **Note (P36):** Column `type`, `nullable`, `primaryKey`, `references`, rename, default, and description are first-class applyable changes. Imperative parity: `PATCH /api/databases/{db}/tables/{t}/columns/{c}` (type/nullable/autoIncrement/references/rename), `PUT …/columns:order`, and declarative apply for default/description/PK/culture. Non-integer `autoIncrement: true` still warns.
 >
-> (**MqConverge, next train**) **A primary-key change is safe under writes.** It covers the key's columns, a key column's `type`, and a drop of one of the key's columns. It waits for the table's writes and flush in flight, up to 60 s each, and is refused with nothing changed (`409 WRITE_CONFLICT`; a `Failed` entry in a schema apply) when they do not finish. Writes that arrive meanwhile wait until the key indexes are rebuilt; one that read the table before the change is refused `409 WRITE_CONFLICT`, to be retried. Reads stay right throughout, and a read by key is slower until the rebuild ends. Before, a change made under load could leave an existing key admitted twice: such a table keeps its repeated keys until you delete or update all but one row of each.
+> **A primary-key change is safe under writes.** It covers the key's columns, a key column's `type`, and a drop of one of the key's columns. It waits for the table's writes and flush in flight, up to 60 s each, and is refused with nothing changed (`409 WRITE_CONFLICT`; a `Failed` entry in a schema apply) when they do not finish. Writes that arrive meanwhile wait until the key indexes are rebuilt; one that read the table before the change is refused `409 WRITE_CONFLICT`, to be retried. Reads stay right throughout, and a read by key is slower until the rebuild ends. Before, a change made under load could leave an existing key admitted twice: such a table keeps its repeated keys until you delete or update all but one row of each.
 
-(**MemExact, next train**) **A change a write checks or derives by waits for the writes in flight.** A change of a table's primary key, of
+**A change a write checks or derives by waits for the writes in flight.** A change of a table's primary key, of
 a column's type, making a column `unique`, setting a `references` (the referenced table's writes too), setting or changing a `derived`
 expression, and turning `autoIncrement` on wait for the table's writes in flight (up to 60 s a table, then `409 WRITE_CONFLICT`, nothing
 changed), and a write that read the table before the change is refused `409 WRITE_CONFLICT` (nothing applied; retry it — the retry reads
@@ -887,7 +833,7 @@ re-create the table. Other warnings are still notes: the apply goes on without t
 included. Dropping the table is not this refusal. Dropping every old column and adding one new column is allowed when
 `allowDestructive` is true.
 
-**Only a table whose columns the document changes is judged** (**next train**). A table counts when the
+**Only a table whose columns the document changes is judged**. A table counts when the
 document adds, drops or renames one of its columns. A table that already has no columns and that the document leaves alone — an
 edge table created with no property column through the .NET engine API, whose source and destination are not columns — no longer
 fails the apply. Before, every schema apply on a database that held such a table was refused `400 INVALID_REQUEST`, whatever the
@@ -962,7 +908,7 @@ describe the behaviour before that. A security member of the 0.14 access model i
 
 | Field | JSON key | Type | Required | Notes |
 |---|---|---|---|---|
-| `$schema` | `$schema` | `string` | No | JSON Schema URL for IDE validation. Use `"https://aouda.io/schema/v1.json"`. |
+| `$schema` | `$schema` | `string` | No | JSON Schema URL for IDE validation. Use `"https://aoudadb.github.io/schemas/aouda-schema.v1.json"`. |
 | `database` | `database` | `string` | Yes (for diff/apply) | Target database name. Must match the `--database` / `AOUDA_DATABASE` value. |
 | `tables` | `tables` | `object` | No | Map of table name → `TableDefinition`. Omit tables to leave them untouched. |
 | `settings` | `settings` | `SchemaSettings` | No | Database-level settings. |
@@ -986,7 +932,7 @@ describe the behaviour before that. A security member of the 0.14 access model i
 |---|---|---|---|---|
 | `type` | `type` | `string` | **Required** | Column data type. See valid values below, including the six [array types](array-columns.md) (**BL-035, 0.9.0**), which never change type. May be changed in place (P36): Tier 1 widens instantly; Tier 2 validates then rewrites. |
 | `primaryKey` | `primaryKey` | `int` | None | Ordinal position in composite primary key (1-based). Omit if not a PK column. Membership is changeable via apply. |
-| `autoIncrement` | `autoIncrement` | `bool` | `false` | Auto-increment identity column. Only valid on integer columns. Allowed values: `true`, `false`. On ordinary insert, `0` or an absent cell (the column left out of the row) auto-generates (**Lead S12, 0.6.0**; it was `400 Missing required column`, BL-429); a named-mutation `values` template may leave it out too, but a bound parameter left out of a call is not a request — see [Named queries](named-queries.md#batch-insert-batchparam) and [HTTP API insert](../reference/http-api.md#post-apidatabasesdbtablesnamerows). |
+| `autoIncrement` | `autoIncrement` | `bool` | `false` | Auto-increment identity column. Only valid on integer columns. Allowed values: `true`, `false`. On ordinary insert, `0` or an absent cell (the column left out of the row) auto-generates (**Lead S12, 0.6.0**; it was `400 Missing required column`, BL-429); a named-mutation `values` template may leave it out too, but a bound parameter left out of a call is not a request — see [Named queries](named-queries.md#batch-insert-batchparam) and [HTTP API insert](../reference/http-api/data-mutation.md#post-apidatabasesdbtablesnamerows). |
 | `nullable` | `nullable` | `bool` | `false` | Whether the column accepts null values. Allowed values: `true`, `false`. |
 | `references` | `references` | `string` | None | Foreign key reference in `"table.column"` format. |
 | ~~`encoder`~~ | — | — | — | Removed (**BL-768, 0.3.0**): it named an encoder preference that changed nothing once columns chose an encoding per vector. A schema file that still carries it applies; the key is ignored, as any unknown key is. |
@@ -1317,7 +1263,7 @@ Expected result:
 
 The auto-increment counter does **not** start at 1. On first server-managed insert after enabling, `AutoIncrementService` reads the MAX existing value in the column and resumes from `MAX + 1`. This means existing manually-inserted IDs are never overwritten.
 
-(**BL-2198, next train**) **An `autoIncrement` id is unique for the table's whole life**, as a PostgreSQL sequence or a SQL Server identity is: the server never hands out the same id twice — not after a restart, not after the row that held it was deleted, removed by `TRUNCATE`, left out or dropped below a [retention](retention.md) horizon, or only ever stored as a `tee`'s copy in another table. Ids may have **gaps**: an aborted write or a failed batch spends its ids, and the server reserves ids in blocks of 1,000 (a thousandth of a narrower type's range), so a crash can skip up to one block; a clean restart continues where the counter stopped. `TRUNCATE` does not restart the counter, and there is no reset. A replica promoted to primary, and a point-in-time restore, continue above every id the primary had reserved; an id handed out by a write the failover lost (one that never reached the replica) may be handed out again.
+**An `autoIncrement` id is unique for the table's whole life**, as a PostgreSQL sequence or a SQL Server identity is: the server never hands out the same id twice — not after a restart, not after the row that held it was deleted, removed by `TRUNCATE`, left out or dropped below a [retention](retention.md) horizon, or only ever stored as a `tee`'s copy in another table. Ids may have **gaps**: an aborted write or a failed batch spends its ids, and the server reserves ids in blocks of 1,000 (a thousandth of a narrower type's range), so a crash can skip up to one block; a clean restart continues where the counter stopped. `TRUNCATE` does not restart the counter, and there is no reset. A replica promoted to primary, and a point-in-time restore, continue above every id the primary had reserved; an id handed out by a write the failover lost (one that never reached the replica) may be handed out again.
 
 **Disabling autoIncrement:**
 
@@ -1350,7 +1296,7 @@ Content-Type: application/json
 ```
 
 The rows are column arrays (**Lead S12, 0.6.0**: `"rows": [{…}]` is refused `400 ROW_OBJECTS_UNSUPPORTED`; see the
-[HTTP reference](../reference/http-api.md#column-arrays-the-write-body)).
+[HTTP reference](../reference/http-api/data-mutation.md#column-arrays-the-write-body)).
 
 **Bulk-load (large jobs):** set `options.identityInsert: true` on `:begin` and give every autoIncrement column on every appended row (not absent, not `null`). The counter advances only after a successful commit.
 
@@ -1399,51 +1345,13 @@ Expected result:
 | `409 SCHEMA_EVOLUTION_FORBIDDEN` on a table or column call, or on a write naming a column | The table is `declarative` (the default of a table created without a setting; every table a schema file declares): only schema apply changes its shape | Change the schema file and re-apply, or release the table: `PUT …/tables/{name}/options` with `{"schemaEvolution": "inferred"}` (`manage`) |
 | A typed insert is `409 SCHEMA_EVOLUTION_FORBIDDEN` for a property the table lacks | The table is `declarative` and the row type has a property it does not | Add the column in the schema file, or release the table as above |
 | An insert naming a new column is `403 AUTH_POLICY_DENIED` | The principal's `write` carries a `where`; adding or widening a column needs `write` without one | Grant `write` on the table without a condition, or add the column first |
-| `409 BULK_LOAD_SCHEMA_CHANGED` at `:commit` | A column the job pinned at `:begin` changed type or was dropped meanwhile, or (**MemExact, MqConverge, next train**) the table's primary key changed (`details` is `table` alone; the message names both keys), or a column it pinned was made `unique`, given a `references`, a new `derived` expression or `autoIncrement`; nothing of the job is visible | Begin the load again |
+| `409 BULK_LOAD_SCHEMA_CHANGED` at `:commit` | A column the job pinned at `:begin` changed type or was dropped meanwhile, or the table's primary key changed (`details` is `table` alone; the message names both keys), or a column it pinned was made `unique`, given a `references`, a new `derived` expression or `autoIncrement`; nothing of the job is visible | Begin the load again |
 | A typed insert is `400` for an array property the table lacks | A write adds scalar columns only | Add the array column first: `POST …/columns` or schema apply |
 | `schema apply` reports skipped operations | Destructive changes present without opt-in | Re-run only after approval with `--allow-destructive` |
 | `schema validate` returns drift | Desired file and runtime catalog differ | Run `schema diff`, then apply or reconcile |
 | CLI says no schema file found | discovery path mismatch | run from repo root or pass `--file` |
 | Branch merge returns conflict | parent and branch changed overlapping schema | resolve plan, re-run merge, or use force only with review |
 | New column reads appear misaligned in old datasets | stale build or regression around add-column fixes | verify P7 add-column backfill tests and runtime version |
-
----
-
-## 2.15 Verification ledger
-
-| Claim | Verification type | Evidence |
-|---|---|---|
-| Declarative diff/apply/export/history endpoints are shipped | Code + integration tests | `SchemaController.cs`, `SchemaControllerIntegrationTests.cs` |
-| .NET CLI schema commands work for diff/apply/export/validate/history | Code + unit tests | `Program.cs`, `SchemaCommandHandlerTests.cs` |
-| C# client wrappers exist for diff/apply/export/history | Code + unit tests | `ISchemaOperations.cs`, `SchemaOperations.cs`, `SchemaApiTests.cs` |
-| Destructive guard defaults to opt-in behavior | Code | `SchemaApplyEngine.cs`, `SchemaCommandHandler.cs` |
-| Add-column no-rewrite + alignment behavior is implemented | ADR + report + tests | ADR 0018, `BL025-Fix2-AddColumnColdBackfill-Report.md`, `ColdColumnBackfillTests.cs` |
-| Branch schema lifecycle and COW sharing are implemented | Task reports + tests | F.2/F.3/F.4 reports, branch test suites |
-| `UpdateColumnAutoIncrement` toggle is a first-class schema change | Code + tests | `AutoIncrementService.cs`, `SchemaDiffEngine.cs`, `SchemaDiffEngineTests.cs`, `AutoIncrementServiceTests.cs`, BL-126 |
-
----
-
-## 2.16 Test coverage matrix
-
-| Area | Tests | Coverage depth |
-|---|---|---|
-| Schema diff engine | `SchemaDiffEngineTests.cs` | change classification, summary, comparison behavior, `UpdateColumnAutoIncrement` detection |
-| Schema apply engine | `SchemaApplyEngineTests.cs` | destructive handling, dry-run, execution outcomes |
-| AutoIncrement toggle | `AutoIncrementServiceTests.cs` | counter invalidation on toggle, integer-type enforcement |
-| Schema REST endpoints | `SchemaControllerIntegrationTests.cs` | 200/400/404 paths, apply/history behavior |
-| C# schema API client | `SchemaApiTests.cs` | endpoint path mapping and response contracts |
-| CLI schema command handling | `SchemaCommandHandlerTests.cs` | command behavior, exit semantics, output modes |
-| Add-column cold backfill | `ColdColumnBackfillTests.cs` | aligned page creation, idempotence, recovery |
-| Branch lifecycle | `BranchCatalogTests.cs`, `BranchMergeTests.cs`, `BranchSegmentSharingTests.cs` | branch create/diff/merge/isolation/COW/read-through |
-
----
-
-## 2.17 Testing gaps and proposed tests
-
-- Add explicit integration tests for schema apply + branch merge interaction in one workflow.
-- Add end-to-end tests for auth metadata fields inside declarative schema apply/diff/export paths.
-- Add regression test ensuring .NET CLI seed command remains intentionally stubbed until endpoint wiring lands (to avoid silent behavior changes).
-- Add performance tests around large schema plans and large history pages.
 
 ---
 
@@ -1454,51 +1362,8 @@ Expected result:
 - No HTTP `/schema/validate` endpoint (validate is currently a CLI composition over diff).
 - .NET CLI `schema seed` remains stubbed while server `schema/seed` endpoint exists.
 - C# high-level schema interface does not yet include seed and branch convenience wrappers.
-- IDENTITY seed configuration (starting value / increment knobs for the auto-increment counter) is not yet exposed; the counter recovers from `MAX(column) + 1` on first use, and (**BL-2198, next train**) never below an id it handed out before (ADR 0013, amended: an id is unique for the table's life; ids may have gaps). **Supplying explicit IDs** without a schema flip is available via identity-insert (BL-130 ordinary insert; BL-131 bulk-load) — do not confuse that with IDENTITY seed configuration.
-- Table `partitionKey` / `clusterColumns` / column `partitionFunction` evolution, non-PK `unique` constraints, declarative `PkUniquenessMode`, and Vector/MdVector type changes remain out of scope (see engine `docs/BACKLOG.md` BL-148+ / P36 overview §12).
+- IDENTITY seed configuration (starting value / increment knobs for the auto-increment counter) is not yet exposed; the counter recovers from `MAX(column) + 1` on first use, and never below an id it handed out before (ADR 0013, amended: an id is unique for the table's life; ids may have gaps). **Supplying explicit IDs** without a schema flip is available via identity-insert (BL-130 ordinary insert; BL-131 bulk-load) — do not confuse that with IDENTITY seed configuration.
+- Table `partitionKey` / `clusterColumns` / column `partitionFunction` evolution, non-PK `unique` constraints, declarative `PkUniquenessMode`, and Vector/MdVector type changes remain out of scope.
 - Imperative `PATCH …/columns/{c}` does not yet carry `default` / `description` / PK (use declarative apply or Studio’s schema-apply dialogs).
 
 ---
-
-## 2.19 References
-
-### ADRs
-
-- `docs/decisions/0018-alter-add-column-no-backfill.md`
-- `docs/decisions/0019-declarative-schema-management.md`
-
-### Task/report evidence
-
-- `docs/tasks/P4/P4-EpicA-Task3-SchemaManagementApi-Report.md`
-- `docs/tasks/P7/BL025-Fix2-AddColumnColdBackfill-Report.md`
-- `docs/tasks/P8/P8-DeclarativeSchemaManagement-Tasks.md`
-- `docs/tasks/P8/P8-EpicC-Task4-RestApiEndpoints-Report.md`
-- `docs/tasks/P8/P8-EpicF-Task2-CatalogLevelBranchIsolation-Report.md`
-- `docs/tasks/P8/P8-EpicF-Task3-BranchDiffAndMerge-Report.md`
-- `docs/tasks/P8/P8-EpicF-Task4-CopyOnWriteSegmentSharing-Report.md`
-- `docs/tasks/P14/P14-TaskC1-TableSchemaExtension.md`
-
-### Core implementation and tests
-
-- `src/Aouda.Server/Controllers/SchemaController.cs`
-- `src/Aouda.Server/Controllers/TablesController.cs`
-- `src/Aouda.Server/Controllers/BranchController.cs`
-- `src/Aouda.Cli/Program.cs`
-- `src/Aouda.Cli/Commands/SchemaCommandHandler.cs`
-- `src/Aouda.Client/SchemaOperations.cs`
-- `src/Aouda.Engine.Schema/Diff/SchemaDiffEngine.cs`
-- `src/Aouda.Engine.Schema/Apply/SchemaApplyEngine.cs`
-- `src/Aouda.Engine.Schema/Export/SchemaExporter.cs`
-- `tests/Aouda.Server.Tests/SchemaControllerIntegrationTests.cs`
-- `tests/Aouda.Cli.Tests/SchemaCommandHandlerTests.cs`
-- `tests/Aouda.Client.Tests/Schema/SchemaApiTests.cs`
-- `tests/Aouda.Engine.Storage.Tests/ColdColumnBackfillTests.cs`
-
----
-
-## 2.20 What is missing from this document? (meta completeness)
-
-- Full per-field schema JSON reference examples for every advanced table option are still split across ADR/task docs; a dedicated reference appendix could centralize these.
-- TypeScript client library parity details live cross-repo and should be mirrored here once a unified capability table across repos is maintained.
-- A dedicated "schema + auth lifecycle" deep-dive doc may be warranted as P14+ authorization workflows expand.
-

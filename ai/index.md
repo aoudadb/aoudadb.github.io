@@ -6,14 +6,6 @@ has_children: true
 
 # Aouda Functionality: AI-Native Usage Model
 
-Document status: Approved baseline
-Primary owner: Aouda maintainers
-Last updated: 2026-04-08
-
-Coverage phases: P12, P14
-Primary task folders: `docs/tasks/P12/`, `docs/tasks/P14/`
-Related functionality docs: `docs/dev/Functionality-Overview.md`, `docs/dev/Functionality-Auth-And-Authorization.md`, `docs/dev/Functionality-Schema-Lifecycle.md`
-
 ## Start Here
 
 If your question is "How should an AI agent **build an application** on Aouda?", the answer is one page: **[How to build apps effortlessly with Aouda](../guides/build-apps.md)**, and specifically its [Rules for AI agents](../guides/build-apps.md#rules-for-ai-agents) section — reading order, hard do/never rules, the per-screen decision procedure, the structured error contract, and a self-verification checklist. Point your agent at that URL before it writes any code.
@@ -29,7 +21,6 @@ If your question is "How should an AI agent use Aouda today?", start with:
 
 If your question is "What is implemented vs planned?", jump to:
 - `2.4 Availability status`
-- `2.5 Phase coverage matrix`
 - `2.6 Capability coverage matrix`
 - `2.11 API and CLI coverage reference` (including missing API matrix)
 - `2.18 Known gaps and undone work`
@@ -64,7 +55,6 @@ Scope boundaries:
 |---|---|
 | What happens with zero setup? | `2.3 Defaults and zero-config behavior` |
 | What is available now vs planned/reserved? | `2.4 Availability status` |
-| Which phases delivered current AI-native surfaces? | `2.5 Phase coverage matrix` |
 | Which capabilities are complete, partial, or missing? | `2.6 Capability coverage matrix` |
 | Core mental model for agent usage | `2.7 Core concepts and mental model` |
 | Runtime flow and enforcement internals | `2.8 How Aouda implements it` |
@@ -80,41 +70,6 @@ Scope boundaries:
 |---|---|
 | AI app builder | `2.3`, `2.11`, `2.12` |
 | Backend/platform engineer | `2.7`, `2.8`, `2.10`, `2.13` |
-| SDK maintainer | `2.11`, `2.16`, `2.17` |
-| Engine/security maintainer | `2.5`, `2.6`, `2.8.1`, `2.19` |
-
-### Source map
-
-- Phase/task/report evidence:
-  - `docs/tasks/P12/P12-TwoLayerAuth-Tasks.md`
-  - `docs/tasks/P12/P12-TwoLayer-S1-ApiKeyInfrastructure-Report.md`
-  - `docs/tasks/P12/P12-TwoLayer-S2-MiddlewareAndAuthorization-Report.md`
-  - `docs/tasks/P12/P12-TwoLayer-S4-DocumentationAndDX-Report.md`
-  - `docs/tasks/P14/P14-TaskS6-TypeScriptClientWrappers.md`
-  - `docs/tasks/P14/P14-TaskS7-GettingStartedAuthRewrite.md`
-- Design references:
-  - `docs/decisions/0017-ai-native-interface.md` (proposed; intent-level)
-  - `docs/decisions/0022-licensing-and-distribution-strategy.md` (draft; supersedes ADR 0017 licensing section)
-  - `docs/decisions/0023-authentication-and-authorization.md`
-  - `docs/decisions/0071-principals-one-policy-language-one-key-format.md`
-- Core runtime/code evidence:
-  - `src/Aouda.Server/DevServer/DevServerHost.cs`
-  - `src/Aouda.Server/DevServer/DevServerOptions.cs`
-  - `src/Aouda.Server/Controllers/DatabasesController.cs`
-  - `src/Aouda.Server/Auth/AuthenticationMiddleware.cs`
-  - `src/Aouda.Server/Auth/AuthErrorResponses.cs`
-  - `src/Aouda.Protocol/ErrorCodes.cs`
-  - `src/Aouda.Protocol/Schema/TableMessages.cs`
-  - `src/Aouda.Server/Auth/Policy/PolicyAuthorizer.cs`
-- SDK evidence:
-  - `.NET`: `src/Aouda.Client/Auth/AoudaCredential.cs`, `src/Aouda.Client/Access/AccessAdminApi.cs`
-  - TypeScript: `../aouda-client-ts/src/client.ts`, `../aouda-client-ts/src/auth/auth-types.ts`, `../aouda-client-ts/src/auth/auth-client.ts`, `../aouda-client-ts/src/types.ts`
-- Test evidence:
-  - `tests/Aouda.Server.Tests/Authorization/Principals/`
-  - `tests/Aouda.Cli.Tests/DevServerIntegrationTests.cs`
-  - `../aouda-client-ts/tests/auth-client.test.ts`
-  - `../aouda-client-ts/tests/auth-handler.test.ts`
-  - `../aouda-client-ts/tests/auth-integration.test.ts`
 
 ## 2.3 Defaults and zero-config behavior
 
@@ -174,13 +129,6 @@ If you do nothing beyond starting local dev:
 - ADR 0017 `mcpTool` and `docs` fields in auth errors are not part of current runtime payload shape.
 - Dedicated first-class MCP package/runtime is not present in this repository (`**/*mcp*` file search returns no implementation files).
 - Natural-language query endpoint/tooling described in ADR 0017 is not wired as a public API in server/client code.
-
-## 2.5 Phase coverage matrix
-
-| Phase | Tasks/Reports | Delivered capability | Undone/deferred | Backlog link |
-|---|---|---|---|---|
-| Principals | ADR 0071, the Principals phase | Principals, statements, one key format, `whoami`, `remedy`, declared access, typed access clients | Capability tokens, a hosted OAuth server and end-user sign-in through an external provider are not built | `docs/BACKLOG.md` |
-| ADR track (non-shipped intent) | ADR 0017 + ADR 0022 | Product direction for AI-native interface and distribution model | MCP server package, NL query, cloud ephemeral workflow not shipped in current codebase | `docs/BACKLOG.md` |
 
 ## 2.6 Capability coverage matrix
 
@@ -375,7 +323,7 @@ await access.principals.update("alice@example.com", {
 
 Expected result: the principal's attribute is replaced; statements whose `where` reads `attributes.orgs` admit those rows from Alice's next request.
 
-When more than one service changes a principal's attributes, add or remove values instead of replacing the object, so neither loses the other's write: `await access.principals.changeAttributeValues("alice@example.com", "orgs", { add: ["org-b"] })` (`PATCH …/principals/{name}/attributes/{attr}`, [Attribute values](../reference/http-api.md#attribute-values)).
+When more than one service changes a principal's attributes, add or remove values instead of replacing the object, so neither loses the other's write: `await access.principals.changeAttributeValues("alice@example.com", "orgs", { add: ["org-b"] })` (`PATCH …/principals/{name}/attributes/{attr}`, [Attribute values](../reference/http-api/access.md#attribute-values)).
 
 Common mistake: providing both `apiKey` and `session.token` (a key and a signed-in session are two credentials; the constructor refuses). Browser login needs neither.
 
@@ -413,7 +361,7 @@ Common mistake: sending an application user's session to an operator's route. It
 | Create DB linked to an auth database | HTTP call from .NET/transport | `client.databases.create` | `POST /api/databases` with `auth.enabled` | Implemented | Mints no key |
 | App auth sign-up/sign-in/refresh/password | `.NET` auth client | `client.auth.*` | `/api/databases/{db}/auth/*` | Implemented | Keyless public routes |
 | Act for a user | The user's session, or `client.Auth.CreateLimitedKeyAsync` | The user's session, or `client.auth.createLimitedKey` | `POST /api/auth/keys` | Implemented | One credential per request |
-| Principals, roles, `signup`, credentials | `client.Access` | `client.access.authDatabase(name)` | `/api/auth/{authDatabase}/…` | Implemented | [Access routes](../reference/http-api.md#access-routes) |
+| Principals, roles, `signup`, credentials | `client.Access` | `client.access.authDatabase(name)` | `/api/auth/{authDatabase}/…` | Implemented | [Access routes](../reference/http-api/access.md#access-routes) |
 | Who am I, what may I do | `client.WhoAmIAsync()` | `client.whoami()` | `GET /api/auth/whoami` | Implemented | Both listeners |
 | MCP auth tools | None | None | None | Missing | Planned in P12 Epic E / ADR 0017 intent |
 | Natural-language query interface | None | None | None | Missing | ADR 0017 proposed only |
@@ -522,32 +470,6 @@ Recommended tuning sequence:
 | A row condition seems not applied | Another statement of the principal has no `where` (statements are a union), or the call is a named query, which reads its `execute` statement | `whoami` lists every statement with its origin (`from`) |
 | Where is the key of the database I created? | Creating a database mints none | Mint one on a principal: `POST /api/auth/{authDatabase}/principals/{name}/keys` |
 
-## 2.15 Verification ledger
-
-Last verification date (UTC): `2026-04-01`.
-
-| Verification scope | Command | Result | Date (UTC) | Notes |
-|---|---|---|---|---|
-| Dev server auth output tests | `dotnet test tests/Aouda.Cli.Tests --no-build --filter "FullyQualifiedName~DevServerIntegrationTests" --verbosity minimal` | Pass (`2/2`) | 2026-04-01 | Verifies the dev-admin line |
-| TypeScript auth client/handler/integration | `npm test -- tests/auth-client.test.ts tests/auth-handler.test.ts tests/auth-integration.test.ts` (in `../aouda-client-ts`) | Pass (`72/72`) | 2026-04-01 | Confirms app/server auth client lifecycle and transport behavior |
-
-## 2.16 Test coverage matrix
-
-| Capability | Test files / suites | Current status | Coverage strength | Notes |
-|---|---|---|---|---|
-| Dev bootstrap auth output UX | `tests/Aouda.Cli.Tests/DevServerIntegrationTests.cs` | Pass | Medium/Strong | Covers the dev-admin line |
-| Public auth routes and statements | `tests/Aouda.Server.Tests/Auth/AppAuthPublicEntryTests.cs`, `tests/Aouda.Server.Tests/Authorization/Principals/` | Pass | Strong | Reads, writes, named artifacts, realtime |
-| TS auth client lifecycle and wrappers | `../aouda-client-ts/tests/auth-client.test.ts`, `auth-handler.test.ts`, `auth-integration.test.ts` | Pass | Medium/Strong | Covers token lifecycle and auth API usage |
-
-## 2.17 Testing gaps and proposed tests
-
-| Gap | Why it matters | Proposed test | Priority |
-|---|---|---|---|
-| No end-to-end agent flow test chaining sign-up -> attribute -> scoped query in one script | Cross-surface regressions can hide between suites | Add a scenario test that declares an auth database and executes the full bootstrap flow | High |
-| Limited explicit tests for error payload contract stability as an AI interface | Agents rely on stable fields for remediation loops | Add contract tests for `error/message/remedy/requestId` across auth failure types | High |
-| No tests for future MCP compatibility adapters | Migration to MCP surface risks drift | Add adapter-contract tests once MCP layer exists | Medium |
-| No dedicated test asserting absence/presence of `mcpTool`/`docs` fields by version | Prevents accidental undocumented contract changes | Add explicit payload schema version tests | Medium |
-
 ## 2.18 Known gaps and undone work
 
 - MCP and NL query surfaces are still intent-level:
@@ -558,49 +480,3 @@ Last verification date (UTC): `2026-04-01`.
   - fields like `mcpTool` and `docs` are not emitted.
 - Cloud ephemeral provisioning path is not present in current server:
   - distribution direction exists in ADR 0022, not as shipped endpoint in this workspace.
-
-## 2.19 References
-
-- ADRs:
-  - `docs/decisions/0017-ai-native-interface.md`
-  - `docs/decisions/0022-licensing-and-distribution-strategy.md`
-  - `docs/decisions/0023-authentication-and-authorization.md`
-  - `docs/decisions/0071-principals-one-policy-language-one-key-format.md`
-- Tasks/reports:
-  - `docs/tasks/P12/P12-TwoLayerAuth-Tasks.md`
-  - `docs/tasks/P12/P12-TwoLayer-S1-ApiKeyInfrastructure-Report.md`
-  - `docs/tasks/P12/P12-TwoLayer-S2-MiddlewareAndAuthorization-Report.md`
-  - `docs/tasks/P12/P12-TwoLayer-S4-DocumentationAndDX-Report.md`
-  - `docs/tasks/P14/P14-TaskS6-TypeScriptClientWrappers.md`
-  - `docs/tasks/P14/P14-TaskS7-GettingStartedAuthRewrite.md`
-- Code:
-  - `src/Aouda.Server/DevServer/DevServerHost.cs`
-  - `src/Aouda.Server/DevServer/DevServerOptions.cs`
-  - `src/Aouda.Server/Controllers/DatabasesController.cs`
-  - `src/Aouda.Server/Auth/AuthenticationMiddleware.cs`
-  - `src/Aouda.Server/Auth/AuthErrorResponses.cs`
-  - `src/Aouda.Protocol/ErrorCodes.cs`
-  - `src/Aouda.Protocol/Schema/TableMessages.cs`
-  - `src/Aouda.Client/Auth/AoudaCredential.cs`
-  - `src/Aouda.Client/Access/AccessAdminApi.cs`
-  - `../aouda-client-ts/src/client.ts`
-  - `../aouda-client-ts/src/auth/auth-types.ts`
-  - `../aouda-client-ts/src/auth/auth-client.ts`
-  - `../aouda-client-ts/src/types.ts`
-- Tests:
-  - `tests/Aouda.Server.Tests/Authorization/Principals/`
-  - `tests/Aouda.Cli.Tests/DevServerIntegrationTests.cs`
-  - `../aouda-client-ts/tests/auth-client.test.ts`
-  - `../aouda-client-ts/tests/auth-handler.test.ts`
-  - `../aouda-client-ts/tests/auth-integration.test.ts`
-
-## 2.20 What is missing from this document? (meta completeness)
-
-_Updated 2026-04-08 after P14/P16 completion._
-
-- This document covers runtime behavior and API surfaces, but does not include full per-endpoint OpenAPI-style field catalogs.
-- ~~MCP and natural-language query sections are intentionally marked as planned/missing~~ — ✅ **Partially resolved (P16)**:
-  - **MCP cluster tools** now ship from `@aouda/client` (`src/mcp/`): `createAoudaClusterMcpToolSet()` provides stable tool names, JSON Schema `inputSchema`, and `execute` handlers for cluster status, backup, scaling, add/remove node, promote, failover. Hosts (Cursor, custom agents, Studio) register these with an MCP implementation. Documentation: `aouda-client-ts/docs/dev/MCP-Cluster-Tools.md`. Full reference: `docs/dev/Functionality-TypeScript-Client.md` §12.
-  - **Natural language cluster operations** implemented in Studio (P16 G.5): AI-powered cluster management via Studio chat interface translating natural language to cluster operations using MCP tool definitions.
-  - **Schema inference (P14, BL-022)**: `Aouda:Schema:InferenceMode` `Inferred` or `Open` creates a missing table from an insert, and a table's `schemaEvolution` (`declarative` by default, `inferred`, `open`) decides whether a write may add the columns it names (an optional `shape` types them) and whether explicit DDL is allowed; a `declarative` table answers `409 SCHEMA_EVOLUTION_FORBIDDEN`. Critical for AI agent autonomy: agents can create new tables and columns via insert without explicit DDL, on tables released for it.
-  - **Nested boolean predicates (P14, BL-044)**: `and` / `or` / `not` over any expressions in a query spec's `where`, adopted end-to-end across SDKs, enabling AI agents to compose complex filter expressions naturally.

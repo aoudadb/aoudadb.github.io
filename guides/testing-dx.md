@@ -6,15 +6,6 @@ parent: "Guides"
 
 # Aouda Functionality: Testing and Developer Experience
 
-Document status: Approved baseline
-Primary owner: Aouda maintainers
-Last updated: 2026-05-22
-
-Coverage phases: P7, P11, P12, P13
-Primary task folders: `docs/tasks/P7/`, `docs/tasks/P11/`, `docs/tasks/P12/`, `docs/tasks/P13/`
-Primary ADRs: `docs/decisions/0024-testing-package.md`, `docs/decisions/0023-authentication-and-authorization.md`, `docs/decisions/0022-licensing-and-distribution-strategy.md`
-Related functionality docs: `docs/dev/Functionality-Overview.md`, `docs/dev/Functionality-Auth-And-Authorization.md`, `docs/dev/Functionality-Write-Path-Durability.md`
-
 ## Start Here
 
 If your question is "How do I test my app with Aouda now?", start with:
@@ -25,10 +16,8 @@ If your question is "How do I test my app with Aouda now?", start with:
 
 If your question is "What is implemented vs missing?", jump to:
 - `2.4 Availability status`
-- `2.5 Phase coverage matrix`
 - `2.6 Capability coverage matrix`
 - `2.11 API and CLI coverage reference` (including missing API matrix)
-- `2.15 Verification ledger`
 - `2.18 Known gaps and undone work`
 
 ---
@@ -57,13 +46,11 @@ Aouda treats developer testing flow as product surface, not only internal engine
 |---|---|
 | What happens with defaults in test setup? | `2.3 Defaults and zero-config behavior` |
 | Which parts are shipped vs planned? | `2.4 Availability status` |
-| Which phase delivered testing/DX capabilities? | `2.5 Phase coverage matrix` |
 | Full capability inventory | `2.6 Capability coverage matrix` |
 | How in-process test server works internally | `2.8 How Aouda implements it` |
 | Every option/setting and where set | `2.10 Configuration and settings reference` |
 | API and CLI surfaces (and gaps) | `2.11 API and CLI coverage reference` |
 | Practical workflows | `2.12 Scenario playbooks` |
-| What was actually verified recently | `2.15 Verification ledger` |
 | Current limitations and deferred work | `2.18 Known gaps and undone work` |
 
 ### Role-based map
@@ -71,31 +58,8 @@ Aouda treats developer testing flow as product surface, not only internal engine
 | Role | Start with |
 |---|---|
 | App developer (.NET) | `2.11 API and CLI coverage reference`, `2.12 Scenario playbooks` |
-| App developer (TypeScript) | `2.11 API and CLI coverage reference`, `2.17 Testing gaps and proposed tests` |
 | CI/operator | `2.10 Configuration and settings reference`, `2.13 Operations and observability` |
-| Engine contributor | `2.5 Phase coverage matrix`, `2.8 How Aouda implements it`, `2.16 Test coverage matrix` |
 | SDK maintainer | `2.6 Capability coverage matrix`, `2.11 API and CLI coverage reference`, `2.18 Known gaps and undone work` |
-
-### Source map
-
-- Task/report evidence:
-  - `docs/tasks/P13/P13-Testing-Package-Tasks.md`
-  - `docs/tasks/P13/P13-Task-A1-Testing-Package.md`
-  - `docs/tasks/P7/P7-StressTest-Integration-Testing-Overview.md`
-  - `docs/tasks/P11/P11-Failing-Tests-Overview.md`
-  - `docs/tasks/P12/P12-PreExisting-Integration-Test-Failures-Fix.md`
-- Core code:
-  - `src/Aouda.Testing/AoudaTestServer.cs`
-  - `src/Aouda.Testing/AoudaTestServerOptions.cs`
-  - `src/Aouda.Server/DevServer/DevServerHost.cs`
-  - `src/Aouda.Server/Bootstrap/DisabledSetupModeState.cs`
-  - `src/Aouda.Cli/Program.cs`
-  - `src/Aouda.TestHarness/Program.cs`
-  - `src/Aouda.TestHarness/Configuration/TestRunConfig.cs`
-- Test evidence:
-  - `tests/Aouda.Testing.Tests/*`
-  - `tests/Aouda.TestHarness.Tests/*`
-  - `../aouda-client-ts/tests/*.test.ts`
 
 ## 2.3 Defaults and zero-config behavior
 
@@ -150,15 +114,6 @@ If you do nothing beyond basic package install and default options:
 - No TypeScript equivalent package to `Aouda.Testing` for one-command in-process server lifecycle in JS/TS tests.
 - No dedicated public HTTP endpoint to "spawn disposable test server instances"; current model is in-process .NET host composition.
 - `Aouda.TestHarness` has known scenario limitations where server features are absent (tracked in backlog).
-
-## 2.5 Phase coverage matrix
-
-| Phase | Tasks/Reports | Delivered capability | Undone/deferred | Backlog link |
-|---|---|---|---|---|
-| P7 | `P7-StressTest-Integration-Testing-Overview.md` + scenario catalog/docs | Standalone `aouda-test` harness model, scenario taxonomy, benchmark baseline model, CI reporting strategy | Some scenarios documented against not-yet-available server APIs (backup/replication variants) | `docs/BACKLOG.md` BL-023, BL-024, BL-028 |
-| P11 | `P11-Failing-Tests-Overview.md` + fix reports | Broader test suite hardening and flaky/failure fixes for storage and TestHarness tests | Some residual engine-level failures remained outside narrow fix scope | Task-level follow-up docs under `docs/tasks/P11/` |
-| P12 | `P12-PreExisting-Integration-Test-Failures-Fix.md` | Setup-mode integration test strategy stabilized via disabled setup-mode service replacement | Additional setup/auth interactions in external harnesses still need ongoing attention | Referenced by P12 task docs; no dedicated BL id created in this task doc |
-| P13 | `P13-Testing-Package-Tasks.md`, `P13-Task-A1-Testing-Package.md`, session reports | `Aouda.Testing` package delivered (in-process server, auth helpers, adapters, tests, docs) | TS parity package and richer convenience APIs remain future work | No numbered BL created for TS parity in current backlog |
 
 ## 2.6 Capability coverage matrix
 
@@ -432,7 +387,7 @@ Common mistake: not accounting for setup mode; non-setup routes can return `SETU
 | TypeScript in-process integration server lifecycle | No TS package equivalent to `Aouda.Testing` | Run `aouda start` externally in test scripts or call .NET helper harness | Not yet tracked as dedicated task ID | High |
 | Unified cross-language fixture abstraction | No language-neutral fixture contract package | Per-language custom setup | Future DX tasks (not yet formalized) | Medium |
 | Public disposable test-server orchestration endpoint | No HTTP API for creating isolated test hosts | In-process .NET composition only | Not currently planned in ADR 0024 | Low/Medium |
-| Some harness scenario dependencies (backup/replication workflows) | Server endpoints/features absent for complete scenario assertions | Skip/conditional handling in scenarios | `docs/BACKLOG.md` BL-023, BL-024 | Medium |
+| Some harness scenario dependencies (backup/replication workflows) | Server endpoints/features absent for complete scenario assertions | Skip/conditional handling in scenarios | — | Medium |
 
 ## 2.12 Scenario playbooks (minimum three)
 
@@ -533,39 +488,6 @@ Suggested tuning sequence:
 | Benchmark compare fails unexpectedly | Baseline stale or different machine profile | Rebaseline intentionally and keep environment consistent |
 | TS tests cannot spin in-process Aouda server | No TS equivalent of `Aouda.Testing` | Use external `aouda start` in test lifecycle or .NET bridge harness |
 
-## 2.15 Verification ledger
-
-Last verification date (UTC): `2026-04-01` (package tests); supplementary source audit `2026-05-22`.
-
-| Verification scope | Command | Result | Date (UTC) | Notes |
-|---|---|---|---|---|
-| `Aouda.Testing` package suite | `dotnet test tests/Aouda.Testing.Tests/Aouda.Testing.Tests.csproj --no-build --verbosity minimal` | Pass (`31/31`) | 2026-04-01 | Confirms lifecycle, auth, ephemerality, fixture paths |
-| `Aouda.TestHarness` suite | `dotnet test tests/Aouda.TestHarness.Tests/Aouda.TestHarness.Tests.csproj --no-build --verbosity minimal` | Fail (multiple) | 2026-04-01 | Repeated `SETUP_REQUIRED` and CLI/assert failures in current branch; run eventually hung after failures |
-| TypeScript client package test surface (documentation/code evidence) | `npm run test` (repo command; not rerun in this verification pass) | Not run in this pass | 2026-04-01 | Existing tests in `aouda-client-ts/tests/*.test.ts` provide broad API contract coverage |
-
-## 2.16 Test coverage matrix
-
-| Capability | Test files / suites | Current status | Coverage strength | Notes |
-|---|---|---|---|---|
-| In-process server lifecycle and health | `tests/Aouda.Testing.Tests/AoudaTestServer_BasicLifecycle.cs` | Pass | Strong | Includes start/stop, base URL, zero-db validation |
-| Auth bootstrap keys and OIDC authority | `AoudaTestServer_AuthEnabled.cs` | Pass | Strong | Includes success and error paths |
-| Engine-direct auth helper correctness | `AoudaTestServer_AuthHelpers.cs` | Pass | Strong | Includes invalid credential and protected endpoint acceptance |
-| Ephemeral/persistent data path semantics | `AoudaTestServer_Ephemerality.cs` | Pass | Strong | Confirms auto-delete and persistent-path retention |
-| Multi-database test server behavior | `AoudaTestServer_MultiDatabase.cs` | Pass | Medium/Strong | Includes mixed auth/no-auth paths |
-| xUnit fixture adapter contract | `AoudaTestFixture_xUnit.cs` | Pass | Medium | Validates inherited lifecycle pattern |
-| Harness CLI/run orchestration | `tests/Aouda.TestHarness.Tests/*` | Failing in current run | Medium | Substantial test set exists; branch currently has setup-mode related failures |
-| TS client admin/table contract calls | `../aouda-client-ts/tests/admin.test.ts`, `tables.test.ts`, others | Not run in this pass | Medium/Strong | Extensive mocked transport contract tests |
-
-## 2.17 Testing gaps and proposed tests
-
-| Gap | Why it matters | Proposed test | Priority |
-|---|---|---|---|
-| No TypeScript equivalent integration helper for in-process Aouda server | Limits parity for TS-first apps; extra CI friction | Create TS test utility package or documented harness script wrapper around `aouda start` with auto lifecycle | High |
-| Harness suite currently sensitive to setup-mode state in branch validation runs | Can hide true regressions behind infra/auth gating noise | Add explicit setup-mode fixture bootstrap in harness tests and dedicated guard test asserting non-setup mode before scenario run | High |
-| No explicit cross-SDK end-to-end test using same live server fixture (.NET + TS) | Protocol parity drift can go unnoticed | Add CI scenario: start server once, run targeted .NET and TS API smoke tests against same DB | Medium |
-| Fixture adapter surface lacks direct compile-time xUnit interface implementation in base package | New users can misread pattern and misconfigure fixtures | Add analyzer/doc test that enforces "derived fixture must implement `IAsyncLifetime`" with sample package template | Medium |
-| Verification ledger partly manual and branch-dependent | Risk of stale docs and false confidence | Add scripted doc-verification command set and CI artifact publication | Medium |
-
 ## 2.18 Known gaps and undone work
 
 - TypeScript parity gap:
@@ -579,48 +501,3 @@ Last verification date (UTC): `2026-04-01` (package tests); supplementary source
   - Current verification run showed `SETUP_REQUIRED` failures in harness tests; indicates integration assumptions can regress and require ongoing hardening.
 - ADR status mismatch:
   - ADR 0024 remains `Proposed` while significant implementation is shipped; status alignment/document governance still pending.
-
-## 2.19 References
-
-- ADRs:
-  - `docs/decisions/0024-testing-package.md`
-  - `docs/decisions/0023-authentication-and-authorization.md`
-  - `docs/decisions/0022-licensing-and-distribution-strategy.md`
-  - `docs/decisions/INDEX.md`
-- Task docs and reports:
-  - `docs/tasks/P13/P13-Testing-Package-Tasks.md`
-  - `docs/tasks/P13/P13-Task-A1-Testing-Package.md`
-  - `docs/tasks/P7/P7-StressTest-Integration-Testing-Overview.md`
-  - `docs/tasks/P7/P7-Scenario-Catalog.md`
-  - `docs/tasks/P11/P11-Failing-Tests-Overview.md`
-  - `docs/tasks/P12/P12-PreExisting-Integration-Test-Failures-Fix.md`
-- Core code:
-  - `src/Aouda.Testing/AoudaTestServer.cs`
-  - `src/Aouda.Testing/AoudaTestServerOptions.cs`
-  - `src/Aouda.Testing/TestDatabase.cs`
-  - `src/Aouda.Testing/Adapters/xUnit/AoudaTestFixture.cs`
-  - `src/Aouda.Testing/Adapters/NUnit/AoudaNUnitFixture.cs`
-  - `src/Aouda.Testing/Adapters/MSTest/AoudaMSTestFixture.cs`
-  - `src/Aouda.Server/DevServer/DevServerHost.cs`
-  - `src/Aouda.Server/DevServer/DevServerOptions.cs`
-  - `src/Aouda.Server/Bootstrap/DisabledSetupModeState.cs`
-  - `src/Aouda.Cli/Program.cs`
-  - `src/Aouda.TestHarness/Program.cs`
-  - `src/Aouda.TestHarness/Configuration/TestRunConfig.cs`
-  - `src/Aouda.TestHarness/README.md`
-- Test code:
-  - `tests/Aouda.Testing.Tests/*.cs`
-  - `tests/Aouda.TestHarness.Tests/*.cs`
-  - `../aouda-client-ts/tests/*.test.ts`
-- Related docs:
-  - `docs/dev/Getting-Started.md`
-  - `docs/dev/Getting-Started-Testing.md`
-  - `docs/dev/Getting-Started-Auth.md`
-  - `docs/dev/Functionality-Overview.md`
-  - `docs/BACKLOG.md`
-
-## 2.20 What is missing from this document? (meta completeness)
-
-- This document does not include a full per-scenario benchmark number catalog from historical runs; it focuses on capability and current verification evidence.
-- TypeScript-side live integration verification commands were not executed in this update pass; TS coverage references are based on repo tests and scripts.
-- If a TS in-process testing package is introduced, sections `2.10`, `2.11`, `2.12`, and `2.18` must be updated immediately.

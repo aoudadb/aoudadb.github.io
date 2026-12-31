@@ -6,8 +6,8 @@ parent: "Guides"
 
 # Aouda Cloud, Hub, and Deployment
 
-{: .warning }
-**Replication is not supported in any release of Aouda yet.** A replica cannot catch up after a disconnect, keeps streamed rows only in memory, and a primary's election and failover are not proven; run one node per database and protect data with [backups](backup.md). This page describes the code as it stands.
+{: .note }
+**Replication is supported**: three data members, or two and a tie-breaker, elect a primary and fail over by themselves without losing an acknowledged `w:majority` write, and every table replicates — tables without a primary key included. See [Replication and failover](replication.md).
 
 _Domain: Server CLI, Docker, Kubernetes, Aouda Hub, Managed Cloud_
 _Status: server CLI, Docker and Helm as released; Hub on the principals model (**Hub-1, next train**); managed cloud not available_
@@ -191,11 +191,20 @@ The compose file takes one declaration: an operator in a declaration file, `aoud
 
 ### Docker Compose — Cluster
 
-`docker-compose.cluster.yml` is an example of the topology the code supports, not a deployment to run: replication is not supported, so run one node. It lays out two data members, their arbiter (the witness) and Studio (before, three data members and a witness that was no member):
+`docker-compose.cluster.yml`, in the server's source tree, is an example of a replica set to start from. It lays out two data members, their arbiter (the witness) and Studio.
+It builds the server image as `aouda/server:local`, and the members authenticate each other with mutual TLS, so build the image and mint the
+certificates once, before the first `up`. The directory belongs to the image's user (uid 1654), which writes the keys and reads them:
 
 ```bash
+docker compose -f docker-compose.cluster.yml build aouda-primary
+mkdir -p replication-tls && sudo chown 1654 replication-tls
+docker run --rm --entrypoint dotnet -v "$PWD/replication-tls:/out" aouda/server:local Aouda.Server.dll \
+  replication certs --member aouda-primary:5433 --member aouda-replica1:5433 --member aouda-witness:5433 --out /out/set
+
 docker compose -f docker-compose.cluster.yml up
 ```
+
+The certificates are valid 90 days. The file's own header, up to 0.20.1, still says replication is not supported; that text is out of date.
 
 - Two data members (`aouda-primary`, `aouda-replica1`) and the witness `aouda-witness`, named set-wide by every member as the arbiter (`AOUDA_REPLICASET__TIEBREAKER__ARBITER`), with a volume of its own
 - Replication settings passed as environment variables
@@ -232,11 +241,14 @@ No replication environment variables set. Single-node standalone operation.
 
 ### Cluster Mode (3+ Nodes)
 
-Chart reference only: `replicaCount > 1` is not supported, so keep `replicaCount: 1`.
+`replicaCount: 3` runs a replica set of three data members. The chart renders a set only with `replicationTls.secretName`, the Secret that
+holds the members' certificates: [how to make it](../deployment/kubernetes.md#cluster-size-and-storage).
 
 ```yaml
 # values.yaml
 replicaCount: 3
+replicationTls:
+  secretName: aouda-replication-tls
 ```
 
 With `replicaCount > 1` the chart renders these replication settings:
@@ -248,16 +260,19 @@ With `replicaCount > 1` the chart renders these replication settings:
 ### Witness Node
 
 ```yaml
-# values.yaml
+# values.yaml: two data members and the witness, each with its certificate in the Secret
+replicaCount: 2
 witness:
   enabled: true
+replicationTls:
+  secretName: aouda-replication-tls
 ```
 
 The witness is the set's arbiter: a one-replica **StatefulSet** with a small persistent volume
 (`witness.persistence.size`, default `1Gi`) for its election state, and a dedicated ClusterIP Service whose name is its member address. Every
 data pod names it as a member and as `AOUDA_REPLICASET__TIEBREAKER__ARBITER`. It is never a Deployment: a Deployment's rolling update starts the
 new pod before the old one is gone, and two arbiters answering as one member can grant two candidates the same term. The chart refuses
-`witness.enabled` unless `replicaCount` is even (2, 4, …), as every member would refuse that shape at start. Before this train: a Deployment on
+`witness.enabled` unless `replicaCount` is even (2, 4, …), as every member would refuse that shape at start. Before 0.19.0 it was a Deployment on
 an `emptyDir`.
 
 ### Studio in Helm
@@ -297,7 +312,6 @@ Creates Studio Deployment + Service. Auto-configured `AOUDA_STUDIO_DEFAULT_SERVE
 
 `.github/workflows/helm-chart-validation.yml` validates lint + template rendering for default/studio/witness/both scenarios.
 
-Full documentation: `docs/dev/Kubernetes-Helm-Deployment-Guide.md`.
 
 ---
 
@@ -673,8 +687,8 @@ What exists in the `aouda-hub` repository is a **preview of that control plane**
   With the default, the **stub** provisioner, a cluster is a record that moves through its states with nothing behind it: `pending`,
   `provisioning`, `running`, `scaling`, `upgrading`, `failed`, `deprovisioning`, `deleted`. Mutating calls answer `202`.
 - **A Kubernetes provisioner**, behind `Hub:Cloud:KubernetesEnabled=true`, that creates `AoudaCluster` objects for the operator in
-  `aouda-hub`'s `operator/` directory. Nothing in this phase tested it against a live cluster, and a replica set is not supported in any
-  release of Aouda ([the note at the top](#aouda-cloud-hub-and-deployment)), so a cluster of more than one node is not a thing to run.
+  `aouda-hub`'s `operator/` directory. Nothing tested it against a live cluster, and it does not form a replica set, so a cluster of more than one node
+  is not a thing to run through Hub (a [replica set](replication.md) is set up by hand or with the Helm chart).
 
 Do not build on either.
 
@@ -694,7 +708,7 @@ All management APIs are under the `/admin/` prefix, separated from data APIs und
 
 ### Authentication
 
-Every `/admin/*` route needs the permission its row of [Route actions](../reference/http-api.md#route-actions) names on the server auth database (the backup routes need `admin`). Send a key or a session as `Authorization: Bearer`; `GET /api/auth/whoami` shows which principal the server took the caller for.
+Every `/admin/*` route needs the permission its row of [Route actions](../reference/http-api/access.md#route-actions) names on the server auth database (the backup routes need `admin`). Send a key or a session as `Authorization: Bearer`; `GET /api/auth/whoami` shows which principal the server took the caller for.
 
 ### Cluster API Examples
 
@@ -860,7 +874,7 @@ See [Server configuration](server-configuration.md) for precedence vs `AOUDA_COR
 | Hub unreachable | Servers continue operating normally, Studio direct-mode works |
 | No backup schedule | No scheduled backups; manual trigger via API/Studio available |
 | Single replica in Helm | Standalone mode, no replication env vars |
-| 3 replicas in Helm | Renders replication settings; not supported, keep one replica |
+| 3 replicas in Helm | A replica set of three data members |
 
 ---
 
@@ -872,19 +886,6 @@ See [Server configuration](server-configuration.md) for precedence vs `AOUDA_COR
 | Self-hosting Hub | Hub uses Aouda as its own database | Separate management database required |
 | Browser-direct | Studio connects directly to servers; Hub never proxies data | Management plane often proxies all traffic |
 | AI-manageable | All admin APIs idempotent, JSON schema documented, MCP tool definitions shipped in client SDK | Manual runbooks, ad-hoc scripts |
-
----
-
-## 11) Phase Coverage Matrix
-
-| Phase | Delivered | Evidence |
-|-------|----------|---------|
-| P16 Epic A | CLI, Docker, cluster APIs, backup APIs, config APIs, capabilities, node info, witness, CORS, status page, server admin keys | `docs/tasks/P16/P16-SA1-CLI-Command-Layer.md` through `P16-SA5-Config-Capabilities-Node-Info.md`, `P16-SA3b-Server-Admin-Auth.md` |
-| P16 Epic B | Hub backend, auth, orgs, server registry, Studio Hub integration, Docker images, deployment (the Hub part reworked by Hub-1) | `aouda-hub/docs/tasks/P16-SB1-Hub-Backend-And-Auth.md` through `P16-SB5-Deploy-Hub-And-License-Tracking.md`; `aouda-studio/docs/tasks/P16-SB3-Studio-Hub-Integration.md`, `P16-SB4-Studio-Docker-Config-Offline.md` |
-| P16 Epic E | Helm chart, probes, Studio Helm, K8s docs, witness in Helm | `docs/tasks/P16/P16-SE1-Helm-Chart-And-Probes.md`, `P16-SE2-Helm-Studio-Docs-And-Witness.md` |
-| P16 Epic F | Control plane, CRD, operator, K8s provisioner (a preview; managed cloud is not available, §7) | `aouda-hub/docs/tasks/P16-SF1-Control-Plane-Service.md`, `P16-SF2-CRD-And-Operator.md`, `P16-SF3-Provider-Studio-Backup-And-Upgrade.md` |
-| Hub-1 | Hub on the principals model (ADR 0078): sign-up and MFA on Hub's own server, organisations, a registry of addresses and audiences with no secret, an OIDC issuer for identity tokens, `signup.oidc`, Studio's Hub mode, the compose profile | `aouda/docs/tasks/Hub-1/` (`H03`–`H08`), `aouda-hub/deploy/hub/` |
-| P34 | CORS updated (`studio.aouda.com` in defaults, localhost removed), `AOUDA_STUDIO_ORIGIN` config key, `GET /_studio/config` endpoint, Aouda.Setup cross-platform installer, Vercel deploy config | `aouda/docs/tasks/P34/P34-COMPLETION.md` |
 
 ---
 
