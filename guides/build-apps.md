@@ -244,14 +244,14 @@ await operator.table("Task").insert({ ownerId: "somebody-else", title: "not your
 
 const args: TasksPageArgs = { done: false, pageSize: 25, pageOffset: 0 };
 const page = await ada.namedQueries.execute("tasks.page", args);
-console.log(page.rows.map((r: any) => r.title), `of ${page.totalMatches}`);   // only Ada's task
+console.log(page.rows.map((r: any) => r.title).join(), `total=${page.totalMatches}`);   // total=1: two tasks exist, only Ada's is hers
 
 await ada.namedMutations.execute("tasks.setDone", { id: page.rows[0].id, done: true });
 const open = await ada.namedQueries.execute("tasks.page", args);
 console.log("still open:", open.rows.length);                                  // 0
 ```
 
-<!-- snippet: app bash expect=write -->
+<!-- snippet: app bash expect=total=1 -->
 ```bash
 npx tsx app.ts
 ```
