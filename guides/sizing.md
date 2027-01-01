@@ -920,7 +920,7 @@ volume ceiling leaves the rest of the disk to the tables. Before, the cap was co
 up to 4 GiB.
 
 **What frees the log** (**Freeze-1, next train**). A table's log floor, the lowest position its buffered rows still need, moves
-after every flush to the floor of the rows the flush left. It used to move only when a flush left the buffer empty with no write
+after every flush to the floor of the rows the flush left; an `unlogged` table's rows have no frame in the log and hold none. It used to move only when a flush left the buffer empty with no write
 in flight, so writers that never paused held the whole log at their first frame: the log reached `T27` and every write was
 refused for good, with the rows long flushed. A flush that moves a floor writes a checkpoint, and the `system` slot, retention's
 delete boundary, follows each checkpoint's redo start (it used to trail it by one flush): once the rows are flushed, the log is
