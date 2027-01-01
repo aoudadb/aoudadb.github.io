@@ -23,13 +23,13 @@ The fastest ways to get Aouda running:
 dotnet tool install -g Aouda.Cli
 
 # Start server (no databases auto-created)
-# --data-dir: root directory for catalog, WAL, and database files (default if omitted: ./data relative to cwd)
-aouda start --port 5433 --data-dir ./aouda-data
+# --data-path: root directory for catalog, WAL, and database files (default if omitted: ./data relative to cwd)
+aouda start --port 5433 --data-path ./aouda-data
 ```
 
 Do **not** pass `-h` / `--help` to `aouda start` — current CLI builds ignore help on that subcommand and start a server on port **5000** with data under `./data`. AI agents that need a disposable probe: [Local CLI testing (agents)](../ai/local-cli-testing.md).
 
-Set `--data-dir` (or `-d` / `--data-path`, same setting) to a stable path so data survives restarts, matches production layout, and is easy to back up. Server starts at `http://localhost:5433`. Create databases explicitly through API or `aouda databases create`.
+Set `--data-path` to a stable path so data survives restarts, matches production layout, and is easy to back up. Server starts at `http://localhost:5433`. Create databases explicitly through API or `aouda databases create`.
 
 ```bash
 # Create your first database explicitly
@@ -489,7 +489,7 @@ var recent = await db.QueryAsync(Query.From("sensors")
 
 ```bash
 dotnet tool install -g Aouda.Cli
-aouda start --port 5433 --data-dir ./data
+aouda start --port 5433 --data-path ./data
 ```
 
 This starts the server at `http://localhost:5433`. Databases are created explicitly after startup.
@@ -515,7 +515,7 @@ No authentication is configured. All endpoints are open. Best for rapid prototyp
 **2. With Application Auth — building user-facing apps**
 
 ```bash
-aouda start --port 5433 --data-dir ./data
+aouda start --port 5433 --data-path ./data
 ```
 
 Then create an auth database and link your app database explicitly (see [Authentication Setup](auth.md)). For password reset and invite emails, configure an email provider on the server — `console` for local testing or SendGrid for production ([Email, SMS & Notifications](../auth/notifications.md)).

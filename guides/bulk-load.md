@@ -854,7 +854,7 @@ const handle = await client.table('trades').bulkLoad(batches, { validation: 'str
   `applyTransforms`.
 - **A strict job's keys are checked at its commit**, after every earlier job on the table has committed, against the table and
   against each other: a duplicate answers `409 BULK_LOAD_DUPLICATE_PK` (C#: `BulkLoadDuplicatePkException`, its `SampleKeys` naming
-  the key; the CLI exits 5) and nothing of the job is committed. The check waits for the inserts, upserts and updates that were in
+  the key; the CLI exits `1` and prints the keys) and nothing of the job is committed (**Freeze-1, next train**: the CLI's codes are [one table](../reference/cli.md#exit-codes-freeze-1-next-train)). The check waits for the inserts, upserts and updates that were in
   flight on the table when the job began, so a load and a racing insert never both write one key; writes that arrive after the job
   began wait for the job, as they always did.
 - **What `strict` costs:** it keeps every row's key until the commit and probes the table for each, as an insert does — memory and
@@ -863,7 +863,7 @@ const handle = await client.table('trades').bulkLoad(batches, { validation: 'str
   `handle.validation` (TypeScript) name it. A job answered from its commit record after a restart has none on the wire (the SDKs
   report the level they asked for).
 - The level is `validation`, and only `validation`: `:begin`'s options take no other key check, and a member they do not have is
-  `400 REQUEST_MEMBER_UNKNOWN` naming it. The CLI's `--pk-uniqueness` is refused naming `--validation coerce|strict`.
+  `400 REQUEST_MEMBER_UNKNOWN` naming it. The CLI has no `--pk-uniqueness` option (it is an unknown option, exit `64`, **Freeze-1, next train**); the level is `--validation coerce|strict`.
 
 ### A load ends its tables' subscriptions: `loaded` {#a-load-ends-its-tables-subscriptions-loaded-query-3-next-train}
 

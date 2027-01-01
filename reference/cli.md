@@ -8,7 +8,32 @@ parent: "Reference"
 
 `aouda` is the server and the admin tool. `aouda --help` lists the commands below. An argument `@file` is replaced by the lines of that file. No option takes a secret: a key, a key root or an identity token is a file or an environment variable, never an argument. A refusal names the variable or the path, never the value. Nothing here prints a key root or a hash of a key except `keys new`, which prints the hash you put in the declaration.
 
-Exit `64` is misuse on every command (unknown command, unknown flag, a missing required argument).
+## Exit codes (**Freeze-1, next train**)
+
+One table, for every command. A command returns a code of this table and no other; what a command says about each is on its own section.
+
+| Exit | Name | Meaning |
+|---|---|---|
+| `0` | Ok | Done. The clean answer: nothing to change, allowed, in sync. |
+| `1` | Failure | Refused or failed. The output names the code and the reason. There is no code of its own for "not found", "conflict" or "duplicate key". |
+| `2` | Differs | The command ran to its end and the answer is the non-clean one: `plan --server` / `--data-dir` (a reload or a start would change something), `reload` (applied), `schema validate` (the database has drifted from the file), `policy explain` (the policy refuses), `load` (done; the declaration is left to adopt). |
+| `64` | UsageError | Misuse on every command: an unknown command or option, a missing required argument, two targets. `aouda start` and `aouda plan` refuse a switch they do not read. |
+| `65` | DiagnosticsFailed | `doctor`: at least one check reported `fail`. |
+| `69` | Unavailable | The server cannot be reached, is not ready, or answered `5xx`. |
+| `70` | NotRunning | `status`: the server is not running (a normal answer). |
+| `71` | ServiceManagerFailed | `service`: systemd or the Windows service manager refused. |
+| `77` | NotPermitted | The server refused the key; `service`: the operation needs elevation. |
+| `78` | ConfigurationError | `start` was refused for its configuration, and restarting with the same configuration fails the same way; `backup restore --to`: the directory is not empty or is in use. |
+
+Within 1.x a code keeps its meaning and a minor may add one. No option takes a secret: an option a command does not have is misuse (`64`), and the refusal never repeats its value.
+
+## Machine output, `--json` (**Freeze-1, next train**)
+
+`--json` (or the global `--output json`) prints one JSON object. An object the CLI composes names its version as its **first member**, `format`: `aouda-<command>/1` (`aouda-status/1`, `aouda-schema-diff/1`, `aouda-keys-new-root/1`; a command with two words joins them with `-`). Within 1.x a format gains members and never loses or renames one; the number changes only in a major release. A list is an object holding it (`aouda-doctor/1`: `findings`; `aouda-schema-history/1`: `entries`).
+
+Composed, with a `format`: `plan`, `version`, `status`, `stop`, `doctor`, `init`, `mq refresh`, `keys new`, `keys new-root`, `keys derive`, `policy explain`, `schema diff`, `schema apply`, `schema export`, `schema validate`, `schema history`, `table backfill`, `table bulk-load`, `bulk-load`, `dump`, `load`, and the object `backup restore --to` and a refusal of `backup` print.
+
+Printed **unchanged from the server**, with no `format` (their shape is the [HTTP API](http-api.md)'s and moves with the client protocol): `whoami`, `login`, `reload`, `budget get` / `set`, `databases …`, `cluster …`, and the `backup` verbs that call the server.
 
 ## `start`
 
@@ -17,7 +42,7 @@ Exit `64` is misuse on every command (unknown command, unknown flag, a missing r
 | Flag | Meaning |
 |---|---|
 | `--port` | Listen port. Code default `5000`. |
-| `--data-dir` | Data directory. |
+| `--data-path` | Data directory. The one spelling: `--data-dir` and `-d` are not start options. |
 | `--declaration` | `aouda.json`. Also `AOUDA_DECLARATION` and `Aouda:Declaration`. |
 | `--env` | Overlay `aouda.<env>.json`. Also `AOUDA_ENVIRONMENT`. |
 | `--dev-admin` | Development only. Prints one line, `AOUDA-DEV-ADMIN email=… password=… key=…`. |
@@ -202,11 +227,11 @@ It does not know a runtime principal (it names `aouda whoami` and `aouda plan --
 
 ## `schema`
 
-`schema diff`, `apply`, `export`, `validate`, `history`, `seed`, under `schema`. `validate` needs a running server (exit `0` in sync, `1` drift, `2` error). A check with no server is `plan`. `schema diff --access` is not a flag.
+`schema diff`, `apply`, `export`, `validate`, `history`, under `schema`. `validate` needs a running server (exit `0` in sync, `2` drift, `1` failed, `69` not reachable, `77` the key refused) (**Freeze-1, next train**). A check with no server is `plan`. `schema diff --access` is not a flag.
 
 ## `init`
 
-`aouda init` talks to a running server in setup mode and creates the first operator (`POST /api/auth/setup`). The password is read from stdin.
+`aouda init` talks to a running server in setup mode and creates the first operator (`POST /api/auth/setup`), or signs in with `--admin-email` and a password from `--admin-password-file` or `--admin-password-stdin`. It takes no `--token`: a credential goes to the command that uses it (`--token` or `AOUDA_TOKEN`).
 
 ## `backup`
 
@@ -316,15 +341,16 @@ concluding nothing was written.
 | `status` | Is it running, where, which version, what memory budget. |
 | `doctor` | Findings for an install that will not start. |
 | `service install` / `uninstall` | Register with systemd or the Windows service manager. The data directory is not touched on uninstall. |
-| `databases` (`db`) | `list`, `get`, `create`, `drop`, `quarantine`, `unquarantine`, `inspect`. |
+| `databases` | `list`, `get`, `create`, `drop`, `quarantine`, `unquarantine`, `inspect`. |
 | `table backfill` | Offline backfill. Takes the data-directory lock. Refused on a replica-set member's data directory (`MEMBER_DATA_DIRECTORY_REFUSED`, exit 1). |
 | `replication clear-member --data-dir <dir>` | Clear the member mark of a stopped member's data directory, so an offline tool, the embedded engine or a server with no replica-set configuration may write on it. Refused while a server holds the directory. The directory must not rejoin its set as it is: start a member on an empty data directory. Exit 0, 1, 64. |
 | `replication adopt-term --data-dir <survivor> --from <dir or file>` | A tie-breaker lost for good (a set of two data members and an arbiter or a lease, the primary and the tie-breaker lost together): persist on the stopped survivor the last term the tie-breaker knew — `--from` is the arbiter's data directory, its `replication/election.state`, or the lease object of the set's highest generation (`<key>.g<n>`, downloaded from the store) — so every by-hand term it takes after you reconfigure it to the two-member shape is above every term the old pair could have used. Offline (it takes the data directory's lock); it never lowers a term and changes nothing else. A source this build does not read is refused by name (`FILE_FORMAT_REFUSED: kind=election-state …`, `TIEBREAKER_LEASE_REFUSED reason=…`), and so is a tie-breaker's state that was never seeded: then follow [the runbook](../guides/replication.md)'s re-root branch. Exit 0 (adopted, or nothing to adopt), 1, 64. |
-| `table bulk-load` | Load one table from JSONL. |
+| `table bulk-load` | Load one table from JSONL. Exit `0` done, `64` misuse (an invalid option among them), `69` not reachable, `77` the key refused, `1` anything else (a duplicate key under `--validation strict`, a table locked by another job: the output names which) (**Freeze-1, next train**). |
 | `bulk-load` | Load several tables from JSONL, one commit. |
 | `mq refresh` | Refresh a materialized query; prints the refresh's `token` (in `--json` too) — wait for the queries to be covered for it ([Waiting for a refresh](../guides/materialized.md#waiting-for-a-refresh)) (**MqConverge, next train**). With one name and `--await`, a `complete` answer is checked against the query's status: a query that ended in `Error` is reported as a failed refresh, with its error (`--json`: `state` and `error`), and the command exits non-zero (**MqConverge, next train**; it printed "completed"). |
 | `budget get` / `set` | The process memory budget. |
-| `generate <language>` | Client bindings from a schema file, with pinned named-artifact hashes. |
+| `generate <language>` | `typescript` or `csharp`: the argument and row types of a schema file's named queries and mutations. Types only: no hash constants and no request code. An unknown language is `64`. |
+| `version` | The version of this build (also `aouda --version`); with `--json` the `aouda-version/1` object. |
 
 The first operator is `init`, the declaration, or `--dev-admin`.
 

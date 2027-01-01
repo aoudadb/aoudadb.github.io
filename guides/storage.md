@@ -689,7 +689,7 @@ When to use:
 - New single-node deployment where you want standard durability defaults.
 
 Steps:
-1. Start server with `aouda start --data-dir ./data --port 5433` (or optional local `appsettings.json` — see [Server configuration](server-configuration.md)).
+1. Start server with `aouda start --data-path ./data --port 5433` (or optional local `appsettings.json` — see [Server configuration](server-configuration.md)).
 2. Create a database using `POST /api/databases` (or `client.databases.create`).
 3. Create one table and insert sample data.
 4. Restart server and query table again.

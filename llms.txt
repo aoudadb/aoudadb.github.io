@@ -8,7 +8,7 @@
 ## Quick orientation
 
 - Install CLI: `dotnet tool install -g Aouda.Cli`
-- Start server: `aouda start` (code default port `5000`; install scripts use `5433` — override with `--port` and `--data-dir`)
+- Start server: `aouda start` (code default port `5000`; install scripts use `5433` — override with `--port` and `--data-path`)
 - Install .NET client: `dotnet add package Aouda.Client`
 - Install TypeScript client: `npm install @aouda/client`
 - Docker (the image is private; `docker login ghcr.io` first): `docker run -d -m 2g -p 127.0.0.1:5000:5000 -v aouda-data:/data ghcr.io/aoudadb/aouda-server:<version>` ([Docker](https://aoudadb.github.io/deployment/docker/))

@@ -44,7 +44,7 @@ a `warning` is accepted and logged once; `info` is context.
 
 ## The command
 
-`aouda plan` takes **the arguments `aouda start` takes**: the same `--Aouda:Section:Key=value` settings, `--declaration PATH` and `--env NAME` (**BL-1463, 0.16.0**: the two settings that name the declaration file and its environment, [Declare a server in one file](declaration.md)), `--port`, `--data-dir`, `--dev-admin`, the same environment variables
+`aouda plan` takes **the arguments `aouda start` takes**: the same `--Aouda:Section:Key=value` settings, `--declaration PATH` and `--env NAME` (**BL-1463, 0.16.0**: the two settings that name the declaration file and its environment, [Declare a server in one file](declaration.md)), `--port`, `--data-path`, `--dev-admin`, the same environment variables
 (`Aouda__Declaration` and the `AOUDA_` spelling), the `appsettings*.json` of the working directory, and `$CREDENTIALS_DIRECTORY` (where the removed `aouda-server-key` and `aouda-admin-password` credentials are refused, **BL-1464, 0.16.0**). There is no separate input to
 learn and no `--` separator. Whatever you give `aouda start`, give `aouda plan`.
 

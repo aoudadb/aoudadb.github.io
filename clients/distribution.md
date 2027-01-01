@@ -102,7 +102,7 @@ Distribution and licensing in Aouda are product behavior, not packaging trivia.
 If you do nothing except install artifacts:
 
 - `Aouda.Embedded` defaults to ephemeral temp-path operation when `DataPath` is not set.
-- `aouda start` is the shipped CLI server entry point (`aouda dev` was planned but is not exposed in the current CLI; use `aouda start` with `--port` and `--data-dir`). Typical local defaults when using appsettings:
+- `aouda start` is the shipped CLI server entry point (`aouda dev` was planned but is not exposed in the current CLI; use `aouda start` with `--port` and `--data-path`). Typical local defaults when using appsettings:
   - `--port 5000`
   - `--database default`
   - ephemeral data path (temp folder, deleted on shutdown)
@@ -116,7 +116,7 @@ If you do nothing except install artifacts:
 | `Aouda.Embedded` durability | `Durability = "strict"` in embedded options (**Lead S26, 0.6.0**; replaces `EnableWal`, which now makes the open throw) | Writes forced to disk through the WAL when using persistent path; see [durability levels](../guides/write-durability.md#durability-levels-lead-s26-060) |
 | `aouda start --port` | `5000` (from `appsettings.json`) | Predictable local URL (`http://localhost:5000`) |
 | Database name | from API / config | Create via `POST /api/databases` or appsettings `Databases` |
-| `aouda start --data-dir` | `./data` typical | Persistent server data |
+| `aouda start --data-path` | `./data` typical | Persistent server data |
 | App auth | via HTTP API | Enable with `auth.enabled` on create-database; keys in response |
 | `Aouda.Abstractions` package version | `0.1.0` (current csproj) | Stable explicit package identity while pre-1.0 |
 | `@aouda/client` license | `MIT` | No extra licensing friction for npm consumption |
@@ -326,7 +326,7 @@ This section includes both runtime distribution settings and package/build metad
 | `AOUDA_DATABASE` | string | `"default"` logical fallback | non-empty | env vars (embedded + CLI schema flows) | DB naming overlay |
 | `AOUDA_SERVER` / `AOUDA_URL` | string | unset | URL | CLI schema flows | Used by schema command context |
 | `aouda start --port` | int | `5000` | valid port | CLI args | Server listen port |
-| `aouda start --data-dir` | string? | from config | path | CLI args | Persistent data directory |
+| `aouda start --data-path` | string? | from config | path | CLI args | Persistent data directory |
 | App auth | HTTP | — | create-database API | Not CLI | The response holds no key |
 | npm `license` | string | `"MIT"` | SPDX | `aouda-client-ts/package.json` | Package-level legal declaration |
 | npm `engines.node` | string | `>=22` (**NativeClients, 0.4.0**; 0.3.0: `>=20`) | semver range | `aouda-client-ts/package.json` | Distribution runtime constraint |
@@ -409,7 +409,7 @@ Common mistake: expecting embedded in-process mode from TypeScript package (curr
 ```bash
 # Install and run CLI tool
 dotnet tool install -g Aouda.Cli
-aouda start --data-dir "./data"
+aouda start --data-path "./data"
 ```
 
 ```http
@@ -449,7 +449,7 @@ When to use:
 
 Steps:
 1. Install CLI tool: `dotnet tool install -g Aouda.Cli`
-2. Start server: `aouda start --data-dir "./data"`
+2. Start server: `aouda start --data-path "./data"`
 3. Run either .NET `AoudaClient` or TS `createAoudaClient` against `http://localhost:5000`.
 
 Expected result checks:
@@ -540,7 +540,7 @@ Suggested tuning sequence:
 | Symptom | Likely cause | What to do |
 |---|---|---|
 | `aouda` command not found | CLI tool not installed or tool path not on `PATH` | Install/update `Aouda.Cli` tool and verify global tools path |
-| Data disappears after stop | No persistent `--data-dir` | Set explicit `--data-dir` path |
+| Data disappears after stop | No persistent `--data-path` | Set explicit `--data-path` path |
 | NuGet pack license warning/error | Mismatch between `PackageLicense*` and packaged file path | Verify `PackageLicenseFile` and packed file existence |
 | Local package consume fails missing dependencies | Feed missing transitive package or payload assumptions incorrect | Ensure required packages are in same feed; inspect nupkg contents |
 | Expecting unified auto client API but symbol missing | Code snapshot lacks `CreateClient` surface | Use explicit `AoudaEmbedded` / `AoudaClient` paths; track follow-up |

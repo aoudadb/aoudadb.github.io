@@ -62,7 +62,7 @@ A complete, production-*shaped* application: a schema under review, a table a br
 ```bash
 dotnet tool install --global Aouda.Cli
 
-aouda start --port 5433 --data-dir ./data
+aouda start --port 5433 --data-path ./data
 # in another terminal
 aouda databases create --name tasks
 ```

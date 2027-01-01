@@ -519,7 +519,7 @@ Prerequisites: Aouda CLI, an auth database, and signup enabled if the curl below
 # 1. Server directory with appsettings.json (§2.1)
 #    For local testing without SendGrid, use Provider: "capture" (§5) or "console" (§6)
 cd C:\dev\aouda-derive
-aouda start --port 5433 --data-dir .\data
+aouda start --port 5433 --data-path .\data
 
 # 2. First operator: aouda start --dev-admin, or a declared principal. See getting-started/auth.md
 # 3. Declare the auth database and the link. Signup must be enabled for the curl below.

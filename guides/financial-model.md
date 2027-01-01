@@ -57,7 +57,7 @@ year before's `RetainedEarnings`. A row condition lets each user see only their 
 development machine:
 
 ```bash
-ASPNETCORE_ENVIRONMENT=Development AOUDA_DEV_ADMIN=true aouda start --port 5433 --data-dir "$TMPDIR/aouda-finance"
+ASPNETCORE_ENVIRONMENT=Development AOUDA_DEV_ADMIN=true aouda start --port 5433 --data-path "$TMPDIR/aouda-finance"
 # prints one line: AOUDA-DEV-ADMIN email=… password=… key=aouda_…
 export AOUDA=http://localhost:5433
 export SK=aouda_…                  # the key from that line: the operator

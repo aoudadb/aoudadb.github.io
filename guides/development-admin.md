@@ -28,7 +28,7 @@ Any one of these, together with `ASPNETCORE_ENVIRONMENT=Development`:
 | `Aouda:Auth:DevAdmin:Email` | `admin@aouda.local` | The throwaway admin's email. It must hold an `@` and no whitespace, or the start fails |
 
 ```bash
-ASPNETCORE_ENVIRONMENT=Development AOUDA_DEV_ADMIN=true aouda start --data-dir "$TMPDIR/aouda-dev"
+ASPNETCORE_ENVIRONMENT=Development AOUDA_DEV_ADMIN=true aouda start --data-path "$TMPDIR/aouda-dev"
 ```
 
 ## What it does at every start

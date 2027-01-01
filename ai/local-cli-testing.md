@@ -8,7 +8,7 @@ nav_order: 2
 
 **When:** you need a live Aouda engine (schema apply, data-plane, keys) and must not disturb an existing local or lab server.
 
-**Not this:** in-process tests with `Aouda.Testing` ([Getting started — Testing](../getting-started/testing.md)), or a human's long-lived `aouda start --port 5433` workspace. Prefer unused ports and a throwaway `--data-dir` under the OS temp folder.
+**Not this:** in-process tests with `Aouda.Testing` ([Getting started — Testing](../getting-started/testing.md)), or a human's long-lived `aouda start --port 5433` workspace. Prefer unused ports and a throwaway `--data-path` under the OS temp folder.
 
 Pin the CLI to the version your project expects (example below uses **0.1.9**). Check `aouda --version` before assuming flags.
 
@@ -27,7 +27,7 @@ $dd = Join-Path $env:TEMP "aouda-agent-probe"
 $admin = 26133
 $data  = 26134
 Start-Process aouda -ArgumentList @(
-  "start","--port","$admin","--bind","127.0.0.1","--data-dir",$dd,
+  "start","--port","$admin","--bind","127.0.0.1","--data-path",$dd,
   "--data-plane-bind","127.0.0.1:$data"
 ) -WindowStyle Hidden
 # wait until GET http://127.0.0.1:26133/health and :26134/health return 200
@@ -48,7 +48,7 @@ aouda databases create -n auth --kind auth -s http://127.0.0.1:26133 -t <token> 
 aouda stop -s http://127.0.0.1:26133 --force
 ```
 
-On bash/zsh the same flags apply (`aouda start --port … --data-dir … --data-plane-bind …`). Always pass `-s http://127.0.0.1:<your-admin-port>` to `stop`.
+On bash/zsh the same flags apply (`aouda start --port … --data-path … --data-plane-bind …`). Always pass `-s http://127.0.0.1:<your-admin-port>` to `stop`.
 
 ---
 
@@ -70,7 +70,7 @@ with one coded line, the last on standard error ([codes](../reference/cli.md#sta
 
 | Action | What happens |
 |--------|----------------|
-| `aouda start -h` / `aouda start --help` | Print start help (flags such as `--port`, `--data-dir`) and **do not** bind a port or create `./data`. |
+| `aouda start -h` / `aouda start --help` | Print start help (flags such as `--port`, `--data-path`) and **do not** bind a port or create `./data`. |
 | `aouda stop` without Bearer | HTTP `stop` is **401**. Kill the recorded PID with `aouda stop -s http://127.0.0.1:<port> --force`. Do not expect unauthenticated HTTP shutdown. |
 | `aouda stop` without `-s http://127.0.0.1:<your-port>` | Can target the wrong process / URL |
 | Sign in / init against someone else's running server | Wrong admin, wrong data; init is for **this** server's setup mode |

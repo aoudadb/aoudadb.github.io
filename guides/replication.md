@@ -100,7 +100,7 @@ arbiter, and the Helm chart and `docker-compose.cluster.yml` lay one out.
 ### Step 3: start every member
 
 ```bash
-aouda start --data-dir /var/lib/aouda --bind 0.0.0.0:5000
+aouda start --data-path /var/lib/aouda --bind 0.0.0.0:5000
 ```
 
 Each member on an empty data directory, or each on the directory it had as a member of this set — never two members on copies of one
