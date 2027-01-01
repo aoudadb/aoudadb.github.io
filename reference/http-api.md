@@ -693,7 +693,7 @@ admin routes and in `error` on the `/api/auth/...` routes; there is no `remedy` 
 | Declared object | Refused | Still allowed |
 |---|---|---|
 | A database the file declares | `DELETE /api/databases/{db}`; `POST /api/databases` with its name (in any case) | quarantine, unquarantine, backup, restore; rows |
-| The schema of a database whose declaration names a `schema` | `POST .../schema/apply` (unless `options.dryRun: true`), every table, column, edge-table, vector-column and materialized-query create, change or drop, `POST .../branches/{name}/merge` with `execute: true`, and a row insert into a missing table that `Aouda:Schema:InferenceMode = Extend` would create | a dry-run apply, `schema/diff`, `schema/seed`, a merge plan, row writes, truncate, `:refresh` |
+| The schema of a database whose declaration names a `schema` | `POST .../schema/apply` (unless `options.dryRun: true`), every table, column, edge-table and materialized-query create, change or drop, `POST .../branches/{name}/merge` with `execute: true`, and a row insert into a missing table that `Aouda:Schema:InferenceMode = Extend` would create | a dry-run apply, `schema/diff`, `schema/seed`, a merge plan, row writes, truncate, `:refresh` |
 | A declared principal (and `anonymous`, when the file declares it) | any member but `disabled` (statements, roles, attributes, description, a rename), its deletion, a key minted or an OIDC trust added for it, deleting one of its declared credentials | `disabled` on its own (the emergency action; clearing it is refused when the file itself declares `"disabled": true`), revoking a credential (`POST .../credentials/{id}/revoke`), a limited key it mints, a person's own password change (a declared password is a seed) |
 | A declared role | its change, rename and deletion; creating its name | giving it to a runtime principal |
 | The `signup` setting the file declares | `PUT /api/auth/{authDatabase}/signup` | — |
@@ -811,7 +811,7 @@ The route table is the action and resource each route asks. A principal is allow
 
 | Route family | Action | Resource |
 |---|---|---|
-| A row read: `POST …/query` (rows, count, aggregate), a subscription, a graph read, a vector read, `GET …/vectors/{column}:export` | `read` | `<db>/table/<table>` |
+| A row read: `POST …/query` (rows, count, aggregate, a `nearest` source), a subscription, a graph read | `read` | `<db>/table/<table>` |
 | `POST` rows, update, upsert, `rows/batch` | `write` | `<db>/table/<table>` |
 | Bulk load, seed, a branch insert, `POST …/edge-tables` | `write` | `<db>/table/*`: a statement naming one table does not cover it |
 | List tables, `GET /api/databases/{db}`, schema diff, export and history, list branches, materialized queries and jobs | `read` | `<db>/table/*`: a statement naming one table does not cover it |
@@ -1101,7 +1101,6 @@ What a [query spec](#post-apidatabasesdbquery) — on `POST …/query`, the bran
 
 | Code | HTTP Status | Description |
 |------|-------------|-------------|
-| `VECTOR_COLUMN_UNSUPPORTED` | 400 | A `Vector` or `MdVector` column is declared where no vector call could use it: on an edge table (an edge-table create, or `POST …/tables/{name}/columns` on one — once an edge was buffered, every read of such a table failed), by `POST …/tables/{name}/columns` on any table (no add-column carries a vector configuration), or by `POST …/tables` (whose request carries none either). The `error` starts with the code and names the table and the column. Nothing is changed. Create a vector column with its table and its configuration: [`POST …/tables/{name}:create-vector-column`](#post-apidatabasesdbtablesnamecreate-vector-column), or a schema document's `vector` / `mdVector`. Before, each was accepted and made a column that could hold no vector. |
 | `VECTOR_DIMENSION_MISMATCH` | 400 | (**Freeze-1, next train**) A value written to a `Float32[]` column with a `vector` declaration has another number of elements than its `dimensions`. The `error` starts with the code and names the row, the column and both lengths. Every write refuses it: `POST …/rows`, `PATCH …/rows`, a batch, an upsert, a named mutation, a `stream_rows` frame (its `error` frame's `code`), a bulk load's `:append` (the frame whole). Nothing is written. Send exactly `dimensions` elements, or `null` for a row with no vector. |
 | `VECTOR_ZERO_UNDER_COSINE` | 400 | (**Freeze-1, next train**) An all-zero value written to a column whose `vector` declaration's metric is `cosine`: it has no direction, so no cosine distance. Refused by every write, as `VECTOR_DIMENSION_MISMATCH`; nothing is written. Write `null` for a row with no vector. A [nearest source](#nearest-sources)'s all-zero query vector under `cosine` too, at `/…/nearest/vector` (**Freeze-1, next train**) |
 | `VECTOR_NOT_DECLARED` | 400 | (**Freeze-1, next train**) A query's [nearest source](#nearest-sources) names a column that is not a `Float32[]` column with a `vector` declaration (another type, or a `Float32[]` with none); `path` is `/…/nearest/column`. Nothing is read. Search a declared vector column. |
@@ -1205,7 +1204,7 @@ Auth errors use the shape of [the auth error envelope](#auth-error-envelope), wh
 | `AUTH_GRANT_INVALID` | 400 | Not produced (**BL-1464, 0.16.0**). See [the auth error envelope](#auth-error-envelope). |
 | `AUTH_GRANT_TABLE_NOT_FOUND` | 400 | Not produced (**BL-1464, 0.16.0**). See [the auth error envelope](#auth-error-envelope). |
 | `AUTH_GRANT_NOT_APPLICABLE` | 400 | Not produced (**BL-1464, 0.16.0**). See [the auth error envelope](#auth-error-envelope). |
-| `AUTH_EMBARGO_UNSUPPORTED` | 403 / WS error | Every statement that admits the caller carries `embargoSeconds`, and the surface cannot apply its cutoff: a materialized result (its query endpoint, a `/query` or named query that reads it, a subscription to it, a branch query of it), graph traversal, vector `:nearest`, or a named mutation whose `execute` statements are all embargoed. A read of a table is cut, not refused (a branch query of a base table too; **BL-1161, BL-1298, 0.9.0**). **A write is not refused** (**BL-1464, 0.16.0**; up to 0.15 it was): it is the `write` or `delete` statement's question. Another statement without an embargo lifts the refusal. Not retryable with the same credential (**BL-418, 0.9.0**) |
+| `AUTH_EMBARGO_UNSUPPORTED` | 403 / WS error | Every statement that admits the caller carries `embargoSeconds`, and the surface cannot apply its cutoff: a materialized result (its query endpoint, a `/query` or named query that reads it, a subscription to it, a branch query of it), graph traversal, or a named mutation whose `execute` statements are all embargoed (**Freeze-1, next train**: the vector `:nearest` route this listed is removed). A read of a table is cut, not refused (a branch query of a base table too; **BL-1161, BL-1298, 0.9.0**). **A write is not refused** (**BL-1464, 0.16.0**; up to 0.15 it was): it is the `write` or `delete` statement's question. Another statement without an embargo lifts the refusal. Not retryable with the same credential (**BL-418, 0.9.0**) |
 | `AUTH_GRANT_DIMENSION_CAP` | 400 | Not produced (**BL-1464, 0.16.0**). See [the auth error envelope](#auth-error-envelope). |
 | `AUTH_GRANT_PRINCIPAL_CAP` | 400 | Not produced (**BL-1464, 0.16.0**). See [the auth error envelope](#auth-error-envelope). |
 | `AUTH_RESOLVER_INVALID` | 400 | Not produced (**BL-1464, 0.16.0**). See [the auth error envelope](#auth-error-envelope). |
@@ -2640,9 +2639,9 @@ header lists `application/vnd.aouda.column-batch-v2` gets the result as **column
 `POST …/rows` and bulk-load `:append` accept, described under [the column-batch frame](#the-column-batch-frame-acb2). Both SDKs
 ask for it by default. Send `Accept: application/vnd.aouda.column-batch-v2, application/json;q=0.5` and **branch on the
 response's `Content-Type`**. A result the frame cannot carry answers JSON as before, and so does a request whose `Accept` names
-only the retired `application/vnd.aouda.column-batch` (`ACB1`). A frame cannot carry a non-null vector cell, a computed or joined
+only the retired `application/vnd.aouda.column-batch` (`ACB1`). A frame cannot carry a computed or joined
 column whose values are not its declared type, more than 4,096 columns, a column name it cannot hold (empty, or over 1,024 UTF-8
-bytes), a single row that would decode past half the reader's 256 MB frame budget, or a string value over 16 MB of UTF-8. (**BL-035, 0.9.0**) An array column **is** carried, as kind 9. A stored non-finite array element (reachable only through a defect) answers `500` before the first byte, or an error end frame on a streamed export. Errors
+bytes), a single row that would decode past half the reader's 256 MB frame budget, or a string value over 16 MB of UTF-8. (**BL-035, 0.9.0**) An array column **is** carried, as kind 9 — a vector too, which is a `Float32[]` column (**Freeze-1, next train**); the `Vector` column, whose cells a frame could not carry, is gone. A stored non-finite array element (reachable only through a defect) answers `500` before the first byte, or an error end frame on a streamed export. Errors
 before the response starts are JSON `ProtocolError`s with their status. **An error after the response has started is the body's
 end frame** (**Lead S09, 0.6.0**): `status: "error"` with the code, the message and the status the JSON error would have had,
 after the frames already sent — which are not a result. Both SDKs drop those frames and raise the same typed error the JSON error
@@ -2696,7 +2695,7 @@ a browser read `Retry-After` as `null` on every 429 / 503).
 | An output typed `Decimal(p,s)` with **`p ≤ 18`** (a declared column; a `min`, `max`, `first`, `last` or `pick` of one) | `ScaledDecimal` (8) | `scale:u8` (`s`), then each unscaled value as an `i64`: the value is `v / 10^s` |
 | An output typed `Decimal(p,s)` with **`p > 18`**: a wide column, and **every computed decimal** — a `sum` and an arithmetic result are `Decimal(38,s)` | `ScaledDecimal128` (10) | `scale:u8` (`s`), then each unscaled value as 16 bytes, an `i128` little-endian two's complement: the value is `v / 10^s` |
 | `Double[]`, `Float32[]`, `Int32[]`, `Int64[]`, `Byte[]`, `String[]` (**BL-035, 0.9.0**) | `Array` (9) | The array, with the column's own element kind; **elements are not widened** |
-| A column with no value of its own (e.g. a vector column, which a table query reads as null) | `Null` (0) | — |
+| A column with no value of its own | `Null` (0) | — (**Freeze-1, next train**) its example, a `Vector` column a table query read as null, is gone: a vector is a `Float32[]` column, kind 9 |
 
 (ADR 0077 `D-3`, `D-4`) **A decimal goes out at its output's type, never by its values** (the answer's `types` and `X-Aouda-Column-Types` name it): kind 8 at the scale `s` for an output typed `Decimal(p ≤ 18, s)`, kind 10 at `s` for one typed `Decimal(p > 18, s)` — a wide column, and **every computed decimal**: a `sum` and every decimal arithmetic result is `Decimal(38,s)`, so kind 10 — and a table export writes a wide column as kind 10. A decimal answer never falls back to JSON. A frame reader must therefore read kind 10 (a reader that knows only kind 8 meets it for every `sum`). (**LoadSpeed S13, 0.4.0**) The 128-bit `System.Decimal` kind (6) is retired and never sent; up to 0.3.x a decimal column's kind was chosen from the values it held, and an empty or all-null `Decimal(p,s)` column, or an undeclared `Decimal`, could come as kind 6; up to this train a computed decimal went at its largest value's scale, or as JSON when no 64-bit integer held it.
 
@@ -3444,13 +3443,13 @@ already deleted (BL-1713). A create is therefore the catalog plus a copy of the 
 is written into the branch's own directory and moved into its own segments when the branch is first used.
 
 One kind of table is not copied: a table at durability `memory` is **empty** in the branch, as after a restore (its rows end with the
-process). An **edge table** is copied whole — its buffered edges and its buffered ordinary rows — and so are buffered vectors: the create seals the database's edge and vector buffers into segments, as a backup does, so the branch
+process). An **edge table** is copied whole — its buffered edges and its buffered ordinary rows: the create seals the database's edge buffers into segments, as a backup does, so the branch
 inherits them (an earlier draft of this release left an edge table's buffered edges and rows out).
 
 **A branch writes over what it inherited**. An `UPDATE`, a `DELETE`, an insert of a keyed table and
 an edge delete on a branch apply to the rows the branch inherited from the database, in a cold segment too; the database's rows are
 not changed (copy on write). Before, every such write over a row the branch inherited in a cold segment — an edge table's sealed
-edges included — failed with `500`. A branch's vector search finds the vectors the database had at the create ( it found none of the sealed ones).
+edges included — failed with `500`. (**Freeze-1, next train**) A vector is a column of its row, so a branch holds the vectors of the rows it inherited, as every other column; the branch's query route refuses a [nearest source](#nearest-sources) (`400 QUERY_STAGE_INVALID`). The vector search the embedded engine offered a branch is gone with the side store.
 
 **A branch keeps the values of its create**. What the database rewrites in its stored rows after the
 create — a derived column's changed expression recomputed over its rows, a column's stored pages rewritten for a new type — does not
@@ -3467,7 +3466,7 @@ that opened with no tables and could be neither deleted nor created again.
 | Status | Code | When |
 |--------|------|------|
 | `409` | `BRANCH_EXISTS` | The name is taken (without regard to case), being deleted, or being created by another request |
-| `409` | `BRANCH_BUSY` | The create could not take its cut now: a backup is capturing the branch set; or a flush still running in the database (an edge or vector flush included), an edge or vector buffer that could not be sealed (the message names the table, and the `remedy` says that a flush which keeps failing is settled only by a restart of the database), an open write, the cut past the few seconds the commit fence may stay closed, or segment retirements that kept moving. The message names which, and the `remedy` names a backup only when one held it. Nothing was changed; no `Retry-After` — retry the create |
+| `409` | `BRANCH_BUSY` | The create could not take its cut now: a backup is capturing the branch set; or a flush still running in the database (an edge flush included), an edge buffer that could not be sealed (the message names the table, and the `remedy` says that a flush which keeps failing is settled only by a restart of the database), an open write, the cut past the few seconds the commit fence may stay closed, or segment retirements that kept moving. The message names which, and the `remedy` names a backup only when one held it. Nothing was changed; no `Retry-After` — retry the create |
 | `500` | `BRANCH_SET_DAMAGED` | The database's branch list or branch segment references file is damaged; the message names it. No retry helps: restore the file from a backup or repair it. Every branch route answers the same |
 
 #### `POST /api/databases/{db}/branches/{name}/diff`
@@ -4049,7 +4048,7 @@ The shapes, and the kind each one derives:
 
 A spec of another shape — a `join`, a `having`, a `distinct`, a page, an order, an aggregate of another name, or a group key of a `Decimal` column wider than 18 digits where it would be the result's key — is refused `400 QUERY_SHAPE_NOT_MAINTAINABLE`, `path` at the first member that is not maintainable. The spec's own refusals (an unknown column, a retired member, a type that does not fit) are answered at `/spec/…`; a `select` that is `[]` is `400 INVALID_REQUEST` at `/spec/select` (*needs at least 1 item*): leave `select` out to carry every column (**next train**: the .NET engine's typed creates, which could store an empty list, now refuse it too — [Materialized queries](../guides/materialized.md#defining-a-materialized-query)). `204` on success, with no body; (**MqConverge, next train**) `202` `{ "status": "building" }` when the query is created and its first build is still running past the route's window (the table above).
 
-(**MqConverge, next train**) A definition the build cannot build — one that carries a `Vector` column (selects it, or keeps the whole row of a source that has one), or groups by more than 64 parts — is refused `400 INVALID_REQUEST`, *Materialized query '<name>' cannot be built: <reason>.*, and nothing is created. Before, a `Vector` column failed the query's first build, after it was created ([Materialized queries §2.11b](../guides/materialized.md#211b-what-a-rebuild-costs-and-what-bounds-it)).
+(**MqConverge, next train**) A definition the build cannot build — one that groups by more than 64 parts — is refused `400 INVALID_REQUEST`, *Materialized query '<name>' cannot be built: <reason>.*, and nothing is created ([Materialized queries §2.11b](../guides/materialized.md#211b-what-a-rebuild-costs-and-what-bounds-it)). (**Freeze-1, next train**) A `Vector` column, which this refused too, is gone: a vector is a `Float32[]` column, carried through the build as any array column (the result's column carries no `vector` declaration).
 
 (ADR 0077 `D-4`) **A result's column types are the spec's output types.** A `sum` of a decimal is a `Decimal(38,s)` column, and so is its `_sum_x`; `min`, `max`, `first` and `last` keep the input's type; a float `sum` over a NaN holds NaN. A group key of a `Decimal(p > 18, s)` column is not maintainable in an Aggregate result or a `latestPerKey` / `firstPerKey` result that is not windowed (its result is keyed by its groups, and a wide value is never a key: `QUERY_SHAPE_NOT_MAINTAINABLE` at `/spec/group/by/<i>`); a `topNPerGroup`, a windowed per-key pick included, grouped by one is maintained (it is keyed by its source).
 
@@ -4831,7 +4830,7 @@ table's rows and schema. No credential: `401`. A table that does not exist (name
 | `memory.hotBytes` | number | Bytes of the table's hot (in-memory) segments. |
 | `memory.writeBufferBytes` | number | Bytes of rows written and not yet flushed to a segment. |
 | `memory.cacheBytes` | number | Bytes of the table's pages in the database's read cache: since **MemExact, next train** the pool memory each occupies — a slot of 256 B … 2 KiB in a shared 4 KiB pool page for a page of up to 2 KiB, else the smallest pool page (4 KiB … 2 MiB) that holds it. |
-| `memory.totalBytes` | number | The sum of the three. `0` means nothing of the table is resident. The database-wide consumers the server charges per kind (primary-key index, key map, bloom filters, dictionaries, vector indexes) are **not** in it; `GET /api/server/memory` has them per database. |
+| `memory.totalBytes` | number | The sum of the three. `0` means nothing of the table is resident. The database-wide consumers the server charges per kind (primary-key index, key map, bloom filters, dictionaries) are **not** in it; `GET /api/server/memory` has them per database. |
 | `storage.hotSegments` | number | Hot segments (in memory, also flushed to disk). |
 | `storage.coldSegments` | number | Cold segments (compressed, on disk). |
 | `storage.coldBytesOnDisk` | number | The compressed column bytes of the `coldSegmentsSized` cold segments whose size the server holds. |
@@ -4939,7 +4938,7 @@ exact (case-sensitive).
 }
 ```
 
-`complete` is `true` when every buffer of the table (rows, and its edge or vector buffers) is empty and no flush of it is writing.
+`complete` is `true` when every buffer of the table (rows, and an edge table's edge buffers) is empty and no flush of it is writing.
 Rows written while the flush ran stay buffered (`rowsBufferedAfter`), as do rows of a flush the memory budget refused; the background
 flush takes them later. The flush first waits for the database's flushes running now (never for queued ones).
 
@@ -5063,11 +5062,9 @@ into its result as a plain `String` column (a result is an ordinary table, never
 `d` / `w`) — declares [retention](../guides/retention.md): rows whose first cluster column is older than the server's clock minus
 `keep` are not returned, not written (counted as `expiredRows`) and dropped by whole segments. The table's first cluster column
 (lowest `clusterOrder`) must be a `Timestamp` or `Date`; it may be nullable. A refused declaration — no such column, a `keep` that is
-not a duration, an edge table, a table with a vector column — is `400` naming its reason. The response's `policy` carries `retention` and `horizon`.
+not a duration, an edge table — is `400` naming its reason. (**Freeze-1, next train**) A table with a vector column is not refused: a vector is a column of its row, dropped with it. The response's `policy` carries `retention` and `horizon`.
 
-A `Vector` or `MdVector` column is refused `400 VECTOR_COLUMN_UNSUPPORTED`, nothing created: this request carries
-no vector configuration, and such a column could hold no vector. Make a vector table with `POST …/tables/{name}:create-vector-column`, or a
-schema document's `vector` / `mdVector`.
+(**Freeze-1, next train**) `Vector` and `MdVector` are no types: a column of either type is `400 INVALID_REQUEST` (an invalid column type, the message listing the valid ones), nothing created. A vector is a `Float32[]` column with a `vector` declaration (below).
 
 <a id="a-float32-columns-vector-declaration"></a>
 (**Freeze-1, next train**) **A vector is a `Float32[]` column with a `vector` declaration**: `{ "name": "embedding", "type": "Float32[]",
@@ -5080,7 +5077,7 @@ upsert, a named mutation, a `stream_rows` frame, the bulk load — refuses a val
 and both lengths) and an all-zero value under `cosine`, which has no direction (`400 VECTOR_ZERO_UNDER_COSINE`); a `null` is a row with
 no vector. The column is read as any `Float32[]` column, and the table's description answers the declaration as the column's `vector`.
 
-**A table carries no security (**BL-1464, 0.16.0**).** `POST …/tables`, `PUT …/tables/{name}/options`, edge-table create, vector-column create and materialized-query create refuse a body that sends a security member with `400 REQUEST_MEMBER_UNKNOWN` (`SCHEMA_UNKNOWN_MEMBER` up to 0.17), naming the member and what replaces it, whatever its value. `PUT …/options` sets `culture` only. Who may read or write the table is a statement. See [Policy](../auth/authorization.md).
+**A table carries no security (**BL-1464, 0.16.0**).** `POST …/tables`, `PUT …/tables/{name}/options`, edge-table create and materialized-query create refuse a body that sends a security member with `400 REQUEST_MEMBER_UNKNOWN` (`SCHEMA_UNKNOWN_MEMBER` up to 0.17), naming the member and what replaces it, whatever its value. `PUT …/options` sets `culture` only. Who may read or write the table is a statement. See [Policy](../auth/authorization.md).
 
 ```json
 {
@@ -5097,7 +5094,7 @@ no vector. The column is read as any `Float32[]` column, and the table's descrip
 **Response:** `201 Created` with table detail
 
 <a id="table-names"></a>**Table names** (**BL-1468, 0.14.0; breaking**). One rule for every way a table gets a name: this
-create, the rename below, `POST …/edge-tables`, `…:create-vector-column`, the embedded API, every table a schema file declares, and
+create, the rename below, `POST …/edge-tables`, the embedded API, every table a schema file declares, and
 every materialized query (over HTTP or in a schema file's `materializedQueries`), whose name is its result table's.
 A table name:
 
@@ -5109,7 +5106,7 @@ A table name:
 Anything else (letters, digits, `_`, `-`, other Unicode) is allowed. Matching is exact (`orders` and `Orders` are two tables). A
 name that breaks the rule is `400 INVALID_REQUEST` and the message names the rule it broke, for example *Table name cannot start or
 end with a period or space (invalid for directory names).* Before, only the embedded create applied this rule; the HTTP create and
-rename, the graph and vector creates and the schema apply accepted any name.
+rename, the graph and vector creates (the vector create is removed, **Freeze-1, next train**) and the schema apply accepted any name.
 
 #### `DELETE /api/databases/{db}/tables/{name}`
 
@@ -5117,9 +5114,9 @@ Delete a table. A `__mqbuild_*` name is `404 TABLE_NOT_FOUND` (**BL-1468, 0.14.0
 addressable. Refused `409 SCHEMA_EVOLUTION_FORBIDDEN` on a `declarative` table (it was `400 DECLARATIVE_SCHEMA_DDL_FORBIDDEN` on a table schema apply created, **BL-1177, 0.7.1**). To drop
 such a table, remove it from the schema file and apply with `allowDestructive: true`, or release it first (`PUT …/options`). Needs `manage` on the database.
 
-The table's edges and vectors still in their write buffers go with it. Before, they stayed: every flush of them
+An edge table's edges still in their write buffers go with it. Before, they stayed: every flush of them
 failed, so every [backup](../guides/backup.md) was refused `BACKUP_BUFFERS_UNSEALED` naming the dropped table, the WAL could not be
-checkpointed past their frames, and the close wrote no clean-shutdown marker — until the server restarted. An edge or vector insert that
+checkpointed past their frames, and the close wrote no clean-shutdown marker — until the server restarted. An edge insert that
 was under way when the table was dropped is answered `404 TABLE_NOT_FOUND`.
 
 **Response:** `204 No Content`
@@ -5317,10 +5314,7 @@ its upstream queries' sources included) is
 followed through the query), so the table may not become one under such a reader. The same holds for a schema document's added Expression
 column (a failed entry) and a branch merge.
 
-A `Vector` or `MdVector` column is refused `400 VECTOR_COLUMN_UNSUPPORTED` on every table, nothing changed: no
-add-column carries a vector configuration, so the column could hold no vector (and on an edge table every read of a buffered edge failed).
-A vector column is declared with its table (`POST …/tables/{name}:create-vector-column`, or a schema document, whose add-column of a vector
-column is a failed entry). Before, it was added.
+(**Freeze-1, next train**) `Vector` and `MdVector` are no types: a column of either type is `400 INVALID_REQUEST`, nothing changed (it was `400 VECTOR_COLUMN_UNSUPPORTED`, a code nothing sends now).
 
 (**Freeze-1, next train**) An added `Float32[]` column may carry a `vector` declaration, `{ "database": "markets", "name": "embedding",
 "type": "Float32[]", "vector": { "dimensions": 768, "metric": "cosine" } }`, as at a [table's create](#post-apidatabasesdbtables) and
@@ -5857,7 +5851,7 @@ upsert set `k = 'b'`) now **leaves that row**, where it used to delete it.
 
 **Deleting everything before a time (**Horizon, 0.5.0**).** A `DELETE` whose whole `where` is one `lt` or `lte` comparison of
 the table's first cluster column (a `Timestamp` or `Date`) with a literal — with no `limit`, `orderBy` or `returning`, on a tabular table (an
-edge table takes the row path) with no vector column that no foreign key references — does not delete row by row:
+edge table takes the row path) that no foreign key references — a table with a vector column too (**Freeze-1, next train**: it took the row path) — does not delete row by row:
 
 ```json
 {
@@ -6022,8 +6016,7 @@ Truncate (clear) all rows from a table. Schema is preserved. Requires an **uncon
 table; the built-in roles `writer` and `admin` hold one (**BL-1227, 0.9.0; BL-1464, 0.16.0**). Without it the answer is `403 AUTH_POLICY_DENIED` naming the table,
 and nothing is truncated; delete the rows you may delete with a `WHERE` instead. A truncate of a table other statements restrict writes one `unconditional_access`
 row per statement (operation `truncate`) before the table is emptied. See [Row conditions](../auth/authorization.md#row-conditions).
-A table with a `Vector` column loses its vectors too, buffered and sealed, and `rowsDeleted` counts its rows only (
-before, its vectors stayed found and exported, and each sealed one was counted as a row).
+(**Freeze-1, next train**) A vector is a column of its row, so a truncate removes it with its row; the `Vector` column's separate vectors, which `rowsDeleted` did not count, are gone with the side store.
 
 **Request Body:**
 
@@ -6189,10 +6182,12 @@ changed every row its `where` matched with a `200`. A delete operation with `set
 
 ---
 
-### Graph and vector endpoints
+<a id="graph-and-vector-endpoints"></a>
 
-(**Pass-10**: these routes have existed since the graph and vector stage; this reference did not list them.) Edge tables and
-vector columns are created, written and queried over REST under `/api/databases/{db}`. All bodies and answers are JSON. They are
+### Graph endpoints
+
+(**Pass-10**: these routes have existed since the graph and vector stage; this reference did not list them.) Edge tables are
+created, written and queried over REST under `/api/databases/{db}`. All bodies and answers are JSON. They are
 admin-listener routes: on the data-plane listener they are `404`. A write needs `write` on the table. A read needs `read` and is filtered by the caller's `read` statements ([graph and vector](../guides/graph-vector.md)). The reads honour the [freshness parameters](#consistency-tokens-and-freshness). An unconditional `read` is audited as `unconditional_access` (**BL-1464, 0.16.0**).
 
 | Method | Path | Body | Answer |
@@ -6202,10 +6197,15 @@ admin-listener routes: on the data-plane listener they are `404`. A write needs 
 | `POST` | `/api/databases/{db}/tables/{name}/edges:traverse` | `{ startNodeId, hops? }` | `200` `{ "neighborIds", "executionMs" }` |
 | `POST` | `/api/databases/{db}/tables/{name}/edges:khop` | `{ startNodeId, k }` | `200` `{ "nodeIds", "hops", "executionMs" }` |
 | `POST` | `/api/databases/{db}/tables/{name}/edges:shortest-path` | `{ a, b }` | `200` `{ "path", "executionMs" }` |
-| `POST` | `/api/databases/{db}/tables/{name}:create-vector-column` | `{ columnName, dimensions, distance?, quantization?, ivfCells?, embeddingModel?, rlsColumn? }` | `201` `{ "columnName" }` |
-| `POST` | `/api/databases/{db}/tables/{name}/vectors/{column}` | `{ rowKeys, vectorData, embeddingModelVersion?, partitionKey? }` | `200` `{ "rowsInserted", "token" }` |
-| `POST` | `/api/databases/{db}/tables/{name}/vectors/{column}:nearest` | `{ queryEmbedding, k }` | `200` `{ "rowKeys", "distances", "executionMs", "token" }` |
-| `GET` | `/api/databases/{db}/tables/{name}/vectors/{column}:export` | — | `200` column-batch frames (`application/vnd.aouda.column-batch-v2`): `partitionKey`, `rowKey`, `embeddingModelVersion`, `vector` |
+
+(**Freeze-1, next train**) **The vector routes are removed**, with the vector side store (ADR 0090 `D-6`; no compatibility, pre-1.0):
+`POST …/tables/{name}:create-vector-column`, `POST …/tables/{name}/vectors/{column}`, `POST …/tables/{name}/vectors/{column}:nearest` and
+`GET …/tables/{name}/vectors/{column}:export` answer `404` (no such route), and their request and answer shapes are gone. So are the codes
+`VECTOR_EXPORT_UNSEALED`, `VECTOR_EXPORT_ROWS_RESTRICTED` and `VECTOR_COLUMN_UNSUPPORTED`, which nothing sends. A vector is a `Float32[]`
+column with a [`vector` declaration](#a-float32-columns-vector-declaration), declared with its table (`POST …/tables`,
+`POST …/tables/{name}/columns`, a schema document), written and read as every row (the rows routes, [bulk load](#bulk-load-api),
+`aouda dump` / `aouda load`), and searched by a [nearest source](#nearest-sources) on `POST /api/databases/{db}/query`, pre-filtered by the
+caller's row conditions.
 
 #### `POST /api/databases/{db}/edge-tables`
 
@@ -6311,95 +6311,6 @@ search with no path to find reads every node it can reach, so on a large graph i
 ```json
 { "path": [1, 3, 4], "executionMs": 1 }
 ```
-
-#### `POST /api/databases/{db}/tables/{name}:create-vector-column`
-
-Create the table `{name}` with an `Int64` primary key `RowKey` and one vector column.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `columnName` | string | Yes | The vector column's name. |
-| `dimensions` | number | Yes | The vectors' length, > 0. |
-| `distance` | string | No | `L2` (default), `Cosine` or `DotProduct`. |
-| `quantization` | string | No | `None` (default), `RaBitQ`, `PQ` or `SQ`. |
-| `ivfCells` | number | No | IVF cells per sealed segment. Default `1`. |
-| `embeddingModel` | string? | No | The embedding model's name. |
-| `rlsColumn` | string? | No | As for an edge table. |
-
-`columnName` and `rlsColumn` are unique without case, beside each other and beside `RowKey`: `rowkey` is
-`400 INVALID_REQUEST`, naming both, and no table is made.
-
-Needs an unconditional `write` statement on the table it creates. `400 INVALID_REQUEST` for a missing name, `dimensions` ≤ 0, or an unknown `distance` or
-`quantization`, `400 REQUEST_MEMBER_UNKNOWN` for a security member (**BL-1464, 0.16.0**; the code since); `409 TABLE_EXISTS` when the table exists.
-
-#### `POST /api/databases/{db}/tables/{name}/vectors/{column}`
-
-Insert vectors for row keys. `vectorData` is **row-major**: the vectors one after another, `rowKeys.length × dimensions` numbers.
-`embeddingModelVersion` records which model made them; `partitionKey` places them in a partition (the default
-partition when omitted or null; an empty string names a partition of its own, **BL-1184, 0.9.0**). The vectors must satisfy the `where` of the caller's
-`write` statements, checked on the stored image (its first partition column holds `partitionKey`): else `403 AUTH_ROW_DENIED`, and none is written (**BL-1204, 0.9.0; BL-1464, 0.16.0**). Empty `rowKeys` or `vectorData`, or a length that does not fit the column, is `400 INVALID_REQUEST`. So is a component that is not a
-finite number — a number beyond the 32-bit float range, read as an infinity — naming the vector and the component; nothing is written
-(before, it was stored, and a `NaN` vector ranked nearest to every query). A [bulk load](../guides/bulk-load.md#vector-values)
-refuses one the same way, at `:append` (as it does a vector of another length or with a null component).
-
-```json
-{ "rowKeys": [1, 2], "vectorData": [0.1, 0.2, 0.3, 0.4, 0.5, 0.6], "embeddingModelVersion": "v1" }
-```
-
-```json
-{ "rowsInserted": 2, "token": "…" }
-```
-
-A vector insert waits for its table's (else its database's) **write concern** as an edge insert does,
-and answers `writeConcernStatus` or `504 WRITE_CONCERN_TIMEOUT` the same way.
-
-#### `POST /api/databases/{db}/tables/{name}/vectors/{column}:nearest`
-
-(**Freeze-1, next train**) A query's [nearest source](#nearest-sources) searches a `Float32[]` column with a `vector` declaration through `/query`, the
-embedded engine and named queries — pre-filtered by the caller's row conditions and a `filter`, with the table's columns beside the
-distance. This route searches a `Vector` column and is removed before 1.0.
-
-
-Approximate nearest neighbours of `queryEmbedding` (its length is the column's `dimensions`): up to `k` (> 0) hits, nearest first.
-The answer is column arrays: `rowKeys[i]` is at `distances[i]` (**Lead S12, 0.6.0; breaking**: it was
-`"results": [{"rowKey", "distance"}]`, one object per hit). `token` is the cut the search read. Only the vectors whose row the `where` of the
-caller's `read` statements admits are candidates. (**BL-1279, 0.9.0; BL-1464, 0.16.0**)
-
-- **What it reads**: every vector the column holds when the search starts — the ones still in its write buffers
-  as well as the sealed ones, each once, so a vector is found as soon as its `POST …/vectors/{column}` returns (with or without its
-  `token` as `atLeast`), and the answer does not change when a flush seals it. Before, only sealed vectors were searched, and a buffer
-  flushes at 100 000 vectors, a clean shutdown or a backup — never by time.
-- **The distance** is smaller-is-nearer: `L2` the squared Euclidean distance, `Cosine` `1 −` the cosine similarity, `DotProduct` the
-  **negative** inner product (the largest inner product first; it was ranked, and answered, by squared L2).
-- **Equal distances** are ordered by `rowKey`, and at the `k`-th place the smaller `rowKey` is kept.
-- A row key inserted twice is two candidates; a search can return a key more than once.
-
-```json
-{ "queryEmbedding": [0.1, 0.2, 0.3], "k": 2 }
-```
-
-```json
-{ "rowKeys": [1, 2], "distances": [0.0, 0.52], "executionMs": 2, "token": "…" }
-```
-
-#### `GET /api/databases/{db}/tables/{name}/vectors/{column}:export`
-
-Every vector of a `Vector` column, as [column-batch frames](#the-column-batch-frame-acb2) (send `Accept: application/vnd.aouda.column-batch-v2`): one row per
-vector, the columns `partitionKey` (String, null for no partition), `rowKey` (Int64), `embeddingModelVersion` (String, null for none) and
-`vector` (Float32 array), then the end frame with the row count. What `aouda dump` reads of a vector column (a table query reads a vector
-column as null). It reads what a `:nearest` reads — the sealed vectors and the buffered ones, each copy of a key once, each vector with the
-model version it was inserted with — and **flushes nothing and waits for no flush** (before, it first
-flushed every edge and vector buffer of the database, with no deadline, and a batch being flushed refused it). A vector inserted while the
-export runs may or may not be in it. A deleted or truncated vector is not in it, sealed or buffered, and
-a bulk-loaded table is exported (before, the export of a bulk-loaded vector table stopped at its first table segment as damaged).
-
-Needs a `read` statement on the table.
-
-| Code | Status | When |
-|---|---|---|
-| `VECTOR_EXPORT_ROWS_RESTRICTED` | 403 | The caller's read of the table is restricted (a `where`): an export reads every vector, so it is refused, never answered with a subset. Export with a principal that reads the whole table. |
-| `VECTOR_EXPORT_UNSEALED` | 409 | A flush of the column's buffer completed with its catalog record unknown (its catalog write failed and whether it was recorded cannot be told; the server log names it): its vectors cannot be read whole until the database is reopened. Nothing was read. Restart the server and export again; retrying without a restart gets the same answer. |
-| `INVALID_REQUEST` | 400 | The column is not a `Vector` column. |
 
 **Errors:** on the routes under `tables/{name}`, `404 TABLE_NOT_FOUND` for an unknown table or column and `400 INVALID_REQUEST` for
 an operation the table does not support (for example a traversal of a table that is not an edge table); on every route, the
@@ -6677,7 +6588,7 @@ To see room the ledger does not hold, read `managedHeapBytes`, `ledgerBytes`, `u
 The governor's ledger covers every holder the engine keeps on purpose. Besides the reservations (`reservedBytes`, by category
 in `reservedByCategory`), each database charges its caches, registries and queues to it as **consumers**: the page cache, the
 bloom store, segment handles, cold segment metadata, catalog shards, flushed hot segments, change rings, materialized-query
-update queues, the sparse primary-key index, the L3 key map, graph and vector buffers, and what a table keeps between merges.
+update queues, the sparse primary-key index, the L3 key map, graph buffers, and what a table keeps between merges.
 Consumer charges are sampled on the governor's reconciliation tick (every 10 s) and on every pass of the memory broker — except the
 page cache's, which is not sampled (**MemExact, next train**): it is the pool pages its account holds, exact at every page
 (`GET /api/server/memory/accounts`, below); the key maps' and key caches' are their accounts' pages the same way.
@@ -6877,7 +6788,7 @@ floor), `aboveFloor` (its bytes above the floor or pin go first, by priority the
 database — what keeping the tier resident would have cost — and `account` (its path).
 
 An **account**: `name`, `path` (`pool/<database>/<name>`), `kind` (`pool`, `database`, `owner`, `operator`), `basis` (`pool` and
-`database`: sums; `pages`: an owner's pages, exact — the page cache's `page-cache` account under each database, whose `consumer` is `PageCache` (**MemExact, next train**), and the hot tier's `hot-tier` account, whose `consumer` is `HotSegments` (**MemExact, next train**: no `consumer.HotSegments` sampled account any more), and the write buffer's `write-buffer.<class>` accounts, whose `category` is `HraAppend` and `workClass` the class that wrote the rows (**MemExact, next train**: every column of the buffer, exact), a running query's `query-state.<n>` account (kind `operator`) and its `query-spill.<n>`, under the read's own `read.<n>` account (kind `owner`, `category` `Transient`, `workClass` the read's class: its reservations and its pages, charged as the larger of the two) — its `group`'s tables, its `distinct`'s set and its join builds, exact, closed when the query ends (**MemExact, next train**), and a table's `flush` account (`table.<id>/flush`), whose `category` is `Transient` and `workClass` `Maintenance` (**MemExact, next train**: the segment a flush that seals cold builds, exact, given back as soon as the cold segment is written; it was on the write buffer's account), and the key read-back's `key-build` account, whose `consumer` is `UnitWorkingMemory` (**MemExact, next train**: the keys of a segment whose key sidecars are being written or rebuilt, or whose key map is being decoded, exact, empty between builds), and the segment writers' `segment-write` account, whose `consumer` is `UnitWorkingMemory` (**MemExact, next train**: the fixed-width page buffers of a cold merge, a bulk load's segment writes and an edge or vector flush — the page being built and the pages queued for a parallel write — and a text column's values as UTF-8, what each page is encoded into, a page copied whole from a source segment and the values a copied page's footer or a computed column's fill decodes, exact, given back as each set of pages is written, empty between writes), and a backup's `backup-read` account, whose `consumer` is `UnitWorkingMemory` (**MemExact, next train**: the 1 MiB read buffer of each file a backup hashes, given back after the file), the `merge-read` account, whose `consumer` is `UnitWorkingMemory` (**MemExact, next train**: the input pages a cold merge reads that the page cache does not keep, and each input page's fixed-width values and array cells decoded for the merge; a bulk load's merge pass reads onto its own `bulk.merge-read` account under the load's grant instead, or `bulk.merge-read.short` under the database when the grant cannot cover it, closed when the pass ends — a page each input's text column holds while its rows are merged, the others while they are decoded — given back once read), the `page-read` account, whose `consumer` is `UnitWorkingMemory` (**MemExact, next train**: a page the page cache does not keep, read by a reader that names no account of its own — a scan, the deferred pass, a type change's check, a column rewrite, a derived column's fill, a promotion, a vector export, a nearest-neighbour search, the scrubber's frame check — held while it is decoded, given back after), and the `row-identities` account, whose `consumer` is `UnitWorkingMemory` (**MemExact, next train**: a flush's row identities, 8 bytes a row flushed, held while the flush runs and, in a restart's replay, until the replay ends); a write's own state — its bound columns, keys, pending rows and log record — is on its `write-buffer.<class>` account while it runs (**MemExact, next train**); `grant`: a running unit's granted memory — its minimum and its limit; `lease`: a
+`database`: sums; `pages`: an owner's pages, exact — the page cache's `page-cache` account under each database, whose `consumer` is `PageCache` (**MemExact, next train**), and the hot tier's `hot-tier` account, whose `consumer` is `HotSegments` (**MemExact, next train**: no `consumer.HotSegments` sampled account any more), and the write buffer's `write-buffer.<class>` accounts, whose `category` is `HraAppend` and `workClass` the class that wrote the rows (**MemExact, next train**: every column of the buffer, exact), a running query's `query-state.<n>` account (kind `operator`) and its `query-spill.<n>`, under the read's own `read.<n>` account (kind `owner`, `category` `Transient`, `workClass` the read's class: its reservations and its pages, charged as the larger of the two) — its `group`'s tables, its `distinct`'s set and its join builds, exact, closed when the query ends (**MemExact, next train**), and a table's `flush` account (`table.<id>/flush`), whose `category` is `Transient` and `workClass` `Maintenance` (**MemExact, next train**: the segment a flush that seals cold builds, exact, given back as soon as the cold segment is written; it was on the write buffer's account), and the key read-back's `key-build` account, whose `consumer` is `UnitWorkingMemory` (**MemExact, next train**: the keys of a segment whose key sidecars are being written or rebuilt, or whose key map is being decoded, exact, empty between builds), and the segment writers' `segment-write` account, whose `consumer` is `UnitWorkingMemory` (**MemExact, next train**: the fixed-width page buffers of a cold merge, a bulk load's segment writes and an edge flush — the page being built and the pages queued for a parallel write — and a text column's values as UTF-8, what each page is encoded into, a page copied whole from a source segment and the values a copied page's footer or a computed column's fill decodes, exact, given back as each set of pages is written, empty between writes), and a backup's `backup-read` account, whose `consumer` is `UnitWorkingMemory` (**MemExact, next train**: the 1 MiB read buffer of each file a backup hashes, given back after the file), the `merge-read` account, whose `consumer` is `UnitWorkingMemory` (**MemExact, next train**: the input pages a cold merge reads that the page cache does not keep, and each input page's fixed-width values and array cells decoded for the merge; a bulk load's merge pass reads onto its own `bulk.merge-read` account under the load's grant instead, or `bulk.merge-read.short` under the database when the grant cannot cover it, closed when the pass ends — a page each input's text column holds while its rows are merged, the others while they are decoded — given back once read), the `page-read` account, whose `consumer` is `UnitWorkingMemory` (**MemExact, next train**: a page the page cache does not keep, read by a reader that names no account of its own — a scan, the deferred pass, a type change's check, a column rewrite, a derived column's fill, a promotion, the scrubber's frame check — held while it is decoded, given back after), and the `row-identities` account, whose `consumer` is `UnitWorkingMemory` (**MemExact, next train**: a flush's row identities, 8 bytes a row flushed, held while the flush runs and, in a restart's replay, until the replay ends); a write's own state — its bound columns, keys, pending rows and log record — is on its `write-buffer.<class>` account while it runs (**MemExact, next train**); `grant`: a running unit's granted memory — its minimum and its limit; `lease`: a
 reservation by category and class; `consumer`: a sampled charge of a part not yet on pages), `usedBytes`, `creditBytes`, `heldBytes`,
 `chargedBytes`, `minimumBytes`, `limitBytes` (null when unbounded), `peakBytes`, `spillBytes`, `subtreeSpillBytes`, `spillPeakBytes`,
 `spillLimitBytes` (null when unbounded), `category` and `workClass` (a lease's or a grant's), `consumer` (a consumer's kind), and
@@ -9477,12 +9388,12 @@ Allocate a bulk-load session and acquire table locks. Returns a `jobId` that all
 | `validation` | string? | `"coerce"` | `"coerce"`, `"strict"` | (**Lead S27a, 0.6.0**) What the load checks ([Bulk Load — a load's validation](../guides/bulk-load.md#a-loads-validation-coerce-or-strict-lead-s27a-060)). `"coerce"`: a null or absent cell in a NOT NULL column is stored as the type's default (`0`, `""`) — **except in a primary-key column**, which is refused (see [`:append`](#post-jobidappend)); keys are not checked for uniqueness — except a formula table's (a table with an Expression column), whose keys are checked at every level, as at `"strict"` (**BL-1488, 0.15.0**). (**BL-035, 0.9.0**) **An [array column](../guides/array-columns.md) has no default, so a NOT NULL array column refuses a null or missing cell at every level, `coerce` included.** `"strict"`: a null or absent cell in any NOT NULL column is refused the same way — except an absent cell of a column with a default, which takes the default at either level (only a null is refused there) — and a primary key the job holds twice, or one the table already holds, fails the job at its commit (`409 BULK_LOAD_DUPLICATE_PK`, nothing committed). Every load refuses a column its table does not have. An auto-increment column is exempt (a missing value takes the next id). Refused `400 BULK_LOAD_INVALID_OPTIONS`: any other value (case-sensitive); `"strict"` on a table whose key mode (`pkUniqueness`) is not `Strict` — a job is never stricter than its table — or with `applyTransforms`. |
 | `replicationMode`, `forceSingleNodeReplicationBypass` | — | — | — | **Removed.** Every load is written to the database's log and replicates with it — a byte-identical log cannot skip a member, so there is no mode to choose. Either member, whatever its value (`null` included), is refused `400 BULK_LOAD_OPTION_REMOVED`, the message and `details` (`option=…`) naming it; nothing begins. Until the train they chose `"logShipSegments"` (the default), `"skipReplication"` or `"markForSnapshot"`, none of which changed what a single node wrote. |
 | `maxRowsPerSegment` | number? | null | Any positive integer | Override the maximum rows per sealed segment. Null = use server default. |
-| `embeddingModelVersion` | string? | null | Any valid model version string | Embedding model version for vector-indexed tables. **Required** when a table of the job has a vector column: its absence is refused at `:begin` with `400 BULK_LOAD_INVALID_OPTIONS` (`EmbeddingModelVersion is required for vector-bearing tables.`); it was accepted there and failed the job at its first `:append` (`409`) and `:commit` (`500 INTERNAL_ERROR`). |
+| ~~`embeddingModelVersion`~~ | — | — | — | (**Freeze-1, next train**) **Removed** with the vector side store: a table with a vector column loads as any table. The member is unknown: `:begin` refuses it `400` as any unknown member of `options`, nothing begun. |
 | `postLoadMqBehavior` | string? | `"auto"` | `"auto"`, `"skip"` (`"deferred"` until 0.3.x; refused `400` from the 0.4.0 — use `"auto"`) | Controls materialized-query handling after commit, for **all four** MQ types whose source tables are in this load. `"auto"` (default): the load's queries are brought current by the server, and you wait on `mqRebuildStatus` (below) — **do not** also call `POST .../materialized-queries/{name}:refresh` for these tables: it runs the table's pass that was starting anyway or, once that has run, re-scans the whole source table. (**WorkloadCore S10, 0.3.0**) `"auto"` records a pending job, as `"deferred"` did, and starts the table's **deferred pass** for each table it wrote right after the commit (multi-table and transform loads included): a fold of the load's segments for every query the fold can plan, the load's rows applied as inserts for any other query directly over the table, a rebuild for the rest (**WorkloadCore S17, 0.3.0**: by a background rebuild job after the pass, so the other queries on the table are not held behind one long rebuild), and the queries built on them caught up. The load does no materialized-query work while its rows stream and is not paced to a drain. Until the pass ends its queries read as behind (`isStale: true`, `pendingDeferredJobs` ≥ 1, `current: false`). Before S10, how `"auto"` did it depended on the table: a table of only `aggregate` and `latestPerKey`/`firstPerKey` queries was folded as the load wrote its segments and written by the table's pass after the commit; on any other table the queries accumulated during the load's own pass and published by shadow-swap after the commit (the ingest-fed path). (**WorkloadCore S09, 0.3.0**) Every `"auto"` load's maintenance runs after the commit point, in the background, and `:commit` waits for it only as long as `mqWaitMs` allows (below): on a table of only aggregates and latest / first per key the load used to write its queries before `:commit` returned, with `mqRebuildStatus: "completed"` (**ColumnarCore S12, 0.2.0**). `"skip"`: no pending job, no pass and no rebuild; use for multi-step pipelines that call `:refresh` explicitly themselves. (**LoadSpeed K31, 0.4.0**) `"deferred"` is refused `400 BULK_LOAD_INVALID_OPTIONS` with a message saying to use `"auto"`: it was folded into `"auto"`, which since M.3 leaves a loading table's pass to the quiet period as `"deferred"` did, and which with `mqWaitMs` 0 (the default) does not wait at `:commit`. Until then: `"deferred"` (**BatchFirst S08, 0.1.40**): the load writes only the table, marks its queries behind (`isStale: true`; **WorkloadCore S10, 0.3.0**: owed the pass, not marked stale as `"skip"` leaves them), and records a durable pending job; the table's deferred pass brings them current once bulk ingest into the table has been quiet for 2 s, or once the oldest pending job has waited 60 s, or at once on `:refresh` of any owed query — and an update, delete or upsert of the table brings its queries current before it applies. It was for very large or many back-to-back loads: many loads, one pass (a server before 0.1.40 refused it `400` too). See [Deferred loads](../guides/materialized.md#deferred-loads). |
 | `identityInsert` | bool? | `false` | `true`, `false`, null | Job-scoped identity-insert (same semantics as ordinary insert `identityInsert`). When `true`, every autoIncrement column must be present/non-null on every appended row; values (including literal `0`) are stored as-is with **no** ID allocation; after a **successful job commit** the runtime counter advances to `max(inserted)` per `(table, column)`. Failed or aborted jobs do **not** bump the counter. Null/`false` = default bulk-load path (missing/null autoIncrement values coerce to `0`; bulk-load alone does not allocate IDs or bump the counter). Equivalent to Bond `isAutoIncrementDisabled: true` for large ingest. |
 | `applyTransforms` | bool? | null | `true`, `false`, null | **Transform intent.** The server computes every write-time value (derived columns, expression defaults, checks) for the rows you append, and expands the lock set to the transform-graph closure. Mutually exclusive with `preTransformed`. |
 | `preTransformed` | bool? | null | `true`, `false`, null | **Transform intent.** The rows are already materialized — every derived column is present in the payload — so the server writes the named tables as-is with no transform pipeline. Mutually exclusive with `applyTransforms`. An identity column is refused `400 BULK_LOAD_IDENTITY_REQUIRES_TRANSFORMS`, the same as a server-time column: use `applyTransforms` (**BL-1278, BL-1170, 0.9.0**). |
-| `durability` | string? | the database's level for a load: `"os"` in a database at `os`, else `"strict"` | `"strict"`, `"os"` | (**Lead S26c, 0.6.0**) The job's own durability. `"strict"`: every segment file, its directory and the job's commit record are fsynced before the job is visible, so it survives a power loss — what every load did before. `"os"`: the files are written and renamed and the commit record written, none of it fsynced: it survives a process crash, and after a power loss it is kept whole or dropped whole and reported `"lost"` ([`GET {jobId}`](#get-jobid)). The server syncs an `"os"` job in the background from its commit; until then every durable write on the database waits for it. An `"os"` load writes no WAL frame. A table's own level does not change the default: an `unlogged` table still gets `"strict"`. Refused `400 BULK_LOAD_INVALID_OPTIONS`, the message naming the level: any other value (`"unlogged"` and `"memory"` are table and database levels, not a load's; case-sensitive), and `"os"` for a job of several tables, a table with vector columns, or an edge or vector table — so a multi-table load into an `os` database must name `"strict"`: `"strict"` is allowed in a database at `os`, and the refusal message ends "Name durability 'strict' to load …"; a job whose every table names `strict` defaults to it). On a member of a replica set, an `"os"` job — named, or an `os` database's default — on a database with `replicationMode: "Replicate"` is refused `400 BULK_LOAD_FRAMELESS_ON_REPLICATED_DATABASE`, the message naming the database: an `"os"` load writes no WAL frame, so its rows would reach no replica. Load at `"strict"`. A standalone server is unchanged, and so is a `DoNotReplicate` database. See [Bulk Load — a load's durability](../guides/bulk-load.md#a-loads-durability-strict-or-os-lead-s26c-060). |
+| `durability` | string? | the database's level for a load: `"os"` in a database at `os`, else `"strict"` | `"strict"`, `"os"` | (**Lead S26c, 0.6.0**) The job's own durability. `"strict"`: every segment file, its directory and the job's commit record are fsynced before the job is visible, so it survives a power loss — what every load did before. `"os"`: the files are written and renamed and the commit record written, none of it fsynced: it survives a process crash, and after a power loss it is kept whole or dropped whole and reported `"lost"` ([`GET {jobId}`](#get-jobid)). The server syncs an `"os"` job in the background from its commit; until then every durable write on the database waits for it. An `"os"` load writes no WAL frame. A table's own level does not change the default: an `unlogged` table still gets `"strict"`. Refused `400 BULK_LOAD_INVALID_OPTIONS`, the message naming the level: any other value (`"unlogged"` and `"memory"` are table and database levels, not a load's; case-sensitive), and `"os"` for a job of several tables or an edge table (**Freeze-1, next train**: a table with a vector column is not refused: it is a tabular table) — so a multi-table load into an `os` database must name `"strict"`: `"strict"` is allowed in a database at `os`, and the refusal message ends "Name durability 'strict' to load …"; a job whose every table names `strict` defaults to it). On a member of a replica set, an `"os"` job — named, or an `os` database's default — on a database with `replicationMode: "Replicate"` is refused `400 BULK_LOAD_FRAMELESS_ON_REPLICATED_DATABASE`, the message naming the database: an `"os"` load writes no WAL frame, so its rows would reach no replica. Load at `"strict"`. A standalone server is unchanged, and so is a `DoNotReplicate` database. See [Bulk Load — a load's durability](../guides/bulk-load.md#a-loads-durability-strict-or-os-lead-s26c-060). |
 
 **Transform intent is mandatory for a table with write-time compute.**
 
@@ -9951,7 +9862,7 @@ the server stops before the job's commit point, or its commit fails, nothing of 
 | `database` | string | Yes | — | Database name. |
 | `jobId` | string | Yes | — | Job identifier (also in the path). |
 | `nextSequence` | number? | No | — | (**Lead S21a, 0.6.0**) The frames this client sent (the number after its last). When given, the commit is refused `409 BULK_LOAD_CURSOR_MISMATCH` — nothing committed, the job still open — unless the job applied exactly these; `details` name the job's `nextSequence`. Omitted: the job commits what it applied. Both SDKs send it (`@aouda/client` from **Lead S22, 0.6.0**). |
-| `waitForDeferredWork` | bool | No | `false` | If `true`, the response is held until all post-processing (PK index rebuild, CSC mirror, RaBitQ encodings) completes. |
+| `waitForDeferredWork` | bool | No | `false` | If `true`, the response is held until all post-processing (PK index rebuild, CSC mirror) completes. (**Freeze-1, next train**) There are no RaBitQ encodings any more. |
 | `writeConcern` | string? | No | the table's, else the database's | Replication barrier. Allowed: `"acknowledged"`, `"majority"`, `"all"`. `majority` / `all` on a database at durability `os` is refused `400 WRITE_CONCERN_UNSUPPORTED_FOR_DURABILITY` before anything is committed. A load's write concern is an ordinary write's: resolved from this member, else the table's, else the database's, and waited for at the end of the job's closing frame by the server's one write-concern wait, bounded by the table's or database's `writeConcernTimeoutMs`. A server that is in no replica set waits for nothing and answers `writeConcernAchieved: "one"`, `writeConcernTimedOut: false`. Until the train nothing waited: a `majority` / `all` load on a `Replicate` database was answered `writeConcernTimedOut: true` at once, and on a `DoNotReplicate` one as achieved. (Replication itself is not supported yet — [Replication](../guides/replication.md).) |
 | `writeConcernTimeoutMs` | number? | No | — | **Not read** (**BL-2096**, open): the member is accepted and has no effect. The wait is the table's `writeConcernTimeoutMs`, else the database's (default 5 000 ms), as an ordinary write's is; a client that sends `200` waits that timeout, not 200 ms, and one that relies on a longer wait is not given it. On timeout, `:commit` still answers `200 OK` with `writeConcernTimedOut: true` and `writeConcernAchieved: "one"`: the load is committed and durable on this node. |
 | `mqWaitMs` | number? | No | `0` (**LoadSpeed M.2, 0.4.0**; `30000` in 0.3.0) | (**WorkloadCore S09, 0.3.0**) How long `:commit` waits, after the load is durable and its table locks are released, for every materialized query the load's rows reach to be current for the load. `0` = do not wait. `0`–`600000`; outside that, `400 BULK_LOAD_INVALID_OPTIONS`, checked before anything is committed. The answer is `mqStatus` below. |
@@ -9977,7 +9888,7 @@ the server stops before the job's commit point, or its commit fails, nothing of 
 | `writeConcernRequested` | string | Echo of `writeConcern` from request. |
 | `writeConcernAchieved` | string | Strongest write concern achieved before return. May be weaker than `writeConcernRequested` if `writeConcernTimedOut`. |
 | `writeConcernTimedOut` | boolean | `true` when requested write concern was not satisfied within the timeout. The load is still durable. |
-| `progress` | object? | Present only when `waitForDeferredWork: true`. Fields: `ivfAssignmentsCompleted`, `ivfAssignmentsTotal`, `raBitQEncodingsCompleted`, `raBitQEncodingsTotal`, `cscMirrorsCompleted`, `cscMirrorsTotal`, `pkIndexRebuildCompleted`, `pkIndexRebuildTotal`. |
+| `progress` | object? | Present only when `waitForDeferredWork: true`. Fields: `cscMirrorsCompleted`, `cscMirrorsTotal`, `pkIndexRebuildCompleted`, `pkIndexRebuildTotal`. (**Freeze-1, next train**) `ivfAssignmentsCompleted`, `ivfAssignmentsTotal`, `raBitQEncodingsCompleted` and `raBitQEncodingsTotal` are removed. |
 | `mqRebuildStatus` | string | **BL-419 (0.1.22).** Materialized Query rebuild status at the moment of commit — same allowed values and meaning as the `:status` field below. For an `"auto"` load that reaches any query it is `"pending"` or `"inProgress"`, never `"completed"` from the commit itself (**WorkloadCore S09, 0.3.0**); it was `"completed"` for an `"auto"` load whose queries were written in its own commit (**ColumnarCore S12, 0.2.0**). Poll `GET {jobId}:status` for this field rather than calling `:refresh`, which would queue behind the already-scheduled rebuild and then re-scan the whole source table a second time. |
 | `mqStatus` | string | (**WorkloadCore S09, 0.3.0**) Whether the materialized queries the load's rows reach (over the loaded tables, and every query built on them) were current for the load when `:commit` returned: `"current"` all of them were, within `mqWaitMs`; `"behind"` the wait ended first, and their maintenance is still running — or (**WorkloadCore S16, 0.3.0**) one of them can only be brought current by a rebuild (it is holed, in `Error`, or its rebuild is waiting for memory), which `:commit` does not wait for: it answers `"behind"` as soon as the others are current — (**release blockers, 0.3.0**) and so is a query that is behind only because a query it is built on is being rebuilt; and if the wait itself fails (the heap, say) the commit is still answered as committed, `"behind"`; `"skipped"` a `"skip"` load — the queries are behind until refreshed; `"none"` no query reads the loaded tables. (`"deferred"`, for a `"deferred"` load, until the 0.4.0: **LoadSpeed K31** folded that option into `"auto"`.) |
 | `mqFrontierToken` | string? | (**WorkloadCore S09, 0.3.0**) The lowest frontier among the load's queries when `:commit` returned, as a consistency token: a read of those queries with it is served at once. Absent when the load reaches no query. (**MqConverge, next train**) The lowest `coveredThrough` among them, not the lowest frontier: a position each result is proven to hold. With `mqStatus` `"current"` it is at or past the load's `token`; with `"behind"` it is what the results hold now, and can be **older than the load, or the database's first position** (`coveredThrough` is not known again after a restart until the query is first proven current, and does not move while a chain of queries never settles) — a read with it is served at once only while no hole is open and no load is owed on the chain. To wait for the load, wait for its `token`. |

@@ -15,8 +15,8 @@ materialized queries, frames, both SDKs and Studio.
 
 Related: [Schema lifecycle](schema.md) (declaring and changing columns), [Named queries](named-queries.md),
 [Materialized queries](materialized.md), [Bulk load](bulk-load.md), [Sizing](sizing.md#array-columns-what-a-value-costs),
-[Real-time streaming](real-time.md), [HTTP API](../reference/http-api.md#data-types), [Vector columns](graph-vector.md) (similarity
-search, a different thing).
+[Real-time streaming](real-time.md), [HTTP API](../reference/http-api.md#data-types), [Vectors](#a-vector-a-float32-column-with-a-vector-declaration) (a
+`Float32[]` column that declares itself a vector, for similarity search; [Graph and vector](graph-vector.md#vectors)).
 
 ---
 
@@ -69,8 +69,9 @@ elements.
 
 **Do not use one when** you ask questions of a single element ("every curve whose 10-year rate is above 4 %"). There is no
 element selection and no element predicate (see [Known limitations](#known-limitations)): that shape is still one row per
-element, with the point's index as a key column. For **similarity search** over a fixed-length vector of floats use a
-[`Vector` column](graph-vector.md), which has an index and distance functions that an array column does not.
+element, with the point's index as a key column. For **similarity search** over a fixed-length vector of floats give a
+`Float32[]` column a [`vector` declaration](#a-vector-a-float32-column-with-a-vector-declaration) and search it with a
+[`nearest` source](query.md#nearest-rows) (**Freeze-1, next train**).
 
 ---
 
@@ -125,8 +126,8 @@ TypeScript SDK does not check this yet: do not send a `Uint8Array` to a `Byte` c
   Double[], Float32, Float32[], Guid, Int16, Int32, Int32[], Int64, Int64[], String, String[], Timestamp, UInt16, UInt32, UInt64.
   ```
 
-  (`POST …/tables` also names `Vector` and `MdVector` in its list, and is case-insensitive for the scalar names; the array names
-  are exact there too.)
+  (`POST …/tables` also names `Expression` in its list, and is case-insensitive for the scalar names; the array names
+  are exact there too. (**Freeze-1, next train**) It no longer names `Vector` and `MdVector`, which are no types.)
 - **A column's type never changes into or out of an array type.** `PATCH …/columns/{name}` with a new type answers `400
   INVALID_REQUEST`: *"Changing a column to or from an array type is not supported; add a new column and copy the values."* A
   schema apply that changes the type is **not applied**: the column keeps its type and the response carries a warning with that

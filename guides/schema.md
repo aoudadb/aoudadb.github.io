@@ -851,7 +851,7 @@ Operations that still produce warnings (not changes) in v1:
 | Table `partitionKey` | `"Partition key change on table '...' is not supported: a table's partition key is fixed when the table is created. Drop and re-create the table to change it."` | Drop table, re-create. (**BL-1199, 0.9.0**) **Apply refuses the whole document** — see below. |
 | Column `partitionFunction` (a column outside the key; a key column's function is part of `partitionKey`) | `"Partition function change on '...' from '...' to '...' is not supported: …"` | As above: the apply is refused (**BL-1199, 0.9.0**). |
 | Table `clusterColumns` | `"Cluster columns change on table '...' is not supported."` | Drop table, re-create. |
-| Column type involving Vector / MdVector | Tier 3 blocked | Not supported in v1. |
+| Type change of a `Float32[]` column with a `vector` declaration (**Freeze-1, next train**) | Tier 3 blocked: a declared column's type cannot be changed, and a document that declares another `vector`, or none, is a warning, never applied | Add a new column. (`Vector` and `MdVector`, named here before, are no types any more.) |
 | Column type change into or out of an array type (**BL-035, 0.9.0**) | Tier 3 blocked: `"Changing a column to or from an array type is not supported; add a new column and copy the values."` The column keeps its type. | Add a new column and copy the values. |
 | Type change on a partition-key column | Tier 3 blocked | Would reroute rows across partitions. |
 
@@ -1455,7 +1455,7 @@ Expected result:
 - .NET CLI `schema seed` remains stubbed while server `schema/seed` endpoint exists.
 - C# high-level schema interface does not yet include seed and branch convenience wrappers.
 - IDENTITY seed configuration (starting value / increment knobs for the auto-increment counter) is not yet exposed; the counter recovers from `MAX(column) + 1` on first use, and (**BL-2198, next train**) never below an id it handed out before (ADR 0013, amended: an id is unique for the table's life; ids may have gaps). **Supplying explicit IDs** without a schema flip is available via identity-insert (BL-130 ordinary insert; BL-131 bulk-load) — do not confuse that with IDENTITY seed configuration.
-- Table `partitionKey` / `clusterColumns` / column `partitionFunction` evolution, non-PK `unique` constraints, declarative `PkUniquenessMode`, and Vector/MdVector type changes remain out of scope (see engine `docs/BACKLOG.md` BL-148+ / P36 overview §12).
+- Table `partitionKey` / `clusterColumns` / column `partitionFunction` evolution, non-PK `unique` constraints, declarative `PkUniquenessMode`, and a vector column's type or declaration changes remain out of scope (see engine `docs/BACKLOG.md` BL-148+ / P36 overview §12).
 - Imperative `PATCH …/columns/{c}` does not yet carry `default` / `description` / PK (use declarative apply or Studio’s schema-apply dialogs).
 
 ---

@@ -676,7 +676,7 @@ The showcase, and the table to check your feature list against. If something you
 | Sign-up, sign-in, refresh, password change | Application auth, called directly from the browser | [Setup and flows](../auth/setup.md) |
 | MFA | TOTP enrolment and verification (HTTP; not wrapped by the SDKs) | [Auth reference](../auth/reference.md) |
 | Password-reset emails, OTP by SMS | Notification providers (SendGrid, GatewayAPI, console for local) | [Email, SMS & notifications](../auth/notifications.md) |
-| Semantic search / recommendations | `Vector` / `MdVector` columns and nearest-neighbour search — **engine and .NET only**, not in `@aouda/client` | [Graph and vector](graph-vector.md) |
+| Semantic search / recommendations | A `Float32[]` column with a `vector` declaration, searched by a `nearest` source in a query — `/query`, named queries, the embedded engine, and both SDKs (`Source.Nearest`, `nearest`) (**Freeze-1, next train**) | [Query — nearest rows](query.md#nearest-rows), [Graph and vector](graph-vector.md#vectors) |
 | Relationship traversal (who follows whom) | Edge tables, traverse / k-hop / shortest-path — **engine and .NET only** | [Graph and vector](graph-vector.md) |
 | Market data, quotes, OHLC candles | The end-to-end worked use case | [Market data and stock quotes](market-data.md) |
 | Reporting and ad-hoc analysis | Ad-hoc query specs (`client.query(...)`, `Query.From(...)`) with joins and grouped aggregates from a **trusted** caller on the admin listener | [Query execution](query.md) |
@@ -924,7 +924,7 @@ Two lists. The first is *not yet*; the second is *not ever*, on purpose.
 | Password reset / MFA methods on the client SDKs | The HTTP endpoints exist — call them directly |
 | A SQL query surface | The query builder (`client.query(...)`, `Query.From(...)`), or named queries |
 | Full-text search | A stored `derived` normalized column plus prefix/`in` predicates |
-| Graph traversal and vector search from `@aouda/client` | The .NET client or the engine API |
+| Graph traversal from `@aouda/client` | The .NET client or the engine API |
 | Server-side MCP data tools | `@aouda/client` does ship cluster MCP tool types |
 | Bare internet exposure with no edge | A thin edge — TLS, WAF, CDN |
 
