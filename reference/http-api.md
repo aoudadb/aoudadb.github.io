@@ -5119,7 +5119,7 @@ A table name:
 one, no table list, statistics, schema export or generated type shows one, and **every user-facing way to name a table answers it as a
 table that does not exist** — a route whose path names it (`…/tables/{name}…`, `…/scenarios/{scenarioTable}/…`, rows, batch, export, a
 rename, a drop, a create by path included) is `404 TABLE_NOT_FOUND` whether or not such a table exists; a query's `from`, a join, a
-`nearest` source, a subscription, a named query's or a materialized query's source, a write stream's `stream_open`, a bulk load's
+`nearest` source, a subscription, a named query's or a materialized query's source, a named mutation's table, a write stream's `stream_open`, a bulk load's
 `:begin`, a branch insert and a column `reference` answer it as missing; so does the embedded API. A later release keeps engine state in
 such tables (a write's idempotency key, for one); a server of this release that meets one — replayed, restored or received as a replica —
 keeps it, hidden.
