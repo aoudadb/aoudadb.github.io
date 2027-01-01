@@ -35,7 +35,6 @@ member, with its type, is the [reference](../reference/declaration.md#databasesn
 | `durability` | string | `"strict"` | `"strict"`, `"os"`, `"unlogged"` or `"memory"` ([levels](write-durability.md#durability-levels-lead-s26-060)). On `"kind": "auth"` it must be absent or `"strict"` |
 | `maxMemoryShareBytes` | integer | none | Cap on this database's share of the memory budget; none, or not negative |
 | `memoryWeight` | number | `1` | Relative weight when the budget is divided; positive |
-| `defaultTemperature` | string | `"Auto"` | `"Auto"`, `"HotOnly"` or `"ColdPreferred"` for new tables |
 | `schemaEvolution` | string | `"declarative"` | `"declarative"`, `"inferred"` or `"open"`: the [schema-evolution setting](schema.md#schema-evolution) a table created here without one takes. A table keeps the setting it was created with; changing this changes no existing table |
 | `replicationMode` | string | `"Replicate"` | `"Replicate"` or `"DoNotReplicate"` |
 | `writeConcern` | string | `"One"` | `"One"`, `"Majority"` or `"All"` |
@@ -44,12 +43,14 @@ member, with its type, is the [reference](../reference/declaration.md#databasesn
 
 The environment that selects a schema file's overlay is no longer a member of the entry: it is the process setting
 `Aouda:Environment` (`--env`, `AOUDA_ENVIRONMENT`), one for the whole server. The old `MaxMemoryBytes`, `EnableWal` and
-`DataDurability` stay refused; the message names `maxMemoryShareBytes` and `memoryWeight`, or `durability`.
+`DataDurability` stay refused; the message names `maxMemoryShareBytes` and `memoryWeight`, or `durability`. `defaultTemperature` is no
+longer a member (**Freeze-1, next train**): no table create ever read it, so the option is deleted, and an entry that names it is
+refused as an unknown member (`DECLARATION_UNKNOWN_MEMBER`). A table's temperature is its own policy.
 
 ### Who owns what
 
 The declaration owns the **operational fields** of a database it declares: `maxMemoryShareBytes`, `memoryWeight`,
-`defaultTemperature`, `schemaEvolution`, `durability`, `replicationMode`, `writeConcern`, `writeConcernTimeoutMs` and `onWriteConcernTimeout`. They are
+`schemaEvolution`, `durability`, `replicationMode`, `writeConcern`, `writeConcernTimeoutMs` and `onWriteConcernTimeout`. They are
 re-applied at every start, so a change in the file wins over a change made through the API. They are applied **before the database
 opens**, so the start that reads a change runs it — the level, the memory share and weight, the replication mode — and a restored
 database reopens at its declared level the same way (before, each lagged one restart). A declaration with a
@@ -136,8 +137,7 @@ they are not in it).
     "reports": {
       "kind": "data",
       "authDatabase": "derive_auth",
-      "durability": "os",
-      "defaultTemperature": "ColdPreferred"
+      "durability": "os"
     }
   }
 }

@@ -139,7 +139,6 @@ If you run server defaults and do not set per-database overrides:
 | `CreateDatabaseRequest.durability` | `strict` | New DB writes are WAL-backed and forced to disk by default (**Lead S26, 0.6.0**; replaces `enableWal`) |
 | `DatabaseConfigSection.Durability` | `strict` | Config-defined DBs default to `strict` (**Lead S26, 0.6.0**; replaces `EnableWal`) |
 | `DatabaseConfigSection.ReplicationMode` | `Replicate` | DB participates in replication unless overridden |
-| `DatabaseConfigSection.DefaultTemperature` | `Auto` | New tables default to temperature automation |
 | `DatabaseConfigSection.WriteConcern` | `One` | Primary ACK semantics by default |
 | `DatabaseConfigSection.WriteConcernTimeoutMs` | `5000` | 5s timeout for stronger concerns |
 | `DatabaseConfigSection.OnWriteConcernTimeout` | unset: `Fail` on a replica-set member, `DegradeAndLog` on a standalone | Timeout degrades instead of hard fail by default on a standalone; fails (`504`) on a member |
@@ -290,7 +289,9 @@ If you run server defaults and do not set per-database overrides:
     open naming 10 and 11; there is no migration — reload the data from its source.
   - (**Lead S26, 0.6.0**) The catalog format became **12** and the database registry format (`Server/databases.json`) **3**:
     a table records its durability level, and a database its level in place of `enableWal`. A data directory written by an
-    earlier build is refused at open naming the version found and the version expected; there is no migration.
+    earlier build is refused at open naming the version found and the version expected; there is no migration. The registry
+    format is **4** from the next train (**Freeze-1, next train**): a database no longer records `defaultTemperature`, an option
+    no table create ever read, which is deleted.
   - (**BL-1378, 0.11.0**) The catalog format became **17**: an auth database's `_api_keys` table and its per-user permission table carry
     a `source` column (where a key or permission row came from: created through the API, or declared in configuration). The format version
     marks the **whole data directory**. A directory written by 0.10.0 or earlier (format 16) makes the **server refuse to start**:
@@ -559,14 +560,12 @@ Primary tests:
 | `Aouda:Port` | int | `5000` | 1..65535 | startup config | HTTP port |
 | `databases.<db>.durability` | string | `strict` | `strict`,`os`,`unlogged`,`memory` | `aouda.json` (**BL-1463, 0.16.0**) | (**Lead S26, 0.6.0**) DB durability level; replaces `EnableWal` / `DataDurability`, which are refused at start (`SETTING_REMOVED`, naming `databases.<db>.durability`) |
 | `databases.<db>.replicationMode` | string | `Replicate` | `Replicate`, `DoNotReplicate` | `aouda.json` (**BL-1463, 0.16.0**) | DB replication participation |
-| `databases.<db>.defaultTemperature` | string | `Auto` | `Auto`,`HotOnly`,`ColdPreferred` | `aouda.json` (**BL-1463, 0.16.0**) | Default table policy |
 | `databases.<db>.maxMemoryShareBytes` | long? | `null` | null or non-negative | `aouda.json` (**BL-1463, 0.16.0**) | Cap on the db's share of the server budget (`MaxMemoryBytes` is refused at startup: "no longer supported") |
 | `databases.<db>.writeConcern` | string | `One` | `One`,`Majority`,`All` | `aouda.json` (**BL-1463, 0.16.0**) | ACK semantics |
 | `databases.<db>.writeConcernTimeoutMs` | int | `5000` | >=100 | `aouda.json` (**BL-1463, 0.16.0**) | Timeout for higher write concerns |
 | `databases.<db>.onWriteConcernTimeout` | string | unset: `Fail` on a replica-set member, `DegradeAndLog` on a standalone | `Fail`,`Degrade`,`DegradeAndLog` | `aouda.json` (**BL-1463, 0.16.0**) | Timeout policy |
 | `CreateDatabaseRequest.durability` | string? | null -> `strict` | `strict`,`os`,`unlogged`,`memory` | HTTP create-db payload | (**Lead S26, 0.6.0**) `enableWal` / `dataDurability` are refused (400 `INVALID_REQUEST`) |
 | `CreateDatabaseRequest.replicationMode` | string | `Replicate` | `Replicate`,`DoNotReplicate` | HTTP create-db payload | API default |
-| `CreateDatabaseRequest.defaultTemperature` | string? | null -> `Auto` | valid temperature enum | HTTP create-db payload | Optional |
 | `CreateDatabaseRequest.maxMemoryShareBytes` | long? | null | null or non-negative | HTTP create-db payload | Optional cap on the database's share of the server budget (**BL-980, 0.4.0:** was `maxMemoryBytes`, now ignored) |
 | `Archive.Enabled` | bool | `false` | true/false | startup config | Starts `WalArchiveWorker` when a destination is also set |
 | `Archive.Destination` | string | empty | URI/path | startup config | Required when archive enabled |
@@ -621,7 +620,6 @@ const client = createAoudaClient({
 await client.databases.create("analytics", {
   durability: "strict",
   replicationMode: "Replicate",
-  defaultTemperature: "Auto",
 });
 
 const dbs = await client.databases.list();
@@ -641,8 +639,7 @@ Content-Type: application/json
 {
   "name": "appdb",
   "durability": "strict",
-  "replicationMode": "Replicate",
-  "defaultTemperature": "Auto"
+  "replicationMode": "Replicate"
 }
 ```
 

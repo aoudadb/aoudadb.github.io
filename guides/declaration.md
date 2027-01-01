@@ -58,7 +58,6 @@ Two data databases share one application auth database. `shop` applies a schema 
       "kind": "data",
       "authDatabase": "auth",
       "durability": "os",
-      "defaultTemperature": "ColdPreferred",
     },
   },
 }
@@ -166,8 +165,11 @@ declares it in `aouda.json` (and sets `AOUDA_ENVIRONMENT=prod`):
 | `:SchemaFile` | `databases.<db>.schema` (relative to the file, not to the working directory) |
 | `:SchemaEnvironment` | the process setting `Aouda:Environment` (`--env`, `AOUDA_ENVIRONMENT`), one for the whole server |
 | `:SchemaAllowDestructive` | `databases.<db>.schemaAllowDestructive` |
-| `:Durability`, `:ReplicationMode`, `:WriteConcern`, `:WriteConcernTimeoutMs`, `:OnWriteConcernTimeout`, `:DefaultTemperature`, `:MemoryWeight`, `:MaxMemoryShareBytes` | the same name in camelCase: `databases.<db>.durability`, … |
+| `:Durability`, `:ReplicationMode`, `:WriteConcern`, `:WriteConcernTimeoutMs`, `:OnWriteConcernTimeout`, `:MemoryWeight`, `:MaxMemoryShareBytes` | the same name in camelCase: `databases.<db>.durability`, … |
 | `:Roles:<role>` (`Description`, `Permissions`) | `databases.<auth>.roles.<role>` (`description`, `statements`). A `permissions` list is refused |
+
+`:DefaultTemperature` has no replacement (**Freeze-1, next train**): the option is deleted (no table create ever read it), so drop
+it; `databases.<db>.defaultTemperature` is refused as an unknown member.
 
 The member names are **case-sensitive**: `"Kind"` is refused, and the message names `kind`.
 

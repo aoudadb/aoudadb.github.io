@@ -553,7 +553,7 @@ The file is wherever `Aouda:Declaration` points. There is no well-known path and
 ```
 
 **The rule:** the declaration owns the operational fields of a database it declares (`maxMemoryShareBytes`, `memoryWeight`,
-`defaultTemperature`, `schemaEvolution`, `durability`, `replicationMode`, `writeConcern`, `writeConcernTimeoutMs`, `onWriteConcernTimeout`), and
+`schemaEvolution`, `durability`, `replicationMode`, `writeConcern`, `writeConcernTimeoutMs`, `onWriteConcernTimeout`), and
 re-applies them at every start; the catalog owns everything else, including the signup settings (`signup-settings` is not
 declarable, and a change made through it survives every restart). A declaration creates what is missing, converges what it owns, and
 refuses what it cannot reconcile; it never overwrites a field it does not name. The passes run in the same order whatever the order
