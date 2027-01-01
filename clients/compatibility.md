@@ -59,8 +59,8 @@ release changes nothing you depend on, and nothing is removed before 2.0.
   upgrade step itself at open and logs one line naming the old and new format version. `Aouda.Embedded` opens a directory the same way.
 - **A backup** taken by a 1.x build restores into a build of the same minor or any later 1.x, point-in-time restore included.
 - **A dump** written by any 1.x `aouda dump` loads with any later 1.x `aouda load` ([Dump and load](../guides/dump-load.md)).
-- **An older build never opens a newer directory**, backup or dump. It refuses it by version — `DATA_DIRECTORY_FORMAT_REFUSED
-  found=… expected=…` ([Upgrading](../guides/upgrading.md#detecting-a-refusal-data_directory_format_refused)) — and never reads it in
+- **An older build never opens a newer directory**, backup or dump. It refuses it by version — `DATA_DIRECTORY_FORMAT_REFUSED:
+  found=<n> expected=<m> path=<p>` ([Upgrading](../guides/upgrading.md#detecting-a-refusal-data_directory_format_refused)) — and never reads it in
   part. Going back to an earlier minor is not supported: take a [backup](../guides/backup.md) before a minor upgrade.
 
 ### Clients: the protocol window
