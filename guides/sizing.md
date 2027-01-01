@@ -897,8 +897,8 @@ exceeded" refusal, and a bulk load's fixed 10 ms pause per 10,000 rows under hea
 The WAL-fill debt above is measured against `MaxWalBytes` (`T23`), and its rungs are fractions of it: `T25` = 0.70 (a
 checkpoint is forced, and the stall curve starts slowing writers), `T26` = 0.85 (retention runs now), `T27` = 0.95 (**source
 writes** are refused, `503 WAL_CAPACITY_EXCEEDED`; a materialized result's own maintenance is still admitted up to `MaxWalBytes`, so a
-result that is behind catches up and releases its WAL instead of pinning it — at `MaxWalBytes` everything but a
-checkpoint is refused). A schema change (a create, an added or altered column, a policy) is refused at `T27` the same way, before
+result that is behind catches up and releases its WAL instead of pinning it — at `MaxWalBytes` everything is refused but the
+frames an open needs, below). A schema change (a create, an added or altered column, a policy) is refused at `T27` the same way, before
 anything of it changes (it was saved in the catalog and then refused by the log). A **definition** change —
 a materialized query's create or coalescing window, a named query's or named mutation's create, change, freshness budget,
 deprecation or drop — is one small frame and is admitted up to `MaxWalBytes`, as a result's maintenance is, so a materialized query
@@ -918,6 +918,16 @@ checkpoint every cycle, and one near `T27` refuses writes every cycle **with the
 commits with 86 GB free behind a fixed 4 GiB cap). Twice the working set keeps it at half the cap, below `T25`; the half-of-the-
 volume ceiling leaves the rest of the disk to the tables. Before, the cap was computed once at open, a tenth of the free disk
 up to 4 GiB.
+
+**What frees the log** (**Freeze-1, next train**). A table's log floor, the lowest position its buffered rows still need, moves
+after every flush to the floor of the rows the flush left. It used to move only when a flush left the buffer empty with no write
+in flight, so writers that never paused held the whole log at their first frame: the log reached `T27` and every write was
+refused for good, with the rows long flushed. A flush that moves a floor writes a checkpoint, and the `system` slot, retention's
+delete boundary, follows each checkpoint's redo start (it used to trail it by one flush): once the rows are flushed, the log is
+reclaimed without another write. And a database whose log is at `T27`, or past `MaxWalBytes`, opens: the frames an open needs
+(its epoch, and the frame that closes a bulk-load job the log left open) are admitted at any size, and the open then reclaims its
+log by itself. Before, a restart of such a database failed its open and quarantined it, reads included, and `unquarantine` failed
+the same way.
 
 **The ladder is in the server log** — one line per crossing, in each direction, never one per write:
 
