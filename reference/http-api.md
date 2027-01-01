@@ -891,7 +891,7 @@ Lag query parameters (AND-ed when both byte and time bounds are set): `maxLagByt
 
 - **Standalone mode**: Ignores read preference (serves all requests)
 - **Hidden replicas**: Only serve `Hidden` preference, reject all others with `421 Misdirected Request` (`MISDIRECTED_REQUEST`) **before** any freshness wait
-- **Invalid values**: (**Freeze-1, next train**) refused `400 INVALID_REQUEST` before the read, the message naming `readPreference` and the seven values. An absent or empty value is `Primary`. Each value has one spelling, the one in the table above, in any ASCII case (`secondary` is `Secondary`); the underscore spellings the server also took (`PRIMARY_PREFERRED`, `SECONDARY_PREFERRED`, `SECONDARY_WITH_MAX_LAG`) are refused like any other. Before, an unknown value was read as `Primary` and served.
+- **Invalid values**: (**Freeze-1, next train**) refused `400 INVALID_REQUEST` before the read, the message naming `readPreference` and the seven values. An absent or empty value is `Primary`. Each value has one spelling, the one in the table above, matched exactly: another case is another value (`secondary` is refused; send `Secondary`); the underscore spellings the server also took (`PRIMARY_PREFERRED`, `SECONDARY_PREFERRED`, `SECONDARY_WITH_MAX_LAG`) are refused like any other. Before, an unknown value was read as `Primary` and served.
 - **Lag / token gate**: when a consistency token or lag budget is presented, a behind node waits up to `waitMs` then applies `onExceeded`. Role mismatch stays `MISDIRECTED_REQUEST`. Freshness miss on a replica that *can* serve the role is `TOKEN_UNSATISFIED` / `TOKEN_FETCH_PRIMARY`.
 
 ---
@@ -8431,9 +8431,9 @@ Their errors are `{ "code", "message" }`.
 
 | Method | Path | Body | Answer |
 |---|---|---|---|
-| `POST` | `/api/databases/{db}/stream/longpoll/connect` | `{ "token", "wireMode"? }` (`"json"`) | `200` `{ "sessionId", "wireMode" }`: the session is authenticated. A refused credential is `401` (`AUTH_KEY_MALFORMED`, `AUTH_CREDENTIAL_INVALID`, `AUTH_CREDENTIAL_EXPIRED`, `AUTH_CREDENTIAL_REVOKED`); `500 AUTH_DB_UNAVAILABLE` is retryable; another wire mode is `400 AUTH_UNSUPPORTED_WIRE_MODE` |
+| `POST` | `/api/databases/{db}/stream/longpoll/connect` | `{ "token", "wireMode"? }` (`"json"`) | `200` `{ "sessionId", "wireMode" }`: the session is authenticated. No credential where one is required is `401 AUTH_CREDENTIAL_MISSING`; a refused one is `401` (`AUTH_KEY_MALFORMED`, `AUTH_CREDENTIAL_INVALID`, `AUTH_CREDENTIAL_EXPIRED`, `AUTH_CREDENTIAL_REVOKED`); `500 AUTH_DB_UNAVAILABLE` is retryable; another wire mode is `400 AUTH_UNSUPPORTED_WIRE_MODE`; `429 CONNECTION_LIMIT_EXCEEDED` (the server's connection limit) or `429 IDENTITY_CONNECTION_LIMIT_EXCEEDED` (the credential's, as on a WebSocket) |
 | `POST` | `/api/databases/{db}/stream/longpoll/{sessionId}/send` | one client message (`subscribe`, `unsubscribe`, `stream_open`, …) | `202`, no body; its answers arrive by poll. A second `auth` is `400 AUTH_ALREADY_COMPLETED` |
-| `GET` | `/api/databases/{db}/stream/longpoll/{sessionId}/poll?wait_ms=` | — | `200` `{ "messages": [ … ] }` once a message is queued or `wait_ms` passes; one poll at a time (`409 POLL_ALREADY_IN_FLIGHT`) |
+| `GET` | `/api/databases/{db}/stream/longpoll/{sessionId}/poll?wait_ms=` | — | `200` `{ "messages": [ … ] }` once a message is queued or `wait_ms` passes; one poll at a time (`409 POLL_ALREADY_IN_FLIGHT`). A session the server ended (its credential expired or was revoked) answers `401` with the end's code and remedy: authenticate again and open a new session |
 | `DELETE` | `/api/databases/{db}/stream/longpoll/{sessionId}` | — | `204`: the session and its subscriptions end |
 
 An unknown session is `404 SESSION_NOT_FOUND`, one left unpolled past its idle timeout `404 SESSION_EXPIRED`, and a WebSocket session's id

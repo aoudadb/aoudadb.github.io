@@ -156,7 +156,7 @@ Signup 5/min and signin 20/min per IP still apply. An optional failed-signin cei
 
 ## Studio and Hub
 
-**Studio must use the admin listener URL.** Studio's connect probe hits `GET /api/databases`. On the data-plane that is 404 — Studio treats that as "this URL is a data-plane listener, use the admin URL", not as "auth is missing". `_studio/config` is admin-only.
+**Studio must use the admin listener URL.** Studio's connect probe hits `GET /api/databases`. On the data-plane that is 404 — Studio treats that as "this URL is a data-plane listener, use the admin URL", not as "auth is missing".
 
 **Hub does not call your server.** A server a team registers in Hub is opened from the browser: the registration's `url` is the server's **admin** listener as the browser reaches it, and Studio exchanges Hub's identity token at `POST /api/auth/oidc/token`, which both listeners serve, so the server must allow Studio's origin ([Cloud and Hub §6.3](cloud-hub.md#63-letting-hubs-users-into-your-server)). Hub never proxies or sees customer data (ADR 0026). Named queries are per-database catalog objects — Hub does not distribute them.
 

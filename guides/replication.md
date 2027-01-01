@@ -243,7 +243,7 @@ Set the concern per database (`databases.<db>.writeConcern`), per table, or per 
 A query goes to the node you send it to; `readPreference` (query parameter, or the `X-Read-Preference` header) says which roles may answer
 it: `Primary` (the default), `PrimaryPreferred`, `Secondary`, `SecondaryPreferred`, `Nearest`, `Hidden`, `SecondaryWithMaxLag`. A node that
 cannot serve the preference answers `421 Misdirected Request`. (**Freeze-1, next train**) Any other value is refused `400 INVALID_REQUEST` (it was read as
-`Primary`), and each value has one spelling, in any case (`secondary` is `Secondary`). A replica serves what it has applied: present the write's consistency token (or a lag budget)
+`Primary`), and each value has one spelling, matched exactly (`secondary` is refused; send `Secondary`). A replica serves what it has applied: present the write's consistency token (or a lag budget)
 to read your own writes — [Freshness and replica consistency](freshness.md) has the tokens, `maxLagBytes` / `maxLagSeconds` and
 `TOKEN_UNSATISFIED` / `TOKEN_FETCH_PRIMARY`. A **hidden** member (`ThisNode:Hidden`) holds the data, never becomes primary and serves only
 `readPreference=Hidden` — an analytics copy. A member whose apply stopped refuses the database's reads (`503 REPLICA_APPLY_STOPPED`).
