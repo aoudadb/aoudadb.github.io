@@ -445,10 +445,12 @@ var tableId = await engine.CreateEdgeTableAsync(
         StoreCsc: true),            // enable bidirectional BFS
     columns: new[]
     {
-        ("src_id", DataType.Int64, EncoderPreference.Auto, false, /*pk order*/1, /*partition*/null, /*cluster*/1, /*partFn*/null),
-        ("dst_id", DataType.Int64, EncoderPreference.Auto, false, null, null, 2, null),
+        ("src_id", DataType.Int64, false, /*pk order*/1, /*partition*/null, /*cluster*/1, /*partFn*/null),
+        ("dst_id", DataType.Int64, false, null, null, 2, null),
     });
 ```
+
+(**Freeze-1, next train**) The edge columns' tuples have no encoder element (0.20.x's third, `EncoderPreference.Auto`); the type is followed by `isAutoIncrement` (BL-768).
 
 **Insert edges:**
 
@@ -519,8 +521,8 @@ await engine.CreateEdgeTableAsync(
     edgeConfig: new EdgeTableConfig("src", "dst", StoreCsc: true),
     columns: new[]
     {
-        ("src", DataType.Int64, EncoderPreference.Auto, false, 1, null, 1, null),
-        ("dst", DataType.Int64, EncoderPreference.Auto, false, null, null, 2, null),
+        ("src", DataType.Int64, false, 1, null, 1, null),
+        ("dst", DataType.Int64, false, null, null, 2, null),
     });
 
 // 2. Bulk-load initial graph (or use InsertEdgesAsync for online writes)
