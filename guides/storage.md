@@ -155,8 +155,10 @@ If you run server defaults and do not set per-database overrides:
   - Per-database layout: `catalog/`, `wal/`, `tables/`, `materialized/`.
   - Table directories are named by table id (`tables/t{id}/...`, e.g. `t0005`), not by table name.
 - Catalog durability:
-  - `CatalogStore` JSON snapshot persistence (`catalog/catalog.json`) with atomic temp-write + move.
-  - Additional catalog WAL/checkpoint classes (`FileCatalog`, `CatalogWal`, `CatalogCheckpoint`) are implemented in catalog layer.
+  - `CatalogStore` keeps the catalog as a directory (`catalog/`): a database-wide root, one shard per table and a per-table
+    journal of changes.
+  - Every catalog change is also a frame of the database's WAL (`CatalogWal` records), which point-in-time recovery and a
+    replica replay through the same catalog code that made the change.
   - (**BL-980, 0.4.0**) The catalog reads only what this build writes, and refuses the rest with an error naming what it
     found: a catalog-WAL record in an older layout or of an unknown type (they were skipped), an unknown `PartitionOptions`
     member, a table without a data directory (made before BL-398), a segment entry without a row count. Pre-1.0 nothing is

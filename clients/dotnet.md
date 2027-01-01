@@ -1998,6 +1998,18 @@ What the baseline changed in the surface:
   `FileNotFoundException` without it), `Aouda.Embedded` declares `Blake3`, `MessagePack` and `ZstdSharp.Port` (an embedded bulk load threw
   loading `Blake3`), and `Aouda.Testing` carries the server it starts instead of depending on the `Aouda.Cli` tool package, which made it
   impossible to install.
+- **The server's own query-spec machinery is internal**: the strict spec reader (`QuerySpecReader`), the validator
+  (`QuerySpecValidator`) and its contexts, the restriction table (`QuerySpecRestrictions`, `QuerySurface`), the path, predicate, window
+  and vector-declaration helpers, the server's read of a client's realtime message (`ClientMessageRead`, `MessageSerializer.ReadClient`
+  and `TryDeserialize` of a client message) and the protocol-version checks (`ProtocolVersion`). They were public only because the server
+  and the SDK share `Aouda.Protocol`. Nothing a client sends or reads changed; `ScenariosDeclaration`, the wire types and the JSON
+  converters their attributes name stay public.
+- **The Aouda packages of one release go together.** `Aouda.Client`, `Aouda.Embedded`, `Aouda.Testing` and
+  `Aouda.Client.Extensions.DependencyInjection` depend on the other Aouda packages at the **exact** version (`[1.0.0]`, not `>= 1.0.0`),
+  because they call into the assemblies `Aouda.Abstractions` carries beyond the public API. A project that mixes two releases through
+  the packages' dependencies (say `Aouda.Client` 1.0.0 with `Aouda.Embedded` 1.1.0) fails to restore with `NU1107`; a direct reference to
+  another release's `Aouda.Abstractions` gets warning `NU1608`, which you should treat as an error. Upgrade every Aouda package
+  together.
 
 ---
 
