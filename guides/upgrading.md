@@ -226,6 +226,17 @@ The wire rows above change no data-directory, WAL or backup format (the server's
 last backup's outcome). A replica set's members run one build: there is no joining across versions (
 `--join` is refused, membership is static), so upgrade every member together.
 
+## Table names and the `Idempotency-Key` header at the 1.0 baseline (**Freeze-1, next train**)
+
+- **A table name starting with `__` (two underscores) is the engine's.** No create or rename accepts one (`400 INVALID_REQUEST`, *Table
+  name cannot start with '__': the prefix is reserved for the engine's own tables.*), and every other use answers it as a table that does
+  not exist (`404 TABLE_NOT_FOUND`; [the engine's own tables](../reference/http-api.md#engine-tables)). Until now only `__mqbuild_` was
+  reserved. A data directory of 0.20.x is refused by format 31 anyway and crosses by dump and load, so a table named `__…` in a dump is
+  refused by the load's create: rename it (`PATCH …/tables/{name}` on the old server) before you dump. A schema file that declares one fails
+  `aouda plan` and the start.
+- **An `Idempotency-Key` request header is refused** on every route (`400 IDEMPOTENCY_KEY_HEADER_UNSUPPORTED`); before, it was ignored.
+  A client or proxy that adds it to every request must stop. A bulk load's key stays the `:begin` body's `idempotencyKey`.
+
 ## A replica set across the 1.0 baseline (**Freeze-1, next train**)
 
 The two replication ports move once, to the numbers 1.0 freezes: the stream protocol to **11** and the election protocol to **3**. Each
