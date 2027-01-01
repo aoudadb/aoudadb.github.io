@@ -9815,7 +9815,7 @@ S:  09 00      06   00000000 02000000 02000000   00000000 01000000 02000000   78
 - **Strings are dictionary-encoded per frame**: each distinct value once, then one code per row.
 - **A null or absent row's value slot is never read** (**Freeze-1, next train**: said so). It holds whatever the writer left there —
   a string code past the dictionary, a timestamp outside the range below — and a reader neither decodes nor checks it. A row whose
-  bit is set in **both** bitmaps has no defined meaning: a writer never sends one.
+  bit is set in **both** bitmaps has no defined meaning, and a writer must not send one.
 - **UTF-8 is checked** (**Freeze-1, next train**). A column name or a string value (a dictionary entry) that is not valid UTF-8 is
   refused, naming the column — *Column 's': dictionary entry 0 is not valid UTF-8.* — as an array's `String` element already was; it
   is never read as U+FFFD. Until this train both readers read it as U+FFFD, and a frame write stored the replacement.
