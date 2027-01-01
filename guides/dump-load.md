@@ -20,7 +20,8 @@ databases, no branches. To protect data from a failed disk use [backups](backup.
    A table whose re-read the server ends with an error — the read-path memory ceiling, for one — fails the dump as `DUMP_EXPORT_FAILED`, naming the server's code (`MEMORY_BUDGET_EXCEEDED`); it is not reported as a write during the dump. `DUMP_WRITES_DURING_DUMP` means the count or digest differed.
 2. **Dump from the old server**, running its own build, with an operator key and **the `aouda` of the old server's release** (a 0.16
    server has no `dump`: use a 0.17 `aouda`, which names no protocol version). Since 0.18 the CLI names the protocol version
-   and a server of another release refuses it — an older server answers `UNSUPPORTED_VERSION` — so the
+   and a server of another release refuses it — a 0.18 or later server answers `400 PROTOCOL_VERSION_UNSUPPORTED`, a 0.17 one
+   `400 UNSUPPORTED_VERSION` — so the
    dump runs the old release's `aouda` and the load (step 5) the new release's:
 
    ```bash
@@ -34,7 +35,9 @@ databases, no branches. To protect data from a failed disk use [backups](backup.
    The exit status is 0 only for a complete dump; on any refusal no `dump.json` is written and `load` refuses the directory.
 3. **Keep the old data directory** until step 5 has passed.
 4. **Start the new build on a new, empty data directory** — with the dump's declaration (`--declaration <dump>/declaration/aouda.json`)
-   when a dumped database is linked to an auth database, and with the key root the old server used when it derived keys.
+   when a dumped database is linked to an auth database, and with the key root the old server used when it derived keys. The
+   declaration of a 0.19.x or 0.20.x dump that has a side-store `Vector` column needs an edit first (**Freeze-1, next train**; see
+   [Which dumps a load reads](#which-dumps-a-load-reads)).
 5. **Load**, and verify:
 
    ```bash
@@ -126,6 +129,14 @@ release refuses it), and load it with the new release's. What a load of an older
   so no released dump holds it). Load the other tables with `--tables`, and write that column's vectors again as a `Float32[]` column.
 - **A database's default temperature** (`options.defaultTemperature`, which 0.19.x and 0.20.x dumps carry) is read and not carried:
   the setting is deleted in this release, and a database is created without it.
+- **The dump's declaration** declares each side-store column as its release did (`"type": "Vector"`, with `distance`,
+  `quantization` and `ivfCells`), which this release's schema reader refuses (`SCHEMA_UNKNOWN_MEMBER`): the declaration cannot be
+  used as it stands. `load` plans a copy of it with each such column declared as the load created it, and prints each edit as a
+  `LOAD_VECTORS_CONVERTED` note before the first write, for example
+  `declaration schema/shop.aouda.schema.json: tables.docs.columns.Embedding is a side-store Vector column of a version-2 dump; this build
+  declares it {"type":"Float32[]","nullable":true,"vector":{"dimensions":3,"metric":"cosine"}}, as the load did`. Make those
+  edits in the declaration's schema files before you start a server with it or adopt it; the dump's files are not changed. A load of
+  the whole dump then ends as any does: exit 2 with the step left (or 0 when the server already runs the edited declaration).
 - **A 0.19.x dump's tables have no auto-increment marks**: each is the highest id the dump holds, said in a `DUMP_AUTOINCREMENT_FROM_ROWS`
   note. An id only an expired, deleted or tee-copied row held on the 0.19.x server may be handed out again: check a keyed tee target's
   highest id after the load.
