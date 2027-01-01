@@ -20,7 +20,8 @@ databases, no branches. To protect data from a failed disk use [backups](backup.
    A table whose re-read the server ends with an error — the read-path memory ceiling, for one — fails the dump as `DUMP_EXPORT_FAILED`, naming the server's code (`MEMORY_BUDGET_EXCEEDED`); it is not reported as a write during the dump. `DUMP_WRITES_DURING_DUMP` means the count or digest differed.
 2. **Dump from the old server**, running its own build, with an operator key and **the `aouda` of the old server's release** (a 0.16
    server has no `dump`: use a 0.17 `aouda`, which names no protocol version). Since 0.18 the CLI names the protocol version
-   and a server of another release refuses it — an older server answers `UNSUPPORTED_VERSION` — so the
+   and a server of another release refuses it — a 0.18 or later server answers `400 PROTOCOL_VERSION_UNSUPPORTED`, a 0.17 one
+   `400 UNSUPPORTED_VERSION` — so the
    dump runs the old release's `aouda` and the load (step 5) the new release's:
 
    ```bash
@@ -34,7 +35,9 @@ databases, no branches. To protect data from a failed disk use [backups](backup.
    The exit status is 0 only for a complete dump; on any refusal no `dump.json` is written and `load` refuses the directory.
 3. **Keep the old data directory** until step 5 has passed.
 4. **Start the new build on a new, empty data directory** — with the dump's declaration (`--declaration <dump>/declaration/aouda.json`)
-   when a dumped database is linked to an auth database, and with the key root the old server used when it derived keys.
+   when a dumped database is linked to an auth database, and with the key root the old server used when it derived keys. The
+   declaration of a 0.19.x or 0.20.x dump that has a side-store `Vector` column needs an edit first (**Freeze-1, next train**; see
+   [Which dumps a load reads](#which-dumps-a-load-reads)).
 5. **Load**, and verify:
 
    ```bash
@@ -90,16 +93,57 @@ tabular tables and **edge tables**. Materialized queries are created on the targ
 
 **Vectors** (**Freeze-1, next train**): a vector is a `Float32[]` column with a `vector` declaration, so it is dumped as part of its row, in its table's
 frames, and its declaration travels with the table's schema; `load` loads it with the row. `dump.json` is **version 3**: it has no
-`vectors` member, and the dump writes no separate vector files. A dump of version 2 is refused, `DUMP_VERSION_REFUSED: found=2
-expected=3`: dump again with this release's `aouda`. (Before, a `Vector` column was read through the vector export into files of its own
-and loaded through the vector insert route; both are removed with the vector side store.)
+`vectors` member, and the dump writes no separate vector files. (Before, a `Vector` column was read through the vector export into files
+of its own and loaded through the vector insert route; both are removed with the vector side store. A dump of 0.19.x or 0.20.x that holds
+such files still loads: see [Which dumps a load reads](#which-dumps-a-load-reads).)
 
-**Auto-increment counters** (**BL-2198, next train**): each `autoIncrement` column's high-water mark is in the dump (`autoIncrementHighWater` per table, read from [`GET …/tables/{name}/auto-increment`](../reference/http-api.md#get-apidatabasesdbtablesnameauto-increment)),
+**Auto-increment counters**: each `autoIncrement` column's high-water mark is in the dump (`autoIncrementHighWater` per table, read from [`GET …/tables/{name}/auto-increment`](../reference/http-api.md#get-apidatabasesdbtablesnameauto-increment)),
 and `load` raises the target's counter to it after the table's rows ([`POST …/auto-increment:raise`](../reference/http-api.md#post-apidatabasesdbtablesnameauto-incrementraise)).
 An id the source handed out is never handed out by the target — also one only an expired, deleted or truncated row, or a tee's copy, held
-before the dump. A dump of version 1 (no marks) is refused, `DUMP_VERSION_REFUSED: found=1 expected=3`: dump again with this release's
-`aouda`. Against a server older than this release (no such route) each mark is the highest id the dump holds, and the dump says so in a
-`DUMP_AUTOINCREMENT_FROM_ROWS` note: such a server's counter knew no more after a restart.
+before the dump. A dump of 0.19.x (version 1) has no marks: each is the highest id the dump holds (**Freeze-1, next train**; see
+[Which dumps a load reads](#which-dumps-a-load-reads)).
+
+### Which dumps a load reads
+
+(**Freeze-1, next train**) **A release's `aouda load` reads the dump of the release before it**, and its own. This release reads
+`dump.json` versions **3** (its own), **2** (0.20.x) and **1** (0.19.x); any other is refused before anything is written,
+`DUMP_VERSION_REFUSED: found=<n> expected=1-3 path=<dump.json>`. Each version is read by its own members exactly: a member the version does
+not have (another version's, or none's), a member given twice, or a missing one is refused `DUMP_MANIFEST_INVALID`, naming it — a manifest
+is never read with a member skipped. From 1.0 on, a later 1.x `load` reads every 1.x dump ([the 1.x compatibility
+policy](../clients/compatibility.md#the-1x-compatibility-policy)).
+
+Take the dump with **the old release's own `aouda`** against its own server (the CLI names its protocol version, and a server of another
+release refuses it), and load it with the new release's. What a load of an older dump does, before its first write:
+
+- **A side-store `Vector` column** (0.19.x, 0.20.x: its vectors in a file of their own, keyed by a row key) is created as a `Float32[]`
+  column with a `vector` declaration: `dimensions` as declared, `metric` from the distance (`Cosine` → `cosine`, `L2` → `l2`,
+  `DotProduct` → `dot`), and `nullable` (a row with no vector reads null, as it did). Each vector goes into the row whose primary key
+  equals its row key — what the side store's row key named — and the table is verified against the rows with their vectors. Every such
+  column of a loaded database is declared so, also in a table `--tables` leaves out. The load
+  prints a `LOAD_VECTORS_CONVERTED` note per column, naming what the new column has no place for: the quantization, the IVF cells, the
+  embedding model, and each vector's embedding-model version (counted by version). `load` holds one table's vectors in its own memory
+  while that table loads (about the size of its vector files), where a table's rows are streamed.
+- **A vector that has no single row is refused, never dropped**: `LOAD_VECTORS_NOT_CONVERTED` (exit 1, the table and column named,
+  nothing written) when its key is no row's, when two vectors have one key (the side store kept a re-inserted key as another copy), when
+  two rows have its key, when the table's primary key is not one `Int64` column, or for an `MdVector` column (0.20.x's dump fails on one,
+  so no released dump holds it). Load the other tables with `--tables`, and write that column's vectors again as a `Float32[]` column.
+- **A database's default temperature** (`options.defaultTemperature`, which 0.19.x and 0.20.x dumps carry) is read and not carried:
+  the setting is deleted in this release, and a database is created without it.
+- **The dump's declaration** declares each side-store column as its release did (`"type": "Vector"`, with `distance`,
+  `quantization` and `ivfCells`), which this release's schema reader refuses (`SCHEMA_UNKNOWN_MEMBER`): the declaration cannot be
+  used as it stands. `load` plans a copy of it with each such column declared as the load created it, and prints each edit as a
+  `LOAD_VECTORS_CONVERTED` note before the first write, for example
+  `declaration schema/shop.aouda.schema.json: tables.docs.columns.Embedding is a side-store Vector column of a version-2 dump; this build
+  declares it {"type":"Float32[]","nullable":true,"vector":{"dimensions":3,"metric":"cosine"}}, as the load did`. Make those
+  edits in the declaration's schema files before you start a server with it or adopt it; the dump's files are not changed. A load of
+  the whole dump then ends as any does: exit 2 with the step left (or 0 when the server already runs the edited declaration).
+- **A 0.19.x dump's tables have no auto-increment marks**: each is the highest id the dump holds, said in a `DUMP_AUTOINCREMENT_FROM_ROWS`
+  note. An id only an expired, deleted or tee-copied row held on the 0.19.x server may be handed out again: check a keyed tee target's
+  highest id after the load.
+
+There was no way from **0.19.x to 0.20.x**: 0.20.x's `aouda load` refuses a 0.19.x dump (`found=1 expected=2`) and its `aouda dump`
+cannot read a 0.19.x server (protocol 5 against 4). A 0.19.x server's data crosses to this release directly: 0.19.x's `aouda dump`, then
+this release's `aouda load`.
 
 **A dump of 0.18.0 or older does not load into this release's server**. Its schema holds materialized queries as a `type` with a typed config and named queries in the retired `from` / `where` / `select` shape, and the new server refuses both at the apply: `400 QUERY_FORM_RETIRED`, naming the member and protocol 4 (a materialized query is defined by a `spec`, a named query is a spec with holes). Dump and load carry no conversion of a query's definition: a database that has materialized or named queries is moved by writing each one again as a spec, in the schema the load applies; a database without them is not affected.
 
