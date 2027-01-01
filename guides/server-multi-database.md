@@ -499,7 +499,7 @@ aouda.json: { "version": 1, "databases": { "analytics": { "kind": "data", "durab
 
 | Setting | Type | Default | Env var / CLI | Notes |
 |---|---|---|---|---|
-| `Aouda:DataPath` | `string` | `"./data"` | `AOUDA_DATAPATH` or `AOUDA_DATA_PATH` / `--data-path` | Root data directory; `AOUDA_DATA_PATH` is a Docker/K8s alias |
+| `Aouda:DataPath` | `string` | `"./data"` | `AOUDA_DATAPATH` / `--data-path` | Root data directory |
 | `Aouda:Port` | `int` | `5000` | `AOUDA_PORT` / `--port` | Must be 1–65535 |
 | `Aouda:Bind` | `string` | `null` | `AOUDA_BIND` / `--bind` | Override Kestrel binding (e.g., `0.0.0.0:5000`); P16 |
 | `Aouda:EnableHttp2` | `bool` | `true` | `AOUDA_ENABLEHTTP2` | HTTP/1.1 + HTTP/2 simultaneous |
@@ -509,7 +509,7 @@ aouda.json: { "version": 1, "databases": { "analytics": { "kind": "data", "durab
 | `Aouda:RequestTimeoutMs` | `int` | `30000` | `AOUDA_REQUESTTIMEOUTMS` | Must be ≥ 100 ms; returns `504 REQUEST_TIMEOUT` on breach — inside a write too: it was a `500 INTERNAL_ERROR` there). A data write answered `504` applied nothing; one already applied when the timeout fired is `500 WRITE_APPLIED_RESPONSE_FAILED` |
 | `Aouda:Join` | `string` | `null` | `AOUDA_JOIN` / `--join` | Join-on-startup primary address (P16). Removed: refused at start, `SETTING_REMOVED` (membership is static) |
 | `Aouda:Role` | `string` | `null` | `AOUDA_ROLE` / `--role` | Startup role hint, e.g., `witness` (P16). Removed: refused at start, `SETTING_REMOVED` (the set names its arbiter, `Aouda:ReplicaSet:TieBreaker:Arbiter`) |
-| `AOUDA_CORS_ORIGINS` / `Aouda:CorsOrigins` | `string[]` | Hub + localhost | env/config | Default CORS policy origins; comma-separated |
+| `AOUDA_CORSORIGINS` / `Aouda:CorsOrigins` | `string[]` | Hub + localhost | env/config | Default CORS policy origins; comma-separated |
 
 ### Memory settings (`Aouda:Memory`)
 

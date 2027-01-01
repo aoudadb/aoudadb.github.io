@@ -123,7 +123,7 @@ ASP.NET Core nested configuration uses `__` (double underscore):
 | GatewayAPI token | `Aouda__Auth__Sms__ApiKey=...` |
 | SMS sender label | `Aouda__Auth__Sms__Sender=MyApp` |
 
-`aouda start` also loads variables prefixed with `AOUDA_` for top-level server options (for example `AOUDA_DATA_PATH`). Notification keys use the `Aouda__Auth__...` form above.
+`aouda start` also loads variables prefixed with `AOUDA_` for top-level server options (for example `AOUDA_DATAPATH`). Notification keys use the `Aouda__Auth__...` form above.
 
 ### 2.3 Docker
 

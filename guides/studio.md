@@ -798,21 +798,21 @@ Aouda.Server must allow `https://studio.aouda.com` as a browser origin. The defa
 
 | Config state | Allowed browser origins |
 |---|---|
-| Nothing set (defaults) | `https://hub.aouda.com`, `https://studio.aouda.com`, plus optional `AOUDA_STUDIO_ORIGIN` |
-| `AOUDA_CORS_ORIGINS` set | **Only** the comma-separated list — defaults NOT merged in |
-| `AOUDA_STUDIO_ORIGIN` set (no `CorsOrigins`) | Defaults **plus** the custom origin appended |
+| Nothing set (defaults) | `https://hub.aouda.com`, `https://studio.aouda.com`, plus optional `AOUDA_STUDIOORIGIN` |
+| `AOUDA_CORSORIGINS` set | **Only** the comma-separated list — defaults NOT merged in |
+| `AOUDA_STUDIOORIGIN` set (no `CorsOrigins`) | Defaults **plus** the custom origin appended |
 
-**Important pitfall:** If you set `AOUDA_CORS_ORIGINS` and omit `https://studio.aouda.com`, browsers at `studio.aouda.com` cannot call your server (CORS preflight fails).
+**Important pitfall:** If you set `AOUDA_CORSORIGINS` and omit `https://studio.aouda.com`, browsers at `studio.aouda.com` cannot call your server (CORS preflight fails).
 
 ```bash
 # Correct: include all origins you need
-AOUDA_CORS_ORIGINS=https://studio.aouda.com,https://hub.aouda.com,http://localhost:3000
+AOUDA_CORSORIGINS=https://studio.aouda.com,https://hub.aouda.com,http://localhost:3000
 
 # Alternative: add one extra origin without replacing defaults
-AOUDA_STUDIO_ORIGIN=http://localhost:3000
+AOUDA_STUDIOORIGIN=http://localhost:3000
 ```
 
-For local development with a custom Studio port, use `AOUDA_STUDIO_ORIGIN` to keep `studio.aouda.com` in the defaults while adding localhost.
+For local development with a custom Studio port, use `AOUDA_STUDIOORIGIN` to keep `studio.aouda.com` in the defaults while adding localhost.
 
 ### 10.6 No `GET /_studio/config`
 

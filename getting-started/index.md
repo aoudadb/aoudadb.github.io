@@ -432,7 +432,7 @@ db.GetTable("cache").InsertAsync(new Dictionary<string, object?>
 
 | Variable | Purpose |
 |----------|---------|
-| `AOUDA_DATA_PATH` | Data directory. If not set, creates an ephemeral database. |
+| `AOUDA_DATAPATH` | Data directory. If not set, creates an ephemeral database. |
 | `AOUDA_DATABASE` | Database name (for logging and identification). |
 
 This allows the same code to run ephemerally in tests and persistently in production by just changing environment variables.
@@ -595,7 +595,7 @@ Key environment variables:
 
 | Variable | Default | Allowed values | Description |
 |----------|---------|----------------|-------------|
-| `AOUDA_DATA_PATH` | `/data` | Any valid filesystem path | Data directory inside the container |
+| `AOUDA_DATAPATH` | `/data` | Any valid filesystem path | Data directory inside the container |
 | `AOUDA_BIND` | `0.0.0.0:5000` | Any valid `{address}:{port}` string (e.g. `0.0.0.0:5433`, `127.0.0.1:5000`) | Bind address |
 
 For production with custom configuration, pass environment variables:
@@ -603,7 +603,7 @@ For production with custom configuration, pass environment variables:
 ```bash
 docker run -d --name aouda -m 2g --cpus 4 -p 127.0.0.1:5000:5000 \
   -v aouda-data:/data \
-  -e AOUDA_DATA_PATH=/data \
+  -e AOUDA_DATAPATH=/data \
   ghcr.io/aoudadb/aouda-server:<version>
 ```
 

@@ -128,7 +128,7 @@ If you do not configure schema management explicitly:
 | Table `schemaEvolution` | the database's, which is `declarative` | `declarative`, `inferred`, `open` | Who may change the table's shape (below). Written into the table when it is created; changing the database's default changes no existing table |
 | Database `schemaEvolution` | `declarative` | `declarative`, `inferred`, `open` | The setting a table created without one takes: `POST /api/databases`, the declaration file's `databases.<name>.schemaEvolution`, or an embedded host's database options |
 | `Aouda:Schema:InferenceMode` | `Off` | `Off`, `Inferred`, `Open` | What an insert into a missing table does: `Off` answers `404`, `Inferred` and `Open` create the table with that setting. `On` and `Extend` are gone: a server configured with either refuses to start, naming the new values |
-| `AOUDA_SCHEMA_INFERENCE_MODE` | unset | `Off`, `Inferred`, `Open`; or unset (no override) | No override unless explicitly set |
+| `AOUDA_SCHEMA__INFERENCEMODE` | unset | `Off`, `Inferred`, `Open`; or unset (no override) | No override unless explicitly set |
 | Apply option `allowDestructive` | `false` | `true`, `false` | Drop operations are skipped unless explicitly allowed |
 | Apply option `dryRun` | `false` | `true`, `false` | Apply executes unless dry-run requested — and refused where the apply would refuse whatever the rows are (**BL-1494, 0.15.0**) |
 | CLI `schema history` pagination | `limit=50`, `offset=0` | Any non-negative integer for `limit` and `offset` | Newest-first history default view |
@@ -409,7 +409,7 @@ Key anchors:
 | Surface | Key | Default | Effect |
 |---|---|---|---|
 | startup config | `Aouda:Schema:InferenceMode` | `Off` | What an insert into a missing table does (`Off`, `Inferred`, `Open`). The table's `schemaEvolution` does not depend on it (`On` and `Extend` were deleted) |
-| Env var | `AOUDA_SCHEMA_INFERENCE_MODE` | unset | Overrides server inference mode |
+| Env var | `AOUDA_SCHEMA__INFERENCEMODE` | unset | Overrides server inference mode |
 
 ### B) CLI context resolution
 
