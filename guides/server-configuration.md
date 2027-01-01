@@ -131,7 +131,7 @@ CLI flag mappings include:
 
 | Flag | Config key |
 | --- | --- |
-| `--data-path` / `--data-dir` / `-d` | `Aouda:DataPath` |
+| `--data-path` | `Aouda:DataPath` |
 | `--port` / `-p` | `Aouda:Port` |
 | `--bind` | `Aouda:Bind` |
 | `--join` | `Aouda:Join` Removed: refused at start, `SETTING_REMOVED` (membership is static; so is `--role`, `Aouda:Role`) |

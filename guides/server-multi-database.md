@@ -687,7 +687,7 @@ curl -s -X POST http://localhost:5000/api/server/shutdown
 
 ```bash
 # Start the server
-aouda start --bind 0.0.0.0:5000 --data-dir /var/aouda/data
+aouda start --bind 0.0.0.0:5000 --data-path /var/aouda/data
 
 # Stop the server (sends loopback shutdown request, then falls back to process kill)
 aouda stop --server http://localhost:5000
@@ -716,7 +716,7 @@ printf '%s' "$PASSWORD" | aouda init --admin-email admin@example.com \
 
 ```bash
 # 1. Start the server
-aouda start --data-dir ./data --bind 0.0.0.0:5000
+aouda start --data-path ./data --bind 0.0.0.0:5000
 
 # 2. Bootstrap admin user (interactive, or --json for automation)
 printf '%s' "s3cret" | aouda init --admin-email admin@example.com --admin-password-stdin \
@@ -812,7 +812,7 @@ curl -s -X POST http://localhost:5000/api/server/shutdown
 # 4. Apply config changes, upgrade binary, etc.
 
 # 5. Restart
-aouda start --data-dir /var/aouda/data
+aouda start --data-path /var/aouda/data
 
 # 6. Confirm all databases recovered
 curl -s http://localhost:5000/ready
@@ -957,7 +957,7 @@ curl -s http://localhost:5000/api/databases
 
 - **TypeScript multi-database client (P6 Epic C.3)** — The TypeScript `@aouda/client` multi-database wrappers are documented as delivered in P6 reports but are in the `aouda-client-ts` sibling repository and not verifiable at symbol level here. See `docs/tasks/P6-COMPLETION.md` §10.
 
-- **`aouda dev` as a distinct command** — ADR 0026 mentions `aouda dev` as an ephemeral development server entry point. P16 SA6 shipped `aouda start` as the unified entry point; no `aouda dev` command is evidenced in `src/Aouda.Cli/` source materials in this repository. The `dev`-like behavior (ephemeral in-memory data path) is achievable with `aouda start --data-dir /tmp/aouda-dev`. This is a documentation drift between ADR 0026 intent and shipped P16 behavior.
+- **`aouda dev` as a distinct command** — ADR 0026 mentions `aouda dev` as an ephemeral development server entry point. P16 SA6 shipped `aouda start` as the unified entry point; no `aouda dev` command is evidenced in `src/Aouda.Cli/` source materials in this repository. The `dev`-like behavior (ephemeral in-memory data path) is achievable with `aouda start --data-path /tmp/aouda-dev`. This is a documentation drift between ADR 0026 intent and shipped P16 behavior.
 
 - **Prometheus scrape format** — JSON metrics API exists; Prometheus `/metrics` endpoint is explicitly deferred (P4 §10, P6 §10). No backlog ID confirmed.
 

@@ -211,7 +211,7 @@ There is no alias and no shim; each old name is refused where it would have been
 | `EnableWal` (in code, or config `Aouda:EnableWal`) | Embedded | The open throws, naming `Durability` |
 | `durability.walEnabled` on a table | Declarative schema | Validation error naming `durability.level` |
 | `durability.walEnabled` in `settings` | Declarative schema | Validation error: the database's level is set where the database is created (`settings.durability` now carries only `replicationFactor`) |
-| `--enable-wal` | CLI `aouda databases create` | Error naming `--durability` |
+| `--enable-wal` | CLI `aouda databases create` | Not an option: `64`, unknown option (**Freeze-1, next train**); use `--durability` |
 
 ### Persisted formats
 

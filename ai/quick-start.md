@@ -14,7 +14,7 @@ This is the minimal path for an AI agent to get a working Aouda database, connec
 
 ```bash
 # Pass flags directly (recommended) or use an optional appsettings.json in the working directory:
-aouda start --port 5433 --data-dir ./data
+aouda start --port 5433 --data-path ./data
 # Create database via POST /api/databases if not auto-created from config
 ```
 
@@ -110,7 +110,7 @@ Use embedded mode for:
 ## Option C — Local server with app auth (for user-facing apps)
 
 ```bash
-aouda start --port 5433 --data-dir ./data
+aouda start --port 5433 --data-path ./data
 # Create the operator (aouda init), then POST /api/databases with auth enabled — see auth/setup.md
 ```
 

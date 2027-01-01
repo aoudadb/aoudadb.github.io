@@ -52,7 +52,7 @@ The Aouda server binary is a single executable supporting subcommand dispatch.
 
 | Command | Purpose | Key Options |
 |---------|---------|-------------|
-| `aouda start` | Production server with persistent storage | `--data-dir <path>`, `--bind <ip:port>`, `--port <port>` (`--join` and `--role` are removed: a set is configured, `SETTING_REMOVED`) |
+| `aouda start` | Production server with persistent storage | `--data-path <path>`, `--bind <ip:port>`, `--port <port>` (`--join` and `--role` are removed: a set is configured, `SETTING_REMOVED`) |
 | `aouda stop` | Gracefully stop a locally-running server | `--server <url>`, `--force` |
 | `aouda reload` | (**BL-1427, 0.14.0**) Re-read a running server's declaration (databases, schema, roles and principals) and converge it without a restart; exit `0` nothing to change, `2` applied changes, `1` refused or partial | `--server <url>`, `--key-file <path>` / `--key-env <name>` (a server key; `--key` is refused), `--json` |
 | `aouda version` | Print version and exit | — |
@@ -66,10 +66,10 @@ The Aouda server binary is a single executable supporting subcommand dispatch.
 ### Production Mode (`aouda start`)
 
 ```bash
-aouda start --data-dir ./data --bind 0.0.0.0:5000
+aouda start --data-path ./data --bind 0.0.0.0:5000
 ```
 
-- Persistent storage to `--data-dir` (default: current directory)
+- Persistent storage to `--data-path` (default: current directory)
 - Bind address supports IP literals only (e.g. `0.0.0.0:5000`, `127.0.0.1:5000`)
 - Configuration via environment variables (`AOUDA_*`) or config files
 - `--port` forwarded to existing ASP.NET Core configuration system
@@ -79,7 +79,7 @@ aouda start --data-dir ./data --bind 0.0.0.0:5000
 `aouda dev` is not a shipped command. For local development with ephemeral data, use `aouda start` with a temporary directory:
 
 ```bash
-aouda start --data-dir /tmp/aouda-dev --bind 127.0.0.1:5000
+aouda start --data-path /tmp/aouda-dev --bind 127.0.0.1:5000
 ```
 
 This gives fast startup with persistent-across-restarts behavior. For a fully ephemeral (no retained files) experience, delete the data directory between runs.
@@ -88,7 +88,7 @@ This gives fast startup with persistent-across-restarts behavior. For a fully ep
 
 | CLI Flag | Config Key | Environment Variable |
 |----------|-----------|---------------------|
-| `--data-dir` | `Aouda:DataPath` | `AOUDA_DATAPATH`, `AOUDA_DATA_PATH` (alias) |
+| `--data-path` | `Aouda:DataPath` | `AOUDA_DATAPATH`, `AOUDA_DATA_PATH` (alias) |
 | `--bind` | `Aouda:Bind` | `AOUDA_BIND` |
 | `--port` | `Aouda:Port` | `AOUDA_PORT` |
 | `--role` | `Aouda:Role` | `AOUDA_ROLE` — removed, refused at start (`SETTING_REMOVED`) |
@@ -116,7 +116,7 @@ export AOUDA_REPLICASET__LISTENADDRESS=0.0.0.0
 export AOUDA_REPLICASET__TLS__CERTFILE=/etc/aouda/tls/node.crt
 export AOUDA_REPLICASET__TLS__PRIVATEKEYFILE=/etc/aouda/tls/node.key
 export AOUDA_REPLICASET__TLS__CAFILE=/etc/aouda/tls/ca.crt
-aouda start --data-dir /var/lib/aouda --bind 0.0.0.0:5000
+aouda start --data-path /var/lib/aouda --bind 0.0.0.0:5000
 ```
 
 The arbiter is an `aouda` server like the others: it votes and sends heartbeats, keeps its election state in its data directory, holds no data

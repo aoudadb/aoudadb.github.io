@@ -120,7 +120,7 @@ Scope boundaries:
 
 If you do nothing beyond starting local dev:
 
-- `aouda start` runs the foreground server (CLI flags `--port`, `--data-dir` override optional local `appsettings.json` — see [Server configuration](../guides/server-configuration.md)).
+- `aouda start` runs the foreground server (CLI flags `--port`, `--data-path` override optional local `appsettings.json` — see [Server configuration](../guides/server-configuration.md)).
 - App auth is enabled by **HTTP**: `POST /api/databases` with `{ "auth": { "enabled": true } }` or `kind: "auth"`. The response has no key. A principal and its key are declared, or minted on the principal. See [Access](../auth/index.md) (**BL-1464, 0.16.0**).
 - Password reset and invite emails require a **configured email provider** on the server (`Aouda:Auth:Email` — `console` for local dev, `sendgrid` for production) — see [auth/notifications.md](../auth/notifications.md).
 - HTTP database creation with `{ "auth": { "enabled": true } }`:
@@ -308,7 +308,7 @@ Primary evidence:
 | Setting | Type | Default | Allowed values | Where set | Notes |
 |---|---|---|---|---|---|
 | `Aouda:Port` | int | `5000` (code); `5433` typical install | positive | CLI `--port` / `AOUDA_PORT` / optional appsettings | CLI wins |
-| `Aouda:DataPath` | string | `./data` | path | CLI `--data-dir` / `AOUDA_DATAPATH` / optional appsettings | CLI wins |
+| `Aouda:DataPath` | string | `./data` | path | CLI `--data-path` / `AOUDA_DATAPATH` / optional appsettings | CLI wins |
 | `Aouda:Auth:Email:*` | — | null | SendGrid or `console` settings | `AOUDA_*` env / optional server appsettings | Password reset + invite OTP email |
 | `Aouda:Auth:Sms:*` | — | null | GatewayAPI settings | `AOUDA_*` env / optional server appsettings | MFA phone OTP SMS |
 | `TokenOptions.AccessTokenLifetime` | timespan | `15m` | positive | Auth engine options | Access JWT lifetime |

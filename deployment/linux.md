@@ -164,9 +164,9 @@ Group=aouda
 # hides the message telling you which.
 Restart=on-failure
 RestartSec=10
-# 78 is a start refused for its configuration: a restart fails the same way, so the unit
-# goes straight to `failed` and the first journal line names the setting.
-RestartPreventExitStatus=78
+# 78 is a start refused for its configuration, 64 a command line it does not read: a restart
+# fails the same way, so the unit goes straight to `failed` and the first journal line names which.
+RestartPreventExitStatus=78 64
 
 MemoryAccounting=yes
 MemoryMax=80%
@@ -251,7 +251,7 @@ same lock and refuse. The kernel releases the lock when the process exits, `kill
 delete. A replica-set member's data directory is also marked a member's in its `replication/election.state`:
 `aouda table backfill`, the embedded engine and a server started without its replica-set configuration refuse it even when it is
 stopped (`MEMBER_DATA_DIRECTORY_REFUSED`), because they would take a term no election granted; `aouda replication clear-member
---data-dir <dir>` clears the mark.
+--data-path <dir>` clears the mark.
 It protects a directory on a **local filesystem, between processes on one host**. On a mount without `flock` (some NFS, CIFS and
 FUSE mounts answer `ENOLCK` or `EOPNOTSUPP`) .NET treats the failure as success and the lock is silently not held; on NFS mounted
 `nolock`, or a CIFS share used from two hosts, it covers one host only; and `DOTNET_SYSTEM_IO_DISABLEFILELOCKING=1` turns it off.
@@ -412,13 +412,14 @@ mode instead, **BL-1462**); `DEV_ADMIN_REFUSED`; `CONFIGURATION_INVALID`; and
 [`aouda plan`](../guides/plan.md) runs the same checks before you deploy.
 
 The unit names `78` in `RestartPreventExitStatus=`, so a refused start goes to `failed` at once instead of being restarted five times;
+so does `64`, a command line `aouda start` does not read (an unknown or removed option, such as `--data-dir`) (**Freeze-1, next train**);
 `journalctl -u aouda` shows the findings. Fix the setting, then `systemctl reset-failed aouda` and `systemctl start aouda`. Any other
 failed start (a port already bound, a file that cannot be read, a disk error) exits `1` with its coded line, and the unit restarts it, up
 to five times in 300 s: the holder of a port may exit, a volume may be mounted, a permission may be fixed. A
 configuration the server cannot build with — a bind that is not an address, a port out of range, a `Logging:LogLevel` value that is not a
 level, a list where one value is expected, an OTLP endpoint that is not a URI — is a refusal (`78`) with the code `aouda plan` reports,
 and so is a `Server/databases.json` or `Server/pending_jobs.json` that is not what it is (`DATA_DIRECTORY_FILE_INVALID`): a restart cannot clear either. A unit
-written by an earlier `aouda service install` lacks the line: re-run the install, or add `RestartPreventExitStatus=78` under
+written by an earlier `aouda service install` lacks the line: re-run the install, or add `RestartPreventExitStatus=78 64` under
 `[Service]` and `systemctl daemon-reload`.
 
 ### Upgrading from an install made before `aouda service install`

@@ -313,7 +313,7 @@ Full examples are also under `examples/github-actions/schema-deploy-typescript.y
   Use `schema apply --dry-run` to get the same plan as apply without executing. Useful for “would this change anything?” checks.
 
 - **Validate in CI**  
-  Use `schema validate` in a job that should **fail** if the server has drifted from the schema file (e.g. someone changed the DB by hand). Exit code 0 = in sync, 1 = drift.
+  Use `schema validate` in a job that should **fail** if the server has drifted from the schema file (e.g. someone changed the DB by hand). Exit code 0 = in sync, 2 = drift, 1 = it could not check (**Freeze-1, next train**: drift was 1 and a failure 2; the [exit codes](../reference/cli.md#exit-codes-freeze-1-next-train) are one table).
 
 - **Check the file before anything is running**  
   `aouda plan --declaration aouda.json [--env prod]`, with `aouda.json` holding `{ "version": 1, "databases": { "app": { "kind": "data", "schema": "aouda.schema.json" } } }` (**BL-1463, 0.16.0**; in 0.14.0 the same was `--Aouda:Databases:app:Kind=data --Aouda:Databases:app:SchemaFile=aouda.schema.json --Aouda:Databases:app:SchemaEnvironment=prod`, which is refused now; [Declare a server in one file](declaration.md)), validates the file with no server and no data directory (**BL-1463, 0.14.0**; it replaced `aouda schema check`, **BL-1419, 0.12.0**); exit 0 valid, 1 invalid, and each problem names the file and a JSON pointer. It cannot see references between tables and columns, which `schema apply` refuses. See [Plan a declaration](plan.md).
@@ -334,6 +334,6 @@ Full examples are also under `examples/github-actions/schema-deploy-typescript.y
 | Apply to staging on merge | `schema apply` (staging server/database) |
 | Apply to prod on release | `schema apply` (prod server/database, optional `--env prod`) |
 | Check the file, no server needed | `aouda plan` (exit 1 if invalid; **BL-1463, 0.14.0**) |
-| Fail CI if server drifted | `schema validate` (exit 1 if drift) |
+| Fail CI if server drifted | `schema validate` (exit 2 if drift) |
 
 Copy and customize the workflows under `examples/github-actions/` and set the required secrets. For a quick start with schema files and local CLI usage, see [Schema Management Guide](schema-management.md).

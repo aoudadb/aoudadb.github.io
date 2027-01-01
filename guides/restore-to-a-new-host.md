@@ -77,7 +77,7 @@ aouda start --data-path /srv/aouda-new
 aouda backup list                                  # the sets the new server can see
 curl -s -X POST http://localhost:5000/api/databases/shop/query -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
      -d '{"database":"shop","from":{"table":"orders"},"group":{"aggregates":[{"fn":"count","as":"count"}]}}'   # a row count you know
-aouda db inspect --name shop
+aouda databases inspect --name shop
 ```
 
 The first open after an **exact** restore flushes the restored write buffers, so it takes longer than a normal start; a crash during it

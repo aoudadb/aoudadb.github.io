@@ -238,7 +238,7 @@ row type that is an array adds no column (a write adds none); a column the row t
 
 ### Reserved / not yet wired
 
-- .NET CLI `schema seed` command is still a stub even though server seed endpoint exists.
+- There is no `aouda schema seed` command (a stub that always failed was deleted, **Freeze-1, next train**); seed through the server endpoint over HTTP.
 - First-class branch/seed wrappers on `ISchemaOperations` are not present.
 - Dedicated "validate" HTTP endpoint is not present (CLI validate composes diff locally).
 
@@ -761,8 +761,8 @@ dotnet aouda schema apply --server http://localhost:5433 --database commerce --f
 |---|---|---|
 | C# SDK seed wrapper | Missing on `ISchemaOperations` | call HTTP directly or server tooling path |
 | C# SDK branch wrapper | Missing on `ISchemaOperations` | call branch HTTP endpoints directly |
-| HTTP validate endpoint | Missing | CLI `schema validate` performs diff and exits by drift |
-| .NET CLI `schema seed` | Stubbed | use seed endpoint via HTTP until CLI command is wired |
+| HTTP validate endpoint | Missing | CLI `schema validate` performs diff and exits `2` on drift |
+| .NET CLI `schema seed` | Not a command (**Freeze-1, next train**) | use the seed endpoint via HTTP |
 | PATCH fields for default/description/PK | Not on AlterColumnRequest | Declarative apply or Studio metadata/PK dialogs |
 
 ### C) Aouda.Schema.Contract NuGet facade
@@ -773,7 +773,7 @@ When you add `Aouda.Schema.Contract` to your project, you get:
 
 | Type | Namespace | Purpose |
 |---|---|---|
-| `SchemaDocument` | `Aouda.Engine.Schema.Models` | Root type for `aouda.schema.json`: `$schema`, `database`, `tables`, `settings`, `extends` |
+| `SchemaDocument` | `Aouda.Engine.Schema.Models` | Root type for `aouda.schema.json`: `$schema`, `version`, `database`, `tables`, `settings`, `extends` |
 | `ColumnDefinition` | `Aouda.Engine.Schema.Models` | Per-column: `type`, `primaryKey`, `autoIncrement`, `nullable`, `references`, `default`, `description` |
 | `PartitionKeyEntry` | `Aouda.Engine.Schema.Models` | Partition key entry: `column`, `function` |
 | `TablePolicyDto` | `Aouda.Engine.Schema.Models` | Table policy: `storageTemperature` |
@@ -963,6 +963,7 @@ describe the behaviour before that. A security member of the 0.14 access model i
 | Field | JSON key | Type | Required | Notes |
 |---|---|---|---|---|
 | `$schema` | `$schema` | `string` | No | JSON Schema URL for IDE validation. Use `"https://aouda.io/schema/v1.json"`. |
+| `version` | `version` | `integer` | No | (**Freeze-1, next train**) The version of the document format: `1`, the only one. Absent means `1`; any other value (`0`, `2`, `"1"`, `1.5`, `null`) is refused with `SCHEMA_VERSION_UNSUPPORTED` naming the value found. `aouda schema export` and `GET …/schema/export` write it after `$schema`. A later 1.x reads every version from `1` up. |
 | `database` | `database` | `string` | Yes (for diff/apply) | Target database name. Must match the `--database` / `AOUDA_DATABASE` value. |
 | `tables` | `tables` | `object` | No | Map of table name → `TableDefinition`. Omit tables to leave them untouched. |
 | `settings` | `settings` | `SchemaSettings` | No | Database-level settings. |
@@ -1452,7 +1453,7 @@ Expected result:
 - The declarative DDL lock covers only tables that schema apply created. A table HTTP DDL created and an apply later extended stays
   open to HTTP DDL.
 - No HTTP `/schema/validate` endpoint (validate is currently a CLI composition over diff).
-- .NET CLI `schema seed` remains stubbed while server `schema/seed` endpoint exists.
+- The .NET CLI has no `schema seed` command (**Freeze-1, next train**); the server `schema/seed` endpoint is the way.
 - C# high-level schema interface does not yet include seed and branch convenience wrappers.
 - IDENTITY seed configuration (starting value / increment knobs for the auto-increment counter) is not yet exposed; the counter recovers from `MAX(column) + 1` on first use, and (**BL-2198, next train**) never below an id it handed out before (ADR 0013, amended: an id is unique for the table's life; ids may have gaps). **Supplying explicit IDs** without a schema flip is available via identity-insert (BL-130 ordinary insert; BL-131 bulk-load) — do not confuse that with IDENTITY seed configuration.
 - Table `partitionKey` / `clusterColumns` / column `partitionFunction` evolution, non-PK `unique` constraints, declarative `PkUniquenessMode`, and a vector column's type or declaration changes remain out of scope (see engine `docs/BACKLOG.md` BL-148+ / P36 overview §12).
