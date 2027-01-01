@@ -85,7 +85,7 @@ Every refusal of this model has one body, whatever the status:
 | 403 | `AUTH_EMBARGO_UNSUPPORTED` | A surface that cannot honour `embargoSeconds`. | `none` |
 | 403 | `AUTH_TABLE_READ_ONLY` | A data route asked to write a table of an auth database, or to run a named mutation of one. Every caller, `admin` included. Also any write, named mutation or `manage` of `_settings`. | `none` |
 | 403 | `AUTH_TABLE_SECRET` | A data route asked to read a table of an auth database that holds a secret column, or to run a named query of one. Every caller. Also any read of `_settings`. | `none` |
-| 400 | `AUTH_PUBLIC_UNRESTRICTED` | A policy write would let `anonymous` or `signup` read a restricted table with no `where`, or would make `manage` public. | `add-where` `{ statement, exposes }`. `none` when the action is `manage`. |
+| 400 | `AUTH_PUBLIC_UNRESTRICTED` | A policy write would let `anonymous` or `signup` read a restricted table with no `where`, or through a named query that joins it, or would make `manage` public. | `add-where` `{ statement, exposes }`. `none` when the action is `manage`, and when the table is reached through a named query's join, which a `where` does not scope (**Freeze-1, next train**). |
 
 Other auth errors (sign-in, signup, MFA, rate limits) keep their own bodies. Signup closed is `403 AUTH_SIGNUP_DISABLED`.
 
