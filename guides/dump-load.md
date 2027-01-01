@@ -114,8 +114,9 @@ release refuses it), and load it with the new release's. What a load of an older
 
 - **A side-store `Vector` column** (0.19.x, 0.20.x: its vectors in a file of their own, keyed by a row key) is created as a `Float32[]`
   column with a `vector` declaration: `dimensions` as declared, `metric` from the distance (`Cosine` → `cosine`, `L2` → `l2`,
-  `DotProduct` → `dot`), `nullable` when it was declared so or when a row has no vector. Each vector goes into the row whose primary key
-  equals its row key — what the side store's row key named — and the table is verified against the rows with their vectors. The load
+  `DotProduct` → `dot`), and `nullable` (a row with no vector reads null, as it did). Each vector goes into the row whose primary key
+  equals its row key — what the side store's row key named — and the table is verified against the rows with their vectors. Every such
+  column of a loaded database is declared so, also in a table `--tables` leaves out. The load
   prints a `LOAD_VECTORS_CONVERTED` note per column, naming what the new column has no place for: the quantization, the IVF cells, the
   embedding model, and each vector's embedding-model version (counted by version). `load` holds one table's vectors in its own memory
   while that table loads (about the size of its vector files), where a table's rows are streamed.
