@@ -482,6 +482,11 @@ it is neither, and the sections were never separated. They are now.
    log: the per-table `HraCheckpoint` frame it used to write was read by nothing, and its frame type is retired. This horizon lets crash recovery **fast-forward** past already-flushed WAL
    — it never by itself authorizes **deletion**; deletion is always `MIN(all slots)` (previous
    point), a distinction that matters because it is easy to conflate the two.
+   (**Freeze-1, next train**) The `system` slot follows the checkpoint's redo start each time one is written; it used to move only
+   in a flush's tail, read while the flushed buffer was still held, so it trailed the checkpoint by one flush and a forced
+   checkpoint freed nothing. A table's floor — what its buffered rows still need — moves after every flush to the floor of the rows
+   the flush left (it moved only when a flush left the buffer empty with no write in flight), and a flush that moves it writes a
+   checkpoint.
 5. **Retention worker cycle** — (**WorkloadCore S16, 0.3.0**) on demand: when the log crosses 85 % of `MaxWalBytes`
    (`T26`), when an append is refused at 95 %, and after every checkpoint; it used to run every
    `RetentionCheckInterval` (5 minutes), which is gone. It computes the safe
