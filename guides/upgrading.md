@@ -269,6 +269,22 @@ What is new is that from this release on a **later** release can be rolled throu
 [compatibility policy](../clients/compatibility.md#replica-sets-one-member-at-a-time) promises it from one minor to the next, and each
 release's notes say in which order.
 
+## From 0.20 or 0.19 to this release: dump and load (**Freeze-1, next train**)
+
+A 0.20.x or 0.19.x data directory is refused at open (format 31), so the data crosses by dump and load, with **two CLIs**:
+
+1. On the old server, with its writers stopped, **the old release's own `aouda`**: `aouda dump --server <old> --key-env AOUDA_KEY --out
+   <dir>`. This release's `aouda` cannot read it: it names protocol 6, and the old server refuses it (`UNSUPPORTED_VERSION`).
+2. Keep the old data directory until the load has passed.
+3. Start this release on a new, empty data directory.
+4. **This release's `aouda`**: `aouda load --server <new> --key-env AOUDA_KEY --in <dir>`. It reads the dump of 0.20.x (`dump.json`
+   version 2) and of 0.19.x (version 1) as well as its own: a side-store `Vector` column becomes a `Float32[]` column with its vectors in
+   their rows (or the load is refused `LOAD_VECTORS_NOT_CONVERTED`, nothing written, when a vector has no single row), and a 0.19.x
+   dump's auto-increment marks are its highest ids ([which dumps a load reads](dump-load.md#which-dumps-a-load-reads)).
+
+**0.19.x to 0.20.x had no such way**, whatever 0.20.0's notes said: 0.20.x's `aouda load` refuses a 0.19.x dump (`DUMP_VERSION_REFUSED:
+found=1 expected=2`), and 0.20.x's `aouda dump` cannot read a 0.19.x server. A 0.19.x server's data goes straight to this release.
+
 ## Protocol version
 
 From 0.18.0 the protocol version is one number (`3` in 0.18.0, `4` from 0.19.0; **BL-1830**), and **an SDK and a server of different numbers do not
