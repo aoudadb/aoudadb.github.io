@@ -471,10 +471,11 @@ looks for it and `CLUSTER_RECORD_IGNORED` is no longer logged.)
 
 ## One build on every member
 
-Every member runs the same Aouda build. The election protocol, the stream protocol and the data directory's format are each checked:
-a peer of another version is refused by name (`ELECTION_PROTOCOL_REFUSED`, `STREAM_PROTOCOL_REFUSED found=… expected=…`) and a data
-directory of another format refuses the start (`DATA_DIRECTORY_FORMAT_REFUSED`). There is no rolling upgrade: upgrade every member
-together, and an existing data directory as [Upgrading](upgrading.md) says.
+The election protocol, the stream protocol and the data directory's format are each checked: a peer of another version is refused by
+name (`ELECTION_PROTOCOL_REFUSED`, `STREAM_PROTOCOL_REFUSED found=… expected=…`) and a data directory of another format refuses the start
+(`DATA_DIRECTORY_FORMAT_REFUSED`). **Before 1.0.0, every member runs the same build**: upgrade every member together, and an existing data
+directory as [Upgrading](upgrading.md) says. **From 1.0.0** a set moves to the next minor release one member at a time, by the version
+ranges below and the [compatibility policy](../clients/compatibility.md#replica-sets-one-member-at-a-time) (**Freeze-1, next train**).
 
 **Version ranges (Freeze-1, next train).** From this release a member names, for every number the two replication ports compare, the
 lowest and highest version it speaks: on the stream port (protocol 11) the stream protocol, the WAL segment header and the data-directory
@@ -487,8 +488,9 @@ ELECTION_PROTOCOL_REFUSED found=4 range=4-5 expected=3-3
 ```
 
 In this release every range holds one value, so the behaviour is still exact match: **upgrade every member together**. What changes is
-that a later release can tell this one which versions it speaks, so a release after it *can* be rolled through a set one member at a
-time — if its notes and the [compatibility policy](../clients/compatibility.md) say it is. A member of 0.20.x is refused at its first
+that a later release can tell this one which versions it speaks. From 1.0.0 each release's ranges include the previous minor's versions,
+and while two versions run the set works at the highest one every member speaks; each release's notes say whether it can be rolled and in
+which order ([compatibility policy](../clients/compatibility.md#replica-sets-one-member-at-a-time)). A member of 0.20.x is refused at its first
 message on either port: `STREAM_PROTOCOL_REFUSED found=10 expected=11-11` here (`found=11 expected=10` on the 0.20.x side), and
 `ELECTION_PROTOCOL_REFUSED found=2 expected=3-3`.
 
