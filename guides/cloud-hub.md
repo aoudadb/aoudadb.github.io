@@ -88,7 +88,7 @@ This gives fast startup with persistent-across-restarts behavior. For a fully ep
 
 | CLI Flag | Config Key | Environment Variable |
 |----------|-----------|---------------------|
-| `--data-path` | `Aouda:DataPath` | `AOUDA_DATAPATH`, `AOUDA_DATA_PATH` (alias) |
+| `--data-path` | `Aouda:DataPath` | `AOUDA_DATAPATH` |
 | `--bind` | `Aouda:Bind` | `AOUDA_BIND` |
 | `--port` | `Aouda:Port` | `AOUDA_PORT` |
 | `--role` | `Aouda:Role` | `AOUDA_ROLE` — removed, refused at start (`SETTING_REMOVED`) |
@@ -153,7 +153,8 @@ docker run -p 5000:5000 -v aouda-data:/data ghcr.io/aoudadb/aouda-server
 - Base: `mcr.microsoft.com/dotnet/aspnet:10.0-alpine` (**BL-739, 0.2.0**; `8.0-alpine` before)
 - Exposes port 5000
 - Data volume at `/data`
-- Environment variable `AOUDA_DATA_PATH=/data` set by default (alias for `AOUDA_DATAPATH` — see [Server configuration](server-configuration.md#21-environment-variable-naming-aouda_))
+- Environment variable `AOUDA_DATAPATH=/data` set by default (see [Server configuration](server-configuration.md#21-environment-variable-naming-aouda_)); `AOUDA_DATA_PATH` is not a setting (**Freeze-1, next train**)
+- The port is `AOUDA_PORT` (5000) and the bind address `AOUDA_BIND`: the image sets no `ASPNETCORE_URLS`, and a server with `ASPNETCORE_URLS`, `--urls`, `ASPNETCORE_HTTP_PORTS` or `ASPNETCORE_HTTPS_PORTS` set refuses to start (**BL-2212, Freeze-1, next train**)
 
 ### Studio Image
 
@@ -821,22 +822,22 @@ await client.Backup.SetScheduleAsync(schedule with { CronExpression = "0 2 * * *
 | Configuration | Behavior |
 |---|---|
 | Nothing set | Allows `https://hub.aouda.com` + `https://studio.aouda.com` |
-| `AOUDA_CORS_ORIGINS=...` | **Replaces** all defaults — must include every origin needed |
-| `AOUDA_STUDIO_ORIGIN=http://localhost:3000` | **Appends** one origin to defaults without replacing them |
+| `AOUDA_CORSORIGINS=...` | **Replaces** all defaults — must include every origin needed |
+| `AOUDA_STUDIOORIGIN=http://localhost:3000` | **Appends** one origin to defaults without replacing them |
 
 **Adding localhost to defaults (local Studio dev):**
 
 ```bash
-# Option A: append via AOUDA_STUDIO_ORIGIN (keeps studio.aouda.com + hub.aouda.com in defaults)
-AOUDA_STUDIO_ORIGIN=http://localhost:3000
+# Option A: append via AOUDA_STUDIOORIGIN (keeps studio.aouda.com + hub.aouda.com in defaults)
+AOUDA_STUDIOORIGIN=http://localhost:3000
 
-# Option B: full override via AOUDA_CORS_ORIGINS (must list every origin)
-AOUDA_CORS_ORIGINS=https://studio.aouda.com,https://hub.aouda.com,http://localhost:3000
+# Option B: full override via AOUDA_CORSORIGINS (must list every origin)
+AOUDA_CORSORIGINS=https://studio.aouda.com,https://hub.aouda.com,http://localhost:3000
 ```
 
 **Optional appsettings.json example (local dev — prefer env vars in production):**
 
-See [Server configuration](server-configuration.md) for precedence vs `AOUDA_CORS_ORIGINS`.
+See [Server configuration](server-configuration.md) for precedence vs `AOUDA_CORSORIGINS`.
 
 ```json
 {
@@ -846,7 +847,7 @@ See [Server configuration](server-configuration.md) for precedence vs `AOUDA_COR
 }
 ```
 
-**Important pitfall:** If `AOUDA_CORS_ORIGINS` / `Aouda:CorsOrigins` is set and omits `https://studio.aouda.com`, browsers at the hosted Studio (`studio.aouda.com`) cannot call your server — CORS preflight fails. Always include every browser origin you need in the override list.
+**Important pitfall:** If `AOUDA_CORSORIGINS` / `Aouda:CorsOrigins` is set and omits `https://studio.aouda.com`, browsers at the hosted Studio (`studio.aouda.com`) cannot call your server — CORS preflight fails. Always include every browser origin you need in the override list.
 
 ---
 
@@ -884,7 +885,7 @@ See [Server configuration](server-configuration.md) for precedence vs `AOUDA_COR
 | P16 Epic E | Helm chart, probes, Studio Helm, K8s docs, witness in Helm | `docs/tasks/P16/P16-SE1-Helm-Chart-And-Probes.md`, `P16-SE2-Helm-Studio-Docs-And-Witness.md` |
 | P16 Epic F | Control plane, CRD, operator, K8s provisioner (a preview; managed cloud is not available, §7) | `aouda-hub/docs/tasks/P16-SF1-Control-Plane-Service.md`, `P16-SF2-CRD-And-Operator.md`, `P16-SF3-Provider-Studio-Backup-And-Upgrade.md` |
 | Hub-1 | Hub on the principals model (ADR 0078): sign-up and MFA on Hub's own server, organisations, a registry of addresses and audiences with no secret, an OIDC issuer for identity tokens, `signup.oidc`, Studio's Hub mode, the compose profile | `aouda/docs/tasks/Hub-1/` (`H03`–`H08`), `aouda-hub/deploy/hub/` |
-| P34 | CORS updated (`studio.aouda.com` in defaults, localhost removed), `AOUDA_STUDIO_ORIGIN` config key, `GET /_studio/config` endpoint, Aouda.Setup cross-platform installer, Vercel deploy config | `aouda/docs/tasks/P34/P34-COMPLETION.md` |
+| P34 | CORS updated (`studio.aouda.com` in defaults, localhost removed), `AOUDA_STUDIOORIGIN` config key, `GET /_studio/config` endpoint, Aouda.Setup cross-platform installer, Vercel deploy config | `aouda/docs/tasks/P34/P34-COMPLETION.md` |
 
 ---
 

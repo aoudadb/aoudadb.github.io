@@ -584,7 +584,7 @@ Configuration precedence and behavior notes:
 
 - CLI mappings available for core server settings:
   - `--data-path`, `--port`, `--max-memory`, `--max-hot-bytes`, `--max-cache-bytes`
-  - short aliases include `-d`, `-p`, `-m`
+  - short aliases: `-p` (port) and `-m` (memory); `-d` and `-t` are not start switches (`-t` is `--token` on every other command; **Freeze-1, next train**)
 - Startup validation rejects invalid server/database/archive settings (`AoudaServerOptionsValidator`).
 - Dynamic vs restart-required:
   - `DatabasesController.CreateDatabase` can add DBs dynamically.

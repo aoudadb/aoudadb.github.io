@@ -77,9 +77,12 @@ All server settings exposed through `AoudaServerOptions` can be set with environ
 | Environment variable | Config key | Notes |
 | --- | --- | --- |
 | `AOUDA_PORT` | `Aouda:Port` | |
-| `AOUDA_DATAPATH` | `Aouda:DataPath` | **Canonical** name in server docs |
-| `AOUDA_DATA_PATH` | `Aouda:DataPath` | **Alias** — used by Docker, Kubernetes, and embedded client |
+| `AOUDA_DATAPATH` | `Aouda:DataPath` | The one name: the image sets it, and the embedded client reads it too. `AOUDA_DATA_PATH` is not a setting — it maps to a key nothing reads (**Freeze-1, next train**) |
 | `AOUDA_BIND` | `Aouda:Bind` | e.g. `0.0.0.0:5433` |
+| `AOUDA_CORSORIGINS` | `Aouda:CorsOrigins` | Replaces the default CORS origin list; comma-separated (**Freeze-1, next train**: was also read as `AOUDA_CORS_ORIGINS`) |
+| `AOUDA_STUDIOORIGIN` | `Aouda:StudioOrigin` | Appends one origin to the defaults (was `AOUDA_STUDIO_ORIGIN`) |
+| `AOUDA_LISTENERS__DATAPLANE__CORSORIGINS` | `Aouda:Listeners:DataPlane:CorsOrigins` | The data-plane listener's origins (was `AOUDA_LISTENERS_DATAPLANE_CORSORIGINS`) |
+| `AOUDA_SCHEMA__INFERENCEMODE` | `Aouda:Schema:InferenceMode` | `Off`, `Inferred` or `Open` (was `AOUDA_SCHEMA_INFERENCE_MODE`) |
 | `AOUDA_MEMORY__MAXTOTALRAMBYTES` | `Aouda:Memory:MaxTotalRamBytes` | |
 | `AOUDA_MEMORY__MAXHOTBYTES` | `Aouda:Memory:MaxHotBytes` | |
 | `AOUDA_ARCHIVE__ENABLED` | `Aouda:Archive:Enabled` | |
@@ -96,7 +99,7 @@ All server settings exposed through `AoudaServerOptions` can be set with environ
 
 ```bash
 # Docker / Kubernetes — typical bootstrap
-AOUDA_DATA_PATH=/data          # alias; same as AOUDA_DATAPATH
+AOUDA_DATAPATH=/data
 AOUDA_PORT=5433
 
 # Nested settings — note double underscore between levels
@@ -104,16 +107,17 @@ AOUDA_MEMORY__MAXTOTALRAMBYTES=8589934592
 AOUDA_ARCHIVE__DESTINATION=s3://bucket/backups
 ```
 
+**One spelling per setting (**Freeze-1, next train**).** Every server setting has exactly the spelling above: `AOUDA_` and the key, `__` for a level. A variable that matches no setting is **ignored** — the server maps it to a key nothing reads and says nothing — so `AOUDA_DATA_PATH`, `AOUDA_CORS_ORIGINS`, `AOUDA_STUDIO_ORIGIN` and `AOUDA_SCHEMA_INFERENCE_MODE`, the second spellings earlier releases also read, now change nothing.
+
+**The host's own listen settings are refused.** The server listens where `Aouda:Port` (`AOUDA_PORT`, `--port`) and `Aouda:Bind` (`AOUDA_BIND`, `--bind`) say, and reads none of ASP.NET's. A start with `ASPNETCORE_URLS` (or `DOTNET_URLS`, or `--urls`), `ASPNETCORE_HTTP_PORTS` or `ASPNETCORE_HTTPS_PORTS` set to anything is refused with `CONFIGURATION_INVALID`, naming the setting and what replaces it (never its value) and exit `78`: before, the address it named was ignored and the server listened on port 5000 on every interface (BL-2212). An empty value is not a setting. An image built from an `aspnet` base image sets `ASPNETCORE_HTTP_PORTS=8080`: clear it (`ENV ASPNETCORE_HTTP_PORTS=`).
+
 ### Variables handled outside `AoudaServerOptions`
 
 Some `AOUDA_*` variables are read by **custom code**, not through the main options binder:
 
 | Variable | Purpose | Read by |
 | --- | --- | --- |
-| `AOUDA_CORS_ORIGINS` | Replace default CORS origin list | `ServerHostRunner` |
-| `AOUDA_STUDIO_ORIGIN` | Append one CORS origin to defaults | `ServerHostRunner` |
 | `AOUDA_DECLARATION` | Path of `aouda.json` (`Aouda:Declaration`). Unset: nothing is declared. Not a default path | the options binder |
-| `AOUDA_SCHEMA_INFERENCE_MODE` | Schema inference mode override | `SchemaOptionsEnvOverlay` |
 
 ### Variables for other components (not server config)
 
@@ -122,7 +126,7 @@ These use the `AOUDA_` prefix but are **not** `AoudaServerOptions`:
 | Variable | Component |
 | --- | --- |
 | `AOUDA_SERVER`, `AOUDA_URL`, `AOUDA_DATABASE`, `AOUDA_ENVIRONMENT` | `aouda` CLI |
-| `AOUDA_DATA_PATH`, `AOUDA_DATABASE` | Embedded client (`AoudaEmbedded`) — `AOUDA_DATA_PATH` is also accepted by the server as an alias |
+| `AOUDA_DATAPATH`, `AOUDA_DATABASE` | Embedded client (`AoudaEmbedded`) — `AOUDA_DATAPATH` is the server's variable too (**Freeze-1, next train**) |
 | `Hub__*` (the `Hub` section) | Aouda Hub's own configuration, not the server's ([Cloud and Hub §6.4](cloud-hub.md#64-hosting-hub)) |
 | `AOUDA_STUDIO_*` | Aouda Studio |
 | `AOUDA_TEST_*` | Integration tests only |
@@ -299,7 +303,7 @@ services:
     image: ghcr.io/aoudadb/aouda-server
     stop_grace_period: 130s
     environment:
-      AOUDA_DATA_PATH: /data
+      AOUDA_DATAPATH: /data
       AOUDA_SHUTDOWNTIMEOUT: "00:02:00"
 ```
 

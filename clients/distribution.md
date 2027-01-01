@@ -271,7 +271,7 @@ Primary proving tests:
 
 1. Caller invokes `AoudaEmbedded.OpenDatabaseAsync()` with no options.
 2. Method creates default `AoudaEmbeddedOptions`.
-3. `AoudaOptionsEnvOverlay` applies `AOUDA_DATABASE` and `AOUDA_DATA_PATH`.
+3. `AoudaOptionsEnvOverlay` applies `AOUDA_DATABASE` and `AOUDA_DATAPATH` (the server's spelling; `AOUDA_DATA_PATH` is not read, **Freeze-1, next train**).
 4. `AoudaEmbedded` maps to low-level `EmbeddedOptions` and calls `CreateAsync`.
 5. `CreateAsync` chooses temp path when no data path was provided and opens engine.
 6. Returned `IAoudaDatabase` gives stable in-process API surface.
@@ -322,7 +322,7 @@ This section includes both runtime distribution settings and package/build metad
 | `PackageReadmeFile` | string | varies | package-relative file | `.csproj` | Enables NuGet package README |
 | `PackAsTool` | bool | `true` only in CLI | true/false | `Aouda.Cli.csproj` | Marks package as dotnet global tool |
 | `ToolCommandName` | string | `aouda` | command name | `Aouda.Cli.csproj` | Runtime command exposed to users |
-| `AOUDA_DATA_PATH` | string | unset | path | env vars (embedded) | Drives embedded persistence path for no-args open |
+| `AOUDA_DATAPATH` | string | unset | path | env vars (embedded) | Drives embedded persistence path for no-args open (**Freeze-1, next train**: was `AOUDA_DATA_PATH`) |
 | `AOUDA_DATABASE` | string | `"default"` logical fallback | non-empty | env vars (embedded + CLI schema flows) | DB naming overlay |
 | `AOUDA_SERVER` / `AOUDA_URL` | string | unset | URL | CLI schema flows | Used by schema command context |
 | `aouda start --port` | int | `5000` | valid port | CLI args | Server listen port |

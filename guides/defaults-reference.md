@@ -350,7 +350,7 @@ Standard ASP.NET Core configuration — no Aouda-specific mechanism:
 
 ```bash
 # Everything at Information
-AOUDA__LOGGING__LOGLEVEL__DEFAULT=Information
+Logging__LogLevel__Default=Information
 
 # Or one category, which is usually what you want - restating the shipped levels beside it (below)
 Logging__LogLevel__Default=Warning
@@ -511,7 +511,7 @@ Who may change a table's shape is **the table's setting**, not a server mode: `d
 |---|---|---|---|
 | Table `schemaEvolution` | the database's | `declarative`, `inferred`, `open` | `declarative`: only `schema apply` changes the table; explicit DDL and a write naming an unknown column answer `409 SCHEMA_EVOLUTION_FORBIDDEN`. `inferred`: DDL allowed, and a write adds the columns it names (nullable). `open`: as `inferred`, and a write widens a column along the lossless promotions. Set at create (`POST …/tables`), changed by `PUT …/tables/{name}/options` with the setting alone (`manage`), adopted by `schema apply` from the file's table |
 | Database `schemaEvolution` | `declarative` | `declarative`, `inferred`, `open` | The setting a table created without one takes, written into the table at create (never looked up later). `POST /api/databases`, `databases.<name>.schemaEvolution` in the declaration, or an embedded host's database options |
-| `Aouda:Schema:InferenceMode` (`AOUDA_SCHEMA_INFERENCE_MODE`) | `Off` | `Off`, `Inferred`, `Open` | What an insert into a missing table does: `Off` answers `404 TABLE_NOT_FOUND`; `Inferred` and `Open` create the table from the insert with that setting. `On` and `Extend` are refused at start, naming these values |
+| `Aouda:Schema:InferenceMode` (`AOUDA_SCHEMA__INFERENCEMODE`) | `Off` | `Off`, `Inferred`, `Open` | What an insert into a missing table does: `Off` answers `404 TABLE_NOT_FOUND`; `Inferred` and `Open` create the table from the insert with that setting. `On` and `Extend` are refused at start, naming these values |
 | A write's `shape` | none | `{ "<column>": "<type>" }` | The types of the columns a write adds (`"Timestamp"`, `"Decimal(18,4)"`); a column it names without an entry is typed by its values. An entry for a column the table has is a `400` type mismatch |
 | C# `AutoReconcileSchema`, `ReconcilePolicy` | deleted | — | The C# client changes no table. `AutoCreateSchema` creates an `inferred` table; a typed insert sends its row type's `shape` for the columns the table lacks |
 
