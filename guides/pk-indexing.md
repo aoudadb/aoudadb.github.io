@@ -349,8 +349,8 @@ await engine.CreateTableAsync(
     "events",
     new[]
     {
-        ("id", DataType.Int64, EncoderPreference.Auto, false, 1, (int?)null, (int?)null, (PartitionFunction?)null),
-        ("v", DataType.String, EncoderPreference.Auto, false, (int?)null, (int?)null, (int?)null, (PartitionFunction?)null),
+        ("id", DataType.Int64, false, 1, (int?)null, (int?)null, (PartitionFunction?)null),
+        ("v", DataType.String, false, (int?)null, (int?)null, (int?)null, (PartitionFunction?)null),
     },
     pkUniqueness: PkUniquenessMode.Strict);
 

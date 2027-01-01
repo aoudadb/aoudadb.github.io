@@ -602,7 +602,7 @@ var engine = await AoudaEngine.OpenAsync(
 
 await engine.CreateTableAsync(
     "orders",
-    new[] { ("id", DataType.Int64, EncoderPreference.Auto, false) });
+    new[] { ("id", DataType.Int64, false) });
 ```
 
 Expected result: engine opens persistent layout with a WAL written through, and table is created under a table-id-based storage path (`tables/t{id}`).

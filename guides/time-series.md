@@ -376,9 +376,9 @@ var tableId = await engine.CreateTableAsync(
     "metrics",
     new[]
     {
-        ("sensor_id", DataType.String, EncoderPreference.Auto, false, (int?)null, 1, (int?)null, (PartitionFunction?)null),
-        ("ts", DataType.Timestamp, EncoderPreference.Auto, false, (int?)null, 2, 1, PartitionFunction.TruncateToDay),
-        ("value", DataType.Double, EncoderPreference.Auto, false, (int?)null, (int?)null, (int?)null, (PartitionFunction?)null)
+        ("sensor_id", DataType.String, false, (int?)null, 1, (int?)null, (PartitionFunction?)null),
+        ("ts", DataType.Timestamp, false, (int?)null, 2, 1, PartitionFunction.TruncateToDay),
+        ("value", DataType.Double, false, (int?)null, (int?)null, (int?)null, (PartitionFunction?)null)
     },
     partitionOptions: new PartitionOptions
     {

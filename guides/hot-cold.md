@@ -583,7 +583,7 @@ await engine.CreateTableAsync(
     "orders",
     new[]
     {
-        ("id", DataType.Int64, EncoderPreference.Auto, false)
+        ("id", DataType.Int64, false)
     },
     policy: new TablePolicy { StorageTemperature = StorageTemperaturePolicy.ColdPreferred });
 ```
