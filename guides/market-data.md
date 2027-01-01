@@ -896,8 +896,8 @@ hot admissions all at once; under a declared `HotOnly` none of it can be demoted
 
 🔎 **Ordinary tabular bulk loads write cold only** and always have. It is the *materialized query
 results* they feed that land hot, which is why the residency declaration is what matters here rather
-than a bulk-load setting. (Graph and vector bulk loads are a separate case — those now default to
-`Aouda:BulkLoad:Temperature: ColdDirect`.)
+than a bulk-load setting. (Edge-table bulk loads are a separate case — those now default to
+`Aouda:BulkLoad:Temperature: ColdDirect`. (**Freeze-1, next train**) A table with a vector column loads as any table.)
 
 ---
 

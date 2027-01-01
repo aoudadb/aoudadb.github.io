@@ -54,7 +54,7 @@ Operationally, this gives Aouda one ingest primitive that can be used by:
 - backfills,
 - CDC replay,
 - AI corpus loads,
-- graph/vector population workflows (via the same commit model).
+- graph population and embedding loads (an edge table, or a table with a [vector column](#vector-values), via the same commit model).
 
 Scope boundaries:
 - Bulk load optimizes the ingest path; it is not a replacement for normal row-level write APIs.
@@ -98,7 +98,7 @@ Scope boundaries:
 |---|---|---|
 | Engine `ReplicationMode`, `ForceSingleNodeReplicationBypass`, `WriteConcern`, `WriteConcernTimeout` | — | Removed. Every `strict` load writes its per-segment (`BulkSegmentCommitted`) and closing (`BulkLoadCommitted`) WAL frames and replicates with the log; a load's write concern is the server's `:commit` `writeConcern`, waited for as an ordinary write's. Over HTTP the old options are refused `400 BULK_LOAD_OPTION_REMOVED`. |
 | Engine `ConflictPolicy` | `Block` | Concurrent writes wait on bulk-load table lock instead of immediate failure. |
-| Engine `DeferIndexBuild` | `true` | Deferred CSC/quantization/PK reconcile work can continue after row-stream commit. |
+| Engine `DeferIndexBuild` | `true` | Deferred CSC mirror and PK reconcile work can continue after row-stream commit (**Freeze-1, next train**: no quantization: the RaBitQ encodings went with the vector side store). |
 | Engine `LockAcquisitionTimeout` | `30s` | How long a load waits for a table another load holds (`ConflictPolicy` `Block`). Embedded, the load then throws `TableLockedForBulkLoadException` (`TableName`, `ActiveJobId`, `Waited`) — under `FailFast` at once, with `Waited` zero; under `Block` it was a `TimeoutException`. Over HTTP it is `409 BULK_LOAD_TABLE_LOCKED`; no HTTP field sets the wait. |
 | Engine `BulkLoadResumeWindow` | `null` -> watchdog default `5m` | In-flight jobs are aborted by watchdog after window expiry. |
 | Server `Aouda:BulkLoad:MaxRowsPerAppend` | `100000` | Hard cap per `:append` call. |
@@ -504,18 +504,19 @@ const batch = ColumnBatch.of(
 
 ### Vector values {#vector-values}
 
-A [vector column](graph-vector.md)'s value is one JSON array of numbers per row in a JSON body (a null row holds no vector). **A vector
-the column cannot hold is refused at `:append`**, `400 INVALID_REQUEST`, naming the table, column, frame and row, as an
-[invalid array value](#array-columns) is: a component that is `NaN` or an infinity (a JSON number beyond the 32-bit float range), a null
-or non-numeric component, or a vector of another length than the column's dimensions. None of that frame's rows is applied, the frames
-before it stay, and the job stays open. An embedded `BulkLoadAsync` refuses the same rows before anything is written. Before, a
-non-finite component and a wrong length failed the job at `:commit` with `500 INTERNAL_ERROR`, and a null component was stored as `0`.
+(**Freeze-1, next train**) A vector is a `Float32[]` column with a
+[`vector` declaration](array-columns.md#a-vector-a-float32-column-with-a-vector-declaration), and a table that has one loads as any
+table: on the batch or ingest path, spilling when it must, its segments sorted by its cluster key. The column loads as any
+[array column](#array-columns): one JSON array of numbers per row in a JSON body (a `null` row holds no vector), or a `Float32[]` column
+(kind 9) in an ACB2 frame, refused at `:append` as an invalid array value is — a non-finite or null element, `400 INVALID_REQUEST`. On top
+of that, **a value the declaration does not admit is refused at `:append`**, the frame whole, naming the table, column, frame and row: one
+of another length than its `dimensions` is `400 VECTOR_DIMENSION_MISMATCH`, an all-zero value under `cosine` `400
+VECTOR_ZERO_UNDER_COSINE`. None of that frame's rows is applied, the frames before it stay, and the job stays open. An embedded
+`BulkLoadAsync` refuses the same rows before anything is written.
 
-```text
-400 INVALID_REQUEST
-Column 'Embed' of table 'docs', row 2 of frame 0: component 1 of the vector is +Infinity (a number beyond the float range); a vector's
-components are finite numbers. None of the frame's rows was applied.
-```
+The `Vector` column type and its load path are gone with the vector side store, and so are the `embeddingModelVersion` option and the
+progress's IVF and RaBitQ counters (ADR 0090 `D-6`). Before, a vector table's load wrote separate vector segments beside its rows,
+required `embeddingModelVersion`, and an ACB2 frame could not carry its column.
 
 ### Column batches (C#) (**Lead S13, 0.6.0**)
 
@@ -805,14 +806,13 @@ In `Aouda.Client`, `BulkLoadOptions.Durability` is a `BulkLoadDurability?` (`Str
   consistency token can read as covered without its rows (**BL-1162**): read an `os` load's rows on the primary.
 - **Refused at `:begin`**, `400 BULK_LOAD_INVALID_OPTIONS`, the message naming the level:
   - any other value — `unlogged` and `memory` are table and database levels, not a load's, and names are case-sensitive;
-  - `os` for a job of several tables, or for a table with vector columns, or an edge or vector table.
+  - `os` for a job of several tables, or for an edge table. (**Freeze-1, next train**) A table with a vector column is a tabular table and may load at `os`; it was refused.
 
   **`strict` is allowed in a database at `os`**: the load writes its frames through, and a
   `strict` acknowledgement syncs the WAL up to its position first, so a power loss keeps the load and every write acknowledged
-  before it, or neither — a prefix of what was acknowledged. A multi-table load, an edge-table load and a load into a table with
-  vector columns in an `os` database therefore **have a level they may use**: name `durability: "strict"` (omitted, they inherit
-  `os` and are refused, and the message ends "Name durability 'strict' to load …"). A bulk load of a table with vector columns
-  fails at every level for now (BL-1248).
+  before it, or neither — a prefix of what was acknowledged. A multi-table load and an edge-table load
+  in an `os` database therefore **have a level they may use**: name `durability: "strict"` (omitted, they inherit
+  `os` and are refused, and the message ends "Name durability 'strict' to load …").
 - **Reported:** `:begin` answers `durability`, the level the job will commit at (for a replayed completed job, the level it
   committed at); `:commit` always answers it, an `accepted` answer included; `GET {jobId}` and `:list` give each job's, omitted
   when it is unknown — an accepted job lost before its commit point.
@@ -1122,7 +1122,7 @@ Tests: `BulkLoadWatchdogLifecycleTests`, `BulkLoadListRouteTests` (`force-abort`
 | `BulkLoadOptions.WriteConcernTimeout` | `TimeSpan` | `5m` | positive duration | Client | **Has no effect today** (BL-2096, open). It is sent as `:commit`'s `writeConcernTimeoutMs`, which the server never reads: a load waits the write-concern timeout of its **table**, else of its **database** (`writeConcernTimeoutMs`, default `5000`, at least `100`), whatever the client asks. A client that needs a longer wait sets the table's or the database's timeout ([Write durability](write-durability.md)). |
 | `BulkLoadOptions.AdditionalTables` | list | `null` | table names | Engine/API/client | Enables multi-table atomic load. |
 | `BulkLoadOptions.DeferIndexBuild` | bool | `true` | `true/false` | Engine/API/client | Deferred work reported in progress DTO. |
-| `BulkLoadOptions.EmbeddingModelVersion` | string? | `null` | any non-empty string for vector tables | Engine/API/client | Required for vector-bearing tables: refused at `:begin` with `400 BULK_LOAD_INVALID_OPTIONS` when missing (it failed the job at its first `:append` and `:commit` before). |
+| ~~`BulkLoadOptions.EmbeddingModelVersion`~~ | — | — | — | — | (**Freeze-1, next train**) **Removed** everywhere — the engine's and the C# SDK's `BulkLoadOptions.EmbeddingModelVersion`, `@aouda/client`'s `embeddingModelVersion`, the CLI's `--embedding-model-version` — with the vector side store. A table with a vector column loads as any table. Over HTTP `options.embeddingModelVersion` is an unknown member, refused `400` at `:begin`. |
 | `BulkLoadOptions.MaxRowsPerSegment` | int? | `TargetRowsPerPage * 16` | positive int | Engine/API/client | Segment sizing knob. |
 | `BulkLoadOptions.ConflictPolicy` | enum | `Block` | `Block`, `FailFast` | Engine/API/client | What this load does when another load holds its table: wait for it (at most `LockAcquisitionTimeout`), or not at all. Either way a load that cannot have it is refused `409 BULK_LOAD_TABLE_LOCKED`, at its first `:append` or its commit. |
 | `BulkLoadOptions.Validation` / `options.validation` | `BulkLoadValidation` / string | `Coerce` / `"coerce"` | `Coerce`, `Strict` / `"coerce"`, `"strict"` | Engine/API/client / HTTP `:begin` options / CLI `--validation` | (**Lead S27a, 0.6.0**) What the load checks; see [A load's validation](#a-loads-validation-coerce-or-strict-lead-s27a-060). A load has no other key check. |
@@ -1130,7 +1130,7 @@ Tests: `BulkLoadWatchdogLifecycleTests`, `BulkLoadListRouteTests` (`force-abort`
 | `BulkLoadOptions.LockAcquisitionTimeout` | `TimeSpan` | `30s` | positive duration | Engine/API | Lock wait bound. |
 | `BulkLoadOptions.BulkLoadResumeWindow` | `TimeSpan?` | `null` (watchdog default) | positive duration | Engine/API | Per-job override for watchdog timeout. |
 | `BulkLoadOptions.IdentityInsert` | bool | `false` | `true/false` | Engine/API/client / HTTP `:begin` options | When `true`, identity-insert for the whole job (Bond `isAutoIncrementDisabled: true`). Counter floor applied only after successful commit. |
-| `BulkLoadOptions.Durability` / `options.durability` | `BulkLoadDurability?` / string | `null`: the database's level for a load (`os` in an `os` database, else `strict`) | `Strict`, `Os` / `"strict"`, `"os"` | Client / HTTP `:begin` options / CLI `--durability` | (**Lead S26c, 0.6.0**) The load's own level; see [A load's durability](#a-loads-durability-strict-or-os-lead-s26c-060). `os` for a multi-table job, a table with vector columns, or an edge or vector table, is refused `400 BULK_LOAD_INVALID_OPTIONS`; `strict` is allowed in an `os` database. |
+| `BulkLoadOptions.Durability` / `options.durability` | `BulkLoadDurability?` / string | `null`: the database's level for a load (`os` in an `os` database, else `strict`) | `Strict`, `Os` / `"strict"`, `"os"` | Client / HTTP `:begin` options / CLI `--durability` | (**Lead S26c, 0.6.0**) The load's own level; see [A load's durability](#a-loads-durability-strict-or-os-lead-s26c-060). `os` for a multi-table job or an edge table is refused `400 BULK_LOAD_INVALID_OPTIONS` (**Freeze-1, next train**: a table with a vector column no longer is); `strict` is allowed in an `os` database. |
 | `applyTransforms` / `preTransformed` | bool | unset | exactly one when the table has derived columns, checks, or transforms | HTTP `:begin` / client / CLI | Neither flag → `BULK_LOAD_TRANSFORM_INTENT_REQUIRED`. A table with a server-time column takes **only** `applyTransforms` (`preTransformed` → `BULK_LOAD_SERVER_TIME_REQUIRES_TRANSFORMS`), and an identity column is refused the same way (`preTransformed` → `400 BULK_LOAD_IDENTITY_REQUIRES_TRANSFORMS`) (**BL-1278, BL-1170, 0.9.0**). The whole job — every `:append` of the session — is stamped with **one** reading taken when the job starts (**NativeClients, 0.4.0**). See [Insert-time transforms](insert-transforms.md#bulk-load-is-loud) and [server-time stamps](insert-transforms.md#server-time-stamp-servertime). |
 | `Aouda:BulkLoad:MaxRowsPerAppend` | int | `100000` | `>0` | Server config | Per-append HTTP cap. |
 | `Aouda:BulkLoad:MaxQueuedAppendBytes` | long | `67108864` | `>0` | Server config | Byte bound on a job's queue of decoded rows, charged to the governor (**IngestAtSpeed S10, 0.1.40**). |
@@ -1466,7 +1466,7 @@ Both thresholds are configurable (`Aouda:BulkLoad:JobShapeWarnSegmentThreshold`,
 |---|---|---|
 | `403 AUTH_POLICY_DENIED` on `:begin`, `:append` or `:commit` (**BL-1031, 0.5.0; BL-1464, 0.16.0**) | The caller holds no `write` statement on `<db>/table/*` (the message names that), or none without a `where` on a table in the load (the message names the table) | Give the loading principal a `write` statement with no `where` on `<db>/table/*`, or a role that holds one (`writer`, `admin`); a statement on the loaded table alone is refused too. Ordinary inserts remain the write path of a principal whose statement has a `where`. |
 | "Bulk load is not supported for table '…' at durability 'memory'" (**Lead S26, 0.6.0**) | The table's durability level is `memory` (no data files) — `MemoryOnly` before | Load into a table at another level; a table cannot be altered to or from `memory` after it is created. |
-| `400 BULK_LOAD_INVALID_OPTIONS` on `:begin`, the message naming a durability level (**Lead S26c, 0.6.0**) | The level is not `strict` or `os` (lower case); or `os` for a multi-table job, a table with vector columns, or an edge or vector table | Send `strict` or `os`, or omit it. A multi-table load, or a load into an edge or vector table, needs `durability: "strict"` in an `os` database (omitted, it inherits `os`). |
+| `400 BULK_LOAD_INVALID_OPTIONS` on `:begin`, the message naming a durability level (**Lead S26c, 0.6.0**) | The level is not `strict` or `os` (lower case); or `os` for a multi-table job or an edge table (**Freeze-1, next train**: not for a table with a vector column any more) | Send `strict` or `os`, or omit it. A multi-table load, or a load into an edge table, needs `durability: "strict"` in an `os` database (omitted, it inherits `os`). |
 | `GET {jobId}` answers `lost` with `durability: "os"` (**Lead S26c, 0.6.0**) | The server lost power before it had synced the job; at the next open its files did not match its commit record, so it was dropped whole | Load it again with the same idempotency key: it no longer names a commit. |
 | `400 BULK_LOAD_OPTION_REMOVED` on `:begin` | The request names `replicationMode` or `forceSingleNodeReplicationBypass` | Remove the option. |
 | `400 BULK_LOAD_FRAMELESS_ON_REPLICATED_DATABASE` on `:begin` | An `os` load (named, or an `os` database's default) on a `Replicate` database of a replica-set member: it writes no WAL frame, so no replica would get its rows | Load at `durability: "strict"`. |

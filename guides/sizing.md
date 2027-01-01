@@ -214,8 +214,8 @@ correctly and more slowly. Sealing a hot segment to cold also no longer copies e
 load and a merge's key lookup keep a segment's decoded keys on those pages until they have added or looked them up, instead of copying
 them into managed arrays.
 
-**A segment writer's page buffers are on pages** (**MemExact, next train**): a cold merge, a bulk load's segment writes and an edge or
-vector flush buffer each fixed-width column's page — the one being built and, for a bulk load's writer, up to sixteen more queued for a
+**A segment writer's page buffers are on pages** (**MemExact, next train**): a cold merge, a bulk load's segment writes and an edge
+flush buffer each fixed-width column's page — the one being built and, for a bulk load's writer, up to sixteen more queued for a
 parallel write — on the database's account `segment-write` (`GET /api/server/memory/accounts`: `basis: pages`, `consumer:
 UnitWorkingMemory`): the values' bytes (up to 8,192 rows a page, 1 to 16 bytes a value) a column a page, exact, given back as each set of
 pages is written, and empty between writes. A text column's page buffer is its values' UTF-8 on the same account (**MemExact, next
@@ -223,9 +223,9 @@ train**: the bytes of the page's strings, at most a few bytes more a row for its
 while the page waits); what each page is encoded into before it is written to its file, a page copied whole from a source segment, the
 decoded sort key of a copied page and, when a column added since the rows were written is computed for them, the page's values the
 expression reads are pages there too (**MemExact, next train**), so a writer's account counts every byte it encodes, exact, and still
-holds nothing between writes. Only a vector column's page buffer is still an array of references (8 bytes a row of the page), and a bulk load's merge pass and bucket
-write budget for it; an array column's is its cells' encoded elements on the same account (**MemExact, next train**), no longer a reference
-to each cell kept alive while the page waits. An array column's encoder builds each page on the writer's `segment-write`
+holds nothing between writes. An array column's page buffer — a `Float32[]` vector's included — is its cells' encoded elements on the same
+account (**MemExact, next train**), no longer a reference to each cell kept alive while the page waits. (**Freeze-1, next train**) The `Vector` column, whose
+page buffer was still an array of references, is gone. An array column's encoder builds each page on the writer's `segment-write`
 pages too (**MemExact, next train**).
 
 **A backup's file hashes read through a page** (**MemExact, next train**): each file a backup hashes is read 1 MiB at a time into a page
@@ -252,14 +252,13 @@ them, by growing the grant. A page past that — an array column's elements, who
 pass the grant cannot cover is **narrowed**: it merges fewer inputs at a time, down to two, in more passes over disk (logged: *a
 spill-merge pass of N input(s) … does not fit the job's memory grant; narrowed to M input(s) a pass*). A two-input pass the grant still
 cannot cover runs one at a time for the load, its pages on `bulk.merge-read.short` under the database, counted as working memory; an array
-column's page the grant cannot grow by goes there too. Only a vector column's cells are budgeted as before (16 bytes a value a row of a
-page, an input).
+column's page the grant cannot grow by goes there too. (**Freeze-1, next train**) The `Vector` column, whose cells were budgeted apart, is gone.
 
 **Every page read is the cache's page or a page of an account** (**MemExact, next train**): a page the page cache does not keep — the
 cache is off, full of pages readers hold, or a scan larger than the cache has used its share — is read into a page of the account its
 reader names (a merge's `merge-read`, a key rebuild's `key-build`) or of the database's `page-read` (`GET /api/server/memory/accounts`:
 `basis: pages`, `consumer: UnitWorkingMemory`): a scan's pages, the deferred pass's, a type change's check, a column rewrite, a derived
-column's fill, a cold segment's promotion, a vector export, a nearest-neighbour search and the scrubber's check of each frame. Each is held
+column's fill, a cold segment's promotion and the scrubber's check of each frame (a `nearest` source is a scan). Each is held
 while its page is decoded (a scan's text page for its row group) and given back, and the account's idle room with it at the next memory
 sample; no read copies a page into memory the server's accounts do not see. A page larger than 2 MiB
 (a page of very long strings) is the one exception: it is read into memory of its own while it is read.
@@ -291,16 +290,15 @@ completes it gives the pages of the rows it wrote back, and a buffer the flush e
 during the flush: its pages go back within the governor's next sample, once the read has ended. A buffer
 restored at a restart from its shutdown snapshot is charged its pages, every column (it used to be charged nothing until its flush).
 
-**An edge or vector table's buffers are on pages** (**MemExact, next train**): the edges and vectors waiting to be flushed are pool pages of
+**An edge table's buffers are on pages** (**MemExact, next train**): the edges waiting to be flushed are pool pages of
 the same account (`write-buffer.<class>`, `category: HraAppend`), exact; the estimate that counted them (`GraphVectorBuffers` in
 `chargedByConsumer`, `graph_vector_buffers` in `aouda.memory.charged_bytes`' `consumer` label) is gone. An edge costs 24 bytes and its
-label's UTF-8, in chunks of 4,096 edges, so a small buffer holds about 116 KiB once it has an edge with a label. A vector costs 8 bytes for
-its key and 4 a dimension, in blocks of 16 rows doubling to 1,024. A query, a vector search or an export reads them where they lie and keeps
-the pages it reads until it ends. An edge or vector insert takes its pages after it is admitted and before it is logged, even past the
-account's room; only a pool or cgroup with no page left refuses them, and then the write has changed nothing, now or after a restart (a `503`
-to retry). A delete of a buffered edge takes pages for the chunks it rewrites by the same rule; a vector delete takes none. A vector flush
-reads its rows in place and keeps its working state — each row's IVF cell and the order of the cells (4 bytes a row each), a PQ column's
-codes — on the database's `segment-write` account, given back with the flush.
+label's UTF-8, in chunks of 4,096 edges, so a small buffer holds about 116 KiB once it has an edge with a label. A query reads them where
+they lie and keeps the pages it reads until it ends. An edge insert takes its pages after it is admitted and before it is logged, even past
+the account's room; only a pool or cgroup with no page left refuses them, and then the write has changed nothing, now or after a restart
+(a `503` to retry). A delete of a buffered edge takes pages for the chunks it rewrites by the same rule. (**Freeze-1, next train**) A
+vector is a `Float32[]` column of its row, buffered in the table's write buffer as any array column; the vector buffers, their flush and
+its working state are gone with the vector side store.
 
 **A write's own state is on pages** (**MemExact, next train**): while a plain insert (or an upsert's new rows) runs, what it holds of its
 own — its rows bound to the table's columns (each value in its stored form; a text column's distinct values as UTF-8, and a 4-byte code a
@@ -409,7 +407,7 @@ next part of the job and the next job): the steady load about 1.9 → 1.1 CPU-s 
 (**MemExact, next train**) A load's buffers are no longer kept between loads: each load's rows wait in pages of its own memory account,
 under its memory grant, counted exactly (the pages it holds, not an estimate per row) and given back when the load ends, whichever way
 it ends — nothing waits for the next job, and the memory report's `chargedByConsumer` has no `BulkLoadAccrual` key any more (nor
-`aouda.memory.charged_bytes` a `bulk_load_accrual` label). An edge table's and a vector-bearing table's loads buffer the same way: their
+`aouda.memory.charged_bytes` a `bulk_load_accrual` label). An edge table's loads buffer the same way (and, **Freeze-1, next train**, a table with a vector column is an ordinary table): their
 rows are no longer held as the request's own objects and counted by an estimate. A load that reaches its
 grant writes its largest buffer to disk (a spill run, merged at the commit) and goes on; a row too large to fit in the grant on its own is
 refused by name (`503 MEMORY_BUDGET_EXCEEDED`, with `Retry-After`). With the write
@@ -845,8 +843,9 @@ nothing reads it.
 
 ### Bulk loads into graph and vector tables
 
-`Aouda:BulkLoad:Temperature` now defaults to `ColdDirect`: an edge or vector bulk load writes cold
-only. Previously both built a hot segment for every segment written, without consulting the hot
+`Aouda:BulkLoad:Temperature` now defaults to `ColdDirect`: an edge-table bulk load writes cold
+only (**Freeze-1, next train**: a table with a vector column loads as any tabular table; its separate vector segments, which this setting also
+covered, are gone). Previously edge and vector loads built a hot segment for every segment written, without consulting the hot
 ceiling — one of the ways a large historical load could fill RAM. Set `HotAndCold` to restore the
 previous behaviour; the bytes are still checked against the ceiling. A load's hot copies take hot-tier memory
 from the moment each segment is written, not from the commit, and a load that fails gives them back

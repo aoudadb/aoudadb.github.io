@@ -282,7 +282,7 @@ From ADR intent and follow-up planning, not shipped as end-to-end behavior:
 - **`MemoryFilter`** — a JSON predicate that controls demotion *ordering*. Segments that provably cannot contain matching rows (via zone-map pruning) are demoted before segments that might match. A segment holding even one potential matching row is protected — no partial-segment hot/cold split.
   - Grammar: `{"and": [...]}` or `{"or": [...]}`, where each condition is `{"column": "<name>", "op": "<op>", "value": <scalar>}`.
   - Supported operators: `eq`, `ne`, `lt`, `lte`, `gt`, `gte`.
-  - Supported `DataType`s: `Int32`, `Int64`, `Byte`, `UInt16`, `UInt32`, `UInt64`, `Double`, `Float32`, `Decimal`, `Bool`, `String`, `Guid`. Filtering on `Int16`, `Timestamp`, `Date`, `Vector`, or `MdVector` columns is rejected at policy validation time.
+  - Supported `DataType`s: `Int32`, `Int64`, `Byte`, `UInt16`, `UInt32`, `UInt64`, `Double`, `Float32`, `Decimal`, `Bool`, `String`, `Guid`. Filtering on `Int16`, `Timestamp`, `Date` or array columns (a `Float32[]` vector included) is rejected at policy validation time. (**Freeze-1, next train**) `Vector` and `MdVector`, listed here before, are no types any more.
   - Not supported in v1: `LIKE`, `IN`, `IS NULL`, nested groups (file a new BL item if needed).
   - `null` (unset) is always valid and means "no filter" — no ordering change.
   - Validated at catalog write time (`SetTablePolicyAsync`/`CreateTableAsync`); invalid filters are rejected with a descriptive `MemoryFilterParseException` message before any catalog mutation.
@@ -863,7 +863,7 @@ For BL-058 troubleshooting, read `CompactionFloorSuppressed` together with adapt
 | Table policy update returns `400 InvalidRequest` | Invalid `storageTemperature` value or database mismatch between route/body | Use `Auto`, `HotOnly`, or `ColdPreferred`; ensure body `database` matches route |
 | Memory appears unbounded for one database | Missing per-db cap (`MaxMemoryShareBytes` unset) | Add per-db memory cap in config and restart |
 | `MemoryFilter` is configured but demotion order is unchanged | Table may not be under byte/row-cap pressure (no demotions occur when under budget regardless of filter); or `FilePageStore` was not supplied to the maintenance worker in embedded mode (falls back to `CreatedUtc` ordering); or column zone-map ranges don't allow ruling out any segment (all segments "might match") | Verify table has enough hot data to exceed its budget; check `MemoryFilterDemotionsPrioritized` counter; inspect `GetSegmentResidencyExplanation` for each candidate segment |
-| Policy update with `memoryFilter` returns `400` | Filter JSON is invalid; column name does not exist in table schema; operator is not in the v1 supported set (`eq`/`ne`/`lt`/`lte`/`gt`/`gte`); `DataType` not supported in v1 (`Int16`, `Timestamp`, `Date`, `Vector`, `MdVector`) | Read the error message — it names the bad column/operator; check table schema and use a supported operator |
+| Policy update with `memoryFilter` returns `400` | Filter JSON is invalid; column name does not exist in table schema; operator is not in the v1 supported set (`eq`/`ne`/`lt`/`lte`/`gt`/`gte`); `DataType` not supported in v1 (`Int16`, `Timestamp`, `Date`, an array type) | Read the error message — it names the bad column/operator; check table schema and use a supported operator |
 | `memoryRowCap` or a residency amount set to `0` or negative returns `400` | Validation at catalog write time rejects non-positive values | Use a value `> 0`; send `0` on update-policy only if you want to **clear** an existing cap (sentinel convention) |
 | Caps set on `HotOnly` or `ColdPreferred` table appear to do nothing | Fields persist and validate correctly, but enforcement in v1 applies only to `Auto`-policy tables | Switch to `Auto` policy to activate enforcement; file a new BL item if enforcement on other policies is needed (BL-126 tracks this) |
 | Base table `rowCount: 0` after partitioned historical bulk into `ColdPreferred`, while MQs have data | Pre-0.1.5 orphaned `_delta` (BL-146) | Fixed in **0.1.5**. On a pre-fix database run `AoudaEngine.SealOrphanedDeltaSegmentsAsync` **on a build that still has it, before upgrading** — the method is removed and `_delta` is no longer read (**ColumnarRead, 0.3.0**). Do not change table temperature. See [BL-146](#bl-146--coldpreferred-rowcount-0-after-partitioned-bulk) |
@@ -938,7 +938,7 @@ Last verification date (UTC): `2026-03-31`.
     - BL-126 — No validation/warning when `MemoryFilter`/`MemoryRowCap`/`Hot.Ceiling` are set on `HotOnly`/`ColdPreferred` tables (fields silently ignored at enforcement time in v1).
   - **Grammar limitations that are deliberate v1 scope cuts (not bugs):**
     - Operators not supported: `LIKE`, `IN`, `IS NULL`.
-    - Column types not supported: `Int16`, `Timestamp`, `Date`, `Vector`, `MdVector`.
+    - Column types not supported: `Int16`, `Timestamp`, `Date`, the array types.
     - No nested `groups` (flat `and`/`or` lists only).
     - No cross-table or database-wide budgets.
 - ADR 0011/0012 proposed surfaces:
