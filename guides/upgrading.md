@@ -6,7 +6,9 @@ parent: "Guides"
 
 # Upgrading and the data-directory format
 
-Aouda is 0.x and keeps **no backward compatibility** between releases. A data directory carries one **catalog format version**; a build that
+Aouda is 0.x and keeps **no backward compatibility** between releases. That ends at 1.0.0: from then on an upgrade within 1.x is in
+place, by the [1.x compatibility policy](../clients/compatibility.md#the-1x-compatibility-policy) (**Freeze-1, next train**); this page
+describes the 0.x releases and the crossing to 1.0. A data directory carries one **catalog format version**; a build that
 reads another version refuses the **whole directory** at start, older and newer alike, and there is no migration. This page lists every format
 bump and the exact line a build prints when it meets the previous one, so a deploy script or an operator can recognise it. Source: the Aouda
 repository's `docs/dev/Upgrade-Notes.md`.
@@ -240,8 +242,9 @@ before: stop every member, upgrade them all, start them.
 | A 0.20.x data directory or WAL | refused at open by format 31 ([the bumps](#the-bumps)) |
 | HTTP clients, both SDKs, Studio | nothing changes |
 
-What is new is that from this release on, a **later** release can be rolled through a set one member at a time, if its notes and the
-[compatibility policy](../clients/compatibility.md) say it is.
+What is new is that from this release on a **later** release can be rolled through a set one member at a time: from 1.0.0 the
+[compatibility policy](../clients/compatibility.md#replica-sets-one-member-at-a-time) promises it from one minor to the next, and each
+release's notes say in which order.
 
 ## Protocol version
 

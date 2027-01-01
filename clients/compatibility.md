@@ -1,12 +1,14 @@
 ---
-title: "SDK Compatibility"
+title: "Compatibility"
 nav_order: 4
 parent: "Clients"
 ---
 
-# SDK Compatibility Matrix
+# Compatibility: the 1.x policy, the protocol version and the release matrix
 
-Aouda ships multiple artifacts from separate repositories. They do **not** share a single version number. Use this matrix to pick compatible combinations.
+Aouda ships several artifacts from separate repositories, and they do **not** share one version number. This page says what stays
+compatible across releases — from 1.0.0 by [the 1.x compatibility policy](#the-1x-compatibility-policy), before it by [one
+rule](#the-protocol-version-one-rule) — and which releases went together.
 
 ---
 
@@ -14,12 +16,13 @@ Aouda ships multiple artifacts from separate repositories. They do **not** share
 
 | Artifact | Package / image | Repo | Version scheme |
 |----------|-----------------|------|----------------|
-| Aouda server | `ghcr.io/aoudadb/aouda-server` (Docker), `Aouda.Server` (binary) | `aouda` | Release train (not npm SemVer) |
+| Aouda server | `ghcr.io/aoudadb/aouda-server` (Docker), `Aouda.Server` (binary), the `aouda` CLI | `aouda` | Release train; from 1.0.0, `MAJOR.MINOR.PATCH` as [the policy](#what-each-release-may-change) defines them |
 | TypeScript client | `@aouda/client` (npm) | `aouda-client-ts` | SemVer |
-| .NET client | `Aouda.Client` (NuGet) | `aouda` | SemVer |
+| .NET client | `Aouda.Client` (NuGet), with `Aouda.Abstractions`, `Aouda.Embedded`, `Aouda.Testing` | `aouda` | SemVer |
 | Studio | `ghcr.io/aoudadb/aouda-studio` (Docker, private — `aouda/studio` was never published), hosted app | `aouda-studio` | App version |
 
-**Release order** when APIs change: server → SDKs → Studio → docs.
+**Release order** when APIs change: server → SDKs → Studio → docs. From 1.0.0 that is also the upgrade order: a newer server serves older
+clients, not the other way round.
 
 **Platforms**. The supported platform is **Linux** — the server image is `linux/amd64` + `linux/arm64`, the archives `linux-x64` and `linux-arm64` — and the Windows archives are built but **not supported for production** ([Deployment](../deployment/index.md#supported-platform)). The SDKs run wherever their runtime does: `@aouda/client` on Node and browsers, `Aouda.Client` on .NET 10; the statement is about where a server runs.
 
@@ -30,7 +33,102 @@ package built for `net10.0` does not restore into a `net8.0` project, so an appl
 
 ---
 
+## The 1.x compatibility policy
+
+(**Freeze-1, next train**.) **It starts at 1.0.0.** Until then every release is a clean cut and [the one
+rule](#the-protocol-version-one-rule) below holds. Release candidates (`1.0.0-rc.N`) carry the formats and contracts 1.0.0 intends to ship,
+but they are not covered: a defect found in an rc may still change a format, and the next rc's notes then say what an rc's data directory,
+backup or client gets.
+
+**An upgrade within 1.x is in place.** A newer 1.x server opens an older 1.x data directory and restores an older 1.x backup, with no
+`aouda dump` and `aouda load`. It serves every client protocol version from 1.0's up, so you upgrade the server first and the SDKs, the
+CLI and Studio when you choose. A replica set moves to the next minor one member at a time. A 1.x dump loads into any later 1.x. A patch
+release changes nothing you depend on, and nothing is removed before 2.0.
+
+### What each release may change
+
+| Release | What it may change |
+|---|---|
+| **Patch** `1.x.y` | Fixes only. No data format, protocol version, public SDK API, documented configuration key, CLI exit code or `--json` shape moves. You can go back to an earlier patch of the same minor |
+| **Minor** `1.x` | Additions, and format or protocol version moves that a newer build reads in place (below). Its notes say each move, and whether a replica set can be rolled |
+| **Major** `2.0` | The only release that removes a route, member, configuration key, API, protocol version or reader of an older format |
+
+### Your data: the directory, backups and dumps
+
+- **A newer 1.x build opens a data directory an older 1.x build wrote.** Either nothing it reads changed meaning, or it performs an
+  upgrade step itself at open and logs one line naming the old and new format version. `Aouda.Embedded` opens a directory the same way.
+- **A backup** taken by a 1.x build restores into a build of the same minor or any later 1.x, point-in-time restore included.
+- **A dump** written by any 1.x `aouda dump` loads with any later 1.x `aouda load` ([Dump and load](../guides/dump-load.md)).
+- **An older build never opens a newer directory**, backup or dump. It refuses it by version — `DATA_DIRECTORY_FORMAT_REFUSED:
+  found=<n> expected=<m> path=<p>` ([Upgrading](../guides/upgrading.md#detecting-a-refusal-data_directory_format_refused)) — and never reads it in
+  part. Going back to an earlier minor is not supported: take a [backup](../guides/backup.md) before a minor upgrade.
+
+### Clients: the protocol window
+
+- **A 1.x server serves every client protocol version from 1.0's up** — `6`, if no later rc moves it — and answers each **in that
+  version's shapes**: its bodies, its realtime messages, its value forms and its frame kinds. An SDK, a CLI or a Studio of an older 1.x
+  release keeps working against a newer server.
+- **What a newer version adds reaches you anyway.** A route, a request member or a query feature added later is served to a request that
+  names an older version too; only an existing answer's shape is held to the version you name.
+- **Frames.** A column kind, element kind, flag or frame kind outside 1.0's set is sent only to a request naming a version that defines
+  it; to an older one the column is answered as JSON, or refused `406` naming the column on the table export ([HTTP API: after
+  1.0](../reference/http-api.md)).
+- **No version named** (no `X-Aouda-Protocol-Version`, a realtime `auth` without `protocol_version`: `curl`, a probe, a script) is
+  answered **as 1.0's version**. A script written against 1.0 keeps working; name a version to read a later shape.
+- **A newer client against an older server is refused**, as today: `400 PROTOCOL_VERSION_UNSUPPORTED` (or the realtime `auth_error`),
+  and both SDKs end on it. So upgrade the **server first**.
+- **Error codes.** A code's meaning and HTTP status never change within 1.x, and a removed code's name is never reused. A minor may add a
+  code: handle a code you do not know by its HTTP status class. Message, `details` and `remedy` **text** may change in any release.
+
+### Replica sets: one member at a time
+
+From 1.0.0 every member names a version range on each replication port (already in this train: [Replication](../guides/replication.md#one-build-on-every-member)).
+
+- **A set moves from a 1.x release to the next minor, or any of its patches, one member at a time**, serving throughout. Each release's
+  ranges include the previous minor's versions.
+- **While two versions run, the set works at the highest version every member speaks**: no member writes what another cannot read, and
+  a feature that needs the newer version is refused by name until every member runs it.
+- **Across two minors or more**, upgrade minor by minor, or stop the set and upgrade every member at once (each member's directory then
+  opens in place). Each release's notes say whether it can be rolled, and in which order.
+
+### SDK APIs, configuration, the CLI and MCP
+
+- **SDKs** follow SemVer within 1.x: a minor adds, nothing public is removed or changed before 2.0. The public API is what each SDK's
+  checked-in API baseline lists; a type outside it (an internal one, a reserved query feature not yet built) is not API.
+- **Configuration**: a key [Defaults reference](../guides/defaults-reference.md) documents keeps its meaning within 1.x. A key whose
+  effect a later release removes is still accepted and logged once as inert; it never stops a start. A key the reference does not
+  document is not public.
+- **The CLI**: exit codes keep their meaning; every `--json` output names its version and only gains members; a later 1.x reads every
+  schema-document version from 1.0's up, so a declaration file does not expire at a minor. Commands and options are not removed before 2.0.
+- **MCP**: a tool's name, arguments and result shape are kept like a route's; a new tool or an optional argument is an addition.
+- **Numbers are never reused**: a type, tag, kind or error code's number or name that ever had a meaning keeps it or is retired for good.
+  A reserved feature stays refused by name until it is built.
+
+### What 1.x does not promise
+
+- Going back to an earlier **minor** (a patch, yes).
+- A **newer** SDK, CLI or Studio against an **older** server.
+- **Graph**: its routes, frames and types are experimental and may change in a minor ([Graph and vectors](../guides/graph-vector.md)).
+  So may anything the reference marks experimental.
+- **Text** (logs, messages, `remedy`, `--help`), **performance and timings**, **files inside the data directory** read by anything but
+  Aouda, **undocumented keys**, internal tables (the `__` prefix) and internal types.
+- Rolling a replica set across **two minors or more** in one step.
+- Anything **before 1.0.0**.
+
+### From 0.20 to 1.0
+
+Not in place. 1.0 moves every format and protocol once, as its baseline — data-directory format **31**, WAL segment header **5**, stream
+protocol **11**, election protocol **3**, client protocol **6** — so a 0.20.x data directory is refused at open, and a 0.20.x SDK, CLI or
+replica is refused by protocol version. Dump each database with **0.20.x's** `aouda dump` against the 0.20.x server, start 1.0 on a new,
+empty data directory, and load with **1.0's** `aouda load` ([Upgrading](../guides/upgrading.md), [Dump and load](../guides/dump-load.md)).
+Move the SDKs and Studio with the server.
+
+---
+
 ## The protocol version: one rule
+
+This is the rule **until 1.0.0**. From 1.0.0 a server keeps this one number and serves every version from 1.0's up ([clients: the
+protocol window](#clients-the-protocol-window)).
 
 A server speaks **one** protocol version, and so does every SDK release: `3` in 0.18.0, `4` in 0.19.0, `5` in 0.20.0 and 0.20.1, `6` from the next train (**Freeze-1, next train**: the wire moved after 0.20.1). It travels in the
 `X-Aouda-Protocol-Version` header of every HTTP and long-poll request and in the realtime `auth` message's `protocol_version`, and the
@@ -40,8 +138,8 @@ Version](../reference/http-api.md#protocol-version)).
 **An SDK and a server of different protocol versions do not talk.** The request is refused — `400 PROTOCOL_VERSION_UNSUPPORTED` on
 HTTP, `auth_error` of that code on the socket — and both SDKs end for good on it (`AoudaProtocolVersionException` in C#,
 `AoudaProtocolVersionError` in TypeScript): no retry, no reconnect, no fallback to long poll. An SDK also refuses a server whose
-`auth_ok` names another version, or none. **There is no window**: use the SDK release published with the server, and move the server,
-the SDKs and Studio's `@aouda/client` pin together. A request that names no version — `curl`, a probe — is served. The `aouda` CLI and the installer name their release's version (`4` in 0.19.0, `5` from the next train), so a
+`auth_ok` names another version, or none. **There is no window before 1.0.0**: use the SDK release published with the server, and move the server,
+the SDKs and Studio's `@aouda/client` pin together. A request that names no version — `curl`, a probe — is served. The `aouda` CLI and the installer name their release's version (`4` in 0.19.0, `5` in 0.20.x, `6` from the next train), so a
 CLI talks to a server of its own release: against another, a command prints the server's refusal and exits `1`.
 
 | Release | Protocol version | What a client of another release gets |
@@ -69,6 +167,9 @@ between two releases shares that one bump. The server's own build holds it to th
 description of every route, body and realtime message is compared with the one the last release recorded, and a change while the
 version is still the released one fails the server's tests — so a wire change cannot ship under an old number. Error codes are not part of
 that description: a new refusal code is not a protocol change.
+
+From 1.0.0 the number still moves this way. What changes is that a server keeps answering every older version from 1.0's
+([the protocol window](#clients-the-protocol-window)).
 
 ---
 
@@ -132,24 +233,17 @@ shipping breaking server, client, or Studio changes.
 
 ---
 
-## Pre-1.0 guidance
+## Before 1.0.0
 
-While `@aouda/client` is `0.x`:
+Until 1.0.0 Aouda keeps **no compatibility path** for older files, databases or clients (**0.4.0**): every release is a clean cut.
 
-- Pin **exact** versions in production (`"0.0.1"`, not `"^0.0.1"`).
-- Prefer **patch** releases for additive API while on the `0.0.x` line (`0.0.3` → `0.0.4`). A Changesets **minor** bump advances the middle digit (`0.0.3` → `0.1.0`).
-- Regenerate TypeScript schema types after server schema changes: `npx @aouda/client generate`.
-- **Nothing older is kept compatible** (**0.4.0**). Pre-1.0 the server keeps no compatibility path for older files,
-  databases or clients: upgrade the server, its replicas and the SDKs together, and restore older data from a backup taken by
-  the new build (or re-create it). In particular: the replication stream speaks **protocol v4 only** — a primary closes a
-  v1 / v2 / v3 handshake unanswered, so every node runs the same build; an application database accepts only access tokens
-  carrying its URL issuer (`{base}/api/databases/{db}`) — a token issued as `"aouda"` is `401`, while `"aouda"` remains
-  the issuer of the server auth database's own tokens; `GET /api/databases/{db}/tables` drops `rowCountIsExact`;
-  `Aouda.Client` treats a `415` on an insert frame as an error rather than re-sending JSON; and `Decimal(p,s)` is the only
-  decimal type (LoadSpeed S13) — a data directory with an undeclared `Decimal` column is refused at open, a `Decimal`
-  column or C# `decimal` property that does not declare its precision and scale is refused, and the column-batch frame's 128-bit
-  `Decimal` kind (6) is refused, so an older `Aouda.Client` or `@aouda/client` that sends it gets a `400` on that insert
-  (see [`Decimal(p,s)`](../guides/schema.md#decimalps-a-decimal-stored-as-a-scaled-integer-columnarcore-s13-020)).
+- Upgrade the server, its replicas, both SDKs and Studio **together** ([the one rule](#the-protocol-version-one-rule)).
+- A release that moves the data-directory format refuses an older directory at open, and a replica set runs one build. The data crosses by
+  the old release's `aouda dump` against its own server and the new release's `aouda load` ([Upgrading](../guides/upgrading.md)).
+- While `@aouda/client` is `0.x`, pin **exact** versions in production (`"0.x.y"`, not `"^0.x.y"`), and regenerate TypeScript schema
+  types after a server schema change: `npx @aouda/client generate`.
+
+What changes at 1.0.0 is [the 1.x compatibility policy](#the-1x-compatibility-policy).
 
 ---
 

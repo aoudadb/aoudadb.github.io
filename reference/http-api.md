@@ -2722,7 +2722,7 @@ a browser read `Retry-After` as `null` on every 429 / 503).
   A client branching on the response's `Content-Type` reads either.
 - On a write, a kind a server does not know is refused by number (an unknown kind, element kind or flag), as above: loud, never misread.
 - The version gates the kinds because it already moves with every wire change; there is no second version axis and no media-type parameter. A server
-  serving a version below its own is the compatibility policy's rule for 1.x ([Client compatibility](../clients/compatibility.md)): **today a server speaks
+  serving a version below its own is the compatibility policy's rule for 1.x ([the protocol window](../clients/compatibility.md#clients-the-protocol-window)): **today a server speaks
   one protocol version and refuses a request that names another** ([Protocol Version](#protocol-version)), so there is no kind outside the 1.0 set to send yet.
 
 `GET /admin/capabilities` lists `queryColumnBatch: true`.
