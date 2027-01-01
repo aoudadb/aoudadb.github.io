@@ -49,7 +49,7 @@ says what a backup holds, what a restore returns, what happens to retention, and
   at most another 5 seconds while the cut is taken, so a writer waits at most about 10 seconds. The hold grows with
   the buffered rows to capture; it has not been measured at production scale (BL-1642). A backup that cannot take or hold the fence in
   time fails with `BACKUP_FENCE_TIMEOUT` (HTTP 503); retry it, and if it keeps failing, look for a long write that holds a commit section.
-- **Rows in a write buffer are in the backup.** A row that was only in memory (the table's write buffer, or an edge or vector buffer)
+- **Rows in a write buffer are in the backup.** A row that was only in memory (the table's write buffer, or an edge table's edge buffer)
   at the cut is written into the backup, and a point-in-time restore replays the log **from the redo-start position**, an earlier position than
   the cut, so that row comes back too. Before this release a PITR dropped those rows.
 - **Branches** are backed up with their parent and come back with an exact restore (§5.3).
@@ -154,10 +154,10 @@ A point-in-time restore takes a backup, then replays the WAL to the **last commi
 instant** (`targetTime`).
 
 - **Commit boundaries.** The log carries the time each commit happened, nothing finer: a transaction, a bulk load, a schema change, or
-  an edge or vector write is each its own commit. A restore never lands in the middle of one, and a schema change is restored exactly
+  an edge write is each its own commit. A restore never lands in the middle of one, and a schema change is restored exactly
   when it was acknowledged at or before the target.
 - **Rows buffered at the backup come back** (§2), and so do the buffered rows of tables created after it.
-- **Tables created after the backup come back** through any route — REST, a table an insert inferred, an edge table or a vector column,
+- **Tables created after the backup come back** through any route — REST, a table an insert inferred, an edge table,
   schema apply, Embedded — with one row per key.
 - **Definitions are the target's**. A change to a materialized query (its create, its coalescing window, its
   drop), a named query or a named mutation (a create, a change, a freshness budget, a deprecation, a drop) is logged with the commit time
@@ -183,7 +183,7 @@ instant** (`targetTime`).
   identity wherever a flush, a merge or a bulk load puts it, and a delete or an update names its rows by it, so the restore applies it past
   any flush after the backup. (Before this train the restore was refused past the first delete or update of a row flushed, bulk-loaded or
   merged after the backup, `PITR_KEYLESS_DELETE_UNRESOLVED`; no server of this train sends that code.)
-- **Edge and vector writes** made after the target are not restored: each carries its own commit time, and the replay stops at the first
+- **Edge writes** made after the target are not restored: each carries its own commit time, and the replay stops at the first
   one past the target.
 - **A table that changed inside the window comes back as it was at the target**: a column added or made
   nullable, a primary-key change, a widened column type, a dropped column and a derived column each apply at their own place in the log,
@@ -491,7 +491,10 @@ place of `durabilityLevel`; a restore registers a database it did not know with 
 backup is refused `found=4`, because it holds no definition and its restore would leave every
 materialized query, named query and named mutation missing; a version-3 backup (`complete: false`) — a set taken before this release has no set
 record, so a restore answers `BACKUP_SET_INCOMPLETE` (409) — and there is no converter. Restore it with the build that took it, or take
-a new backup after upgrading; the first incremental backup after an upgrade is taken full. A data-directory format bump is crossed with
+a new backup after upgrading; the first incremental backup after an upgrade is taken full. (**Freeze-1, next train**) A manifest that names a file of
+type 11 — the vector side store's companion files (row keys, quantization codes, IVF centroids), retired with it — or of any type this
+build does not define, by name or by number, is refused, never restored as a file of no known kind; a vector is a column of its row,
+backed up in the table's own files. A data-directory format bump is crossed with
 `aouda dump` and `aouda load`: [Upgrading](upgrading.md). A backup from 0.2.x or earlier (format 1 or 2) is refused the same way.
 
 ## 12. Implementation notes

@@ -85,17 +85,19 @@ Exit statuses — `dump`: 0 complete, 1 refused or failed, 64 misuse, 69 the ser
 ## What a dump carries, and what it does not
 
 **Carried**: every data database with its options, its schema (tables, columns, materialized queries), and every table's rows —
-tabular tables, **edge tables** and **`Vector` columns**. Materialized queries are created on the target and rebuilt;
-`load` waits for them to be `Ready`. A `Vector` column is read through the [vector export](../reference/http-api.md#get-apidatabasesdbtablesnamevectorscolumnexport),
-which reads the sealed and the still-buffered vectors, each with the embedding-model version it was inserted with, and **flushes nothing**
-(before, it first flushed every edge and vector buffer of the database, and `load` flushed the target's
-between two versions of one partition). The server's declaration is exported beside the data (`declaration/`) with its notes.
+tabular tables and **edge tables**. Materialized queries are created on the target and rebuilt;
+`load` waits for them to be `Ready`. The server's declaration is exported beside the data (`declaration/`) with its notes.
 
-**Auto-increment counters** (**BL-2198, next train**): each `autoIncrement` column's high-water mark is in the dump (`dump.json` version 2,
-`autoIncrementHighWater` per table, read from [`GET …/tables/{name}/auto-increment`](../reference/http-api.md#get-apidatabasesdbtablesnameauto-increment)),
+**Vectors** (**Freeze-1, next train**): a vector is a `Float32[]` column with a `vector` declaration, so it is dumped as part of its row, in its table's
+frames, and its declaration travels with the table's schema; `load` loads it with the row. `dump.json` is **version 3**: it has no
+`vectors` member, and the dump writes no separate vector files. A dump of version 2 is refused, `DUMP_VERSION_REFUSED: found=2
+expected=3`: dump again with this release's `aouda`. (Before, a `Vector` column was read through the vector export into files of its own
+and loaded through the vector insert route; both are removed with the vector side store.)
+
+**Auto-increment counters** (**BL-2198, next train**): each `autoIncrement` column's high-water mark is in the dump (`autoIncrementHighWater` per table, read from [`GET …/tables/{name}/auto-increment`](../reference/http-api.md#get-apidatabasesdbtablesnameauto-increment)),
 and `load` raises the target's counter to it after the table's rows ([`POST …/auto-increment:raise`](../reference/http-api.md#post-apidatabasesdbtablesnameauto-incrementraise)).
 An id the source handed out is never handed out by the target — also one only an expired, deleted or truncated row, or a tee's copy, held
-before the dump. A dump of version 1 (no marks) is refused, `DUMP_VERSION_REFUSED: found=1 expected=2`: dump again with this release's
+before the dump. A dump of version 1 (no marks) is refused, `DUMP_VERSION_REFUSED: found=1 expected=3`: dump again with this release's
 `aouda`. Against a server older than this release (no such route) each mark is the highest id the dump holds, and the dump says so in a
 `DUMP_AUTOINCREMENT_FROM_ROWS` note: such a server's counter knew no more after a restart.
 
@@ -107,8 +109,6 @@ before the dump. A dump of version 1 (no marks) is refused, `DUMP_VERSION_REFUSE
 - **Runtime principals and roles** of an auth database are in the exported file but are never adopted by a declaration
   (`EXPORT_RUNTIME_NOT_ADOPTED`): start the new server from the dump's files, or delete the runtime objects and reload.
 - **Internal tables**, and the server's own state.
-- An **`MdVector`** column's values: its schema only. A **vector index** (IVF centroids) is trained again at the target's flushes, so with more than
-  one cell an approximate search can rank differently on the target while the vectors are equal.
 - **Edge tables and vector columns of a server at 0.16 or older** (data-directory format 19 and below; 0.17 carries both): that server
   cannot export them, and the dump is refused **whole**, not table by table.
   - A database that holds an **edge table** is refused (`DUMP_TABLE_UNSUPPORTED`, exit 1, the table named), `--tables` with its other
@@ -133,11 +133,9 @@ before the dump. A dump of version 1 (no marks) is refused, `DUMP_VERSION_REFUSE
 touches has rows), `LOAD_AUTH_DATABASE_MISSING` (a dumped database is linked to an auth database the target does not have: start the target
 with the dump's declaration first), `LOAD_VERIFY_FAILED` (a loaded table's count or digest differs — the table is named), `LOAD_MQ_NOT_READY`.
 A table with a **server-time or identity column** is loaded with its stamps as dumped: that needs the **server operator's** key
-(`LOAD_RESTORE_REQUIRES_OPERATOR`, exit 77, nothing written), and the audit log records `bulk_load_restore`. Tables with a `unique` or `references` column, edge tables and
-vector columns are **inserted, not bulk-loaded**, so they are not atomic: if a load of one fails part-way, truncate that table and load again.
-That holds for a table with a `Vector` column too: a truncate removes its vectors, sealed and buffered, so the second
-load finds the column empty and loads it. Before, a truncate left them, and the second load was refused `LOAD_TABLE_NOT_EMPTY`. A vector
-deleted on the source (`DeleteVectorAsync`) is not dumped, whether it was buffered or sealed.
+(`LOAD_RESTORE_REQUIRES_OPERATOR`, exit 77, nothing written), and the audit log records `bulk_load_restore`. Tables with a `unique` or `references` column and edge
+tables are **inserted, not bulk-loaded**, so they are not atomic: if a load of one fails part-way, truncate that table and load again.
+(**Freeze-1, next train**) A table with a vector column is bulk-loaded as any other table (it was inserted).
 Two such tables are refused with `LOAD_TABLE_UNSUPPORTED`, because the insert path would change what they hold: one that also has a server-time or
 identity column (refused before the first write; load the others with `--tables`), and one with a write-time computed column (refused when
 `load` reaches it, after the tables before it were loaded).

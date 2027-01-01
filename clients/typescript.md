@@ -1766,8 +1766,7 @@ handle.durability;   // 'os'
 
 `'os'` skips the fsync before the commit. After a power loss before the server has synced the job, the job is dropped whole and
 `GET .../bulk-load/{jobId}` reads `state: "lost"`, `errorCode: "BULK_LOAD_LOST"`: run the same `bulkLoad` again with the same
-`idempotencyKey`. `'os'` for a multi-table job, a table with vector columns, or an edge or
-vector table is refused `400 BULK_LOAD_INVALID_OPTIONS` — such a job in an `os` database names `durability: 'strict'`, which is allowed there. See [A load's durability](../guides/bulk-load.md#a-loads-durability-strict-or-os-lead-s26c-060).
+`idempotencyKey`. `'os'` for a multi-table job or an edge table (**Freeze-1, next train**: not a table with a vector column any more) is refused `400 BULK_LOAD_INVALID_OPTIONS` — such a job in an `os` database names `durability: 'strict'`, which is allowed there. See [A load's durability](../guides/bulk-load.md#a-loads-durability-strict-or-os-lead-s26c-060).
 
 ### Several jobs into one table (**Lead S18b, S22, 0.6.0**)
 
@@ -1881,8 +1880,8 @@ await client.table('events').delete(
 ```
 
 (**Horizon, 0.5.0**) A delete whose only condition is the table's first cluster column (a `Timestamp` or `Date`) `<` or `<=` a
-time — no `limit`, `orderBy` or `returning`, on a tabular table with no vector column that no foreign key references (an edge
-table takes the row path) — costs metadata, not rows: on a table with retention it raises the table's horizon (an
+time — no `limit`, `orderBy` or `returning`, on a tabular table that no foreign key references (an edge
+table takes the row path; (**Freeze-1, next train**) a table with a vector column no longer does) — costs metadata, not rows: on a table with retention it raises the table's horizon (an
 early expiry), on any other table it is one log record and whole segments retired. See
 [Retention — Deleting everything before a time](../guides/retention.md#deleting-everything-before-a-time).
 
@@ -2776,7 +2775,7 @@ reads it on a delay: queries return only rows at least N seconds old, and a subs
 age. Nothing changes in the calls you make. Two error codes are exported for it:
 
 - `AUTH_EMBARGO_UNSUPPORTED` — thrown as an `AoudaApiError` (`403`) by a read that cannot be cut by a row time: a materialized
-  result, graph traversal, vector search, and a named mutation whose `execute` statements are all embargoed. An embargo refuses no write
+  result, graph traversal, and a named mutation whose `execute` statements are all embargoed. An embargo refuses no write
   (**BL-1464, 0.16.0**): an insert needs a `write` statement, as always. Retrying with the same credential gets the same answer.
 - `SUBSCRIPTION_EMBARGO_RESET` — the server ended the subscription: it held back more changes than its limit, or the credential's
   embargo changed. The `Subscription` **resubscribes fresh by itself** (a new snapshot, no `resume_from`) and your `onSnapshot`

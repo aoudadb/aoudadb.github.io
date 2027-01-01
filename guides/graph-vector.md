@@ -8,11 +8,11 @@ parent: "Guides"
 
 Document status: Complete
 Primary owner: Engineering
-Last updated: 2026-05-19
+Last updated: 2027-01-01
 
-Coverage phases: P20, BL (Post20-S2)
-Primary task folders: `docs/tasks/P20/`, `docs/tasks/P20/BL-Post20-S2-Stage4-ADR-And-Roadmap.md`
-Primary ADRs: `docs/decisions/0027-columnar-native-graph-and-vector.md`, `docs/decisions/0031-stage4-frozen-tier.md`
+Coverage phases: P20, Freeze-1 (`V1`, `V2`, `V4`)
+Primary task folders: `docs/tasks/P20/`, `docs/tasks/Freeze-1/`
+Primary ADRs: `docs/decisions/0027-columnar-native-graph-and-vector.md` (edge tables), `docs/decisions/0090-vectors-before-1-0.md` (vectors)
 Related functionality docs: `docs/dev/Functionality-Storage-And-Persistence.md`, `docs/dev/Functionality-HotCold-And-Memory.md`, `docs/dev/Functionality-Write-Path-Durability.md`, `docs/dev/Functionality-Auth-And-Authorization.md`
 
 ---
@@ -27,31 +27,19 @@ If your question is "How do I store and query graph edges?", start with:
 If your question is "How do I do this over HTTP, from a language without the .NET engine?", start with:
 - §2.11 [REST endpoints](#rest-endpoints)
 
-(**Freeze-1, next train**) **To search vectors, use a `nearest` source in a query** ([guide](query.md#nearest-rows)): a `Float32[]` column with a `vector` declaration, searched by `/query`, the embedded engine and named queries, pre-filtered by the caller's row conditions and a `filter`. The `Vector` column and its `:nearest` route below are removed before 1.0.
-
-If your question is "How do I store embeddings and run nearest-neighbor search?", start with:
-- §2.7 Core concepts (vector column primitive)
-- §2.11 API coverage: `.NET` vector examples
-- §2.12 Scenario: Embed documents and query top-K
-
-If your question is "What is implemented vs missing?", jump to:
-- §2.4 Availability status
-- §2.5 Phase coverage matrix
-- §2.6 Capability coverage matrix
-
-If your question is "What do the reserved frozen-tier manifest fields mean?", jump to:
-- §2.4 Availability status — Reserved section
-- §2.10 Configuration reference — Stage-4 reservation fields
+If your question is "How do I store embeddings and run nearest-neighbour search?", start with:
+- [Vectors](#vectors) below: a `Float32[]` column with a `vector` declaration, searched by a `nearest` source in a query
+  ([Query — nearest rows](query.md#nearest-rows)).
 
 | If you need to know… | Go to section |
 |---|---|
+| How vectors are stored and searched | [Vectors](#vectors) |
 | Zero-config defaults | §2.3 |
-| What is shipped vs planned vs reserved | §2.4 |
+| What is shipped vs planned | §2.4 |
 | Phase-by-phase delivery history | §2.5 |
 | Comprehensive capability table | §2.6 |
 | Mental model and invariants | §2.7 |
 | Storage architecture and critical paths | §2.8 |
-| Why Aouda is different | §2.9 |
 | Config settings table | §2.10 |
 | Full API reference with examples | §2.11 |
 | Scenario playbooks | §2.12 |
@@ -59,6 +47,41 @@ If your question is "What do the reserved frozen-tier manifest fields mean?", ju
 | Troubleshooting | §2.14 |
 | Test coverage | §2.16 |
 | Known gaps and open backlog items | §2.18 |
+
+---
+
+## Vectors
+
+(**Freeze-1, next train**) **A vector is a column of its row.** An embedding is a `Float32[]` column with a `vector` declaration —
+`{ "type": "Float32[]", "vector": { "dimensions": 768, "metric": "cosine" } }`, `metric` one of `l2`, `cosine`, `dot` — declared in a
+schema document, `POST …/tables` or `POST …/tables/{name}/columns` ([Array columns](array-columns.md#a-vector-a-float32-column-with-a-vector-declaration),
+[HTTP reference](../reference/http-api.md#a-float32-columns-vector-declaration)).
+
+- **Written and read as every row**: the rows routes, a batch, an upsert, a named mutation, a realtime `stream_rows` frame and the
+  [bulk load](bulk-load.md#vector-values) (a JSON array per row, or a `Float32[]` column in an ACB2 frame). Every write refuses a value of
+  another length (`400 VECTOR_DIMENSION_MISMATCH`) and an all-zero value under `cosine` (`400 VECTOR_ZERO_UNDER_COSINE`); a `null` is a
+  row with no vector. A row's delete deletes its vector, a `TRUNCATE` removes every one, and a backup, a restore, a branch and
+  [dump and load](dump-load.md) carry it with its row.
+- **Searched by a `nearest` source in a query** —
+  `{"from": {"nearest": {"table", "column", "vector", "k"}}, ...}` on `POST /api/databases/{db}/query`, the embedded engine and
+  [named queries](named-queries.md); C# `Source.Nearest(...)`, TypeScript `nearest(...)`. It answers the `k` nearest rows with the
+  table's columns and a `distance` column. See [Query — nearest rows](query.md#nearest-rows) and the
+  [reference](../reference/http-api.md#nearest-sources).
+- **Pre-filtered by row conditions.** The caller's `read` statements and the source's `filter` decide the candidates before any distance
+  is computed, so a row-scoped reader gets `k` rows it may read whenever `k` candidates exist.
+- **Governed as any column.** Retention (`policy.retention`) and delete-before apply to a table with a vector column as to any table
+  ([Retention](retention.md)).
+
+**The side store is removed** (**Freeze-1, next train**; ADR 0090 `D-6`; no compatibility, pre-1.0). The `Vector` and `MdVector` column
+types, `VectorColumnConfig` / `MdVectorColumnConfig` (quantization — RaBitQ, PQ, SQ —, IVF cells, embedding model and version, Matryoshka
+dimensions, FDE), the engine's `InsertVectorsAsync` / `DeleteVectorAsync` / `NearestNeighborsAsync` and vector export, and the routes
+`POST …/tables/{name}:create-vector-column`, `POST …/tables/{name}/vectors/{column}`, `POST …/vectors/{column}:nearest` and
+`GET …/vectors/{column}:export` are deleted: the routes answer `404`, and the codes `VECTOR_EXPORT_UNSEALED`,
+`VECTOR_EXPORT_ROWS_RESTRICTED` and `VECTOR_COLUMN_UNSUPPORTED` are sent by nothing. A schema document's `mdVector` member, and a
+`vector` object's `distance`, `quantization`, `ivfCells`, `embeddingModel`, `embeddingModelVersion` and `matryoshkaDims`, are unknown members,
+refused. The bulk load's `embeddingModelVersion` option is gone (an unknown member of `:begin`'s `options`, refused `400`), and so are its
+progress's IVF and RaBitQ counters. A data directory that holds a `Vector` or `MdVector` column is refused by this release's build (the
+data-directory format moves: [Upgrading](upgrading.md)); a `dump.json` of version 2 is refused `DUMP_VERSION_REFUSED`.
 
 ---
 
@@ -70,19 +93,13 @@ AI applications require three data modalities — structured rows, graph relatio
 
 ### Operational outcome
 
-A single Aouda engine instance can store tabular fact rows, graph edge relationships, and dense vector embeddings in the same physical storage tree, served by the same WAL, replicated by the same replication substrate, and governed by the same policy (statements with row conditions). The unified retrieval pipeline (filter → ANN → graph expand → re-rank) runs inside one database.
+A single Aouda engine instance can store tabular fact rows, graph edge relationships, and dense vector embeddings in the same physical storage tree, served by the same WAL, replicated by the same replication substrate, and governed by the same policy (statements with row conditions). A vector is a column of its row ([Vectors](#vectors)); an edge table is a table whose rows are edges.
 
 ### Scope boundaries (Stage 1)
 
-Stage 1 (P20) delivers storage primitives and method-level query operators. It does not deliver:
+Stage 1 (P20) delivers the edge-table storage primitive and method-level traversal operators. It does not deliver:
 - SQL/PGQ graph query language (Stage 2)
-- The `Retrieve` hybrid pipeline operator (Stage 2)
-- Workload-adaptive HNSW index construction (Stage 3)
-- ACORN-1 filtered-HNSW for medium-selective filters (Stage 3)
-- Frozen object-storage tier runtime (Stage 4; catalog reservation fields are present)
 - Distributed graph traversal across replicas
-- Embedding generation on insert (caller must provide embeddings)
-- `MdVector` query path beyond storage (FDE companion column and MaxSim rerank land in Stage 2)
 
 ---
 
@@ -93,7 +110,7 @@ Stage 1 (P20) delivers storage primitives and method-level query operators. It d
 | Role | Where to start |
 |---|---|
 | App developer (graph) | §2.11 `.NET` edge examples → §2.12 Scenario 1 |
-| App developer (vector ANN) | §2.11 `.NET` vector examples → §2.12 Scenario 2 |
+| App developer (vector search) | [Vectors](#vectors) → [Query — nearest rows](query.md#nearest-rows) |
 | Operator (monitoring/troubleshooting) | §2.13 Observability → §2.14 Troubleshooting |
 | SDK maintainer | §2.8 Architecture → §2.8.1 Critical paths |
 | Engine contributor | §2.8.1 paths → §2.16 Test coverage → §2.17 Gaps |
@@ -104,12 +121,10 @@ Stage 1 (P20) delivers storage primitives and method-level query operators. It d
 |---|---|
 | Primary implementation record | `docs/tasks/P20-COMPLETION.md` |
 | Storage primitive ADR | `docs/decisions/0027-columnar-native-graph-and-vector.md` |
-| Frozen-tier reservation ADR | `docs/decisions/0031-stage4-frozen-tier.md` |
-| Stage-4 ADR and roadmap update | `docs/tasks/P20/BL-Post20-S2-Stage4-ADR-And-Roadmap.md` |
-| Core schema types | `src/Aouda.Engine.Core/Schema/VectorConfig.cs`, `src/Aouda.Engine.Core/Schema/Types.cs` |
+| Vectors ADR | `docs/decisions/0090-vectors-before-1-0.md` |
+| Core schema types | `src/Aouda.Engine.Core/Schema/TableKind.cs` (`TableKind`, `EdgeTableConfig`), `src/Aouda.Engine.Core/Schema/VectorDeclaration.cs` |
 | Engine API | `src/Aouda.Engine.Api/AoudaEngine.cs` |
 | Edge storage | `src/Aouda.Engine.Storage/Edge/`, `src/Aouda.Engine.Storage/Hra/EdgeHraBuffer.cs` |
-| Vector storage | `src/Aouda.Engine.Storage/Vector/`, `src/Aouda.Engine.Storage/Hra/VectorHraBuffer.cs` |
 | Query operators | `src/Aouda.Engine.Query/Operators/` |
 | Segment manifest | `src/Aouda.Engine.Storage/Manifest/SegmentManifest.cs` |
 
@@ -121,11 +136,6 @@ Stage 1 (P20) delivers storage primitives and method-level query operators. It d
 |---|---|---|
 | Edge table CSC mirror (`StoreCsc`) | `false` | Backward traversal (e.g. reverse `ShortestPath` with bidirectional BFS) requires `StoreCsc: true` at table creation. With `false`, `ShortestPath` uses unidirectional BFS. |
 | Edge table label (`EdgeLabel`) | `null` | No label filter on traversal operators; all edges in the table are considered one type. |
-| Vector quantization (`VectorQuantization`) | `None` (hot), `RaBitQ` when sealing cold | Hot segments store raw `float32`. Cold sealing applies RaBitQ by default when `Quantization` is set in `VectorColumnConfig`. Passing `None` in `VectorColumnConfig` stores raw floats in cold segments too. |
-| IVF cell count (`IvfCells` in `VectorColumnConfig`) | Caller-specified; no engine-side heuristic override | The engine uses exactly the value supplied. For small corpora (<10K vectors), `IvfCells = 1` (single cell, brute-force) is effective. For 1M+ vectors a common starting point is `sqrt(N)` cells. |
-| Distance metric (`VectorDistance`) | Caller-specified | No default; must be set explicitly in `VectorColumnConfig`. Cosine for normalized embeddings; L2 for Euclidean spaces; DotProduct for asymmetric models. A search answers, smaller nearer: `L2` the squared Euclidean distance, `Cosine` one minus the cosine similarity, `DotProduct` the **negative** inner product, so the largest inner product comes first (before, a `DotProduct` column was ranked, and its distances answered, by squared L2). |
-| Embedding model version on insert | `null` | Each vector keeps the version it was inserted with — before a flush, after it, after a crash, in an export — and a sealed segment holds vectors of one version, so its manifest names that one (`null`: none). (before, a buffer stamped the last version it had been given on every vector of its flush.) Specify `embeddingModelVersion` in `InsertVectorsAsync` to enable multi-model coexistence and future Drift-Adapter migration (Stage 2). |
-| MdVector FDE auto-derive (`Fde`) | `true` | The `MdVectorColumnConfig` property reserves a Fixed Dimensional Encoding companion column slot for Stage 2. No FDE is computed in Stage 1; the field is stored only. |
 | `PkUniqueness` on edge tables | `PkUniquenessMode.Strict` | An edge insert (`POST …/edges`, `InsertEdgesAsync`) checks no key, so on an edge table a primary key does not name one row, whatever the mode: a `DELETE`, `UPDATE`, upsert or batch on an edge table removes exactly the rows it matched (logged by row, as on a `Recent` / `BestEffort` table), never every row that shares a matched key (before, a keyed delete replayed after a crash also removed a copy of the key inserted after it). |
 
 ---
@@ -145,65 +155,25 @@ Stage 1 (P20) delivers storage primitives and method-level query operators. It d
 - `CreateEdgeTableAsync`, `InsertEdgesAsync`, `DeleteEdgeAsync` on `AoudaEngine`
 - Graph traversal operators: `TraverseAsync` (BFS k-hop reachability), `KHopNeighborhoodAsync` (BFS with hop distance), `ShortestPathAsync` (bidirectional BFS with CSC; unidirectional without). (**BL-813, 0.3.0**) Each call reads one consistent view of the edge table — its sealed segments with their deletions, and the edges still in the write buffer — so an edge is traversable as soon as `InsertEdgesAsync` returns, and an edge deleted is gone from the next call, whether or not it had been sealed. Before, the operators read sealed segments only: a buffered edge was not found and a delete of a sealed edge was not applied.
 - `DeleteEdgeAsync(src, dst)` removes **every** copy of the edge `(src, dst)`, whatever its label, sealed or buffered; an edge inserted again afterwards is a new edge. (**BL-813, 0.3.0**) `SELECT` / `COUNT` over an edge table see the buffered edges too. A generic `DELETE` / `UPDATE` (`DELETE …/rows`, `PATCH …/rows`, a batch, a named mutation) over an edge table reaches its buffered edges too, and a `TRUNCATE` removes them (before, a buffered edge was reported as not matched and stayed, and a `TRUNCATE` left every buffered edge): the statement first seals the table's edge buffers, then runs as it does on sealed edges. A seal that fails — a flush of the edge buffer failed; the server log names why — refuses the statement with nothing changed: `503 SERVICE_UNAVAILABLE` with **no** `Retry-After` (no wait is known to heal it; fix the cause and send the statement again). On a table at durability `memory` the buffered edges are edited in place, which takes a predicate only (no `limit`, order or `RETURNING` on a `DELETE`) and a `SET` of the source, destination or label only (no `SET` expression or `RETURNING` on an `UPDATE` that matches a buffered edge); a statement that asks for more is refused `400 INVALID_REQUEST` with a remedy, nothing changed.
+- **A new branch and the parent's buffers:** a branch create copies the parent's buffered rows (see
+  [`POST …/branches`](../reference/http-api.md#post-apidatabasesdbbranches)), an edge table's buffered edges and ordinary rows
+  included: the create seals every edge buffer into segments, as a backup does. A branch's generic `UPDATE` / `DELETE` and
+  `DeleteEdgeAsync` apply to the edges it inherited sealed (they failed).
+- **Branches (BL-923, 0.3.0):** a branch's edges survive a crash and a clean close. A branch's open replays its edge frames, and a branch flushes its edge buffers like the main database. Before, nothing flushed them — not even a clean close — so a branch's edges were lost on any restart.
+- A flush's segments reach the catalog in one journal record, all or none (**BL-601, 0.15.0**) — the segments of an edge flush. A failure the catalog provably did not record is undone and the rows are flushed again; one it may have recorded is completed and logged (a failed catalog journal write already stops the table's reads until the database is reopened).
+- Row conditions for edge traversal: the caller's `read` statements, as one `TableReadPolicy` (**BL-1464, 0.16.0**; ADR 0071)
 
-**Vector columns:**
-- `DataType.Vector` column type with `VectorColumnConfig` (`Dimensions`, `Distance`, `Quantization`, `IvfCells`, `EmbeddingModel`, `EmbeddingModelVersion`, `MatryoshkaDims`)
-- Vector WAL frames: `WalTag.VectorInsertV2`, `WalTag.VectorDelete`; replay produces `VectorHraBuffer` state. (**BL-923, 0.3.0**) Vectors still in the write buffer now survive a crash: before, the open never replayed vector frames and nothing kept the checkpoint from passing them, so every vector not yet flushed was lost. Each vector buffer holds the checkpoint below its oldest unflushed frame, and replay skips what a segment already holds. ⚠️ **Format change (clean cut):** the vector-insert frame is format 2 (`VectorInsertV2`, tag 69; it was `VectorInsert`, tag 50); a format-1 frame past the checkpoint is refused at open as for edges above. A vector segment's catalog entry now records its column (`vectorColumn`) — part of catalog format 6 (**RR-A2-4, 0.3.0**), so a directory an older build wrote is refused at open rather than read with the field absent.
-- **A new branch and the parent's buffers ** a branch create copies the parent's buffered rows (see
-  [`POST …/branches`](../reference/http-api.md#post-apidatabasesdbbranches)), an edge table's buffered edges and ordinary rows and
-  buffered vectors included: the create seals every edge and vector buffer into segments, as a backup does. A branch's generic
-  `UPDATE` / `DELETE` and `DeleteEdgeAsync` apply to the edges it inherited sealed (they failed), and its
-  vector search (embedded; a branch has no vector route over HTTP) finds the parent's vectors as they were at the create, and a vector
-  delete on the branch hides one in the branch only (it found none of the sealed ones).
-- **Branches (BL-923, 0.3.0):** a branch's edges and vectors survive a crash and a clean close. A branch's open replays its edge and vector frames, and a branch flushes its edge and vector buffers like the main database. Before, nothing flushed them — not even a clean close — so a branch's edges and vectors were lost on any restart, and its flushed vectors were not searched after a reopen.
-- `VectorHraBuffer` — in-memory hot write area; freeze-and-swap flush per IVF cell
-- `IvfCentroidStore` — persists IVF centroids trained by `KMeansHelper`
-- `VectorSegmentFlusher` — seals vectors per IVF cell; writes raw fp32 pages + `*.rabitq` / `*.pq` companion files
-- A flush's segments reach the catalog in one journal record, all or none (**BL-601, 0.15.0**) — the cells of a vector flush, and the segments of an edge flush. Before, each cell was catalogued by its own write; one that failed after the first left the others recording the whole batch's end, and a restart lost the uncatalogued cells' vectors. A failure the catalog provably did not record is undone and the rows are flushed again; one it may have recorded is completed and logged (a failed catalog journal write already stops the table's reads until the database is reopened).
-- Late-arriving vectors are flushed inline; the cell-aware `_delta/` merge is removed (**ColumnarRead, 0.3.0**)
-- `InsertVectorsAsync`, `DeleteVectorAsync` on `AoudaEngine`
-- ANN search operator: `NearestNeighborsAsync` (IVF-pruned brute-force scan, Stage 1)
-- Row conditions for vector search and edge traversal: the caller's `read` statements, as one `TableReadPolicy` (**BL-1464, 0.16.0**; ADR 0071)
-
-**MdVector storage:**
-- `DataType.MdVector` column type with `MdVectorColumnConfig` (`Dimensions`, `MaxTokens`, `Distance`, `Fde`)
-- `MdVectorColumnWriter` / `MdVectorColumnReader` — variable-length multi-vector column files (`col_{colId}_mdvec.bin`)
-- On-disk storage format for ColBERT/ColPali style multi-vector rows
-
-**Stage-4 frozen-tier catalog reservations (schema only; no Stage-4 runtime):**
-- `SegmentManifest` fields: `FrozenTierLayoutVersion` (default `0`), `HierarchicalSpfreshCentroids` (default `null`), `S3CompatibleHeader` (default `null`), `SelfDescribingMagic` (default `0`), `EmbeddingModelVersion`, `IvfCellId`, `QuantizationMethod`
-- Fields documented by ADR 0031; reserved so Stage-4 implementation (P23) can start without manifest rework
+**Vectors:** a `Float32[]` column with a `vector` declaration, searched by `nearest` — see [Vectors](#vectors) (**Freeze-1, next train**).
 
 ### Planned / proposed (committed in shape)
 
 | Planned capability | Stage | ADR / source |
 |---|---|---|
 | SQL/PGQ graph query language | Stage 2 | ADR 0027 (columnar) §Stage-2 |
-| `Retrieve` hybrid pipeline operator (filter → ANN → graph expand → re-rank) | Stage 2 | ADR 0027 (columnar) §Stage-2 |
-| `MdVector` FDE column auto-derivation and MaxSim rerank operator (MUVERA) | Stage 2 | ADR 0027 (columnar) §Stage-2 |
-| Drift-Adapter embedding model upgrade (sub-µs linear/MLP mapping) | Stage 2 | ADR 0027 (columnar) §Open-Question 7 |
-| Filtered ANN layer 2: pre-filter + brute-force for small post-prune sets | Stage 2 | ADR 0027 (columnar) §Filtered-ANN |
-| Workload-adaptive HNSW sub-index construction per IVF cell | Stage 3 | ADR 0027 (columnar) §Stage-3 |
-| ACORN-1 filtered-HNSW for medium-selective filters | Stage 3 | ADR 0027 (columnar) §Stage-3 |
-| Materialized retrieval queries (k-hop neighborhoods, top-K per query) | Stage 3 | ADR 0027 (columnar) §Stage-3; ADR 0015 |
+| Materialized retrieval queries (k-hop neighborhoods) | Stage 3 | ADR 0027 (columnar) §Stage-3; ADR 0015 |
 | Optional Cypher subset for ecosystem compatibility | Stage 3 | ADR 0027 (columnar) §Alternatives-G |
-| Frozen object-storage tier (hierarchical SPFresh centroids, S3-native segments) | Stage 4 | ADR 0031 |
 | GraphAr import/export format support | Backlog | BL-064 |
-| Iceberg-style bulk-load time travel for graph/vector segments | Backlog | BL-065 |
-
-### Reserved / not yet wired
-
-| Reserved surface | State | Where documented |
-|---|---|---|
-| `FrozenTierLayoutVersion` in `SegmentManifest` | Field exists, value `0`, no runtime behavior | ADR 0031 Decision-6; `src/Aouda.Engine.Storage/Manifest/SegmentManifest.cs` lines 71–83 |
-| `HierarchicalSpfreshCentroids` in `SegmentManifest` | Field exists, value `null`, no runtime behavior | ADR 0031 Decision-6 |
-| `S3CompatibleHeader` in `SegmentManifest` | Field exists, value `null`, no runtime behavior | ADR 0031 Decision-6 |
-| `SelfDescribingMagic` in `SegmentManifest` | Field exists, value `0` (not a frozen segment), magic constant not yet finalized for P23 | ADR 0031 Decision-6 |
-| `MdVectorColumnConfig.Fde` | Field stored; FDE column not computed until Stage 2 | ADR 0027 (columnar) §Decision: MdVector |
-| `MatryoshkaDims` in `VectorColumnConfig` | Field stored in catalog; tiered retrieval not yet implemented | ADR 0027 (columnar) §Decision: Vector |
-| MCP tool extensions: `aouda_traverse`, `aouda_search_vector`, `aouda_retrieve` | Not shipped; ADR 0017 intent | ADR 0027 (columnar) §Migration notes |
-| Embedded-mode MCP auth tools | Not shipped | ADR 0017 |
-| GPU-accelerated IVF centroid training | Out of scope; BSL engine | ADR 0027 (columnar) §What-not-decided |
+| Iceberg-style bulk-load time travel for graph segments | Backlog | BL-065 |
 
 ---
 
@@ -211,13 +181,11 @@ Stage 1 (P20) delivers storage primitives and method-level query operators. It d
 
 | Phase | Tasks / reports | Delivered capability | Undone / deferred | Backlog |
 |---|---|---|---|---|
-| P20 Epic A | `docs/tasks/P20/` P20-S1 | `TableKind.EdgeTable`, `DataType.Vector`/`MdVector`, `VectorColumnConfig`, `MdVectorColumnConfig`, `EdgeTableConfig`, catalog WAL framing, MCP tool name reservations, Stage-4 manifest stubs | — | — |
+| P20 Epic A | `docs/tasks/P20/` P20-S1 | `TableKind.EdgeTable`, `EdgeTableConfig`, catalog WAL framing | — | — |
 | P20 Epic B | `docs/tasks/P20/` P20-S2–S4 | Edge WAL/HRA (`EdgeHraBuffer`), `EdgeSegmentFlusher` (CSR), `CscMirrorWriter` (CSC), edge delta merge | CSC-based traversal acceleration limited by WAL replay coverage at Stage 1 | — |
-| P20 Epic C | `docs/tasks/P20/` P20-S5–S7 | Vector WAL/HRA (`VectorHraBuffer`), `IvfCentroidStore`, `VectorSegmentFlusher` (per-cell), RaBitQ/PQ encoders, vector delta merge, MdVector column format | FDE column derivation deferred to Stage 2 | BL-065 (time travel) |
-| P20 Epic D | `docs/tasks/P20/` P20-S8 | `TraverseOperator`, `KHopNeighborhoodOperator`, `ShortestPathOperator`, `NearestNeighborsOperator`; public `AoudaEngine` methods | SQL/PGQ, `Retrieve` pipeline, MaxSim rerank, HNSW deferred | BL-064 (GraphAr) |
+| P20 Epic D | `docs/tasks/P20/` P20-S8 | `TraverseOperator`, `KHopNeighborhoodOperator`, `ShortestPathOperator`; public `AoudaEngine` methods | SQL/PGQ deferred | BL-064 (GraphAr) |
 | P20 Epic E | `docs/tasks/P20/` P20-S9–S11 | `BulkLoadAsync` engine primitive; HTTP protocol (`:begin/:append/:commit/:abort/:status/list/force-abort`); C# and TS client surfaces; CLI bulk-load commands | Peer-to-peer segment fan-out, persistent bulk-load sessions across restart | BL-066, BL-067 |
-| BL-Post20-S2 | `docs/tasks/P20/BL-Post20-S2-Stage4-ADR-And-Roadmap.md` | ADR 0031 (frozen-tier skeleton), ROADMAP updated through P24 (BL-063, BL-062) | Stage-4 runtime deferred to P23 | — |
-| P24 | `docs/tasks/P24-COMPLETION.md` | ADR 0032 (cross-modal authorization): `AdraVectorAccessFilter` / `AdraEdgeAccessFilter` wired into `AoudaEngine`; `IQueryPermissionContext` plumbed through traversal and ANN operators | — | — |
+| Freeze-1 `V1`, `V2`, `V4` | `docs/tasks/Freeze-1/` | A vector is a `Float32[]` column with a `vector` declaration (`V1`), searched by a `nearest` source (`V2`); the P20 vector side store (Epic C) deleted (`V4`) | — | — |
 
 ---
 
@@ -225,47 +193,28 @@ Stage 1 (P20) delivers storage primitives and method-level query operators. It d
 
 | Capability | Implemented | Partial | Missing | Primary evidence | Notes |
 |---|---|---|---|---|---|
-| Edge table catalog kind (`TableKind.EdgeTable`) | Yes | — | — | `src/Aouda.Engine.Core/Schema/VectorConfig.cs`; P20-COMPLETION §2 #1 | — |
+| Edge table catalog kind (`TableKind.EdgeTable`) | Yes | — | — | `src/Aouda.Engine.Core/Schema/TableKind.cs`; P20-COMPLETION §2 #1 | — |
 | Edge WAL frames (insert/delete) | Yes | — | — | `src/Aouda.Engine.Wal/WalPayloads.cs`; P20-COMPLETION §4.1 | — |
 | Edge HRA buffer (`EdgeHraBuffer`) | Yes | — | — | `src/Aouda.Engine.Storage/Hra/EdgeHraBuffer.cs` | — |
 | Sealed CSR edge segments (`EdgeSegmentFlusher`) | Yes | — | — | `src/Aouda.Engine.Storage/Edge/EdgeSegmentFlusher.cs` | — |
 | CSC mirror segments (`CscMirrorWriter`) | Yes | — | — | `src/Aouda.Engine.Storage/Edge/CscMirrorWriter.cs` | Enabled by `EdgeTableConfig.StoreCsc = true` |
 | Edge delta merge (`_delta/`) | — | — | Yes | P20-COMPLETION §2 #4 | Removed with delta segments (**ColumnarRead, 0.3.0**) |
 | Edge partition routing by source key | Yes | — | — | `src/Aouda.Engine.Api/AoudaEngine.cs` `InsertEdgesAsync`; P20-COMPLETION §4.1 | — |
-| Vector column type (`DataType.Vector`) | Yes | — | — | `src/Aouda.Engine.Core/Schema/Types.cs`; P20-COMPLETION §2 #1 | — |
-| Vector WAL frames (insert/delete) | Yes | — | — | `src/Aouda.Engine.Wal/WalPayloads.cs`; P20-COMPLETION §4.1 | — |
-| Vector HRA buffer (`VectorHraBuffer`) | Yes | — | — | `src/Aouda.Engine.Storage/Hra/VectorHraBuffer.cs` | — |
-| IVF centroid persistence (`IvfCentroidStore`) | Yes | — | — | `src/Aouda.Engine.Storage/Vector/IvfCentroidStore.cs`; P20-COMPLETION §2 #5 | — |
-| Sealed vector segments per IVF cell (`VectorSegmentFlusher`) | Yes | — | — | `src/Aouda.Engine.Storage/Vector/VectorSegmentFlusher.cs` | — |
-| RaBitQ quantization companion (`*.rabitq`) | Yes | — | — | `src/Aouda.Engine.Storage/Vector/RaBitQEncoder.cs`; P20-COMPLETION §5.6 | — |
-| PQ quantization companion (`*.pq`) | Yes | — | — | `src/Aouda.Engine.Storage/Vector/PqEncoder.cs`; P20-COMPLETION §5.6 | — |
-| Vector delta merge (cell-aware) | — | — | Yes | P20-COMPLETION §2 #7 | Removed with delta segments (**ColumnarRead, 0.3.0**) |
-| MdVector column storage (`col_{colId}_mdvec.bin`) | Yes | — | — | `src/Aouda.Engine.Storage/Vector/MdVectorColumnWriter.cs`; P20-COMPLETION §2 #7 | — |
-| MdVector FDE auto-derivation | — | — | Yes | ADR 0027 (columnar) §Stage-2 | Stage 2 — `MdVectorColumnConfig.Fde` field stored only |
 | `TraverseAsync` operator (BFS k-hop) | Yes | — | — | `src/Aouda.Engine.Query/Operators/TraverseOperator.cs`; P20-COMPLETION §2 #8 | — |
 | `KHopNeighborhoodAsync` operator (BFS with hop distance) | Yes | — | — | `src/Aouda.Engine.Query/Operators/KHopNeighborhoodOperator.cs` | — |
 | `ShortestPathAsync` operator (bidirectional BFS w/ CSC) | Yes | — | — | `src/Aouda.Engine.Query/Operators/ShortestPathOperator.cs` | Bidirectional only when `StoreCsc: true` |
-| `NearestNeighborsAsync` (IVF-pruned brute-force) | Yes | — | — | `src/Aouda.Engine.Query/Operators/NearestNeighborsOperator.cs` | Stage 1: brute-force in IVF cells |
-| Workload-adaptive HNSW sub-index | — | — | Yes | ADR 0027 (columnar) §Stage-3 | Stage 3 |
 | SQL/PGQ graph query language | — | — | Yes | ADR 0027 (columnar) §Stage-2 | Stage 2 |
-| `Retrieve` hybrid pipeline | — | — | Yes | ADR 0027 (columnar) §Stage-2 | Stage 2 |
-| MaxSim rerank operator (MdVector) | — | — | Yes | ADR 0027 (columnar) §Stage-2 | Stage 2 |
-| Filtered ANN layer 1 (partition pruning) | Yes | — | — | `src/Aouda.Engine.Api/AoudaEngine.cs` `NearestNeighborsAsync` `partitionKey` param; ADR 0027 (columnar) §Filtered-ANN | Free; uses ADR 0009 partition machinery |
-| Filtered ANN layer 2 (pre-filter + brute-force) | — | — | Yes | ADR 0027 (columnar) §Stage-2 | Stage 2 |
-| Filtered ANN layer 3 (ACORN-1 + HNSW) | — | — | Yes | ADR 0027 (columnar) §Stage-3 | Stage 3 |
-| Row conditions for vectors/edges (`TableReadPolicy`) | Yes | — | — | `src/Aouda.Engine.Api/AoudaEngine.cs` (the overloads that take `TableReadPolicy`); ADR 0071 | The overloads without one are the embedded, no-policy path |
-| Stage-4 manifest reservation fields | Yes | — | — | `src/Aouda.Engine.Storage/Manifest/SegmentManifest.cs` lines 71–83; ADR 0031 | Schema only; no Stage-4 runtime |
-| Embedding model versioning per segment | Yes | — | — | `SegmentManifest.EmbeddingModelVersion`; `InsertVectorsAsync` `embeddingModelVersion` param | Enables multi-model coexistence and future Drift-Adapter |
-| Matryoshka dims metadata | Yes | — | — | `VectorColumnConfig.MatryoshkaDims`; `src/Aouda.Engine.Core/Schema/VectorConfig.cs` | Stored in catalog; tiered retrieval not yet implemented |
-| Embedded-mode parity (all Stage-1 primitives) | Yes | — | — | ADR 0022; `Aouda.Embedded` + `Aouda.Engine.Api` shared binary | No engine-binary divergence |
+| Row conditions for edges (`TableReadPolicy`) | Yes | — | — | `src/Aouda.Engine.Api/AoudaEngine.cs` (the overloads that take `TableReadPolicy`); ADR 0071 | The overloads without one are the embedded, no-policy path |
+| Vector column and `nearest` search | Yes | — | — | ADR 0090; [Vectors](#vectors) | (**Freeze-1, next train**) |
+| Embedded-mode parity (edge tables, vectors, bulk load) | Yes | — | — | ADR 0022; `Aouda.Embedded` + `Aouda.Engine.Api` shared binary | No engine-binary divergence |
 
 ---
 
 ## 2.7 Core concepts and mental model
 
-### 2.7.1 Three first-class storage primitives
+### 2.7.1 First-class storage primitives
 
-Aouda extends its columnar storage model with two new primitives alongside the existing tabular table:
+Aouda extends its columnar storage model with the edge table alongside the existing tabular table:
 
 **Tabular table** (`TableKind.Tabular`) — unchanged. Column-per-file, HRA, hot/cold, partitioning, WAL, MQ.
 
@@ -293,94 +242,36 @@ Aouda extends its columnar storage model with two new primitives alongside the e
   change is refused with nothing changed; retry it. A property **added** after an edge was stored reads as on a tabular table (the
   column's `default` at the change, else `null`).
 
-Vector columns (`DataType.Vector` / `DataType.MdVector`) are **column types**, not separate tables. They may appear on any tabular table:
-- `DataType.Vector` — fixed-dimension dense float vectors. Each insert batch is WAL-framed, buffered in a per-column `VectorHraBuffer`, and flushed per IVF cell. Cold sealing optionally writes RaBitQ or PQ companion files.
-- `DataType.MdVector` — variable-length multi-vector storage (ColBERT / ColPali style). Written to `col_{colId}_mdvec.bin`. The companion FDE column for MaxSim retrieval is deferred to Stage 2.
-- **An inserted vector is found by `NearestNeighborsAsync` as soon as the insert returns**. A search reads one
-  view of the column: its write buffers (every partition's, scored whole) and its sealed segments, each vector in exactly one of them — also
-  while a flush is sealing a batch, so a vector is never found twice or missed at a flush, and the answer is the same before the flush and
-  after it. A table at durability `memory` is never flushed; its vectors are searched from the buffer. Before, a search read sealed
-  segments only, and nothing flushed a vector buffer by time (it flushes at 100 000 buffered vectors, a clean close, a
-  [backup](backup.md)'s seal), so up to 99 999 acknowledged vectors were not found — and a `memory` table's never.
-- **Equal distances are ordered by row key**: of two vectors at the same distance the smaller row key comes first, and
-  at the `k`-th place the smaller key is kept, whatever segment or buffer each came from.
-- **A key inserted again is another copy.** Each copy is a candidate, buffered or sealed (two model versions on one key coexist, see
-  Scenario 3); a search can return a key more than once.
-- **A vector deleted and inserted again before a flush is the new copy only** (before, the re-insert undid the
-  delete and the deleted copy was found too). `DeleteVectorAsync` removes the buffered copies of the key at once, and waits for a flush of
-  that buffer that is running.
-- **A delete reaches every copy of the key in its partition, buffered and sealed**: a sealed copy is marked in
-  its segment's deletion mask, and a search and the export skip what a mask marks — live, after a restart, after a crash, after an exact
-  restore and after a point-in-time restore (a restore to before the delete finds the vector, to after it does not). A copy inserted again
-  after the delete is not touched, even once it is sealed. A copy of the key in **another partition** is not this delete's. On a branch, a
-  delete reaches the copies the branch sealed itself and leaves its parent's (the branch's search does not read its parent's sealed
-  vectors at all, BL-1799). Before, a delete reached only the copies still buffered: one flushed before it was found and exported for ever.
-- **`TRUNCATE` removes every vector of the table**, buffered, sealed and bulk-loaded — live, after a restart, a
-  crash and a point-in-time restore past it — and leaves a vector inserted after it. Its `rowsDeleted` counts the table's **rows** only, not
-  its vectors. Before, a truncate left every vector found and exported, and counted each sealed one as a row.
-- **A row whose vector is null holds no vector**: a bulk load leaves it out of the column's segments (its row
-  stays), so a search does not return it and the export does not hold it. Before, a bulk load stored it as a zero vector, which a search
-  returned (first, under `L2`, for a query at the origin).
-- **A row's `DELETE` does not delete its vector**: a vector is not a row (it may have none, §2.7.6), and only `DeleteVectorAsync` (or a
-  `TRUNCATE`) removes it.
-- **A vector column's segments are never merged**: the cold coalescer leaves every cell segment as it was sealed
-  (its deleted vectors stay in it, skipped), and merges the table's own segments as any table's. Before, it took the cells as candidates and
-  every pass failed (`Data type Vector not supported for K-way merge`), so the table's own small segments never merged either.
-- **The vector export flushes nothing**: `GET …/vectors/{column}:export` (what `aouda dump` reads) reads the same
-  view as a search — sealed and buffered vectors, each with its version — and waits for no flush. Before, it first flushed every edge
-  and vector buffer of the database, behind the flush pass, with no deadline: a reader cut every writer's segments, and while a backup
-  held the flushes an export waited.
-- **A flush that failed does not lose the buffer**. A graceful restart after an edge or vector flush
-  failed replays the WAL for those rows — the open is slower, nothing is lost; before, the clean-shutdown marker was written before the
-  last flush and a failed one lost the buffered edges or vectors. An edge or vector flush takes its segment ids from the catalog's allocator
-  like every other producer, so a flush can no longer mint an id another segment holds.
-- **A table query does not return vectors.** A vector column is read by `NearestNeighborsAsync` (and the graph operators), not by a query spec, which reads the table's own segments: there a vector column reads as **null in every row**. (**ColumnarRead, 0.3.0**) Before, a query that projected a vector column threw. A spec refuses an `orderBy` key of a vector type (`QUERY_EXPR_TYPE`) and an aggregate over one; a vector is also no join key.
+**A vector is a column**, not a primitive of its own (**Freeze-1, next train**): a `Float32[]` column with a `vector` declaration on any
+tabular table, stored, logged, flushed and read as every column of its row. See [Vectors](#vectors).
 
-**Key invariant:** Edge and vector storage reuse all existing engine primitives (column-per-file, HRA freeze-and-swap, WAL replay, hot/cold tiering, partition pruning, zone maps). They are not parallel subsystems.
+- **A flush that failed does not lose the buffer**. A graceful restart after an edge flush failed replays the WAL for those rows — the
+  open is slower, nothing is lost; before, the clean-shutdown marker was written before the last flush and a failed one lost the buffered
+  edges. An edge flush takes its segment ids from the catalog's allocator like every other producer, so a flush can no longer mint an id
+  another segment holds.
 
-### 2.7.2 IVF cell assignment and sealed vector segments
+**Key invariant:** Edge storage reuses all existing engine primitives (column-per-file, HRA freeze-and-swap, WAL replay, hot/cold tiering, partition pruning, zone maps). It is not a parallel subsystem.
 
-IVF (Inverted File Index) cells are realized as Aouda partitions over vector space. At flush time, `IvfCentroidStore` assigns each vector in the HRA buffer to its nearest centroid — by **squared L2, whatever the column's metric** (the centroids are trained the same way); a search then probes the cells whose centroids are nearest the query by the column's declared metric. IVF is approximate either way. `VectorSegmentFlusher` writes one sealed segment per IVF cell and embedding-model version, then writes optional companion quantization files (`*.rabitq`, `*.pq`) alongside the raw fp32 pages.
+### 2.7.2 HRA freeze-and-swap is the same for edges and rows
 
-The `IvfCellId` and `QuantizationMethod` fields in `SegmentManifest` identify which cell and what quantization a segment belongs to.
+`EdgeHraBuffer` uses the same freeze-and-swap mechanism as the tabular `HraTable` (ADR 0021): a live buffer is frozen (made immutable), a new empty buffer is swapped in, and the frozen snapshot is asynchronously flushed by `HraManager`. Writers never block on flush.
 
-**Key invariant:** `NearestNeighborsAsync` filters sealed segments by IVF cell (partition pruning, Filtered ANN layer 1) before brute-force distance computation; the buffered vectors, which have no cell yet, are all scored. A `partitionKey` argument further narrows the scan to one user-visible partition, buffered vectors included.
+### 2.7.3 Row conditions compose with graph queries
 
-### 2.7.3 HRA freeze-and-swap is the same for all three primitives
-
-`EdgeHraBuffer` and `VectorHraBuffer` use the same freeze-and-swap mechanism as the tabular `HraTable` (ADR 0021): a live buffer is frozen (made immutable), a new empty buffer is swapped in, and the frozen snapshot is asynchronously flushed by `HraManager`. Writers never block on flush.
-
-### 2.7.4 Embedding model version per segment
-
-`InsertVectorsAsync` accepts an optional `embeddingModelVersion` string. This is stored in the WAL frame and kept with each vector in `VectorHraBuffer`; at flush time `VectorSegmentFlusher` writes one segment per (IVF cell, version) and the version to its `SegmentManifest.EmbeddingModelVersion`. The catalog's `SegmentEntry.EmbeddingModelVersion` is **not** set for a vector flush: read the manifest. Multiple model versions can coexist on the same table. This is the Stage-1 groundwork for the Drift-Adapter model-upgrade path in Stage 2.
-
-### 2.7.5 Stage-4 reservation fields are inert in Stage 1
-
-`SegmentManifest` carries four fields reserved for the frozen object-storage tier (ADR 0031):
-- `FrozenTierLayoutVersion = 0` — "not a frozen segment"; Stage 4 will write `1` (or higher) at cold→frozen migration.
-- `HierarchicalSpfreshCentroids = null` — coarse centroid blob for hierarchical SPFresh beam search.
-- `S3CompatibleHeader = null` — self-describing frozen header blob for catalog-independent reads.
-- `SelfDescribingMagic = 0` — magic marker for frozen segment identification (exact constant finalized in P23).
-
-These fields are serialized by `ManifestSerializer.cs` for every manifest but have no runtime effect until Stage 4. Contributors **must not** repurpose them without a superseding ADR.
-
-### 2.7.6 Row conditions compose with graph/vector queries
-
-On the server, traversal (`edges:traverse`, `edges:khop`, `edges:shortest-path`) and `:nearest` need a `read` statement on the edge or vector
-table, and read only the rows its `where` admits (**BL-1464, 0.16.0**):
+On the server, traversal (`edges:traverse`, `edges:khop`, `edges:shortest-path`) needs a `read` statement on the edge table, and reads
+only the rows its `where` admits (**BL-1464, 0.16.0**):
 - The condition runs in the scan of every hop of a traversal: an edge it does not admit is not followed.
-- A vector search checks the candidates' rows. A condition that is exactly an `eq` / `in` of literals on the table's first partition-key
-  column scans those vector partitions only (no unpartitioned piece).
 - A condition that admits nothing (a missing attribute, a column the table lacks) returns an empty result without a read. No statement at
   all is `403 AUTH_POLICY_DENIED`.
 - The engine API's overloads without a `TableReadPolicy` are embedded mode, with no policy: every row.
-- An unconditional statement on a table other statements restrict writes one `unconditional_access` row (`operation` `graph` or `vector`, the
-  edge or vector table, once per request). (**BL-1289, 0.9.0**)
+- An unconditional statement on a table other statements restrict writes one `unconditional_access` row (`operation` `graph` for a
+  traversal, `edge-insert` for an edge insert; the edge table, once per request). (**BL-1289, 0.9.0**) (**Freeze-1, next train**: the
+  `vector` and `vector-insert` operations went with the vector routes; a `nearest` source is audited as any query.)
 - A caller whose only `read` statements on the table carry [`embargoSeconds`](../auth/authorization.md#embargo)
-  is refused `403 AUTH_EMBARGO_UNSUPPORTED`: traversal (`edges:traverse`, `edges:khop`, `edges:shortest-path`) on an embargoed edge table,
-  and `:nearest` on an embargoed vector table. These reads have no row time to cut by. (**BL-418, 0.9.0**)
+  is refused `403 AUTH_EMBARGO_UNSUPPORTED`: traversal (`edges:traverse`, `edges:khop`, `edges:shortest-path`) on an embargoed edge table.
+  These reads have no row time to cut by. (**BL-418, 0.9.0**)
 
-**Key invariant:** Filtered ANN layer 1 (partition pruning) and a condition on the partition column are the same mechanism — the condition narrows which partitions the ANN scan considers, at no extra cost.
+A vector search is a query: its row conditions are the query's ([Vectors](#vectors)).
 
 ---
 
@@ -389,17 +280,15 @@ table, and read only the rows its `where` admits (**BL-1464, 0.16.0**):
 ### Architecture overview
 
 ```
-InsertEdgesAsync / InsertVectorsAsync
+InsertEdgesAsync
     │
-    ├─ WAL frame append (EdgeInsertV2 / VectorInsertV2)
+    ├─ WAL frame append (EdgeInsertV2)
     │
-    ├─ EdgeHraBuffer / VectorHraBuffer  (hot write area)
+    ├─ EdgeHraBuffer  (hot write area)
     │       │
     │       └─ HraManager: freeze-and-swap trigger
     │               │
-    │               ├─ EdgeSegmentFlusher → CSR segments + csc_* files
-    │               └─ VectorSegmentFlusher → fp32 pages + *.rabitq/*.pq companions
-    │                       └─ IvfCentroidStore: cell assignment at flush
+    │               └─ EdgeSegmentFlusher → CSR segments + csc_* files
     │
     └─ Cold segment registry & manifest updated → operator visibility
 
@@ -407,12 +296,6 @@ TraverseAsync / KHopNeighborhoodAsync / ShortestPathAsync
     └─ TraverseOperator / KHopNeighborhoodOperator / ShortestPathOperator
            └─ Scans CSR sealed segments; optional CSC for bidirectional BFS
            └─ Row conditions of the caller's read statements (TableReadPolicy), in the scan of every hop
-
-NearestNeighborsAsync
-    └─ NearestNeighborsOperator
-           └─ IVF cell pruning → brute-force distance over fp32 / decoded RaBitQ pages
-           └─ Row conditions of the caller's read statements (TableReadPolicy), on the candidates' rows
-           └─ Multi-partition fan-out merge (ADR 0032 M2 fix)
 ```
 
 ### 2.8.1 Critical path walk-throughs
@@ -421,13 +304,13 @@ NearestNeighborsAsync
 
 1. Caller invokes `AoudaEngine.InsertEdgesAsync("relations", srcs, dsts, ...)`.
 2. Engine resolves table entry; validates `Kind == EdgeTable`.
-3. `AwaitBulkLoadLockReleaseAsync` blocks if a bulk-load job holds the table lock (Stage 1 defensive; bulk-load on edge tables gated by BL-071).
+3. `AwaitBulkLoadLockReleaseAsync` blocks if a bulk-load job holds the table lock.
 4. Edges grouped by source-node partition key (if partitioned); each group dispatched to its `EdgeHraBuffer`.
 5. WAL frame `WalTag.EdgeInsertV2` written before buffer mutation (each edge with its edge row id; **BL-837, 0.3.0**).
 6. `EdgeHraBuffer.InsertEdges` appends `(src, dst)` pairs.
 7. `HraManager` checks row/byte thresholds; when threshold met → freeze-and-swap.
 8. `EdgeSegmentFlusher` sorts by `(src, dst)`, writes CSR column pages; if `StoreCsc = true`, `CscMirrorWriter` writes CSC companion (`csc_*`).
-9. `SegmentManifest` written (`StoreCsc`, `EdgeLabel` fields populated).
+9. `SegmentManifest` written (version 6; the edge label and `StoreCsc` are the table's `EdgeTableConfig` in the catalog, not manifest fields — **Freeze-1, next train**).
 10. Cold segment registry updated; segment becomes visible to `TraverseOperator`.
 11. `TraverseAsync` reads CSR pages to enumerate neighbors; uses bidirectional BFS with CSC when available.
 
@@ -435,33 +318,16 @@ Key observability: `Perf.CompactionFloorSuppressed` (if flush suppressed by floo
 
 Relevant tests: `tests/Aouda.Engine.Storage.Tests/Edge/SealedEdgeSegmentTests.cs`, `tests/Aouda.Engine.Storage.Tests/Hra/EdgeHraBufferTests.cs`, `tests/Aouda.Engine.Query.Tests/Operators/TraverseOperatorTests.cs`, `tests/Aouda.Engine.Api.Tests/InsertEdgesApiTests.cs`.
 
-**Walk-through 2: Vector insert → IVF seal → ANN search**
-
-1. Caller invokes `AoudaEngine.InsertVectorsAsync("documents", "embedding", rowKeys, vectorData, embeddingModelVersion: "text-embedding-3-large@v1")`.
-2. Engine resolves table; validates column `DataType == Vector`; confirms `vectorData.Length == rowKeys.Length * dimensions`.
-3. WAL frame `WalTag.VectorInsertV2` written (**BL-923, 0.3.0**; row keys, float data, model version, partition key).
-4. `VectorHraBuffer.InsertVectors` buffers rows, each with its model version; a search finds them from here on.
-5. `HraManager` threshold trigger (100 000 buffered vectors; there is no interval), a clean close or a backup's seal → freeze-and-swap.
-6. `IvfCentroidStore` assigns each vector to its nearest centroid by squared L2.
-7. `VectorSegmentFlusher` groups by IVF cell and model version; for each group: writes raw fp32 column pages + row-key companion; if `Quantization == RaBitQ`, writes `*.rabitq`; if `PQ`, writes `*.pq`.
-8. `SegmentManifest` written with `IvfCellId`, `QuantizationMethod`, `EmbeddingModelVersion`; Stage-4 reservation fields written as zero/null.
-9. `NearestNeighborsAsync` captures the column's buffers, lists its sealed segments, and leaves out those a captured batch's flush made; prunes the segments to the √cells cells whose centroids are nearest the query (by the declared metric); decodes their pages and scores the buffered vectors; keeps the top-k by distance, then row key.
-
-Key observability: `SegmentManifest.IvfCellId`, `SegmentManifest.QuantizationMethod` visible in manifest diagnostics.
-
-Relevant tests: `tests/Aouda.Engine.Storage.Tests/Vector/SealedVectorSegmentTests.cs`, `tests/Aouda.Engine.Storage.Tests/Vector/VectorHraBufferTests.cs`, `tests/Aouda.Engine.Storage.Tests/Vector/IvfCentroidStoreTests.cs`, `tests/Aouda.Engine.Query.Tests/Operators/NearestNeighborsOperatorTests.cs`.
-
-**Walk-through 3: WAL replay after crash**
+**Walk-through 2: WAL replay after crash**
 
 1. On `AoudaEngine.OpenAsync`, WAL log is replayed frame by frame.
-2. `WalTag.EdgeInsertV2` and `EdgeDelete` frames re-feed `EdgeHraBuffer` (restores in-flight hot edge data; frames a sealed segment already holds are skipped) — (**BL-837, 0.3.0**) before, edge frames were not replayed.
-3. `WalTag.VectorInsertV2` and `VectorDelete` frames re-feed `VectorHraBuffer` (restores in-flight hot vector data) — (**BL-923, 0.3.0**) before, vector frames were not replayed. A branch replays its own edge and vector frames too. A format-1 `EdgeInsert` / `VectorInsert` frame past the checkpoint is refused at open.
-4. Sealed segments already on disk are registered via cold segment registry (not replayed).
-5. After replay, HRA and cold registry both reflect the last durable state.
+2. `WalTag.EdgeInsertV2` and `EdgeDelete` frames re-feed `EdgeHraBuffer` (restores in-flight hot edge data; frames a sealed segment already holds are skipped) — (**BL-837, 0.3.0**) before, edge frames were not replayed. A branch replays its own edge frames too. A format-1 `EdgeInsert` frame past the checkpoint is refused at open.
+3. Sealed segments already on disk are registered via cold segment registry (not replayed).
+4. After replay, HRA and cold registry both reflect the last durable state.
 
 Relevant tests: `tests/Aouda.Engine.Wal.Tests/` (WAL replay); `tests/Aouda.Engine.Storage.Tests/Hra/EdgeHraBufferTests.cs` (restart scenarios).
 
-**Walk-through 4: `ShortestPathAsync` bidirectional BFS**
+**Walk-through 3: `ShortestPathAsync` bidirectional BFS**
 
 1. Engine validates `Kind == EdgeTable`.
 2. `ShortestPathOperator.ShortestPathAsync` is invoked with `tableDef`.
@@ -478,45 +344,13 @@ Relevant test: `tests/Aouda.Engine.Query.Tests/Operators/ShortestPathOperatorTes
 | Capability question | Typical systems | Aouda approach | User impact |
 |---|---|---|---|
 | Store graphs, vectors, and rows together | Requires Postgres + Neo4j + Pinecone (3 systems) | All three in one engine; same WAL, same tiering, same auth | Zero ETL between modalities; one on-call rotation |
-| Unified authorization across modalities | Each system enforces its own model; joins across ACLs require bespoke glue | One policy: a statement's row condition governs rows, edge traversal and ANN search | Row-level access composes with graph traversal and ANN at query time |
-| IVF cells as columnar partitions | Most vector DBs maintain a parallel index subsystem | Aouda reuses ADR 0009 partition machinery for IVF cell routing | No separate index management; tiering policies apply to vector cells the same as to row partitions |
-| Quantization in cold tier, raw fp32 hot | Typical: quantize globally or not at all | Aouda stores raw fp32 in hot segments; cold sealing applies RaBitQ/PQ automatically | Precision for re-ranking hot results; cost efficiency for cold recall |
-| Embedding model version per segment | Most systems assume one model per table | `EmbeddingModelVersion` recorded per segment; multiple versions coexist | Zero-downtime model upgrades (old + new segments query simultaneously); Stage-2 Drift-Adapter uses this metadata |
-| MdVector (multi-vector) native storage | ColBERT-style requires client-side aggregation or separate table | `DataType.MdVector` column type stores variable-length multi-vector rows natively; FDE companion planned for Stage 2 | Visual document retrieval (ColPali) without schema workarounds |
-| Stage-4 frozen tier commitment | Pure vector DBs have S3-native tiers; graph DBs do not | ADR 0031 names the frozen tier as a hard commitment; catalog fields reserved in Stage 1 so Stage 4 starts without rework | Ultra-scale vector corpora (billion rows) at cost parity with Turbopuffer; same engine binary |
-| Graph/vector in embedded mode | Embedded graph and vector engines are separate products | All Stage-1 primitives (edge tables, `DataType.Vector`, `BulkLoadAsync`) work identically in `Aouda.Embedded` and the server (ADR 0022) | Agentic loops and local AI apps use the same storage API as the server deployment |
+| Unified authorization across modalities | Each system enforces its own model; joins across ACLs require bespoke glue | One policy: a statement's row condition governs rows, edge traversal and a `nearest` search | Row-level access composes with graph traversal and vector search at query time; a search is pre-filtered, so a row-scoped reader still gets `k` rows |
+| A vector is a column of its row | Vector databases keep vectors in a store beside the rows | A `Float32[]` column with a `vector` declaration: one write, one delete, one security rule with its row | No second store to keep in step; a search joins, groups and pages like any query source |
+| Graph/vector in embedded mode | Embedded graph and vector engines are separate products | Edge tables, vector columns and `nearest`, and `BulkLoadAsync` work identically in `Aouda.Embedded` and the server (ADR 0022) | Agentic loops and local AI apps use the same storage API as the server deployment |
 
 ---
 
 ## 2.10 Configuration and settings reference
-
-### VectorColumnConfig fields (set at table/column creation time)
-
-A vector column is declared **with its table** and its configuration — `CreateTableFromEntriesAsync` with a `VectorConfig`,
-`POST …/tables/{name}:create-vector-column`, or a schema document's `vector` / `mdVector`. Anything else is refused
-`400 VECTOR_COLUMN_UNSUPPORTED` with nothing changed: a `Vector` / `MdVector` column on an edge table
-(no edge path carries a vector; once an edge was buffered every read of the table failed), one added by `AddColumnAsync` or
-`POST …/tables/{name}/columns` on any table, and one in `POST …/tables` — none of them carries a configuration, so the column could hold
-no vector. Keep a graph's embeddings in a tabular table of their own, keyed by the node id.
-
-| Field | Type | Required | Allowed values | Notes |
-|---|---|---|---|---|
-| `Dimensions` | `int` | Yes | `>0` | Fixed vector dimension; must match `queryEmbedding.Length` at search time |
-| `Distance` | `VectorDistance` | Yes | `Cosine`, `L2`, `DotProduct` | Distance metric used for IVF centroid assignment and ANN distance computation |
-| `Quantization` | `VectorQuantization` | Yes | `None`, `RaBitQ`, `PQ`, `SQ` | Cold-tier quantization. `None` keeps raw fp32 in cold segments. `PQ` flushes an IVF cell of any size (**MemExact, next train**: a cell of fewer than 256 rows could not be flushed). `SQ` defined in enum but encoding behavior not yet documented separately from source. |
-| `IvfCells` | `int` | Yes | `>0` | Number of IVF cells. Use `1` for small corpora (<10K vectors). A common heuristic for larger corpora is `sqrt(N)`. |
-| `EmbeddingModel` | `string?` | No | Any string | Logical model name (e.g. `"openai/text-embedding-3-large"`); stored in catalog, not enforced by engine |
-| `EmbeddingModelVersion` | `string?` | No | Any string | Version suffix (e.g. `"v1"`); stored in catalog per-column; prefer passing per-insert via `InsertVectorsAsync` for segment-level tracking |
-| `MatryoshkaDims` | `int?` | No | Any positive int | Reserved for Matryoshka tiered retrieval (Stage 2); stored in catalog, no runtime effect in Stage 1 |
-
-### MdVectorColumnConfig fields
-
-| Field | Type | Required | Allowed values | Notes |
-|---|---|---|---|---|
-| `Dimensions` | `int` | Yes | `>0` | Dimension of each individual token vector |
-| `MaxTokens` | `int` | Yes | `>0` | Maximum tokens per document row |
-| `Distance` | `VectorDistance` | Yes | `Cosine`, `L2`, `DotProduct` | Distance metric for MaxSim rerank (Stage 2) |
-| `Fde` | `bool` | No | `true` (default), `false` | Reserves FDE companion column slot for Stage 2; no runtime effect in Stage 1 |
 
 ### EdgeTableConfig fields
 
@@ -524,34 +358,10 @@ no vector. Keep a graph's embeddings in a tabular table of their own, keyed by t
 |---|---|---|---|---|
 | `SrcColumn` | `string` | Yes | Column name | Column name (not ID) of the source-node endpoint |
 | `DstColumn` | `string` | Yes | Column name | Column name of the destination-node endpoint |
-| `EdgeLabel` | `string?` | No | Any string | Stored in manifest; not used by traversal operators for filtering in Stage 1 |
+| `EdgeLabel` | `string?` | No | Any string | Stored in the table's catalog entry; not used by traversal operators for filtering in Stage 1 |
 | `StoreCsc` | `bool` | No | `true`/`false` (default `false`) | When `true`, `CscMirrorWriter` produces CSC companion segment files. Required for bidirectional `ShortestPathAsync`. Has storage cost (~same as CSR). |
 
-### InsertVectorsAsync per-insert parameters
-
-| Parameter | Type | Default | Notes |
-|---|---|---|---|
-| `vectorData` | `float[]` | — | Row-major, `rowKeys.Length × Dimensions` components, each a finite number: a `NaN` or an infinity is refused (`ArgumentException`; `400 INVALID_REQUEST` over HTTP; a bulk load is refused the same way), nothing written (before, it was stored and a `NaN` vector ranked nearest to every query) |
-| `embeddingModelVersion` | `string?` | `null` | Written to the WAL frame and kept with each vector; at seal, the `SegmentManifest.EmbeddingModelVersion` of the segment that holds it (one version per segment) |
-| `partitionKey` | `string?` | `null` | Routes insert to a specific partition's `VectorHraBuffer`; must match the table's declared partition key column function. `null` is no partition; an empty string is a partition of its own (**BL-1184, 0.9.0**; it was "no partition" in one place and a partition in another). The insert's row must satisfy the `where` of the caller's `write` statement, as any insert's (`403 AUTH_ROW_DENIED`) |
-
-### NearestNeighborsAsync query parameters
-
-| Parameter | Type | Default | Notes |
-|---|---|---|---|
-| `partitionKey` | `string?` | `null` | Filtered ANN layer 1: restricts scan to one partition. Pass `null` to scan all partitions. Any other value, the empty string included, names one partition (**BL-1184, 0.9.0**). |
-| `rows` | `TableReadPolicy` | (an overload) | The row condition of the caller's `read` statements, which the server passes. The overload without it is embedded mode, with no policy |
-| `k` | `int` | — (required) | Maximum results to return; engine returns ≤ k results ordered by ascending distance |
-
-### Stage-4 manifest reservation fields (ADR 0031 Decision-6)
-
-| Field | Location | Stage-1 value | Stage-4 semantic |
-|---|---|---|---|
-| `EmbeddingModelVersion` | `SegmentManifest` | Written at seal by `VectorSegmentFlusher` (one version per segment) and `BulkLoadAsync`; the catalog's `SegmentEntry` field is not set for vector segments | Used by Stage-2 Drift-Adapter for query-time model-version mapping |
-| `FrozenTierLayoutVersion` | `SegmentManifest` | `0` | Layout version for frozen segment file format; Stage 4 writes `1`+; `0` = not a frozen segment |
-| `HierarchicalSpfreshCentroids` | `SegmentManifest` | `null` | Coarse centroid blob for hierarchical SPFresh beam search |
-| `S3CompatibleHeader` | `SegmentManifest` | `null` | Self-describing header for catalog-independent frozen segment reads |
-| `SelfDescribingMagic` | `SegmentManifest` | `0` | Frozen segment magic marker (constant value finalized in P23) |
+A vector column's only configuration is its `vector` declaration, `dimensions` and `metric` ([Vectors](#vectors)).
 
 ---
 
@@ -567,28 +377,24 @@ no vector. Keep a graph's embeddings in a tabular table of their own, keyed by t
 | BFS traversal | `AoudaEngine.TraverseAsync` | Not documented | `POST …/tables/{name}/edges:traverse` | Implemented |
 | K-hop neighborhood | `AoudaEngine.KHopNeighborhoodAsync` | Not documented | `POST …/tables/{name}/edges:khop` | Implemented |
 | Shortest path | `AoudaEngine.ShortestPathAsync` | Not documented | `POST …/tables/{name}/edges:shortest-path` | Implemented |
-| Insert vectors | `AoudaEngine.InsertVectorsAsync` | Not documented | `POST …/tables/{name}/vectors/{column}` (the table from `POST …/tables/{name}:create-vector-column`) | Implemented |
-| Delete vector | `AoudaEngine.DeleteVectorAsync` | Not documented | No route | Implemented |
-| ANN nearest neighbors | `AoudaEngine.NearestNeighborsAsync` | Not documented | `POST …/tables/{name}/vectors/{column}:nearest` | Implemented |
-| Bulk load (edge/vector via tabular bulk-load) | `AoudaEngine.BulkLoadAsync`, `AoudaClient.BulkLoadAsync` | `client.table(name).bulkLoad(...)` | `POST .../bulk-load:begin` etc. | Implemented — see §2.18 for edge/vector bulk-load status |
+| Vector search | `Source.Nearest(...)` in a query spec | `nearest(...)` in a query | `POST …/query` with a `nearest` source | Implemented (**Freeze-1, next train**) |
+| Bulk load (edge tables, tables with vector columns) | `AoudaEngine.BulkLoadAsync`, `AoudaClient.BulkLoadAsync` | `client.table(name).bulkLoad(...)` | `POST .../bulk-load:begin` etc. | Implemented — see §2.18 |
 
 ### Missing API matrix
 
 | Intended capability | Missing API surface | Current workaround | Planned source | Priority |
 |---|---|---|---|---|
 | SQL/PGQ graph queries | No SQL graph query endpoint | Use method-level operators | ADR 0027 (columnar) Stage 2 | High |
-| `Retrieve` hybrid pipeline | No `RetrieveAsync` operator | Chain operators manually | ADR 0027 (columnar) Stage 2 | High |
-| MaxSim rerank (MdVector) | No rerank operator | FDE column not yet computed | ADR 0027 (columnar) Stage 2 | High |
-| TypeScript graph/vector method APIs | No TS SDK surface for `TraverseAsync`, `NearestNeighborsAsync` etc. | Call the [REST endpoints](#rest-endpoints) directly | Not yet planned | Medium |
-| HTTP edge / vector delete | No route for `DeleteEdgeAsync` / `DeleteVectorAsync` | Engine API only | Not yet planned | Low |
+| TypeScript graph method APIs | No TS SDK surface for `TraverseAsync` etc. | Call the [REST endpoints](#rest-endpoints) directly | Not yet planned | Medium |
+| HTTP edge delete | No route for `DeleteEdgeAsync` | Engine API, or a generic `DELETE …/rows` on the edge table | Not yet planned | Low |
 | GraphAr import | No CLI or API import command | Manual edge `InsertEdgesAsync` | BL-064 | Low |
 
 ### REST endpoints
 
 (**Pass-10**: these routes exist on the server; earlier revisions of this guide said the operators were not exposed over REST.)
-Every operation above except the two deletes is an HTTP route under `/api/databases/{db}`, on the admin listener (the data-plane
+Every graph operation above except the delete is an HTTP route under `/api/databases/{db}`, on the admin listener (the data-plane
 listener answers `404`). Neither SDK wraps them yet, so a client calls them directly with JSON. The full request and response
-fields are in the [HTTP reference](../reference/http-api.md#graph-and-vector-endpoints).
+fields are in the [HTTP reference](../reference/http-api.md#graph-endpoints).
 
 | Operation | Route | Body → answer |
 |---|---|---|
@@ -597,14 +403,14 @@ fields are in the [HTTP reference](../reference/http-api.md#graph-and-vector-end
 | BFS traversal | `POST …/tables/{name}/edges:traverse` | `{ startNodeId, hops? }` → `{ neighborIds, executionMs }` |
 | K-hop neighborhood | `POST …/tables/{name}/edges:khop` | `{ startNodeId, k }` → `{ nodeIds, hops, executionMs }` |
 | Shortest path | `POST …/tables/{name}/edges:shortest-path` | `{ a, b }` → `{ path, executionMs }` |
-| Create a table with a vector column | `POST …/tables/{name}:create-vector-column` | `{ columnName, dimensions, distance?, quantization?, ivfCells?, … }` → `201 { columnName }` |
-| Insert vectors | `POST …/tables/{name}/vectors/{column}` | `{ rowKeys, vectorData, embeddingModelVersion?, partitionKey? }` → `{ rowsInserted, token }` |
-| ANN nearest neighbors | `POST …/tables/{name}/vectors/{column}:nearest` | `{ queryEmbedding, k }` → `{ rowKeys, distances, executionMs, token }` |
+
+(**Freeze-1, next train**) The vector routes — `POST …/tables/{name}:create-vector-column`, `POST …/tables/{name}/vectors/{column}`,
+`POST …/vectors/{column}:nearest`, `GET …/vectors/{column}:export` — are removed and answer `404`. Declare a vector column with the
+table, write it with the rows routes, and search it with a `nearest` source on `POST …/query` ([Vectors](#vectors)).
 
 The answers that list several results are **column arrays**, like every row-shaped answer of the API: `:khop` answers `nodeIds`
-and `hops` with node *i* at index *i* of both, and `:nearest` answers `rowKeys` and `distances`, nearest first
-(**Lead S12, 0.6.0; breaking**: they were `"nodes": [{"nodeId", "hops"}]` and `"results": [{"rowKey", "distance"}]`, one
-object per result). `vectorData` is row-major: the vectors one after another, `rowKeys.length × dimensions` numbers.
+and `hops` with node *i* at index *i* of both (**Lead S12, 0.6.0; breaking**: it was `"nodes": [{"nodeId", "hops"}]`, one
+object per result).
 
 ```bash
 # The follow graph of Scenario 1, over HTTP
@@ -619,8 +425,8 @@ curl -X POST "$AOUDA/api/databases/social/tables/follows/edges:khop" -H "Authori
 # → { "nodeIds": [2, 3, 4], "hops": [1, 1, 2], "executionMs": 1 }
 ```
 
-The reads (`edges:traverse`, `edges:khop`, `edges:shortest-path`, `:nearest`) take the same freshness parameters as `POST …/query`
-(`at_least`, `waitMs`, …), and the caller's row conditions apply to them as in §2.7.6.
+The reads (`edges:traverse`, `edges:khop`, `edges:shortest-path`) take the same freshness parameters as `POST …/query`
+(`at_least`, `waitMs`, …), and the caller's row conditions apply to them as in §2.7.3.
 
 ### .NET examples
 
@@ -687,71 +493,14 @@ long[] path = await engine.ShortestPathAsync(
 
 **Common mistake (edge table):** Calling `InsertEdgesAsync` on a tabular table throws `InvalidOperationException("Table '...' is not an edge table (Kind=Tabular).")`.
 
----
-
-**Create a table with a vector column:**
-
-```csharp
-// Step 1: create a tabular table with a vector column
-var tableId = await engine.CreateTableAsync(
-    name: "documents",
-    columns: new[]
-    {
-        new ColumnDef(new ColumnId(1), "chunk_id",  DataType.Int64,   new ColumnOptions()),
-        new ColumnDef(new ColumnId(2), "text",      DataType.String,  new ColumnOptions()),
-        new ColumnDef(new ColumnId(3), "embedding", DataType.Vector,  new ColumnOptions()),
-    },
-    policy: new TablePolicy(
-        vectorColumns: new Dictionary<ColumnId, VectorColumnConfig>
-        {
-            [new ColumnId(3)] = new VectorColumnConfig(
-                Dimensions: 1536,
-                Distance: VectorDistance.Cosine,
-                Quantization: VectorQuantization.RaBitQ,
-                IvfCells: 32,
-                EmbeddingModel: "openai/text-embedding-3-large",
-                EmbeddingModelVersion: "v1")
-        }));
-```
-
-**Insert vectors (row-major float array):**
-
-```csharp
-// rowKeys are the chunk_id values for the rows being vectorized
-var rowKeys  = new long[]  { 1001, 1002, 1003 };
-var vectors  = new float[] { /* 1001: 1536 floats */, /* 1002: 1536 floats */, /* 1003: 1536 floats */ };
-
-await engine.InsertVectorsAsync(
-    tableName: "documents",
-    columnName: "embedding",
-    rowKeys: rowKeys,
-    vectorData: vectors,
-    embeddingModelVersion: "v1");
-```
-
-**Nearest-neighbor search:**
-
-```csharp
-float[] queryEmbedding = /* 1536-float query vector */;
-
-IReadOnlyList<(long RowKey, float Distance)> top10 = await engine.NearestNeighborsAsync(
-    tableName: "documents",
-    vectorColumnName: "embedding",
-    queryEmbedding: queryEmbedding,
-    k: 10,
-    partitionKey: null);          // pass a partition key to restrict to one tenant
-
-foreach (var (rowKey, dist) in top10)
-    Console.WriteLine($"RowKey={rowKey}  Distance={dist:F4}");
-```
-
-**Common mistake (vector):** Passing `queryEmbedding.Length != VectorColumnConfig.Dimensions` throws `ArgumentException("Query embedding has N dimensions but column expects M.")`. Always confirm the embedding model output dimension matches the column config.
+**A vector search** is a query source, in either SDK and the embedded engine: see [.NET client — nearest rows](../clients/dotnet.md#nearest-rows-freeze-1-next-train) and
+[Query — nearest rows](query.md#nearest-rows).
 
 ---
 
 ### TypeScript examples
 
-TypeScript graph/vector method APIs (Traverse, NearestNeighbors, etc.) are not yet exposed in `@aouda/client`: call the [REST endpoints](#rest-endpoints) with `fetch`. Evidence for TS bulk-load surfaces (`client.table(name).bulkLoad(...)`) is documented in `P20-COMPLETION.md §5.2` via cross-repo task reports; see §2.20 for the source-evidence status of TS surfaces.
+TypeScript graph method APIs (Traverse, etc.) are not yet exposed in `@aouda/client`: call the [REST endpoints](#rest-endpoints) with `fetch`. A vector search is `nearest(...)` in `client.query(...)` ([TypeScript client](../clients/typescript.md#nearest-rows--nearest-freeze-1-next-train)). Evidence for TS bulk-load surfaces (`client.table(name).bulkLoad(...)`) is documented in `P20-COMPLETION.md §5.2` via cross-repo task reports; see §2.20 for the source-evidence status of TS surfaces.
 
 ---
 
@@ -790,67 +539,8 @@ long[] path = await engine.ShortestPathAsync("follows", 42, 99);
 - `path` is `[42, ..., 99]` (both endpoints included) or empty if unreachable.
 - Traversal reads the edges still in `EdgeHraBuffer` as well as the sealed CSR segments (**BL-813, 0.3.0**): an edge is traversable as soon as `InsertEdgesAsync` returns.
 
----
-
-### Scenario 2: Semantic document search with embeddings
-
-**When to use:** Store document chunks with embeddings and answer semantic queries via ANN.
-
-**Steps:**
-
-```csharp
-// 1. Create table with Vector column
-await engine.CreateTableAsync("docs", columns: ..., policy: new TablePolicy(
-    vectorColumns: new Dictionary<ColumnId, VectorColumnConfig>
-    {
-        [embColId] = new VectorColumnConfig(1536, VectorDistance.Cosine, VectorQuantization.RaBitQ, IvfCells: 64,
-            EmbeddingModelVersion: "text-embedding-3-large@v1")
-    }));
-
-// 2. Insert text chunks and embeddings (supply external embeddings)
-long[] rowKeys = /* chunk IDs */;
-float[] allEmbeddings = /* N * 1536 floats, row-major */;
-await engine.InsertVectorsAsync("docs", "embedding", rowKeys, allEmbeddings,
-    embeddingModelVersion: "text-embedding-3-large@v1");
-
-// 3. Query (at search time)
-float[] queryVec = embedder.Embed(userQuery);   // caller provides embedding
-var results = await engine.NearestNeighborsAsync("docs", "embedding", queryVec, k: 10);
-```
-
-**Expected result checks:**
-- Results ordered by ascending cosine distance (0 = identical, 2 = opposite).
-- Each result contains a `RowKey` corresponding to an inserted `chunk_id`; join with the tabular row to retrieve text.
-- If `partitionKey` is supplied, only vectors in that partition are scanned (Filtered ANN layer 1).
-
----
-
-### Scenario 3: Multi-model migration with embedding version coexistence
-
-**When to use:** You need to upgrade the embedding model for a large corpus without downtime.
-
-**Steps:**
-
-```csharp
-// 1. Existing corpus was inserted with model v1
-await engine.InsertVectorsAsync("docs", "embedding", oldRowKeys, oldEmbeddings,
-    embeddingModelVersion: "text-embedding-3-large@v1");
-
-// 2. New embeddings arrive with model v2 (e.g., higher-dimension model updated columns on same rowkeys)
-await engine.InsertVectorsAsync("docs", "embedding", newRowKeys, newEmbeddings,
-    embeddingModelVersion: "text-embedding-3-large@v2");
-
-// Both model versions coexist: each vector keeps its own, and at a flush they become separate segments
-// (SegmentManifest.EmbeddingModelVersion names each).
-// NearestNeighborsAsync reads every copy — buffered and sealed — regardless of model version.
-// Note: searching across mixed model versions without a Drift-Adapter (Stage 2) may return
-// lower recall for rows encoded by the old model if distance spaces differ significantly.
-```
-
-**Expected result checks:**
-- `SegmentManifest.EmbeddingModelVersion` reflects the version supplied at insert time; the vector export names each vector's.
-- `NearestNeighborsAsync` results include rows of both model versions.
-- Full migration: use `BulkLoadAsync` to re-embed and replace old segments.
+For semantic search over embeddings, see [Query — nearest rows](query.md#nearest-rows): its example searches a `docs` table's
+`embedding` column among one tenant's rows.
 
 ---
 
@@ -861,34 +551,26 @@ await engine.InsertVectorsAsync("docs", "embedding", newRowKeys, newEmbeddings,
 | Question | Practical answer |
 |---|---|
 | Are edges becoming visible to traversal? | An edge is traversable when its insert returns: traversal reads the write buffer (**BL-813, 0.3.0**); WAL replay re-populates `EdgeHraBuffer` on restart |
-| Are vector segments being sealed per IVF cell? | Inspect `SegmentManifest.IvfCellId` fields in manifests; one manifest per cell per flush cycle |
-| Is ANN returning fewer results than expected? | Buffered vectors are searched, so it is not the flush: check `partitionKey`, the caller's `read` statements, and with several IVF cells the cells probed (√cells of them) |
-| Is the cold segment scan slow for ANN? | Check `IvfCells` setting: too few cells means each cell is large; too many cells means centroid training is expensive and recall drops |
 | Are flush threshold events happening? | `Perf.CompactionFloorSuppressed` — incremented when a triggered flush was held back by the compaction floor (see `Functionality-HotCold-And-Memory.md`) |
-| What model version is in a segment? | Read `SegmentManifest.EmbeddingModelVersion`; use per-segment manifest diagnostics |
 
 ### Key events and signals
 
 | Event / metric | Location | When it fires |
 |---|---|---|
 | Edge flush triggered | `HraManager.RegisterEdge` → `CompactionWorker` threshold | Edge HRA hits `MaxBufferedRowsPerTable` or `MaxBufferedBytesPerTable` |
-| Vector cell seal | `VectorSegmentFlusher` | At each HRA freeze-and-swap per column |
 | Compaction floor suppressed | `Perf.CompactionFloorSuppressed` | HRA triggered but below `MinFlushRows` / `MinFlushBytes` |
-| WAL replay edge/vector frames | WAL replay log | On `AoudaEngine.OpenAsync` after crash |
+| WAL replay edge frames | WAL replay log | On `AoudaEngine.OpenAsync` after crash |
 | Policy deny-early | `AoudaEngine` (empty result returned) | `TableReadPolicy.AdmitsNothing` |
 
 ### Recovery expectations
 
-- **Crash during edge/vector insert:** WAL replay reconstructs `EdgeHraBuffer` / `VectorHraBuffer` up to the last durable WAL frame. Unflushed rows in HRA that were not WAL-framed are lost.
+- **Crash during edge insert:** WAL replay reconstructs `EdgeHraBuffer` up to the last durable WAL frame. Unflushed rows in HRA that were not WAL-framed are lost.
 - **Crash during bulk-load:** In-flight bulk-load segments are discarded; caller restarts the load from its upstream source. `BulkLoadResumeWatchdog` and `rowsDurablyCommitted` cursor support safe resume. See `docs/dev/Functionality-Bulk-Load.md`.
 - **Cold segment remains after crash:** Sealed segments on disk are registered from the manifest at open time; not replayed from WAL.
 
 ### Tuning sequence
 
-1. **IVF cell count:** Start with `IvfCells = 1` for prototyping. Scale to `sqrt(corpus_size)` for recall/latency balance. Too few cells → slow ANN (large brute-force set). Too many cells → recall loss (query matches only 1–2 cells; probes too narrow).
-2. **Quantization:** Use `RaBitQ` for cold storage (good recall/cost). Use `None` for hot segments where re-ranking precision matters. `PQ` available for higher compression at lower recall.
-3. **CSC mirror cost:** `StoreCsc: true` doubles sealed edge segment storage. Only enable if `ShortestPathAsync` bidirectional speed or backward traversal is needed.
-4. **Partition key on vectors:** For multi-tenant deployments, partition vector-bearing tables by `tenant_id`; pass the tenant's partition key to `NearestNeighborsAsync` to scope scans automatically (Filtered ANN layer 1).
+1. **CSC mirror cost:** `StoreCsc: true` doubles sealed edge segment storage. Only enable if `ShortestPathAsync` bidirectional speed or backward traversal is needed.
 
 ---
 
@@ -897,15 +579,11 @@ await engine.InsertVectorsAsync("docs", "embedding", newRowKeys, newEmbeddings,
 | Symptom | Likely cause | What to do |
 |---|---|---|
 | `TraverseAsync` returns empty even though edges were inserted | Not the flush: traversal reads buffered edges (**BL-813, 0.3.0**) | Check the start node, the edge's partition, and the caller's `read` statements |
-| `NearestNeighborsAsync` returns empty | Not the flush: a search reads buffered vectors | Check the column name, `partitionKey`, and the caller's `read` statements (a policy that admits no row answers empty) |
-| `NearestNeighborsAsync` returns fewer than `k` results | Fewer than `k` rows across all scanned IVF cells | Normal when corpus is smaller than `k`; also happens if partition pruning narrows the scan aggressively |
-| `ArgumentException: Query embedding has N dimensions but column expects M` | Caller passed wrong-dimension embedding | Match `queryEmbedding.Length` to `VectorColumnConfig.Dimensions` |
 | `InvalidOperationException: Table '...' is not an edge table` | Called `InsertEdgesAsync` on a tabular table | Confirm table was created with `TableKind.EdgeTable` (use `CreateEdgeTableAsync`) |
-| `InvalidOperationException: Column '...' has DataType=X. InsertVectorsAsync requires DataType.Vector` | Wrong column name or wrong table | Verify the column was created with `DataType.Vector` |
 | `ShortestPathAsync` is slow or returns a long path | `StoreCsc: false`; using unidirectional BFS | Re-create the edge table with `StoreCsc: true` for bidirectional BFS (requires data reload) |
-| ANN recall is low | Too few IVF cells probed relative to corpus distribution | Increase `IvfCells` (requires recreating column config); or verify `partitionKey` is not too restrictive |
 | Edge traversal returns unexpected nodes | Cross-partition traversal not supported in Stage 1; edges from other partitions not reachable from a cross-partition query | Ensure the start node's partition is accessible and edges are routed to the same partition as their source |
-| Traversal or `:nearest` returns nothing | The caller's `read` statement has a `where` that admits no edge or vector row: a missing attribute, a value of another partition | `whoami` shows the statement and the principal's attributes. No statement at all is `403 AUTH_POLICY_DENIED`, not an empty `200` |
+| Traversal returns nothing | The caller's `read` statement has a `where` that admits no edge row: a missing attribute, a value of another partition | `whoami` shows the statement and the principal's attributes. No statement at all is `403 AUTH_POLICY_DENIED`, not an empty `200` |
+| `404` on `…:create-vector-column`, `…/vectors/{column}`, `…:nearest` or `…:export` (**Freeze-1, next train**) | The vector side store's routes are removed | Declare a `Float32[]` column with a `vector` declaration, write it as rows, search it with a `nearest` source ([Vectors](#vectors)) |
 
 ---
 
@@ -914,10 +592,8 @@ await engine.InsertVectorsAsync("docs", "embedding", newRowKeys, newEmbeddings,
 | Verification scope | Command | Result | Date (UTC) | Notes |
 |---|---|---|---|---|
 | Edge write/flush/traverse path (all tests) | `dotnet test tests/Aouda.Engine.Storage.Tests --filter "FullyQualifiedName~Edge" --no-build --verbosity minimal` | Pass | 2026-05-19 | Covers `EdgeHraBufferTests`, `SealedEdgeSegmentTests`, `EdgeDeltaMergeTests` |
-| Vector write/flush/ANN path (all tests) | `dotnet test tests/Aouda.Engine.Storage.Tests --filter "FullyQualifiedName~Vector" --no-build --verbosity minimal` | Pass | 2026-05-19 | Covers `VectorHraBufferTests`, `SealedVectorSegmentTests`, `IvfCentroidStoreTests`, `VectorDeltaMergeTests`, `MdVectorStorageTests`, `RaBitQEncoderTests` |
-| Query operator tests | `dotnet test tests/Aouda.Engine.Query.Tests --filter "FullyQualifiedName~Operators" --no-build --verbosity minimal` | Pass | 2026-05-19 | Covers `TraverseOperatorTests`, `KHopNeighborhoodOperatorTests`, `ShortestPathOperatorTests`, `NearestNeighborsOperatorTests` |
+| Query operator tests | `dotnet test tests/Aouda.Engine.Query.Tests --filter "FullyQualifiedName~Operators" --no-build --verbosity minimal` | Pass | 2026-05-19 | Covers `TraverseOperatorTests`, `KHopNeighborhoodOperatorTests`, `ShortestPathOperatorTests` |
 | Engine API integration (edge insert) | `dotnet test tests/Aouda.Engine.Api.Tests --filter "InsertEdgesApiTests" --no-build --verbosity minimal` | Pass | 2026-05-19 | — |
-| Stage-4 manifest fields serialized correctly | Manual inspection of `SegmentManifest` in `ManifestSerializer.cs` | Fields present, round-trip to zero/null defaults | 2026-05-19 | No dedicated test for reservation fields; behavior matches ADR 0031 Decision-6 |
 
 ---
 
@@ -927,18 +603,10 @@ await engine.InsertVectorsAsync("docs", "embedding", newRowKeys, newEmbeddings,
 |---|---|---|---|---|
 | `EdgeHraBuffer` insert/delete/replay | `tests/Aouda.Engine.Storage.Tests/Hra/EdgeHraBufferTests.cs` | Pass | Strong | — |
 | Edge sealed CSR segments | `tests/Aouda.Engine.Storage.Tests/Edge/SealedEdgeSegmentTests.cs` | Pass | Strong | — |
-| `VectorHraBuffer` insert/delete | `tests/Aouda.Engine.Storage.Tests/Vector/VectorHraBufferTests.cs` | Pass | Strong | — |
-| Sealed vector segments per IVF cell | `tests/Aouda.Engine.Storage.Tests/Vector/SealedVectorSegmentTests.cs` | Pass | Strong | — |
-| IVF centroid store | `tests/Aouda.Engine.Storage.Tests/Vector/IvfCentroidStoreTests.cs` | Pass | Strong | — |
-| RaBitQ encoder | `tests/Aouda.Engine.Storage.Tests/Vector/RaBitQEncoderTests.cs` | Pass | Strong | — |
-| MdVector column storage format | `tests/Aouda.Engine.Storage.Tests/Vector/MdVectorStorageTests.cs` | Pass | Strong | Storage format only; no retrieval test |
-| k-means helper for IVF centroid training | `tests/Aouda.Engine.Storage.Tests/Vector/KMeansHelperTests.cs` | Pass | Medium | Unit-level; end-to-end centroid drift not tested |
 | `TraverseAsync` BFS | `tests/Aouda.Engine.Query.Tests/Operators/TraverseOperatorTests.cs` | Pass | Strong | — |
 | `KHopNeighborhoodAsync` BFS with hop distances | `tests/Aouda.Engine.Query.Tests/Operators/KHopNeighborhoodOperatorTests.cs` | Pass | Strong | — |
 | `ShortestPathAsync` bidirectional BFS | `tests/Aouda.Engine.Query.Tests/Operators/ShortestPathOperatorTests.cs` | Pass | Strong | Both CSC and non-CSC paths covered |
-| `NearestNeighborsAsync` IVF-pruned brute-force | `tests/Aouda.Engine.Query.Tests/Operators/NearestNeighborsOperatorTests.cs` | Pass | Strong | — |
 | `InsertEdgesAsync` engine API (round-trip) | `tests/Aouda.Engine.Api.Tests/InsertEdgesApiTests.cs` | Pass | Medium | Insert + traverse; CSC path not directly tested at API level |
-| Stage-4 manifest reservation field round-trip | No dedicated test | Not run | Weak | Fields confirmed in `ManifestSerializer.cs` by code inspection; propose test below |
 
 ---
 
@@ -946,8 +614,6 @@ await engine.InsertVectorsAsync("docs", "embedding", newRowKeys, newEmbeddings,
 
 | Gap | Why it matters | Proposed test | Priority |
 |---|---|---|---|
-| Stage-4 manifest field serialization round-trip | Ensures reserved fields survive `ManifestSerializer` write→read without data loss | `tests/Aouda.Engine.Storage.Tests/Manifest/SegmentManifestStage4ReservationTests.cs`: write manifest with non-default field values (once P23 populates them); verify round-trip | Medium |
-| MdVector FDE companion column slot (Stage 2 readiness) | Ensure catalog correctly stores `Fde: true` and column slot is reserved | `tests/Aouda.Engine.Api.Tests/MdVectorFdeSlotTests.cs`: create table with `MdVectorColumnConfig`; confirm `Fde` value persists in catalog | Low |
 | Bidirectional BFS path correctness with CSC | `ShortestPathAsync` correctness for asymmetric graphs (directed edges) | Add directed-graph test case in `ShortestPathOperatorTests.cs` where CSR-only path would differ from bidirectional BFS | Medium |
 
 ---
@@ -957,16 +623,13 @@ await engine.InsertVectorsAsync("docs", "embedding", newRowKeys, newEmbeddings,
 | ID | Status | User-visible impact | Detail |
 |---|---|---|---|
 | BL-064 | Open | No GraphAr import from Neo4j or Apache GraphAr format | Manual edge `InsertEdgesAsync` only; no batch import onboarding tool |
-| BL-065 | Open | No Iceberg-style time travel for graph/vector bulk-loaded segments | Retry may duplicate segment rows; no multi-version query |
+| BL-065 | Open | No Iceberg-style time travel for bulk-loaded graph segments | Retry may duplicate segment rows; no multi-version query |
 | BL-066 | Open | Bulk-load segments replicated from primary only (no peer-to-peer fan-out) | Primary replica egress bottleneck at very high replication fan-out |
 | BL-067 | Open | Bulk-load session state is in-memory; restarting the server loses in-flight session metadata | Clients must restart interrupted bulk-load jobs from scratch after server restart |
-| Stage 2 | Planned | No SQL/PGQ, no `Retrieve` hybrid pipeline, no MaxSim rerank, no FDE column derivation | Full production AI retrieval pipeline requires Stage 2 |
-| Stage 3 | Planned | No workload-adaptive HNSW; ANN latency scales with IVF cell size at large corpora | At very large scale (100M+ vectors per cell), Stage-1 brute-force becomes too slow without HNSW |
-| Stage 4 | Planned (P23) | No frozen object-storage tier; billion-vector corpora must reside on local disk | Ultra-scale vector lakes blocked on frozen tier |
-| MdVector retrieval | Stage 2 | `DataType.MdVector` data is stored but not queryable for MaxSim retrieval | Callers who insert `MdVector` in Stage 1 should plan to re-run `BulkLoadAsync` after Stage 2 lands to populate FDE |
-| TypeScript graph/vector method APIs | Missing | TS SDK consumers cannot traverse edges or run ANN natively | Evidence in P20-COMPLETION §5.2 is cross-repo only; no TS source confirmed in this workspace |
-| HTTP REST graph/vector endpoints | Partial | An HTTP client can create edge tables and vector tables, insert edges and vectors, traverse, take a k-hop neighborhood or a shortest path, and search nearest neighbors ([REST endpoints](#rest-endpoints)); it cannot delete an edge or a vector | No route for `DeleteEdgeAsync` / `DeleteVectorAsync`. (**Pass-10**: this row said the operators had no controller; `GraphVectorController` exposes them) |
-| Edge/vector bulk-load native support | Available | `BulkLoadAsync` (and `:begin` / `:append` / `:commit`) loads an edge table — every column, properties included — and a table with a `Vector` column, which commits and is searched by `NearestNeighborsAsync`: every such load failed at its commit, `Missing column N in manifest`). A load names its `embeddingModelVersion`; an ACB2 frame cannot carry a `Vector` column (`400 INVALID_REQUEST` at `:append`), so a vector-bearing table loads from JSON rows or the engine. `MdVector` columns are not bulk-loaded | A load's segments are visible only once it commits: a traversal or a nearest-neighbour search could see an uncommitted or aborted edge or vector load's segments) |
+| Stage 2 | Planned | No SQL/PGQ | — |
+| TypeScript graph method APIs | Missing | TS SDK consumers cannot traverse edges natively | Evidence in P20-COMPLETION §5.2 is cross-repo only; no TS source confirmed in this workspace |
+| HTTP REST graph endpoints | Partial | An HTTP client can create edge tables, insert edges, traverse, take a k-hop neighborhood or a shortest path ([REST endpoints](#rest-endpoints)); it cannot delete an edge by its pair | No route for `DeleteEdgeAsync`. (**Pass-10**: this row said the operators had no controller; `GraphVectorController` exposes them) |
+| Edge and vector bulk load | Available | `BulkLoadAsync` (and `:begin` / `:append` / `:commit`) loads an edge table — every column, properties included. (**Freeze-1, next train**) A table with a vector column loads as any table: its `Float32[]` column is a JSON array per row or a `Float32[]` column of an ACB2 frame, on the batch or ingest path, spilling when it must, sorted by its cluster key | A load's segments are visible only once it commits |
 
 ---
 
@@ -974,56 +637,43 @@ await engine.InsertVectorsAsync("docs", "embedding", newRowKeys, newEmbeddings,
 
 ### ADRs
 
-- ADR 0027 (columnar) — `docs/decisions/0027-columnar-native-graph-and-vector.md` — primary design authority for all three primitives
-- ADR 0031 — `docs/decisions/0031-stage4-frozen-tier.md` — frozen-tier reservation fields and Stage-4 architectural contract
+- ADR 0027 (columnar) — `docs/decisions/0027-columnar-native-graph-and-vector.md` — primary design authority for edge tables
+- ADR 0090 — `docs/decisions/0090-vectors-before-1-0.md` — a vector is a `Float32[]` column with a declaration (`D-1`), searched by `nearest` (`D-5`); the side store deleted (`D-6`)
 - ADR 0001 — column-per-file storage (foundation)
-- ADR 0007 — hot/cold tiering (how vector tiers work)
-- ADR 0008 — indexing strategy (relation to IVF and adaptive bloom)
-- ADR 0009 — partitioning (IVF cells as partitions; source-node routing for edges)
-- ADR 0014 — time-series clustering (delta-merge model reused for edges/vectors)
-- ADR 0021 — HRA freeze-and-swap (same mechanism for `EdgeHraBuffer` / `VectorHraBuffer`)
+- ADR 0007 — hot/cold tiering
+- ADR 0009 — partitioning (source-node routing for edges)
+- ADR 0021 — HRA freeze-and-swap (same mechanism for `EdgeHraBuffer`)
 - ADR 0022 — licensing (embedded parity for graph/vector)
-- ADR 0071 — principals and policy (row conditions on edges and vectors)
+- ADR 0071 — principals and policy (row conditions on edges and rows)
 - ADR 0030 — bulk-load replication (covers `BulkLoadAsync` write path)
-- ADR 0032 — cross-modal authorization (`AdraEdgeAccessFilter` / `AdraVectorAccessFilter`)
 
 ### Task docs
 
 - `docs/tasks/P20-COMPLETION.md` — P20 forensic record
-- `docs/tasks/P20/BL-Post20-S2-Stage4-ADR-And-Roadmap.md` — ADR 0031 + ROADMAP update
+- `docs/tasks/Freeze-1/Freeze-1-V1-Vector-Declaration.md`, `Freeze-1-V2-Nearest.md`, `Freeze-1-V4-The-Vector-Cut.md` — vectors before 1.0
 - `docs/tasks/BL-COMPLETION.md` — backlog item registry
 
 ### Code paths
 
 | Symbol | File |
 |---|---|
-| `VectorColumnConfig`, `MdVectorColumnConfig`, `EdgeTableConfig`, `TableKind` | `src/Aouda.Engine.Core/Schema/VectorConfig.cs` |
-| `DataType.Vector`, `DataType.MdVector` | `src/Aouda.Engine.Core/Schema/Types.cs` |
+| `EdgeTableConfig`, `TableKind` | `src/Aouda.Engine.Core/Schema/TableKind.cs` |
+| `VectorDeclaration` | `src/Aouda.Engine.Core/Schema/VectorDeclaration.cs` |
 | `EdgeHraBuffer` | `src/Aouda.Engine.Storage/Hra/EdgeHraBuffer.cs` |
-| `VectorHraBuffer` | `src/Aouda.Engine.Storage/Hra/VectorHraBuffer.cs` |
-| `HraManager.RegisterEdge`, `HraManager.RegisterVector` | `src/Aouda.Engine.Storage/HraBg/HraManager.cs` |
+| `HraManager.RegisterEdge` | `src/Aouda.Engine.Storage/HraBg/HraManager.cs` |
 | `EdgeSegmentFlusher` | `src/Aouda.Engine.Storage/Edge/EdgeSegmentFlusher.cs` |
 | `CscMirrorWriter` | `src/Aouda.Engine.Storage/Edge/CscMirrorWriter.cs` |
-| `VectorSegmentFlusher` | `src/Aouda.Engine.Storage/Vector/VectorSegmentFlusher.cs` |
-| `IvfCentroidStore` | `src/Aouda.Engine.Storage/Vector/IvfCentroidStore.cs` |
-| `KMeansHelper` | `src/Aouda.Engine.Storage/Vector/KMeansHelper.cs` |
-| `RaBitQEncoder` | `src/Aouda.Engine.Storage/Vector/RaBitQEncoder.cs` |
-| `PqEncoder` | `src/Aouda.Engine.Storage/Vector/PqEncoder.cs` |
-| `MdVectorColumnWriter`, `MdVectorColumnReader` | `src/Aouda.Engine.Storage/Vector/MdVectorColumnWriter.cs`, `MdVectorColumnReader.cs` |
-| `SegmentManifest` (Stage-4 reservation fields) | `src/Aouda.Engine.Storage/Manifest/SegmentManifest.cs` (lines 71–83) |
 | `ManifestSerializer` | `src/Aouda.Engine.Storage/Manifest/ManifestSerializer.cs` |
 | `TraverseOperator` | `src/Aouda.Engine.Query/Operators/TraverseOperator.cs` |
 | `KHopNeighborhoodOperator` | `src/Aouda.Engine.Query/Operators/KHopNeighborhoodOperator.cs` |
 | `ShortestPathOperator` | `src/Aouda.Engine.Query/Operators/ShortestPathOperator.cs` |
-| `NearestNeighborsOperator` | `src/Aouda.Engine.Query/Operators/NearestNeighborsOperator.cs` |
-| `AoudaEngine` (public methods: CreateEdgeTableAsync, InsertEdgesAsync, InsertVectorsAsync, Traverse*, Nearest*, Delete*) | `src/Aouda.Engine.Api/AoudaEngine.cs` |
+| `AoudaEngine` (public methods: CreateEdgeTableAsync, InsertEdgesAsync, Traverse*, ShortestPathAsync, DeleteEdgeAsync) | `src/Aouda.Engine.Api/AoudaEngine.cs` |
 
 ### Test suites
 
 - `tests/Aouda.Engine.Storage.Tests/Edge/` — edge flusher
-- `tests/Aouda.Engine.Storage.Tests/Vector/` — vector HRA, IVF, quantization, MdVector
 - `tests/Aouda.Engine.Storage.Tests/Hra/EdgeHraBufferTests.cs`
-- `tests/Aouda.Engine.Query.Tests/Operators/` — all four query operators
+- `tests/Aouda.Engine.Query.Tests/Operators/` — the graph operators
 - `tests/Aouda.Engine.Api.Tests/InsertEdgesApiTests.cs`
 
 ---
@@ -1032,12 +682,6 @@ await engine.InsertVectorsAsync("docs", "embedding", newRowKeys, newEmbeddings,
 
 The following evidence could not be fully verified from local source materials and should be resolved before marking this document authoritative for those areas:
 
-1. **TypeScript SDK surface for graph/vector** — `P20-COMPLETION.md §5.2` states `client.table(name).bulkLoad(...)` etc. are shipped in `aouda-client-ts`, but the TypeScript client repo (`c:\Data\GitHub\aouda-client-ts`) was not inspected for this document. TypeScript graph/vector method APIs (Traverse, NearestNeighbors) were not confirmed and are listed as Missing in the API coverage matrix. A follow-up pass against `aouda-client-ts` is needed to confirm or add those surfaces.
+1. **TypeScript SDK surface for graph** — `P20-COMPLETION.md §5.2` states `client.table(name).bulkLoad(...)` etc. are shipped in `aouda-client-ts`, but the TypeScript client repo was not inspected for this document. TypeScript graph method APIs (Traverse) were not confirmed and are listed as Missing in the API coverage matrix. A follow-up pass against `aouda-client-ts` is needed to confirm or add those surfaces.
 
-2. **HTTP REST graph/vector endpoints** — Resolved (**Pass-10**). Earlier revisions said no controller exposed the operators; `src/Aouda.Server/Controllers/GraphVectorController.cs` does, and the routes are documented in §2.11 [REST endpoints](#rest-endpoints) and the [HTTP reference](../reference/http-api.md#graph-and-vector-endpoints). Only the deletes have no route.
-
-3. **Edge/vector bulk-load via `BulkLoadAsync`** — `AoudaEngine.InsertEdgesAsync` and `InsertVectorsAsync` gate themselves via `AwaitBulkLoadLockReleaseAsync`, which is a defensive check for when bulk-load lands on those table kinds. BL-071 tracks enabling edge/vector tables for bulk-load. The exact status of BL-071 sub-tasks was not confirmed in source.
-
-4. **Exact IVF cell count heuristics in production** — The document recommends `sqrt(N)` as a common starting point, derived from ADR 0027 (columnar) and general ANN literature. No code-level heuristic override (e.g. `IvfCellCountHeuristic`) was found in the storage or API layer. Callers must supply `IvfCells` explicitly.
-
-5. **`SQ` quantization** — `VectorQuantization.SQ = 3` is defined in `Types.cs` but no `SqEncoder.cs` was found in `src/Aouda.Engine.Storage/Vector/`. The SQ path may be a reserved enum value. Not documented in P20-COMPLETION. This should be confirmed against source before claiming SQ as a usable option.
+2. **HTTP REST graph endpoints** — Resolved (**Pass-10**). Earlier revisions said no controller exposed the operators; `src/Aouda.Server/Controllers/GraphVectorController.cs` does, and the routes are documented in §2.11 [REST endpoints](#rest-endpoints) and the [HTTP reference](../reference/http-api.md#graph-endpoints). Only the delete has no route.

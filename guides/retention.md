@@ -111,7 +111,7 @@ Each refusal is a `400` that names its reason.
 | Retention on a table that a window completes from | The same rule, seen from the table. |
 | A query over a table with retention that does not split its groups by the retention column, and retention on a table such a query reads | See [What may read a table with retention](#what-may-read-a-table-with-retention). |
 | An **array column** (**BL-035, 0.9.0**) | Not refused. An [array column](array-columns.md) is an ordinary column to retention: whole segments of an array table are dropped as for any table. It is not on this list. |
-| Retention on an **edge table**, or on a table with a **vector column** | Traversals and nearest-neighbour reads apply no horizon, and vector segments carry no time to drop by; retention is for tabular tables. |
+| Retention on an **edge table** | Traversals apply no horizon; retention is for tabular tables. (**Freeze-1, next train**) A table with a **vector column** is not refused any more: a vector is a column of its row, and retention treats it as any column (ADR 0090 `D-3`). |
 | **Dropping, retyping or un-clustering the retention column** (a `clusterOrder` change that moves retention to another column) while retention is declared | Every read hides the rows below the horizon by that column; without it they would be readable again. |
 
 ### What may read a table with retention
@@ -245,7 +245,7 @@ DELETE /api/databases/market/tables/trades/rows
 ```
 
 A write's `where` is an expression, as a query's. The shape is exactly one comparison, `lt` or `lte` (either way round), of the first cluster column with a constant, with no `limit`, `orderBy` or `returning`, on a
-tabular table with no vector column that no foreign key references. Anything else — a second condition, a lower bound, a `limit`, an
+tabular table that no foreign key references (**Freeze-1, next train**: a table with a vector column included; it took the row path). Anything else — a second condition, a lower bound, a `limit`, an
 edge table — takes the ordinary row path, unchanged. For `lte` the cutoff is the successor of the value at the column's resolution
 (one tick for a `Timestamp`, one day for a `Date`), so "below the cutoff" is exactly the statement's rows. `rowsDeleted` is exact either way.
 

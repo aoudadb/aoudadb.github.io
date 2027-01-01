@@ -2001,7 +2001,7 @@ new TableOptions
 ## 12. Branches
 
 Create lightweight branches for testing or migrations. A new branch holds every row the database had acknowledged when it was
-created, rows still in the write buffer included — an edge table's buffered edges and buffered vectors too — except a `memory` table's (empty in a branch):
+created, rows still in the write buffer included — an edge table's buffered edges too — except a `memory` table's (empty in a branch):
 
 ```typescript
 // Create a branch (`from` is its parent; `main` when left out)

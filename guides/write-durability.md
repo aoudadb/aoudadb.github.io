@@ -165,7 +165,7 @@ runs at while it is open.
 - **What a retirement ends.** The database's **point-in-time window** ends at the change: a backup taken before it restores exactly, but not to a time after it. A database
   that archives its WAL archives every written segment before the WAL is deleted, so a time before the change stays reachable. Replication history ends too (a replica sees a new epoch), and the database's materialized queries are rebuilt once.
 - **It is refused** (`WAL_RETIREMENT_REFUSED`, the WAL kept; the next open tries again) when the flush cannot finish in time (5 minutes), when an
-  `os` load has not been promoted, when the close after the flush still owes the WAL something (a bulk load not catalogued, an edge or vector
+  `os` load has not been promoted, when the close after the flush still owes the WAL something (a bulk load not catalogued, an edge
   buffer), when the WAL archive cannot take every frame (an unreachable destination), or when the database requires every WAL segment
   archived before deletion (`RequireArchiveBeforeDelete`).
 - **A table's level.** `ALTER` between `unlogged` and a WAL level waits for the table's writes to settle (up to 60 seconds), flushes it, then changes; if it
@@ -195,7 +195,7 @@ that follows it (`afterJobId`) at its commit, and the creation of a branch (**Le
 a power loss that drops the load. **If that background sync fails**, every later durable write on the database is refused, naming the
 job, until the server is restarted; the restart verifies the job and keeps it whole or reports it lost. `strict` is **allowed** in a database at `os` — a `strict` load there syncs the WAL up to its position before its commit record, so what a power loss leaves
 is a prefix of what was acknowledged. An omitted level in an `os` database is `strict` when every table of the job names
-`strict`, else `os`. `os` is refused for a multi-table job, a table with vector columns, or an edge or vector table: the refusal says to name
+`strict`, else `os`. `os` is refused for a multi-table job or an edge table (**Freeze-1, next train**: not for a table with a vector column any more): the refusal says to name
 `durability: "strict"`. If an `os` load's background promotion fails, later loads are refused naming the job until a restart. A bulk load into a `memory` table is refused, naming the level — a load writes segment files, which a memory table never has. See
 [Bulk Load — a load's durability](bulk-load.md#a-loads-durability-strict-or-os-lead-s26c-060).
 
