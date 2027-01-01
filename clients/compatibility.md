@@ -100,6 +100,9 @@ From 1.0.0 every member names a version range on each replication port (already 
   `[Experimental]` — the embedded engine (`AOUDA0001`), graph's wire types (`AOUDA0002`) — is listed but not promised, while the
   engine types those packages' own members name (`BulkLoadOptions`, `TableSchema`, `ListenerProfile`, …) are promised as listed
   ([API baseline](dotnet.md#api-baseline), **Freeze-1, next train**). A client handles an error code it does not know by its HTTP status.
+- **The Aouda .NET packages of one release are used together** (**Freeze-1, next train**): one that depends on another names its exact
+  version, so a restore that mixes two releases is refused (`NU1107`). The promise above is about each package's public API, not about
+  combining packages of different releases; upgrade them together ([API baseline](dotnet.md#api-baseline)).
 - **Configuration**: a key [Defaults reference](../guides/defaults-reference.md) documents keeps its meaning within 1.x. A key whose
   effect a later release removes is still accepted and logged once as inert; it never stops a start. A key the reference does not
   document is not public.
