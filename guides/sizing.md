@@ -925,8 +925,8 @@ in flight, so writers that never paused held the whole log at their first frame:
 refused for good, with the rows long flushed. A flush that moves a floor writes a checkpoint, and the `system` slot, retention's
 delete boundary, follows each checkpoint's redo start (it used to trail it by one flush): once the rows are flushed, the log is
 reclaimed without another write. And a database whose log is at `T27`, or past `MaxWalBytes`, opens: the frames an open needs
-(its epoch, and the frame that closes a bulk-load job the log left open) are admitted at any size, and the open then reclaims its
-log by itself. Before, a restart of such a database failed its open and quarantined it, reads included, and `unquarantine` failed
+(its epoch, and the frames that close a transaction a crash cut off inside its commit and a bulk-load job the log left open) are
+admitted at any size, and nothing else is admitted with them; the open then reclaims its log by itself. Before, a restart of such a database failed its open and quarantined it, reads included, and `unquarantine` failed
 the same way.
 
 **The ladder is in the server log** — one line per crossing, in each direction, never one per write:
