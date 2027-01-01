@@ -165,8 +165,9 @@ CLI talks to a server of its own release: against another, a command prints the 
 The protocol version moves by one for every release whose wire contract changed since the last, additive or not; every change
 between two releases shares that one bump. The server's own build holds it to that: a generated
 description of every route, body and realtime message is compared with the one the last release recorded, and a change while the
-version is still the released one fails the server's tests — so a wire change cannot ship under an old number. Error codes are not part of
-that description: a new refusal code is not a protocol change.
+version is still the released one fails the server's tests — so a wire change cannot ship under an old number. (**Freeze-1, next train**)
+Error codes are part of that description: it lists every code the server sends, so a new refusal code moves the version too — an
+additive change, which a minor may make (handle a code you do not know by its HTTP status class).
 
 From 1.0.0 the number still moves this way. What changes is that a server keeps answering every older version from 1.0's
 ([the protocol window](#clients-the-protocol-window)).
