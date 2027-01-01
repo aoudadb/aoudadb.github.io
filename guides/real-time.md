@@ -418,7 +418,7 @@ binds the partition key in a named query. The choice between a per-partition fil
 | Snapshot + incremental table subscriptions | Implemented | Snapshot first, with its version; live changes after it |
 | A table subscription as a query spec (`Live`) | Implemented | One membership predicate; `select` shapes snapshot and changes; `orderBy` / `limit` shape the snapshot |
 | Named-query subscriptions | Implemented | The definition must be `Live`; browser-tier callers subscribe this way |
-| Resume from version (`resume_from`, `resume_stream`) | Implemented | At-least-once replay; a resume of another stream is a fresh snapshot |
+| Resume from version (`resume_from`, `resume_stream`) | Implemented | At-least-once replay; answered first by `resume_outcome` — `resumed`, or `snapshot` with its reason (**Freeze-1, next train**) |
 | Notices: `horizon`, `range_delete`, `truncated`, `loaded`, and `ended` | Implemented for `truncated`, `loaded` and `ended` | Sequenced, replayed on a resume, never conflated away |
 | Streaming writes (`insert`/`upsert`) | Implemented | Includes per-row rejection reporting |
 | Write-stream backpressure and ack cadence | Implemented | Soft reject, hard close thresholds |
@@ -442,8 +442,14 @@ binds the partition key in a named query. The choice between a per-partition fil
 - `stream` / `resume_stream`:
   - A version is a number of **one** change stream, which the server starts again at every open of the database's engine (a restart, a
     restore, an unquarantine, a drop and create, a replica's checkpoint). `snapshot_complete.stream` names it (opaque); a resume sends it
-    back as `resume_stream` beside `resume_from`. A resume of another stream — or a `resume_from` with no `resume_stream` — is answered
-    with a fresh snapshot, never an error.
+    back as `resume_stream` beside `resume_from`. A resume of another stream is answered with a fresh snapshot, never an error, and the
+    server says so first: `resume_outcome` `snapshot` with the reason `RESUME_STREAM_NOT_CURRENT` (**Freeze-1, next train**). The two are sent together or not
+    at all: a `resume_from` with no `resume_stream`, a `resume_stream` with no `resume_from`, an empty `resume_stream`, a negative
+    `resume_from`, or one above the named stream's current sequence is refused `INVALID_REQUEST` at the member's `path` (**Freeze-1, next train**).
+- `resume_outcome` (**Freeze-1, next train**):
+  - The server's answer to a `subscribe` that carried a resume point, before anything else of it: `resumed` (no snapshot comes; `stream` and
+    `version` are what the subscription continues after) or `snapshot` with a `reason` — `RESUME_STREAM_NOT_CURRENT`, `RESUME_EXPIRED` or
+    `RESUME_EMBARGOED` — and a fresh snapshot follows. A fresh subscribe never gets one ([2.8](#resume-from-a-reconnect)).
 - `token` (P38):
   - Optional 42-hex consistency token on `snapshot` / `snapshot_complete` / `change` / heartbeat, **alongside** `version`. Hand it to HTTP `?at_least=` or subscribe `at_least`. Heartbeat `version` is **not** a WAL sequence. See [Freshness](freshness.md).
 - `at-least-once`:
@@ -924,14 +930,20 @@ High-level runtime flow:
 
 ### Resume from a reconnect
 
-1. A re-subscribe includes `resume_from` and `resume_stream` (the `stream` of the last `snapshot_complete`).
+1. A re-subscribe includes `resume_from` and `resume_stream` (the `stream` of the last `snapshot_complete` or `resume_outcome`), both or
+   neither. Either alone, an empty `resume_stream`, a negative `resume_from`, or a `resume_from` above the named stream's current sequence
+   (a number that stream never issued) is refused `INVALID_REQUEST` at its `path`, before anything is registered: a live subscription of
+   the same `id` stays live (**Freeze-1, next train**).
 2. The server re-reads the caller's statements if the permission version changed.
-3. A `resume_stream` that is not the engine's stream now, or none, is a fresh subscribe: the snapshot below. So is a `resume_from` below the
-   table's history floor — the stream's opening sequence, or where a drop of the name forgot its buffer.
-4. The server compares the resume version with the current sequence:
-   - at-current -> attach to live only,
-   - replay available -> deliver the buffered events (changes **and notices**, in order) and continue live,
-   - replay expired -> send a fresh snapshot.
+3. A `resume_stream` that is not the engine's stream now is a fresh subscribe: `resume_outcome` `snapshot` / `RESUME_STREAM_NOT_CURRENT`,
+   then the snapshot. A caller with an embargo on the table never resumes (its events are held by row time): `resume_outcome` `snapshot` /
+   `RESUME_EMBARGOED`, then the snapshot. A `resume_from` below the table's history floor — the stream's opening sequence, or where a drop
+   of the name forgot its buffer — is expired (step 4) (**Freeze-1, next train**).
+4. The server compares the resume version with the current sequence, and says which it chose in one `resume_outcome` message before
+   anything else of the subscription (**Freeze-1, next train**):
+   - at-current -> `resume_outcome` `resumed` (`stream`, and `version` = your `resume_from`), then live changes only,
+   - replay available -> `resume_outcome` `resumed`, then the buffered events (changes **and notices**, in order), then live,
+   - replay expired -> `resume_outcome` `snapshot` / `RESUME_EXPIRED`, then a fresh snapshot.
      A server keeps a table's changes for replay only once a subscription on that server has watched the table;
      writes before that are not retained, so a `resume_from` older than them is expired and gets the snapshot
      rather than an empty replay (**ColumnarCore S09, 0.2.0**); on an embedded engine the same holds until an
@@ -942,6 +954,12 @@ High-level runtime flow:
 
 A replayed notice that ends the subscription (`ended: true`) ends the replay: it is the subscription's last message, and the client
 subscribes again fresh ([Notices](#ended-the-server-ended-the-subscription)).
+
+`resume_outcome` is not the subscription's last word: what can end a fresh subscribe after it is admitted (`SNAPSHOT_OVERFLOW`, a plan
+refusal while the snapshot runs, `SUBSCRIPTION_DATABASE_REPLACED`) still ends a resume after the outcome, and a client discards the outcome
+with the subscription. Its `reason` list is closed for protocol 6; read it as a string all the same. Both SDKs read the message: on a served
+resume they take its `stream` and `version`, and on one that was not served the snapshot event carries the reason (`ResumeNotServed` in
+.NET, `resumeNotServed` in TypeScript) (**Freeze-1, next train**).
 
 ### Streaming write frames
 
@@ -1203,8 +1221,15 @@ On a reconnect the same message carries `resume_from` and `resume_stream`:
 ```
 
 `resume_from` is optional. Omit it on a fresh subscription; include the last seen version on reconnect, with `resume_stream`, the
-`stream` of the last `snapshot_complete`. Without `resume_stream`, or with another stream's, the server answers
-a fresh snapshot. **Never send the `version` of a notice that ended the subscription as `resume_from`** ([Notices](#ended-the-server-ended-the-subscription)).
+`stream` of the last `snapshot_complete`. The server answers `resume_outcome` first (**Freeze-1, next train**):
+
+```json
+{"type":"resume_outcome","id":"s1","outcome":"resumed","stream":"7d0c3f5e9a2b4c61b8e0f1a2d3c4b5a6","version":123}
+{"type":"resume_outcome","id":"s1","outcome":"snapshot","reason":"RESUME_STREAM_NOT_CURRENT","stream":"1f0e9d8c7b6a59483726150413f2e1d0"}
+```
+
+With another stream's `resume_stream` it is `snapshot` and a fresh snapshot follows; without `resume_stream` the subscribe is refused
+`INVALID_REQUEST` (`path` `/resume_stream`) (**Freeze-1, next train**). **Never send the `version` of a notice that ended the subscription as `resume_from`** ([Notices](#ended-the-server-ended-the-subscription)).
 
 **Step 2 response — `snapshot`, `snapshot_complete`, then `change` (server → client):**
 
@@ -1420,7 +1445,8 @@ Recovery/restart expectations:
 - Active WS/long-poll sessions are runtime state and are not persisted across restart.
 - Clients should reconnect and re-subscribe after restart.
 - A `resume_from` after a restart is answered with a fresh snapshot: the restart opened a new change stream, and a resume names the stream it
-  resumes ([When the database is replaced](#when-the-database-is-replaced)).
+  resumes ([When the database is replaced](#when-the-database-is-replaced)). The server says so first: `resume_outcome` `snapshot` /
+  `RESUME_STREAM_NOT_CURRENT` (**Freeze-1, next train**).
 - A restore, a quarantine, a drop or a replica's checkpoint ends each subscription of the database by name, on the open connection: `SUBSCRIPTION_DATABASE_REPLACED` (subscribe again, fresh), `DATABASE_QUARANTINED` or `DATABASE_NOT_FOUND`.
 
 Suggested tuning sequence:
@@ -1458,6 +1484,13 @@ Suggested tuning sequence:
 ## 2.15 Known gaps and undone work
 
 **Closed in P37 (do not treat as current):** silent `DropOldest` without a wire signal; subscription snapshots silently capped at `DefaultLimit` (1 000) with no truncation flag; client-side gap inference from a per-database sequence (impossible — the server now emits `gap`). Durable subscriber cursors beyond the 60 s / 10 000-event buffer remain ADR 0027 / P25.
+
+- Durable subscriber cursors (a resume beyond the 60 s / 10 000-event buffer, across a restart) are built in a later 1.x release (ADR 0020
+  `CS-7`). Their names are reserved now (**Freeze-1, next train**): the `subscribe` member `slot`, the `unsubscribe` member `drop_slot` and the client message
+  `ack` are refused `DURABLE_SUBSCRIPTION_RESERVED` at their pointer — never read as an unknown member — and an `unsubscribe` refused so
+  leaves its subscription live. A durable resume will report through the same `resume_outcome` message, with members only a client that
+  names a slot receives; `resume_from` and `resume_stream` keep their meaning.
+  - User impact: a client that is away longer than the buffer takes the snapshot (`RESUME_EXPIRED`); it is told why.
 
 - Cross-database subscriptions are not a shipped streaming feature.
   - User impact: multi-database consumers must maintain separate subscriptions/connections per database.

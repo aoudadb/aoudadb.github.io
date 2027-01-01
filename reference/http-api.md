@@ -1342,6 +1342,10 @@ or a heap exhaustion was `INVALID_REQUEST`, a refused snapshot `SNAPSHOT_FAILED`
 | `DATA_PLANE_WRITE_STREAM` | WS error | Data-plane `stream_open` / `stream_rows` / `stream_close` |
 | `SUBSCRIPTION_LIMIT_EXCEEDED` | WS error | Per-connection 32, per-identity 128, the same cap for every principal (**BL-1464, 0.16.0**; the numbers are **BL-1383, 0.11.0**). There is no larger cap for one kind of credential. The message names the cap, the count and the setting. A `subscribe` that re-sends a held `id` replaces it and is never refused by the cap (**BL-1383, 0.11.0**) |
 | `SUBSCRIPTION_EMBARGO_RESET` | WS error | (**BL-418, 0.9.0**) An embargoed subscription ended and was removed: more changes were held back than `Aouda:Streaming:EmbargoHoldMaxEvents` (default 100 000) — at subscribe, the rows still inside the embargo already exceed it (narrow the filter) — or the caller's embargo on the table changed. Subscribe again, fresh (no `resume_from`); `@aouda/client` does this once per snapshot it receives |
+| `RESUME_STREAM_NOT_CURRENT` | `resume_outcome` reason | (**Freeze-1, next train**) Not an error: a resume named a `resume_stream` that is not the database engine's stream now (the engine was opened again since, or the string is no stream this server issued). A fresh snapshot follows. See [`resume_outcome`](#resume_outcome) |
+| `RESUME_EXPIRED` | `resume_outcome` reason | (**Freeze-1, next train**) Not an error: the stream is current, but the table's history no longer holds the resume point (below its history floor, or before the oldest event the replay buffer keeps). A fresh snapshot follows |
+| `RESUME_EMBARGOED` | `resume_outcome` reason | (**Freeze-1, next train**) Not an error: the caller has an embargo on the table, whose events are held by row time, not by version, so no point can be replayed. A fresh snapshot follows |
+| `DURABLE_SUBSCRIPTION_RESERVED` | WS error / long-poll 400 | (**Freeze-1, next train**) A name durable subscriptions (a later 1.x release, ADR 0020 `CS-7`) will take: the `subscribe` member `slot`, the `unsubscribe` member `drop_slot`, or the client message type `ack`. Refused by name, at its `path` for a member; nothing is registered, and an `unsubscribe` refused so leaves its subscription live. Not retryable: resume with `resume_from` and `resume_stream` |
 | `SUBSCRIPTION_DATABASE_REPLACED` | WS error | The subscription ended because its database's engine was replaced: a set restore (sent when the restore has finished, whether it succeeded, failed or was cancelled), an unquarantine, a drop and create, or a replica's checkpoint install. Sent once, after the last snapshot page (instead of `snapshot_complete` when the snapshot was still being sent, or right after a `snapshot_complete` already on its way); the code is the database's state when the end is sent, so a quarantine or a drop that is undone at once can end with this code too; the connection stays open and the subscription's limit slot is free. Subscribe again with **no** `resume_from`: a fresh snapshot, whose versions may be lower than those held. `@aouda/client` and `Aouda.Client` do this by themselves, five times at most between two snapshots (0, 250, 500, 1000, 2000 ms). See [When the database is replaced](../guides/real-time.md#when-the-database-is-replaced) |
 | `DATABASE_QUARANTINED` | WS error | At a `subscribe`: refused, the database is quarantined. On a live subscription: it ended — its database was quarantined, or did not open after a restore. Not sent again; the connection stays open |
 | `DATABASE_NOT_FOUND` | WS error | At a `subscribe`: refused, the database is not open. On a live subscription: it ended — its database was dropped, or (a replica's checkpoint) did not open again within 60 seconds. The connection stays open |
@@ -1780,7 +1784,7 @@ manifest, never opens an engine and never replays the log, so it answers for a d
 | `segmentCount` | number | WAL segments in the manifest. |
 | `walHeadPosition`, `redoStartPosition`, `resumePosition`, `corruptPosition` | number, optional | The log's head, where the next open replays from, where an interrupted open resumes, and the first damaged position. Each is absent when the catalog does not hold it. |
 | `projectedRecoveryBytes` | number | The log bytes the next open would replay (head less redo start). |
-| `slots` | array | The WAL slots (`name`, `type`, `lastConsumedPosition`) that hold the log. |
+| `slots` | array | The WAL slots (`name`, `type`, `lastConsumedPosition`) that hold the log. `type` is `System`, `Replication`, `Backup` or `Archive`; `Subscriber` is reserved for durable subscriptions, a later 1.x release (**Freeze-1, next train**). |
 | `openAttempts` | object, optional | When the server tried to open the database: `attemptCount`, `inProgress`, `lastError`, `lastAttemptUtc`, `resumePosition`, `reason`. |
 | `branches` | array | The same report for each branch's own log. |
 
@@ -8476,8 +8480,9 @@ The data-plane requires `"name"` (`NAMED_QUERY_SUBSCRIBE_REQUIRED`). The subscri
 | `name` | string? | Conditional | Named-query unique name. **Required on the data-plane listener.** A named mutation is `NAMED_QUERY_SUBSCRIBE_MUTATION` (`path` `/name`) to a caller who may execute it, `NAMED_QUERY_NOT_FOUND` to anyone else. |
 | `args` | object? | No | Bind arguments for `name` subscribe. Same shape as HTTP execute `args`; an argument's refusal is the spec binder's, at `/args/<name>`. |
 | `orderByIndex` | number? | No | A named subscribe's choice among the definition's `orderByChoices`, as on HTTP execute. Out of range, or a definition with no choices: `NAMED_QUERY_ORDER_BY_INDEX`. |
-| `resume_from` | number? | No | Resume from this **change-event sequence** version. Three outcomes (unchanged): at-current / buffer replay / expired → **fresh complete snapshot**. Feed `gap.last_seq` here after a `gap`. **Not** the consistency token. A resume only with `resume_stream`: without it the subscribe is a fresh one. **Never feed it the `version` of a notice that ended the subscription** ([Notices](#subscription-notices)). |
-| `resume_stream` | string? | No | The `stream` of the last `snapshot_complete` this subscription received — the change stream `resume_from` is a number of. When it is not the stream the database's engine has now (the engine was replaced, or reopened by a restart or after a crash), the answer is a **fresh complete snapshot**, never an error. Ignored without `resume_from`. Opaque: compare it for equality only. |
+| `resume_from` | number? | No | Resume from this **change-event sequence** version. Three outcomes (unchanged): at-current / buffer replay / expired → **fresh complete snapshot**; (**Freeze-1, next train**) the server names which first, in a [`resume_outcome`](#resume_outcome). Feed `gap.last_seq` here after a `gap`. **Not** the consistency token. Sent **only with** `resume_stream` (**Freeze-1, next train**): without it the subscribe is refused `INVALID_REQUEST` (`path` `/resume_stream`; it was a fresh subscribe). Below 0, or above the current sequence of the stream `resume_stream` names (a number that stream never issued): refused `INVALID_REQUEST` (`path` `/resume_from`, naming both numbers). A refused resume point registers nothing and replaces no live subscription of the same `id`. `null` is absent. **Never feed it the `version` of a notice that ended the subscription** ([Notices](#subscription-notices)). |
+| `resume_stream` | string? | No | The `stream` of the last `snapshot_complete` or `resume_outcome` this subscription received — the change stream `resume_from` is a number of. When it is not the stream the database's engine has now (the engine was replaced, or reopened by a restart or after a crash), the answer is a **fresh complete snapshot**, never an error: `resume_outcome` `snapshot` / `RESUME_STREAM_NOT_CURRENT` first (**Freeze-1, next train**). Without `resume_from`, or empty: refused `INVALID_REQUEST` (**Freeze-1, next train**) (it was ignored). Opaque: compare it for equality only. |
+| `slot` | — | — | Reserved for durable subscriptions, a later 1.x release (ADR 0020 `CS-7`) (**Freeze-1, next train**): refused `DURABLE_SUBSCRIPTION_RESERVED` (`path` `/slot`), nothing registered. |
 | `at_least` | string? | No | Consistency-token pin: snapshot at at least this token. Optional `wait_ms` / `on_exceeded` (same values as HTTP). Omitted `at_least` leaves `resume_from` byte-for-byte today's path. |
 | `wait_ms` | number? | No | Subscribe freshness wait (with `at_least`). |
 | `on_exceeded` | string? | No | `wait` \| `fetchPrimary` \| `fail`. |
@@ -8724,6 +8729,10 @@ Cancel an active subscription.
 |---|---|---|---|
 | `type` | string | Yes | Always `"unsubscribe"` |
 | `id` | string | Yes | Subscription ID to cancel. |
+| `drop_slot` | — | — | Reserved for durable subscriptions, a later 1.x release (ADR 0020 `CS-7`) (**Freeze-1, next train**): refused `DURABLE_SUBSCRIPTION_RESERVED` (`path` `/drop_slot`), and the subscription is **not** unsubscribed. |
+
+The client message type `ack` is reserved the same way (**Freeze-1, next train**): `{"type":"ack", …}` is refused `DURABLE_SUBSCRIPTION_RESERVED` with
+the message's `id` (no `path`), not `UNKNOWN_MESSAGE_TYPE`. On a long-poll `…/send` each of the three is `400` with that code.
 
 **Example:**
 ```json
@@ -9034,6 +9043,38 @@ Marks the end of the paged snapshot. Clients must not treat accumulated `snapsho
   "token": "01a1b2c3d4e5f60708090a0b0c0d0e0f10111213"
 }
 ```
+
+---
+
+#### `resume_outcome`
+
+(**Freeze-1, next train**; ADR 0020 `CS-7` as amended) The answer to a `subscribe` that carried a resume point (`resume_from` with
+`resume_stream`): sent **once**, after every check that can refuse the subscribe has passed and the subscription is registered, and
+**before** its first snapshot page, replayed event or live event. A fresh subscribe (no resume point) never gets one. It is not the
+subscription's last word: `SNAPSHOT_OVERFLOW`, a plan refusal while the snapshot runs, or `SUBSCRIPTION_DATABASE_REPLACED` can still end the
+subscription after it, as they end a fresh subscribe; the client then discards the outcome with the subscription. Sent on the WebSocket in
+JSON and MessagePack, and through long-poll.
+
+| Field | Type | Description |
+|---|---|---|
+| `type` | string | Always `"resume_outcome"` |
+| `id` | string | Subscription ID |
+| `outcome` | string | `"resumed"`: the subscription continues the client's history — the events after `version` follow (replayed, then live) and **no snapshot** comes. `"snapshot"`: the resume point was not served — a complete fresh snapshot follows (`snapshot` pages, then `snapshot_complete`), and the client discards every row it holds for the subscription when that `snapshot_complete` arrives. |
+| `reason` | string? | When `outcome` is `"snapshot"`, why (absent otherwise): `RESUME_STREAM_NOT_CURRENT` (`resume_stream` is not the engine's stream now — a restart, a restore, an unquarantine, a drop and create, a replica's checkpoint install, a crash that re-issued numbers, or a string this server never issued), `RESUME_EMBARGOED` (the caller has an embargo on the table: its events are held by row time, not by version, so no point can be replayed), `RESUME_EXPIRED` (the table's history no longer holds the point: below its history floor, or before the oldest event the replay buffer keeps — 60 s / 10 000 events per table; writes made before any subscription watched the table are not kept). When more than one holds, the first in that order. The list is closed for protocol 6; read it as a string all the same. |
+| `stream` | string | The change stream the subscription's events are numbers of from now on. On `"resumed"` it is `resume_stream`. On `"snapshot"` it is the stream the following `snapshot_complete` names. |
+| `version` | number? | When `outcome` is `"resumed"` (absent otherwise): the sequence the subscription continues **after** — every later event of it has a greater `version`. Take it as your last applied version and `stream` as your stream; it equals `resume_from`. |
+
+```json
+{ "type": "resume_outcome", "id": "s1", "outcome": "resumed", "stream": "7d0c3f5e9a2b4c61b8e0f1a2d3c4b5a6", "version": 100040 }
+```
+
+```json
+{ "type": "resume_outcome", "id": "s1", "outcome": "snapshot", "reason": "RESUME_EXPIRED", "stream": "7d0c3f5e9a2b4c61b8e0f1a2d3c4b5a6" }
+```
+
+Durable subscriptions (a later 1.x release) will report through this message too, with members only a client that names a `slot`
+receives. Both SDKs read it: on `"resumed"` they take `stream` and `version`; on `"snapshot"` the snapshot event carries the reason
+(`SubscriptionEvent.ResumeNotServed` in .NET, `SubscriptionSnapshotEvent.resumeNotServed` in TypeScript).
 
 ---
 

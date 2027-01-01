@@ -2894,7 +2894,11 @@ told it was current, and what it missed was lost.
 **Resuming a subscription you kept**. `subscription.resumePoint` is `{ stream, version }` — the stream the
 snapshot event names (`snapshot.stream`) and the last version seen — or `undefined` before a stream is known. Pass it as `resumeFrom` to
 continue from there: `client.query(...).subscribe({ resumeFrom: saved })` (and `namedQueries.subscribe(name, args, { resumeFrom: saved })`). It used to be
-a number (`resumeFrom: 41`), which no longer compiles.
+a number (`resumeFrom: 41`), which no longer compiles. (**Freeze-1, next train**) When the server cannot serve the point, the first event is a
+snapshot, and it says why: `snapshot.resumeNotServed` is `"RESUME_STREAM_NOT_CURRENT"` (the database's engine was opened again since),
+`"RESUME_EXPIRED"` (the server's replay window, 60 s / 10 000 events per table, no longer holds the point) or `"RESUME_EMBARGOED"` (your
+embargo on the table) — on the snapshot that answered a resume it did not serve (yours, a reconnect's or a `gap`'s), and absent on every
+other snapshot. Read it as a string: a later server may name another reason.
 Subscription ids are stable for the life of the `Subscription` object and are reused across
 reconnects, which is what the server expects — see [the `id`
 contract](../reference/http-api.md#subscribe).

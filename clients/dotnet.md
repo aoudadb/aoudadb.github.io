@@ -1394,7 +1394,12 @@ Console.WriteLine($"{client.ActiveConsumers} consumers on {client.ActiveServerSu
   `SubscriptionResumePoint(Stream, Version)` — the `ResumePoint` of the last event you saw (every `SubscriptionEvent` names its `Stream`,
   the change stream its `Version` is a number of) — and sends `resume_from` with `resume_stream` on the first subscribe, so the stream
   continues from there. The server answers with a snapshot when it cannot resume — and always when the stream is not the one the
-  database's engine has now (a restart, a restore, a replacement): the first event is then a snapshot, otherwise a change. A subscribe
+  database's engine has now (a restart, a restore, a replacement): the first event is then a snapshot, otherwise a change. (**Freeze-1, next train**) That
+  snapshot says why: `SubscriptionEvent.ResumeNotServed` (and `SubscriptionEvent<T>.ResumeNotServed`) is the server's reason —
+  `RESUME_STREAM_NOT_CURRENT`, `RESUME_EXPIRED` (the server's replay window, 60 s / 10 000 events per table, no longer holds the point)
+  or `RESUME_EMBARGOED` — on the snapshot that answered a resume it did not serve (yours, a reconnect's or a `gap`'s), and null on every
+  other event. Read it as a string: a later server may name another reason. A `SubscriptionResumePoint` with an empty stream or a
+  negative version is refused by the server (`AoudaRequestException`, `INVALID_REQUEST`). A subscribe
   with a `ResumeFrom` never shares a server subscription: it continues its own stream, and one reconnect before its first event resumes
   from the same point.
 - **A reconnect resubscribes once per shared subscription** (with `resume_from` and the stream), however many consumers it has, over the
