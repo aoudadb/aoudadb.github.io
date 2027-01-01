@@ -237,7 +237,19 @@ last backup's outcome). A replica set's members run one build: there is no joini
 - **An `Idempotency-Key` request header is refused** on every route (`400 IDEMPOTENCY_KEY_HEADER_UNSUPPORTED`); before, it was ignored.
   A client or proxy that adds it to every request must stop. A bulk load's key stays the `:begin` body's `idempotencyKey`.
 
-## A replica set across the 1.0 baseline (**Freeze-1, next train**)
+## A resume is answered by name (**Freeze-1, next train**)
+
+A realtime `subscribe` that carries a resume point (`resume_from` with `resume_stream`) is answered first by a
+[`resume_outcome`](../reference/http-api.md#resume_outcome) message: `resumed`, or `snapshot` with its reason, then what it announced. The
+names durable subscriptions will take in a later 1.x release (`slot`, `drop_slot`, `ack`) are refused `DURABLE_SUBSCRIPTION_RESERVED`.
+
+| What | Gets |
+|---|---|
+| A client of protocol 5 (0.20.x) | refused at `auth` by the protocol number (the phase's one bump to 6) |
+| A `subscribe` with `resume_from` and no `resume_stream` (or the other way round, an empty `resume_stream`, a negative `resume_from`, or one above the stream's current sequence) | `INVALID_REQUEST` at the member's `path`, nothing registered; it was a fresh snapshot (or, for `resume_stream` alone, ignored). Both SDKs send the pair or nothing |
+| A client that does not read `resume_outcome` | nothing changes: an unknown server message type is discarded, as the protocol documents |
+
+
 
 The two replication ports move once, to the numbers 1.0 freezes: the stream protocol to **11** and the election protocol to **3**. Each
 now names a version **range** — on the stream, for the stream protocol, the WAL segment header and the data-directory format; on the
