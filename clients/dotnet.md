@@ -1930,13 +1930,22 @@ handles (namespace `Aouda.Client` unless noted):
 | `AoudaNotReadyException` (**0.15.0**) | `WaitUntilReadyAsync` reached its deadline; `ErrorCode` `CLIENT_SERVER_NOT_READY`, with `Waited`, `Issues`, `LastFailure` (§3a). |
 | `AoudaConnectionException` / `AoudaTimeoutException` | The connection failed, or the request timed out (a `504` too). For an insert, the rows may or may not have been written (§8). |
 | `AoudaException` | Any other status — a `500`, a `413`, a `429` other than `SERVER_AT_CAPACITY`, a `507 DISK_FULL` (the write was not applied; the client does not re-send it) — with `StatusCode` set. |
-
-A code this client does not know — one a later server adds — is read by its status as the table says, with `ErrorCode` carrying it
-(**Freeze-1, next train**: pinned by a test; [compatibility](compatibility.md) says why a minor may add a code).
 | `CircuitBreakerOpenException` | The circuit breaker is open; the call was not attempted. |
 | `ArgumentException` | A column batch failed `Validate()` (§6), or a factory refused its input (a decimal with too many places, a bitmap too short), or a row held a `byte[]` for a column that is neither `Byte[]` nor `String` (§6). Nothing was sent for that batch or row. |
 | `InvalidDataException` (`System.IO`) | A cell is not its type's form, so the answer is not read: a tick number in a `Timestamp` column, a day number in a `Date` column, a number in a decimal column, a string in a float column other than `"NaN"`, `"Infinity"` or `"-Infinity"`. The message names the column. In a subscription it ends the stream ([Values in a subscription](#values-in-a-subscription)). |
 | `OverflowException` | A `Decimal128` read into a `decimal` property holds more than `System.Decimal` can hold exactly; the message names the column. Nothing is rounded: map the column to `Decimal128` ([Values in an answer](#values-in-an-answer)). |
+
+A code this client does not know — one a later server adds — is read by its status as the table says, with `ErrorCode` carrying it
+(**Freeze-1, next train**: pinned by a test; [compatibility](compatibility.md) says why a minor may add a code).
+
+(**Freeze-1, next train**) The embedded package answers a capacity refusal with the code and status a server answers: a
+query, a stream, an insert or a bulk load of an `EmbeddedDatabase` refused for a full disk throws `AoudaException` with `ErrorCode`
+`DISK_FULL` and `StatusCode` `507`; a page the memory pool could not give or a governor's refusal `503 MEMORY_BUDGET_EXCEEDED`
+(`AoudaRequestException` `400 STATEMENT_TOO_LARGE` when no retry can succeed); a spill past its limit `AoudaRequestException`
+`400 QUERY_SPILL_LIMIT_EXCEEDED`; the log at its cap `503 WAL_CAPACITY_EXCEEDED`. The engine's own exception is the
+`InnerException`. (A client's `AoudaCapacityException` is an `Aouda.Client` type, so an embedded `503` is a plain `AoudaException`:
+catch by `ErrorCode`.) Before, the engine's type (`DiskFullException`, `PageAllocationRefusedException`, …) reached the caller, so a host
+that caught by `ErrorCode` missed it.
 
 Bulk load adds its own (namespace `Aouda.Client.Exceptions`):
 
@@ -1970,6 +1979,11 @@ tells you before you depend on them:
 |---|---|---|
 | `AOUDA0001` | `EmbeddedDatabase.Engine` — the engine behind the embedded facade | The engine assemblies `Aouda.Embedded` carries have no baseline; a minor may change any engine type. Suppress it (`#pragma warning disable AOUDA0001`) to use the engine anyway. |
 | `AOUDA0002` | Graph's wire types (`Aouda.Protocol.Graph`) | Graph is excluded from the 1.0 freeze. |
+
+The engine types the packages' own members name are part of the promise, as they stand: `Aouda.Embedded`'s `BulkLoadOptions`,
+`BulkLoadJobHandle`, `TableSchema`, `DurabilityLevel`, `SchemaEvolution` (and the types their members name in turn), and
+`Aouda.Testing`'s `ListenerProfile`. Their public members are checked in beside the baseline and a change to one fails the build's
+tests, so within 1.x none is removed or changed. What you reach only through `db.Engine` is not.
 
 What the baseline changed in the surface:
 
