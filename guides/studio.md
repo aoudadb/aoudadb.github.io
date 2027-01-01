@@ -358,7 +358,7 @@ Click **Apply** to confirm, or **Cancel** to close without any change.
 
 **Errors:**
 
-If the apply fails (e.g. the server rejects a non-integer column, or the server has `WRITE_NOT_ALLOWED`), the error message appears inside the dialog. The dialog stays open so you can read the error and decide how to proceed. Your schema is never left in a partial or corrupted state — the apply is atomic.
+If the apply fails (e.g. the server rejects a non-integer column, or the server is a replica and answers `503 READ_ONLY`), the error message appears inside the dialog. The dialog stays open so you can read the error and decide how to proceed. Your schema is never left in a partial or corrupted state — the apply is atomic.
 
 **What columns are eligible?**
 
@@ -732,14 +732,14 @@ Once connected, the server URL appears in the top navigation bar. Click it at an
 
 The chosen server URL and key survive page reloads (stored in `localStorage`). They can be cleared by opening the dialog and connecting with no values, or by clearing browser storage.
 
-**Always use the admin listener URL.** A data-plane listener returns 404 for `GET /api/databases` and `/_studio/config`. Studio treats that 404 as "this is a data-plane URL" — connect to the admin port instead. See [Direct client access](direct-client-access.md#studio-and-hub).
+**Always use the admin listener URL.** A data-plane listener returns 404 for `GET /api/databases` and every admin route. Studio treats that 404 as "this is a data-plane URL" — connect to the admin port instead. See [Direct client access](direct-client-access.md#studio-and-hub).
 
 ### 10.2 Server URL Resolution Priority
 
 When Studio initializes, the server URL is resolved in this order:
 
 1. `localStorage` (set by the Connect dialog — highest priority)
-2. `window.__AOUDA_STUDIO_CONFIG__.defaultServer` (runtime config from `/_studio/config`)
+2. `window.__AOUDA_STUDIO_CONFIG__.defaultServer` (the runtime config the Studio image writes into the page, from `AOUDA_STUDIO_DEFAULT_SERVER`)
 3. `NEXT_PUBLIC_AOUDA_URL` build-time env var
 4. Hard-coded fallback: `http://localhost:5000`
 
@@ -814,15 +814,10 @@ AOUDA_STUDIO_ORIGIN=http://localhost:3000
 
 For local development with a custom Studio port, use `AOUDA_STUDIO_ORIGIN` to keep `studio.aouda.com` in the defaults while adding localhost.
 
-### 10.6 `GET /_studio/config` Endpoint
+### 10.6 No `GET /_studio/config`
 
-A public (no auth required) endpoint returns static bootstrap metadata:
-
-```json
-{ "serverUrl": "/", "theme": "system" }
-```
-
-This is used by the future embedded Studio (P35+) to configure itself when served from the same origin as the server. In P34 it establishes the routing and public-route plumbing. It is always safe to expose; it reveals no data or configuration beyond the JSON above.
+(**Freeze-1, next train**) The server's `GET /_studio/config` is deleted: it always answered the same constant (`{ "serverUrl": "/", "theme": "system" }`), and
+no Studio read it — Studio's runtime config is the page's own (§10.2). The path is `404` now.
 
 ---
 

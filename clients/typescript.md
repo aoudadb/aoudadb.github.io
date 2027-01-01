@@ -612,7 +612,7 @@ const { rows: [{ count }] } = await client.query('orders')
 ```
 
 The server counts and returns only the number. `agg.count(expression)` counts the rows where the expression is not null.
-(`POST …/query/count` answers `404 QUERY_FORM_RETIRED`.)
+(`POST …/query/count` is no route (**Freeze-1, next train**).)
 
 ### Nearest rows — `nearest(...)` (**Freeze-1, next train**)
 
@@ -3250,8 +3250,9 @@ caps.backupProviders;    // the destination providers the server can use: ['loca
 caps.features.runtimeConfig === true;   // a feature a server does not know is ABSENT, not false: compare with === true
 ```
 
-`AdminCapabilities.features` carries `clusterLifecycle`, `backupManagement`, `runtimeConfig`, `capabilityDiscovery`, `nodeInfo`, `nodeLogs`,
-`nodeLogStream`, `insertColumnBatch` and `queryColumnBatch`, each optional, and any feature a newer server adds. `client.admin.capabilities()`
+`AdminCapabilities.features` carries `backupManagement`, `runtimeConfig`, `nodeInfo`, `nodeLogs`, `nodeLogStream`, `insertColumnBatch` and
+`queryColumnBatch`, each optional, and any feature a newer server adds. (**Freeze-1, next train**) A server no longer sends `clusterLifecycle` or
+`capabilityDiscovery` (both were always `true`); read them as absent. `client.admin.capabilities()`
 did not exist before this change (this page showed it; the call was not in the SDK).
 
 ### Notifications (providers for sign-up and password-reset messages)

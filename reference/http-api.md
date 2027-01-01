@@ -420,6 +420,19 @@ Open sockets end as [Revocation](../auth/credentials.md#revocation) describes: o
 
 `POST /api/auth/oidc/token` on both listeners, rate-limited as a sign-in. No credential. Body `{ "token": "<the issuer's JWT>" }`. `200` `{ "accessToken", "expiresAt", "principal" }`. The session lasts until the token's `exp`, at most one hour, and has no refresh token. Every refusal is `401` with a fixed message that does not quote the token. A trust that matches two principals is refused. A token that no named trust matches and a `signup.oidc` entry does signs up, or finds, the principal of its issuer and subject.
 
+#### Token verification: discovery and keys
+
+An application auth database publishes what a service needs to verify its session tokens. Both routes need no credential and answer
+on both listeners; a database that does not exist or has no application auth is `404 DATABASE_NOT_FOUND`.
+
+| Method | Path | Answer |
+|---|---|---|
+| `GET` | `/api/databases/{db}/auth/.well-known/openid-configuration` | `200` the OIDC discovery document: `issuer` (`{base}/api/databases/{authDb}` — the auth database's, for a linked database), `jwks_uri`, `token_endpoint`, `revocation_endpoint`, `registration_endpoint` and the `*_supported` lists |
+| `GET` | `/api/databases/{db}/auth/.well-known/jwks.json` | `200` `{ "keys": [ … ] }`, the public keys that sign the database's tokens |
+
+The discovery document sits one segment deeper than the OIDC convention (`…/auth/.well-known/…`, not `{issuer}/.well-known/…`): a
+verifier that derives the metadata address from the issuer finds nothing, so set it explicitly (in ASP.NET Core, `MetadataAddress`).
+
 <a id="sessions"></a>
 
 #### Sessions
@@ -431,6 +444,9 @@ Open sockets end as [Revocation](../auth/credentials.md#revocation) describes: o
 | `POST` | `/api/auth/signin` | `{ "email", "password", "deviceInfo"? }` | A token pair for a `_serverauth` principal; the body has no `databases` (see the allowance below). |
 | `POST` | `…/auth/refresh` | the refresh token | A new pair at the same `aal`. |
 | `POST` | `…/auth/signout` | | Revokes the session. Idempotent: repeating it with the same token answers `200` again. |
+| `PATCH` | `/api/auth/me`, `/api/databases/{db}/auth/me` | `{ "displayName" }` | The caller's own display name. `200` `{ "ok": true }`; `401` without a session, `404` when the principal is gone. |
+| `GET` | `/api/databases/{db}/auth/mfa/factors` | | The caller's own MFA factors: `200` `{ "factors": [ { "id", "type", "maskedPhone", "status", "createdAt" } ] }`. |
+| `GET` | `/api/auth/setup/status` | | No credential. `200` `{ "setupMode", "serverAuthConfigured", "adminBootstrapRequired", "allowedActions", "nextStep" }`: in setup mode `allowedActions` is `["postSetup"]` and `nextStep` `POST /api/auth/setup`; otherwise `["signin", "createDatabases", "createServerAdminKeys"]` and `POST /api/auth/signin`. |
 
 A session token carries `iss`, `sub` (the principal id), `email`, `sid`, `aal`, `exp`, `iat`, `jti`, and `aud` from its limit. An omitted `databases` on sign-in (no limit) is `aud: ["*"]` — not the auth database name. The library may also write `nbf`. It does not carry a role list or a permission list.
 
@@ -875,7 +891,7 @@ Lag query parameters (AND-ed when both byte and time bounds are set): `maxLagByt
 
 - **Standalone mode**: Ignores read preference (serves all requests)
 - **Hidden replicas**: Only serve `Hidden` preference, reject all others with `421 Misdirected Request` (`MISDIRECTED_REQUEST`) **before** any freshness wait
-- **Invalid values**: Default to `Primary`
+- **Invalid values**: (**Freeze-1, next train**) refused `400 INVALID_REQUEST` before the read, the message naming `readPreference` and the seven values. An absent or empty value is `Primary`. Each value has one spelling, the one in the table above, matched exactly: another case is another value (`secondary` is refused; send `Secondary`); the underscore spellings the server also took (`PRIMARY_PREFERRED`, `SECONDARY_PREFERRED`, `SECONDARY_WITH_MAX_LAG`) are refused like any other. Before, an unknown value was read as `Primary` and served.
 - **Lag / token gate**: when a consistency token or lag budget is presented, a behind node waits up to `waitMs` then applies `onExceeded`. Role mismatch stays `MISDIRECTED_REQUEST`. Freshness miss on a replica that *can* serve the role is `TOKEN_UNSATISFIED` / `TOKEN_FETCH_PRIMARY`.
 
 ---
@@ -1023,11 +1039,8 @@ field of another version, a response's field echoed back — now gets `400 REQUE
 | `REQUEST_MEMBER_DUPLICATE` | 400 / WS error | A request body — or a realtime client message — gives one member twice in one object, also in another case (not on a query spec, whose names are exact), also inside a `set` or `args` map or a value (`path` points at the second). `error` names it and its path. Nothing is read or written. Not retryable: give each member once. Up to 0.17 the last copy won |
 | `INVALID_FORMAT` | 400 | (**Lead S12, 0.6.0**) The request names the `format` query parameter (`/query`, a named query's execute or batch). It is no longer read: every JSON result is column arrays (`columns`, `data`), and the binary form is asked for with `Accept: application/vnd.aouda.column-batch-v2`. Any value is refused, `columnar` included, so an old client asking for `rows` is told rather than handed a body it misreads. Drop the parameter |
 | `ROW_OBJECTS_UNSUPPORTED` | 400 / 415 | (**Lead S12, 0.6.0**) A write body carries row objects (`rows`, or a named mutation's batch argument given as an array of objects), which no surface reads any more: `POST …/rows`, a branch insert, a named mutation's `batchParam`, the schema seed and `aouda.seed.json`, and a WebSocket `stream_rows` (as its `error` code). A bulk-load `:append` sent as NDJSON (`application/x-ndjson`) is refused the same way with `415`. Send [column arrays](#column-arrays-the-write-body) — `columns`, `data` and, for a cell that is not given, `absent` — or upgrade the client library. Nothing was written |
-| `MISSING_TABLE` | 400 | Table name is missing from request |
 | `MISSING_DATABASE` | 400 | Database name is missing or empty in request (v2: set the `database` field in the request body) |
-| `INVALID_OPERATOR` | 400 | No route answers it any more. An operator in a query or a write is a `call.fn`, and an unknown one is `SCHEMA_EXPR_UNKNOWN_FUNCTION`; an unknown `op` in a **policy, check or transform** condition (the one place the `where`-clause form is kept) is refused when the policy or the schema is applied, by that apply's own validation |
 | `INVALID_COLUMN` | 400 | Invalid column name or reference |
-| `INVALID_VALUE` | 400 | Invalid value type or format |
 | `FRAME_VERSION_UNSUPPORTED` | 415 | (**Lead S09, 0.6.0**) A column-batch body of a version this server no longer reads: an `ACB1` frame, or the retired media type `application/vnd.aouda.column-batch`. The message names the version found and the one expected (`ACB2`, `application/vnd.aouda.column-batch-v2`). Upgrade the client; nothing of the request was applied |
 | `RESULT_TOO_LARGE` | 400 | (**release blockers, 0.3.0**) A result exceeds `Aouda:Query:MaxResultRows` (default 1 000 000). Only a page of the [principal list](#principal-list) with `role` whose `limit + 1` passes the setting can reach it now (**MemExact, next train**: a frame export is never held, so it no longer can): a query spec answers a page, bounded by `limit` and by `offset + limit` (`QUERY_LIMIT_OUT_OF_RANGE`), and a whole table is read with [`POST …/tables/{name}/export`](#post-apidatabasesdbtablesnameexport). The message names the row count, the ceiling and its key. (**MqConverge, next train**) A whole read — of a windowed result, which computes its rows below the horizon as it gathers them, and of a stored one — is stopped as soon as its rows pass the ceiling — before a memory refusal the rest of its rows would meet — and its message says "more than N rows (stopped at N + 1)". No `Retry-After`: the same read is refused the same way. Read the result through `POST …/query` with `limit` and `after`, or have the operator raise the setting. It was `503 MEMORY_BUDGET_EXCEEDED` with a `Retry-After` a retry could not honour. (**MemExact, next train**) (The whole-result read of a materialized query that reached it is retired.) Both SDKs also use this code for a refusal of their own, client-side and with no HTTP status: a result the client holds whole passed its byte bound — `Aouda.Client`'s `MaxResultBytes` (a table handle's read with no `Limit`, a subscription's snapshot) and `@aouda/client`'s `maxResultBytes` (a subscription's snapshot), 64 MiB by default; the message names the bytes held and the bound |
 | `STATEMENT_TOO_LARGE` | 400 | The statement **alone** needs more memory than the read path may ever hold on this database — its transient budget (`T15`, a fraction of the database's governed share), the ceiling a read has when no other work is running. A `DELETE` or `UPDATE` (on `…/rows`, in a `rows/batch` — as its first operation — or as a named mutation) whose matched rows, or a read (`/query`, a named query, a branch query, a subscription's snapshot) whose held result, cannot fit it. **No `Retry-After`: the same statement is refused the same way on an idle server.** On a query spec the refusal's `path` names the stage that was refused when it has a member of its own (`/group`, `/distinct`, `/orderBy`); a join's build, a page and the other stages carry none. Nothing was applied. The message names the bytes the statement needs and the ceiling; `details` says what to do: narrow the statement (a tighter `where`, a `limit`, a `DELETE` in pieces) or have the operator raise the database's share. On a WebSocket it is the `error` frame's `code`, its message ending with that remedy instead of "retry after N s"; in a column-batch frame response it is the error end frame's `code` with `status` 400; an auth endpoint (sign-in, sign-up, refresh, MFA) answers it `400` in the auth error payload, `error: STATEMENT_TOO_LARGE`. Before, it was `503 MEMORY_BUDGET_EXCEEDED` with a `Retry-After`, every time, and a client that honoured it (both SDKs do) retried to its own bound. A statement that fits alone and was refused because other work held the memory is still `MEMORY_BUDGET_EXCEEDED`. Also a **request** whose own estimated bytes exceed the most the server may give any one request — the memory room, the database's (or the server's, when smaller) memory budget less the reserve it holds for small writes and auth: an insert or upsert on any route (`…/rows`, a named mutation, a branch insert, `schema/seed`, `stream_rows`; a column body is estimated at 256 bytes a row), a request body's decode (below), a bulk load's `:append` frame or JSON body and its `:begin`, and a password hash on a server whose room is under 64 MiB. It is refused **at once**, no `Retry-After`; the message names the bytes the request needs and that room (*"Memory refused in database 'shop': this request needs an estimated 70,720,256 bytes and the most any one request may take is 70,464,308 (…), so retrying cannot succeed."*), and `details` is the remedy for a write: send fewer rows in one request (a bulk load's: smaller frames, or several JSON bodies), or have the operator raise the database's memory share or the server's memory budget. A read that meets the same bound is told to narrow its statement; a bulk load's `:begin` (its 8 MiB opening grant) and a `:refresh` (its rebuild's memory floor) are told the operator's settings, since the client cannot send them in pieces. Before, such a request waited 10 s and was refused `503 MEMORY_BUDGET_EXCEEDED` with a `Retry-After`, on an idle server, every time; a JSON `:append` body was `413 INVALID_REQUEST` |
@@ -1041,7 +1054,7 @@ What a [query spec](#post-apidatabasesdbquery) — on `POST …/query`, the bran
 
 | Code | HTTP | Layer | `path` names | Meaning |
 |------|------|-------|--------------|---------|
-| `QUERY_FORM_RETIRED` | 400; **404** on `/query/count`; a realtime `error` | reader, router | the retired member, or the value in a retired form; `—` on the route | A member or form of protocol 3's query shape. The message names its replacement and protocol 4. See [Retired members](#retired-members) |
+| `QUERY_FORM_RETIRED` | 400; a realtime `error` | reader, router | the retired member, or the value in a retired form; `—` on the route | A member or form of protocol 3's query shape. The message names its replacement and protocol 4. See [Retired members](#retired-members) |
 | `REQUEST_MEMBER_UNKNOWN` | 400 | reader | the member | A member the spec does not have. Names are exact |
 | `REQUEST_MEMBER_DUPLICATE` | 400 | reader | the member | A member written twice in one object |
 | `MISSING_DATABASE` | 400 | reader | `/database` | `database` is absent |
@@ -1095,7 +1108,7 @@ What a [query spec](#post-apidatabasesdbquery) — on `POST …/query`, the bran
 | `NAMED_QUERY_SUBSCRIBE_FILTER` | a realtime `error` | subscribe | `/spec` | A subscribe that carries both `name` and `spec` |
 | `NAMED_QUERY_SUBSCRIBE_MUTATION` | a realtime `error` | subscribe | `/name` | A subscribe that names a named mutation |
 
-`QUERY_PAGE_CUT` is a **warning** in `warnings[]`, not a refusal: a page of a spec that cannot page was cut by `limit`. `INVALID_OPERATOR` is no longer a query code — an operator is a `call.fn` — and stays for policy, check and transform conditions only. Kept and unchanged by the spec: `NAMED_QUERY_ORDER_BY_CHOICES_INVALID`, `NAMED_QUERY_COST_EXCEEDED`, `NAMED_QUERY_BATCH_TOO_LARGE`, `NAMED_QUERY_BATCH_MUTATION`, `NAMED_QUERY_SUBSCRIBE_REQUIRED` and the warning `NAMED_QUERY_DEPRECATED`. **Deleted:** `NAMED_QUERY_SUBSCRIBE_UNSUPPORTED`, `NAMED_QUERY_SUBSCRIBE_TARGET`, `NAMED_QUERY_SERVER_TIME_INVALID`, `NAMED_QUERY_SERVER_TIME_NOT_SUBSCRIBABLE`, `NAMED_QUERY_PROJECTION_STAR` (a `"*"` item is the retired string form), `NAMED_QUERY_COLUMN_INVALID` (a named definition runs the one validator: `TABLE_NOT_FOUND`, `COLUMN_NOT_FOUND`, `QUERY_COLUMN_AMBIGUOUS`, `QUERY_EXPR_TYPE`) and `NAMED_QUERY_IDENTIFIER_PARAM` (a parameter is a value, never a name; a `param` where a function takes a literal is `QUERY_EXPR_TYPE`).
+`QUERY_PAGE_CUT` is a **warning** in `warnings[]`, not a refusal: a page of a spec that cannot page was cut by `limit`. `INVALID_OPERATOR` is no code any more ((**Freeze-1, next train**), deleted with ten other codes no server sent: `MISSING_TABLE`, `INVALID_VALUE`, `MERGE_CONFLICT`, `UNKNOWN_OPERATION`, `WRITE_NOT_ALLOWED`, `TIMEOUT`, `OVERLOADED`, `AUTH_INVALID_EMAIL`, `MALFORMED_REQUEST`, `DUPLICATE_SUBSCRIPTION_ID`): an operator in a query or a write is a `call.fn`, and an unknown one is `SCHEMA_EXPR_UNKNOWN_FUNCTION`. Kept and unchanged by the spec: `NAMED_QUERY_ORDER_BY_CHOICES_INVALID`, `NAMED_QUERY_COST_EXCEEDED`, `NAMED_QUERY_BATCH_TOO_LARGE`, `NAMED_QUERY_BATCH_MUTATION`, `NAMED_QUERY_SUBSCRIBE_REQUIRED` and the warning `NAMED_QUERY_DEPRECATED`. **Deleted:** `NAMED_QUERY_SUBSCRIBE_UNSUPPORTED`, `NAMED_QUERY_SUBSCRIBE_TARGET`, `NAMED_QUERY_SERVER_TIME_INVALID`, `NAMED_QUERY_SERVER_TIME_NOT_SUBSCRIBABLE`, `NAMED_QUERY_PROJECTION_STAR` (a `"*"` item is the retired string form), `NAMED_QUERY_COLUMN_INVALID` (a named definition runs the one validator: `TABLE_NOT_FOUND`, `COLUMN_NOT_FOUND`, `QUERY_COLUMN_AMBIGUOUS`, `QUERY_EXPR_TYPE`) and `NAMED_QUERY_IDENTIFIER_PARAM` (a parameter is a value, never a name; a `param` where a function takes a literal is `QUERY_EXPR_TYPE`).
 
 #### Resource Errors (4xx)
 
@@ -1118,7 +1131,6 @@ What a [query spec](#post-apidatabasesdbquery) — on `POST …/query`, the bran
 | `BRANCH_BUSY` | 409 | A branch create or delete could not run now — a backup capturing the branch set (or, a delete, uploading the branch), a create or delete of the same branch that is still running (a delete of a branch another request is still creating or deleting is this), or a create that could not take its cut of the database: a flush still running, an open write, the cut past its hold, segment retirements that kept moving. The message names which; nothing was changed; no `Retry-After`. Retry |
 | `BRANCH_SET_DAMAGED` | 500 | `branches.json` or `branch-segment-refs.json` in the database's catalog is damaged (not JSON, `{}`, `null`, a row without a name, a key that is not `table:segment`); the message names the file. Every branch route refuses rather than read it as "no branches", and the database keeps every segment a branch may read. No retry helps: restore the file from a backup, or repair it |
 | `EXACT_RESTORE_REFUSED` | 500 | The first open after an exact restore, or a branch's first query or insert, cannot load the write buffers it holds (a damaged file); the files are kept. For a branch: delete it and create it again. For a restore: restore the backup again |
-| `MERGE_CONFLICT` | 409 | Branch merge has conflicts that must be resolved or forced |
 | `NOT_FOUND` | 404 | Generic not-found (used when a more specific code is not available) |
 | `PARTITION_FILTER_REQUIRED` | 400 | A source that is a partitioned table is missing the required partition-key filter. The guard is applied **per source**, and `path` is the source (`/from`, `/joins/0/source`): `crossPartitionAccess` on that source (`from.crossPartitionAccess`, `source.crossPartitionAccess`; on a named-query call or an export, `crossPartitionAccess` in the body) waives it for that source and nothing else; on the data-plane listener it is not accepted and the guard decides (**BL-1227, 0.9.0**) |
 | `NAMED_QUERY_NOT_FOUND` | 404 | Named-query name is unknown. On the **data-plane listener**, a caller who may not `execute` it (no credential included) also uses this code (same `ProtocolError` envelope as unknown). On the admin listener that refusal is `403 AUTH_POLICY_DENIED`; no credential there is `401 AUTH_CREDENTIAL_MISSING`. A table `read` does not `execute` the artifact (**BL-1464, 0.16.0**). A batch slot the caller may not execute is this code in that slot, on both listeners. |
@@ -1187,7 +1199,6 @@ Auth errors use the shape of [the auth error envelope](#auth-error-envelope), wh
 | `AUTH_REFRESH_TOKEN_INVALID` | 401 | Refresh token is invalid, expired, or revoked. Also the losing call of two concurrent refreshes presenting one token (**BL-841, 0.3.0**): exactly one refresh succeeds, and the other revokes the token family — including the token the winner just received. Refresh a shared session from one place |
 | `AUTH_EMAIL_ALREADY_EXISTS` | 409 | Email is already registered in this auth database |
 | `AUTH_PASSWORD_TOO_WEAK` | 400 | Password does not meet the minimum password policy |
-| `AUTH_INVALID_EMAIL` | 400 | Email is blank or not a valid email format |
 | `AUTH_PLS_TENANT_CLAIM_MISSING` | 403 | Not produced (**BL-1464, 0.16.0**). See [the auth error envelope](#auth-error-envelope). |
 | `AUTH_PLS_TENANT_CLAIM_MISMATCH` | 403 | Not produced (**BL-1464, 0.16.0**). See [the auth error envelope](#auth-error-envelope). |
 | `AUTH_PLS_WRITE_SCOPE_VIOLATION` | 403 | Not produced (**BL-1464, 0.16.0**). See [the auth error envelope](#auth-error-envelope). |
@@ -1224,7 +1235,7 @@ Auth errors use the shape of [the auth error envelope](#auth-error-envelope), wh
 | Code | HTTP Status | Description |
 |------|-------------|-------------|
 | `MISDIRECTED_REQUEST` | 421 | Request sent to wrong server based on **role** (read preference). Distinct from `TOKEN_FETCH_PRIMARY`. |
-| `WRITE_NOT_ALLOWED` | 403 | Write operations not allowed on this server |
+| `READ_ONLY` | 503 | A write reached a node that does not accept writes (a replica). Send it to the primary. (**Freeze-1, next train**) This is the code every write route answers on a replica; `WRITE_NOT_ALLOWED`, which this reference listed, was never sent and is deleted. |
 | `NOT_PRIMARY` | 421 | Server is not the primary |
 | `PROMOTE_REFUSED` | 409 | An operator's promote changed nothing; `details.reason` says why ([promote](#post-adminclusterpromote)) |
 | `STEP_DOWN_REFUSED` | 409 | A switchover did not step down: `not primary`, `replica behind` with `details.databases`, or `check failed`; `details.writable` says whether the node is still the writer of its term, `details.demotedBy` why not |
@@ -1287,7 +1298,6 @@ Auth errors use the shape of [the auth error envelope](#auth-error-envelope), wh
 | `BATCH_PARTIALLY_APPLIED` | 503 | (**Lead group 3 review, 0.6.0**) `POST …/tables/{name}/rows/batch` only: operation `k` (`k` ≥ 1) was refused for capacity. Operations `0` to `k − 1` **were applied**; operation `k` and the ones after it were not. `details` names `appliedOperations=k`, `totalOperations=n` and the refusal's own code. **No `Retry-After`**, deliberately: re-sending the whole batch would apply its first `k` operations twice. Re-send only the remaining operations (`operations[k..]`) as a new batch. A refusal of operation `0` is still the plain `MEMORY_BUDGET_EXCEEDED` / `WAL_CAPACITY_EXCEEDED` with `Retry-After`: nothing was applied. It used to be that plain refusal whatever `k` was, which both SDKs re-send |
 | `BATCH_ROW_DENIED_PREFIX_APPLIED` | 403 | (**BL-1303, 0.9.0; BL-1464, 0.16.0**, the renamed code) `POST …/tables/{name}/rows/batch` only: the row condition of the caller's statements refused operation `k` (`k` ≥ 1) after operations `0` to `k − 1` were applied. The refused row was not written; later operations did not run. `details` names `appliedOperations=k`, `totalOperations=n` and `refusalCode=AUTH_ROW_DENIED`. **No `Retry-After`**. Do not re-send the batch as-is. A refusal of operation 0 is `403 AUTH_ROW_DENIED` and applies nothing |
 | `REQUEST_TIMEOUT` | 504 | The request ran past the server's request timeout (`Aouda:RequestTimeoutMs`, 30 s by default; the bulk-load `:append` / `:commit` and `:refresh` endpoints have their own, and (**MqConverge, next train**) so does a materialized query's create, which answers `202` rather than time out). A data write answered `504` — an insert, update, delete or upsert on a table's `rows`, a `rows/batch`, a named mutation, a branch insert, an edge or vector insert — **applied nothing**: the timeout is honoured only before the write's commit point, so it is safe to retry. A write the server had already applied when the timeout fired is answered `500 WRITE_APPLIED_RESPONSE_FAILED` instead (do not re-send it). Before, a timeout inside a table, branch, database, graph, vector or query endpoint was answered `500 INTERNAL_ERROR` "Failed to …", which a client could not tell from a bug, and an applied write that then timed out was answered `504`. (This row used to name the code `TIMEOUT`; the server has always sent `REQUEST_TIMEOUT`.) |
-| `OVERLOADED` | 503 | Server is overloaded |
 
 **`Retry-After` is readable from a browser (**architecture review, 0.3.0**).** Every CORS policy exposes it, so a
 browser client can honour it on a 429 or 503 as a server-side client does — the back-off the ingest and capacity
@@ -1335,7 +1345,6 @@ or a heap exhaustion was `INVALID_REQUEST`, a refused snapshot `SNAPSHOT_FAILED`
 | `DATABASE_QUARANTINED` | WS error | At a `subscribe`: refused, the database is quarantined. On a live subscription: it ended — its database was quarantined, or did not open after a restore. Not sent again; the connection stays open |
 | `DATABASE_NOT_FOUND` | WS error | At a `subscribe`: refused, the database is not open. On a live subscription: it ended — its database was dropped, or (a replica's checkpoint) did not open again within 60 seconds. The connection stays open |
 | `TABLE_NOT_FOUND` | WS error | At a `subscribe`: refused, the table does not exist. On a live subscription: it ended — its table was dropped or renamed, or its materialized query dropped. Sent once, after the last snapshot page; the connection stays open. A table made again under the name is another table: subscribe again once it exists. A materialized query's publication never sends it |
-| `DUPLICATE_SUBSCRIPTION_ID` | WS error | *Not emitted since BL-638, 0.1.37* — a `subscribe` for an id the connection holds now **replaces** it. Older servers send this; it is informational (the id is registered and delivering), not a reason to unsubscribe |
 | `SLOW_CONSUMER` | WS close / long-poll `error` | Buffered-bytes high-water mark; reconnect and subscribe fresh (not a `gap`). The frame has no `id`: it ends the connection, and every subscription on it. Over long-poll it is the last message a poll hands over when the session's queue (`LongPollMaxQueuedMessages`) is full, after everything queued before it; the next poll is `404 SESSION_NOT_FOUND`, and a message sent to `…/send` once the session has ended is answered `202` and not handled (a write stream's frame is not written). Both SDKs reconnect and subscribe fresh. Up to 0.17 a full long-poll queue dropped its oldest message silently. A snapshot's pages and its `snapshot_complete` are not what fills that queue: they are counted apart, against what the session's subscriptions may need at once (`MaxSubscriptionsPerConnection` × (`MaxSnapshotRows` / `SnapshotPageSize`, rounded up, + 1) messages), so resubscribing every subscription after a reconnect, or a small `SnapshotPageSize`, no longer ends the session; changes, acks and errors are still bounded by `LongPollMaxQueuedMessages` — and (**MemExact, next train**) by `SlowConsumerMaxBufferedBytes` (1 MiB), the WebSocket's byte bound: a change that would take the queued changes, acks and errors past it waits for a poll to take messages, and ends the session the same way when no poll takes anything for `LongPollWaitTimeout` (25 s), so a client that does not poll is no longer held a thousand wide rows, and one that polls is not cut by one large commit; with nothing queued a message of any size is queued |
 | `CONFLATE_NOOP` | `snapshot_complete` warning | `conflate` is set without `collapse_inserts` and the key is not the table PK (insert-only no-op). Subscribe still registers. |
 | `MQ_NOT_READY` | 409 / WS error | Materialized query is not `Ready`; watermark cannot satisfy a token. Retry; do not treat as a dead token. A read of a result that is `Building` or `Error` is refused it, token or not. A subscription refused it subscribes again by itself in both SDKs, five times (250 ms doubling) between two snapshots, then the code reaches the caller (`Aouda.Client` now; `@aouda/client` before). |
@@ -1345,7 +1354,6 @@ or a heap exhaustion was `INVALID_REQUEST`, a refused snapshot `SNAPSHOT_FAILED`
 | Code | HTTP Status | Description |
 |------|-------------|-------------|
 | `PROTOCOL_VERSION_UNSUPPORTED` | 400 | The request named another protocol version than the server's, or named one badly (empty, repeated, not a plain integer). No `Retry-After`; terminal for both SDKs. Was `UNSUPPORTED_VERSION` |
-| `MALFORMED_REQUEST` | 400 | Request is malformed at the protocol level |
 
 ---
 
@@ -2713,7 +2721,7 @@ a browser read `Retry-After` as `null` on every 429 / 503).
   A client branching on the response's `Content-Type` reads either.
 - On a write, a kind a server does not know is refused by number (an unknown kind, element kind or flag), as above: loud, never misread.
 - The version gates the kinds because it already moves with every wire change; there is no second version axis and no media-type parameter. A server
-  serving a version below its own is the compatibility policy's rule for 1.x ([Client compatibility](../clients/compatibility.md)): **today a server speaks
+  serving a version below its own is the compatibility policy's rule for 1.x ([the protocol window](../clients/compatibility.md#clients-the-protocol-window)): **today a server speaks
   one protocol version and refuses a request that names another** ([Protocol Version](#protocol-version)), so there is no kind outside the 1.0 set to send yet.
 
 `GET /admin/capabilities` lists `queryColumnBatch: true`.
@@ -2773,7 +2781,6 @@ Protocol 4 reads one query shape. Each member of the shape protocol 3 used is re
 | | `joins[i].table`, `leftColumn`, `leftColumns`, `rightColumn`, `rightColumns`, `joins[i].where` | `joins[i].source`, `joins[i].on`, `source.filter` |
 | | a `where` (also `having`, a `filter`, an `on` side, a `conditional`'s `when`) written as `and` / `or` / `groups`, or as a condition (`column`, `op`, `value`, `param`, `whenParamPresent`, `ignoreCase`) | an `Expr`; `ifParam`; `call.ignoreCase` |
 | | `orderBy[i].column` | `orderBy[i].expr` |
-| `POST …/query/count` | the route: `404 QUERY_FORM_RETIRED`, no body is read, no `path` | `group.aggregates: [{ "fn": "count", "as": "count" }]` |
 | `subscribe` | `target`, `filter`; `cross_partition_access` together with `spec` | `spec`; `spec.from.crossPartitionAccess` |
 | `POST …/materialized-queries` | `sourceTable`, `type`, `config`, `configJson`, `version` | `spec` |
 | the declaration's `namedQueries.<name>` | `table`, `where`, `select`, `selectExpr`, `joins`, `orderBy`, `distinct`, `aggregates`, `groupBy`, `perKey`, `limit`, `offset`, `limitParam`, `offsetParam`; `params.<p>.serverTime` | `spec`; `spec.limit` / `spec.offset` as a `param`; `now()` with `dateAdd` |
@@ -2813,15 +2820,7 @@ A body that uses `from` but still the old `where` is refused at the `where`:
 }
 ```
 
-**The count route.** `POST /api/databases/{db}/query/count` is gone. A count is an aggregate (see [Aggregates and GROUP BY](#aggregates-and-group-by), the `group-global-count` example above). The old path answers by name, so an old client reads what to send:
-
-<!-- golden: refuse-form-retired-count-route -->
-```json
-{
-  "error": "POST /query/count is retired in protocol 4: send POST /query with group.aggregates [{\"fn\": \"count\", \"as\": \"count\"}].",
-  "code": "QUERY_FORM_RETIRED"
-}
-```
+**The count route.** `POST /api/databases/{db}/query/count` is gone. A count is an aggregate (see [Aggregates and GROUP BY](#aggregates-and-group-by), the `group-global-count` example above). (**Freeze-1, next train**) The path is no route any more: it answers `404` like any other, no longer its own `QUERY_FORM_RETIRED` (the freeze deleted every refusal that only named a retired shape).
 
 A policy's, a check's, a transform's and a route's `when` keep the `where`-clause form (`{ "and": [{ "column", "op", "value" }] }`): they are declared conditions, not query surfaces.
 
@@ -3469,6 +3468,16 @@ that opened with no tables and could be neither deleted nor created again.
 | `409` | `BRANCH_BUSY` | The create could not take its cut now: a backup is capturing the branch set; or a flush still running in the database (an edge flush included), an edge buffer that could not be sealed (the message names the table, and the `remedy` says that a flush which keeps failing is settled only by a restart of the database), an open write, the cut past the few seconds the commit fence may stay closed, or segment retirements that kept moving. The message names which, and the `remedy` names a backup only when one held it. Nothing was changed; no `Retry-After` — retry the create |
 | `500` | `BRANCH_SET_DAMAGED` | The database's branch list or branch segment references file is damaged; the message names it. No retry helps: restore the file from a backup or repair it. Every branch route answers the same |
 
+#### List, read and drop a branch
+
+| Method | Path | Answer |
+|---|---|---|
+| `GET` | `/api/databases/{db}/branches` | `200` every branch but `main`: `[ { "name", "from", "createdAt", "diff" } ]` |
+| `GET` | `/api/databases/{db}/branches/{name}` | `200` the branch, with `diff` its schema's difference from its parent; `404` when there is none |
+| `DELETE` | `/api/databases/{db}/branches/{name}` | `204`; the branch's data is deleted. `404` when there is none |
+
+A name that breaks the branch-name rule is `400` on each.
+
 #### `POST /api/databases/{db}/branches/{name}/diff`
 
 The body is empty (`{}`); the answer is structural.
@@ -4015,10 +4024,10 @@ Base path: `/api/databases/{db}/materialized-queries`
 
 | Method | Path | Auth (when DB auth enabled) | Description |
 |--------|------|------------------------------|-------------|
-| GET | `/` | Read | List all materialized queries (array of status objects). (**MqConverge, next train**) `?atLeast=<token>` (a consistency token — a refresh's, a write's): each status then carries `covered`, whether the query is covered for that token ([Status response](#status-response-get-apidatabasesdbmaterialized-queriesname)). A malformed token is `400 TOKEN_MALFORMED`, another database's `400 TOKEN_FOREIGN_DATABASE`, one of a superseded epoch `409 TOKEN_EPOCH_SUPERSEDED`. It does not wait: poll it. |
-| GET | `/{name}` | Read | Status for one query; `404` if missing. |
-| POST | `/` | Admin | Create a query. Body below. `204 No Content` on success. (**BL-884, 0.3.0**) A create whose first build is refused for capacity (memory, or a full WAL) still answers `204`: the definition is durable, the query exists **behind** (`current: false`) and is built once there is room. It used to answer `503` and leave the query in `Error`, so the retry was refused as "already exists". (**MqConverge, next train**) So does a create whose request is cancelled once its query is built and published — the request timeout (`Aouda:RequestTimeoutMs`, 30 s by default) cutting the second build a create runs when a commit raced its first: the query exists, readable, and its heal brings that commit in. It used to be left in `Error` behind a `504`, and the retry was refused as "already exists". A create whose answer never arrived (the connection dropped) may have created the query: a retry answers `409`; read its status. (**MqConverge, next train**) **A create longer than its request answers `202` and builds on.** The query's first build runs on the server from the moment the query is registered, not under the request: the route waits for it up to its own window (`Aouda:MaterializedQueries:CreateAwaitTimeout`, 20 s by default) and answers `204` when the query is built, or **`202 Accepted`** `{ "status": "building" }` when its build goes on — the query exists, reads `state` `0` (`Building`) until it publishes `1` (`Ready`), or `3` (`Error`, with its message) if its build fails; poll its status. Neither the request's timeout nor a client that goes away stops the build; the server's shutdown (or the database's detach) does, and the query is built at the next start. A request that ends before the query is registered (still being validated) creates nothing, so its `504` is true. The route has its own request timeout (the window plus 30 s), as `:refresh` has. Before, the whole first build ran under the request: a create whose build took longer than the request timeout (30 s) was answered `504 REQUEST_TIMEOUT` ("applied nothing") for a query it left in `Error`, and the retry was refused `409` "already exists". |
-| DELETE | `/{name}` | Admin | Drop query and storage; `204` on success. |
+| GET | `…/materialized-queries` | Read | List all materialized queries (array of status objects). (**MqConverge, next train**) `?atLeast=<token>` (a consistency token — a refresh's, a write's): each status then carries `covered`, whether the query is covered for that token ([Status response](#status-response-get-apidatabasesdbmaterialized-queriesname)). A malformed token is `400 TOKEN_MALFORMED`, another database's `400 TOKEN_FOREIGN_DATABASE`, one of a superseded epoch `409 TOKEN_EPOCH_SUPERSEDED`. It does not wait: poll it. |
+| GET | `…/materialized-queries/{name}` | Read | Status for one query; `404` if missing. |
+| POST | `…/materialized-queries` | Admin | Create a query. Body below. `204 No Content` on success. (**BL-884, 0.3.0**) A create whose first build is refused for capacity (memory, or a full WAL) still answers `204`: the definition is durable, the query exists **behind** (`current: false`) and is built once there is room. It used to answer `503` and leave the query in `Error`, so the retry was refused as "already exists". (**MqConverge, next train**) So does a create whose request is cancelled once its query is built and published — the request timeout (`Aouda:RequestTimeoutMs`, 30 s by default) cutting the second build a create runs when a commit raced its first: the query exists, readable, and its heal brings that commit in. It used to be left in `Error` behind a `504`, and the retry was refused as "already exists". A create whose answer never arrived (the connection dropped) may have created the query: a retry answers `409`; read its status. (**MqConverge, next train**) **A create longer than its request answers `202` and builds on.** The query's first build runs on the server from the moment the query is registered, not under the request: the route waits for it up to its own window (`Aouda:MaterializedQueries:CreateAwaitTimeout`, 20 s by default) and answers `204` when the query is built, or **`202 Accepted`** `{ "status": "building" }` when its build goes on — the query exists, reads `state` `0` (`Building`) until it publishes `1` (`Ready`), or `3` (`Error`, with its message) if its build fails; poll its status. Neither the request's timeout nor a client that goes away stops the build; the server's shutdown (or the database's detach) does, and the query is built at the next start. A request that ends before the query is registered (still being validated) creates nothing, so its `504` is true. The route has its own request timeout (the window plus 30 s), as `:refresh` has. Before, the whole first build ran under the request: a create whose build took longer than the request timeout (30 s) was answered `504 REQUEST_TIMEOUT` ("applied nothing") for a query it left in `Error`, and the retry was refused `409` "already exists". |
+| DELETE | `…/materialized-queries/{name}` | Admin | Drop query and storage; `204` on success. |
 | POST | `/{name}/query` | — | (**MemExact, next train**) **Retired** (`404`): it returned the whole result in one body, with no `limit` and no cursor. Read a result with [`POST …/query`](#post-apidatabasesdbquery) and `"from": { "table": "<name>" }`, a page at a time. |
 | POST | `:refresh` | Admin | **Pooled refresh (BL-474)**: rebuild several queries, decoding each shared source table **once**. Select with `sourceTable` (optionally `staleOnly`) **or** `names` — exactly one of the two. Returns per-name outcomes; see below. |
 | POST | `/{name}:refresh` | Admin | Trigger a full rebuild of the MQ result table (shadow-build pattern). (**MqConverge, next train**) Both answers carry **`token`**: the database's position when the server accepted the refresh. `await: true` waits up to the server window (`Aouda:MaterializedQueries:RefreshAwaitTimeout`, default 120s — see below) for the rebuild **and then until the query is covered for that token** (until this train: until the rebuild returned): **200** `{ "status": "complete", "token": "…", "refreshId": "…" }` when it is, **202** `{ "status": "scheduled", "token": "…", "refreshId": "…" }` on timeout (refresh **keeps running**; wait for the token with `GET …?atLeast=` — (**MqConverge, next train**) a query that covered the token before the refresh stays covered while the rebuild runs, so `covered: true` there does not say the rebuild finished: for that, wait for the refresh's own record, below). (**MqConverge, next train**) Both answers carry **`refreshId`**, this refresh's own id: the query's status lists its outcome under it (`refreshes`, below) — `pending` until its work has ended, then `complete`, `failed` with **its own** failure, or `refused`. Follow your id, not the query's state: another refresh of the same query, failing or still queued, says nothing about yours. A refresh that ends `failed` ends the wait (`200`; its record says why — (**MqConverge, next train**) a refresh whose own rebuild failed answered `500 INTERNAL_ERROR` until this train, and so did one with another refresh of the query queued behind it). While you wait after a `202`, a query you refreshed out of `Error` reads `state` `3` until its rebuild starts, beside your record's `pending`: that is its old error, not your refresh's outcome — keep waiting. `await: false` is fire-and-forget **202** `scheduled` with the token and the id. (**MqConverge, next train**) Body `{ "await": true, "waitMs": n }`: the longest **you** wait — the server waits the shorter of `waitMs` and its own window, so its `200` or `202` reaches a client whose own deadline is `waitMs` plus a margin; omitted, the server's window alone; `0` answers `202` at once; negative is `400 INVALID_REQUEST`; ignored with `await: false`. Send it whenever your HTTP client's timeout is under the server's window (the C# client sends its `RefreshAwaitTimeout`, 120 s, and waits that plus 30 s; until this train it cut an awaited refresh at its 30 s request timeout and threw though the refresh went on). Result table is readable with stale data throughout. A **202 never cancels the rebuild**, regardless of why the wait ended. |
@@ -5706,7 +5715,6 @@ like every other error of this endpoint, and an empty body is `400 MISSING_DATAB
 | `INVALID_REQUEST` | 400 | Missing `columns` / `data`, column arrays that do not match (see [column arrays](#column-arrays-the-write-body)), invalid column name, schema mismatch, `identityInsert: true` with a missing, absent or `null` autoIncrement column, a body that is not valid JSON, a frame body that is not one valid column-batch frame, a frame `Double` cell that is NaN or ±Infinity (**BL-716, 0.2.0** — JSON cannot carry them either), a string cell that is not valid UTF-8 (**BL-716, 0.2.0**), a JSON array or object for a scalar column (see [values](#column-arrays-the-write-body)), or a frame column of the retired 128-bit `Decimal` kind 6 (**LoadSpeed S13, 0.4.0**; see [the frame](#post-jobidappend)) |
 | — | 415 | A `Content-Type` other than `application/json`, `text/json`, `application/*+json` or `application/vnd.aouda.column-batch-v2` |
 | `FRAME_VERSION_UNSUPPORTED` | 415 | (**Lead S09, 0.6.0**) An `ACB1` frame body, or the retired `application/vnd.aouda.column-batch` type. The message names the version found and the one expected. Nothing is inserted |
-| `INVALID_VALUE` | 400 | Value type does not match column type |
 
 #### `PATCH /api/databases/{db}/tables/{name}/rows`
 
@@ -6064,7 +6072,8 @@ Execute multiple update and/or delete operations against the same table in a sin
 All operations are applied sequentially in the order given. ⚠️ **A batch is not one transaction: each operation commits on its
 own** (**BL-843**). When an operation fails, the operations before it have been applied and stay applied, so a retry of the
 whole batch applies them again. Make operations that a retry may repeat idempotent (literal `set`, not `setExpr` arithmetic), or
-retry from the failed operation. What each answer means for what was applied:
+retry from the failed operation. (**Freeze-1, next train**) **A later version may make the batch one transaction** — every operation applied or none —
+so do not build on operations before a failure staying applied: treat them as this version's behaviour, not a promise. What each answer means for what was applied:
 
 - **`400 INVALID_REQUEST` for the request's shape** (see Errors below), a policy `403`, a scope that admits nothing, and a row-condition
   refusal of operation 0 (`403 AUTH_ROW_DENIED`): nothing was applied. Those checks run before the first operation
@@ -6175,7 +6184,7 @@ changed every row its `where` matched with a `200`. A delete operation with `set
 
 **Common Notes for All Mutation Endpoints:**
 
-- All mutation endpoints require write permissions (`[RequireWritePermission]` on the server). Requests to non-primary replicas return `WRITE_NOT_ALLOWED` (403) or `NOT_PRIMARY` (421).
+- All mutation endpoints require write permissions (`[RequireWritePermission]` on the server). A request to a replica is `503 READ_ONLY` before it is read; a writer fenced while it writes answers `421 NOT_PRIMARY`. (**Freeze-1, next train**) This said `WRITE_NOT_ALLOWED` (403), a code no server sent.
 - All mutation endpoints use `encodeURIComponent()` for the table name in the URL path.
 - Standard error codes (`INTERNAL_ERROR`, `SERVICE_UNAVAILABLE`, etc.) apply as described in the Error Codes section above.
 - For the full user guide with SDK examples and patterns, see [guides/bulk-mutations.md](../guides/bulk-mutations.md).
@@ -6186,6 +6195,11 @@ changed every row its `where` matched with a `200`. A delete operation with `set
 
 ### Graph endpoints
 
+> **Graph is not frozen at 1.0.** (**Freeze-1, next train**) The graph routes below (`edge-tables`, `…/edges`, `edges:traverse`, `edges:khop`,
+> `edges:shortest-path`), the edge table's write frames and their request and answer shapes are an **experimental surface**: a 1.x release
+> may change them — the node id's type, a property slot on an edge, a `traverse` source in the query spec — with a changelog entry and no
+> compatibility window. Everything else in this reference follows the [compatibility policy](../clients/compatibility.md).
+
 (**Pass-10**: these routes have existed since the graph and vector stage; this reference did not list them.) Edge tables are
 created, written and queried over REST under `/api/databases/{db}`. All bodies and answers are JSON. They are
 admin-listener routes: on the data-plane listener they are `404`. A write needs `write` on the table. A read needs `read` and is filtered by the caller's `read` statements ([graph and vector](../guides/graph-vector.md)). The reads honour the [freshness parameters](#consistency-tokens-and-freshness). An unconditional `read` is audited as `unconditional_access` (**BL-1464, 0.16.0**).
@@ -6194,7 +6208,7 @@ admin-listener routes: on the data-plane listener they are `404`. A write needs 
 |---|---|---|---|
 | `POST` | `/api/databases/{db}/edge-tables` | `{ name, srcColumn, dstColumn, edgeLabel?, storeCsc?, srcIsPartitionKey?, rlsColumn? }` | `201` `{ "name" }` |
 | `POST` | `/api/databases/{db}/tables/{name}/edges` | `{ srcs, dsts, edgeLabels? }` | `200` `{ "edgesInserted", "token" }` |
-| `POST` | `/api/databases/{db}/tables/{name}/edges:traverse` | `{ startNodeId, hops? }` | `200` `{ "neighborIds", "executionMs" }` |
+| `POST` | `/api/databases/{db}/tables/{name}/edges:traverse` | `{ startNodeId, hops? }` (`hops` at most `1`) | `200` `{ "neighborIds", "executionMs" }` |
 | `POST` | `/api/databases/{db}/tables/{name}/edges:khop` | `{ startNodeId, k }` | `200` `{ "nodeIds", "hops", "executionMs" }` |
 | `POST` | `/api/databases/{db}/tables/{name}/edges:shortest-path` | `{ a, b }` | `200` `{ "path", "executionMs" }` |
 
@@ -6265,8 +6279,9 @@ Every edge must satisfy the `where` of the caller's `write` statements, checked 
 
 #### `POST /api/databases/{db}/tables/{name}/edges:traverse`
 
-Breadth-first traversal: every node reachable from `startNodeId` within `hops` hops (default `1`), each once, the start node not
-included. Only the edges the `where` of the caller's `read` statements admits are followed. (**BL-1279, 0.9.0; BL-1464, 0.16.0**)
+Breadth-first traversal: every node one hop from `startNodeId` (`hops`, default `1`), each once, the start node not included.
+(**Freeze-1, next train**) A `hops` above `1` is refused `400 INVALID_REQUEST`, the message naming `hops` and `edges:khop`, which answers several hops;
+it answered `500 INTERNAL_ERROR` ("Traversal failed.") before. A traversal of several hops may come later, with graph's own decision. Only the edges the `where` of the caller's `read` statements admits are followed. (**BL-1279, 0.9.0; BL-1464, 0.16.0**)
 
 (**MemExact, next train**) A traversal counts what it holds — the nodes it visited, each hop's frontier and the edges it read (a shortest
 path also each node's parent) — against the request's memory as it grows. Past it the request is refused `503 MEMORY_BUDGET_EXCEEDED`
@@ -6274,7 +6289,7 @@ with `Retry-After`, or `400 STATEMENT_TOO_LARGE` when the traversal alone passes
 naming its `traverse` stage; the server goes on.
 
 ```json
-{ "startNodeId": 1, "hops": 2 }
+{ "startNodeId": 1, "hops": 1 }
 ```
 
 ```json
@@ -6331,9 +6346,13 @@ Service information.
   "service": "Aouda Server",
   "version": "0.1.0",
   "status": "running",
-  "tables": 5
+  "tables": 5,
+  "databases": 2
 }
 ```
+
+A browser (an `Accept` that prefers `text/html`) gets the same facts as an HTML status page; `?format=json` asks for the JSON whatever
+the `Accept`. It needs no credential.
 
 #### The probes: one meaning each
 
@@ -7640,7 +7659,8 @@ The top-level `lagBytes` is this node's, the largest of its databases; `0` on a 
 
 `leaseGeneration` is the lease generation this node uses when its set's tie-breaker is a lease in an S3-compatible store ([form 3](../guides/replication.md#the-lease-in-an-s3-compatible-store-form-3)): the lease object is `<key>.g<leaseGeneration>`, and you may delete every `<key>.g<n>` below it (below the lower of the two data members' values, when they differ). It is `0` while the node knows no generation yet (a set's first start), and `null` on a node whose set has no lease and on a standalone server.
 
-`rootBudget` is the most replicated databases a member of this replica set may hold — live ones, and dropped ones a member keeps until every member holds the drop and it is forgotten — because every election message carries each one; `rootsHeld` is how many this node holds, and `rootsHeardLargest` the most a member reported in its last heartbeat (`null` until one is heard). A database create, a restore or a declaration reload that would take a member past `rootBudget` is refused with `409 REPLICA_SET_ROOT_BUDGET_EXCEEDED`, nothing changed — counting what each member is bound to hold: this node's databases, plus the dropped ones a member reported that this node no longer keeps (it receives every one this node holds), and never less than the most a member reported; a node-local (`DoNotReplicate`) database does not count. All three are `null` on a standalone server and a one-member set.
+`rootBudget` is the most replicated databases a member of this replica set may hold (256, a 1.0 limit: raising it needs a new election
+protocol version, **Freeze-1, next train**) — live ones, and dropped ones a member keeps until every member holds the drop and it is forgotten — because every election message carries each one; `rootsHeld` is how many this node holds, and `rootsHeardLargest` the most a member reported in its last heartbeat (`null` until one is heard). A database create, a restore or a declaration reload that would take a member past `rootBudget` is refused with `409 REPLICA_SET_ROOT_BUDGET_EXCEEDED`, nothing changed — counting what each member is bound to hold: this node's databases, plus the dropped ones a member reported that this node no longer keeps (it receives every one this node holds), and never less than the most a member reported; a node-local (`DoNotReplicate`) database does not count. All three are `null` on a standalone server and a one-member set.
 
 `perDatabaseLag` has one entry per database this node has a position for, and is this node's own view. `primaryPosition` is the
 primary's position as this node knows it — on a primary and on a standalone server its own (it was `0` there, or
@@ -7734,8 +7754,9 @@ timings — configured identically on every member; a change of members, or of t
 configuration change and a restart of every member. The routes that changed it at runtime are removed: `POST /admin/cluster/join`,
 `DELETE /admin/cluster/leave` and `POST /admin/cluster/drain/{nodeAddress}` answer `404`, and `PATCH /admin/cluster/config` answers `405`.
 A server started with `--join` or `--role` (`Aouda:Join`, `Aouda:Role`), or with `Aouda:ReplicaSet:ThisNode:TemperatureProfile` or
-`…:HotTableHints`, is refused at start with `SETTING_REMOVED`, naming the setting. A cluster record saved by an older build's join in the
-`_settings` database is not read (`CLUSTER_RECORD_IGNORED` is logged at start). To take a node out of a set, stop it, remove
+`…:HotTableHints`, is refused at start with `SETTING_REMOVED`, naming the setting. (**Freeze-1, next train**: a cluster record an older
+build's join saved in the `_settings` database can no longer be met — the data-directory format refuses every older directory — and
+`CLUSTER_RECORD_IGNORED` is no longer logged.) To take a node out of a set, stop it, remove
 `Aouda:ReplicaSet` and run `aouda replication clear-member --data-dir <dir>` on its data directory.
 
 #### `POST /admin/cluster/promote`
@@ -8004,10 +8025,8 @@ Returns feature and provider capability metadata for Studio and MCP clients.
   "mode": "standalone",
   "backupProviders": ["local", "s3"],
   "features": {
-    "clusterLifecycle": true,
     "backupManagement": true,
     "runtimeConfig": true,
-    "capabilityDiscovery": true,
     "nodeInfo": true,
     "nodeLogs": true,
     "nodeLogStream": true,
@@ -8021,12 +8040,38 @@ Returns feature and provider capability metadata for Studio and MCP clients.
 server does that at start). It was `["local"]` whatever the server could do. `azure` and `gcs` are not
 implemented.
 
+`features` names each feature this server serves, with `true`; a feature a server does not serve is **absent**, never `false`, so a
+later server adds a flag and an older one simply lacks it. (**Freeze-1, next train**) `clusterLifecycle` (its join, leave and drain routes are gone) and
+`capabilityDiscovery` (the answer is the discovery) are no longer sent; they were always `true`.
+
 `features.insertColumnBatch` (**ColumnarCore S06, 0.2.0**): `POST …/tables/{name}/rows` reads the column-batch
 frame as well as JSON (see [`POST …/rows`](#post-apidatabasesdbtablesnamerows)). Absent on a server that predates it.
 
 `features.queryColumnBatch` (**ColumnarRead S16, 0.3.0**): `POST …/query` and a named query's execute answer with
 column-batch frames when the request's `Accept` lists them (see [`POST …/query`](#post-apidatabasesdbquery)). Absent on a
 server that predates it.
+
+---
+
+### Notification settings
+
+The email and SMS providers a server sends one-time codes with, and the outbox of the `capture` provider. Every route needs `manage` on
+`server`; in setup mode a settings route answers `503` and a test send `{ "success": false, "error": "Server is in setup mode." }`. The
+guide is [Email, SMS and notifications](../auth/notifications.md).
+
+| Method | Path | Body | Answer |
+|---|---|---|---|
+| `GET` | `/admin/notifications` | — | `200` `{ "email", "sms", "availableEmailProviders", "availableSmsProviders" }`; each channel `{ "provider", "source" (`db`, `env` or `none`), "apiKeyMasked", "fromAddress", "fromName", "inviteUrl", "passwordResetUrl", "sender", "baseUrl" }` |
+| `PUT` | `/admin/notifications/email` | `{ "provider", "apiKey"?, "fromAddress"?, "fromName"?, "inviteUrl"?, "passwordResetUrl"?, "acknowledgeDevCapture"? }` | `200` the settings. An absent `apiKey` keeps the stored one; an empty one is `400`. `console` cannot be set here; `capture` on a Production host needs `acknowledgeDevCapture: true` (`400` otherwise) |
+| `DELETE` | `/admin/notifications/email` | — | `200` the settings: the stored provider is cleared, so the environment's applies |
+| `PUT` | `/admin/notifications/sms` | `{ "provider", "apiKey"?, "sender"?, "baseUrl"?, "acknowledgeDevCapture"? }` | As for email |
+| `DELETE` | `/admin/notifications/sms` | — | As for email |
+| `POST` | `/admin/notifications/email/test` | `{ "to" }` | `200` `{ "success", "error"? }`: a test message through the provider in use |
+| `POST` | `/admin/notifications/sms/test` | `{ "to" }` | As for email |
+| `GET` | `/admin/notifications/outbox?channel=&limit=` | — | `200` `{ "entries": [ { "id", "channel", "kind", "to", "subject", "body", "otp", "createdAtUtc" } ] }`, newest first; `channel` is `email` or `sms` |
+| `DELETE` | `/admin/notifications/outbox` | — | `200` `{ "entries": [] }`: every entry cleared |
+
+A `DELETE` of a provider refused for capacity answers `503` with `Retry-After` and changes nothing.
 
 ---
 
@@ -8278,6 +8323,8 @@ Aouda provides a full-duplex WebSocket API for real-time table subscriptions and
 
 ### Endpoint
 
+`GET /api/databases/{db}/ws` with a WebSocket upgrade:
+
 ```
 ws://{host}/api/databases/{db}/ws
 wss://{host}/api/databases/{db}/ws   (TLS)
@@ -8286,6 +8333,21 @@ wss://{host}/api/databases/{db}/ws   (TLS)
 The database name is in the **path**. The `auth` message still includes `database` and it must match the path (same rule as HTTP v2).
 
 On the **data-plane** listener this upgrade is allowed; a table `subscribe` (a `spec`, no `"name"`) returns `NAMED_QUERY_SUBSCRIBE_REQUIRED`. Write-stream messages return `DATA_PLANE_WRITE_STREAM`.
+
+### Long-poll fallback
+
+Where a WebSocket cannot connect, the same messages travel over four HTTP routes (JSON only; the SDKs fall back to them on their own).
+Their errors are `{ "code", "message" }`.
+
+| Method | Path | Body | Answer |
+|---|---|---|---|
+| `POST` | `/api/databases/{db}/stream/longpoll/connect` | `{ "token", "wireMode"? }` (`"json"`) | `200` `{ "sessionId", "wireMode" }`: the session is authenticated. No credential where one is required is `401 AUTH_CREDENTIAL_MISSING`; a refused one is `401` (`AUTH_KEY_MALFORMED`, `AUTH_CREDENTIAL_INVALID`, `AUTH_CREDENTIAL_EXPIRED`, `AUTH_CREDENTIAL_REVOKED`); `500 AUTH_DB_UNAVAILABLE` is retryable; another wire mode is `400 AUTH_UNSUPPORTED_WIRE_MODE`; `429 CONNECTION_LIMIT_EXCEEDED` (the server's connection limit) or `429 IDENTITY_CONNECTION_LIMIT_EXCEEDED` (the credential's, as on a WebSocket) |
+| `POST` | `/api/databases/{db}/stream/longpoll/{sessionId}/send` | one client message (`subscribe`, `unsubscribe`, `stream_open`, …) | `202`, no body; its answers arrive by poll. A second `auth` is `400 AUTH_ALREADY_COMPLETED` |
+| `GET` | `/api/databases/{db}/stream/longpoll/{sessionId}/poll?wait_ms=` | — | `200` `{ "messages": [ … ] }` once a message is queued or `wait_ms` passes; one poll at a time (`409 POLL_ALREADY_IN_FLIGHT`). A session the server ended (its credential expired or was revoked) answers `401` with the end's code and remedy: authenticate again and open a new session |
+| `DELETE` | `/api/databases/{db}/stream/longpoll/{sessionId}` | — | `204`: the session and its subscriptions end |
+
+An unknown session is `404 SESSION_NOT_FOUND`, one left unpolled past its idle timeout `404 SESSION_EXPIRED`, and a WebSocket session's id
+`400 INVALID_SESSION_TYPE`: connect again.
 
 ### Connection and Wire Modes
 
