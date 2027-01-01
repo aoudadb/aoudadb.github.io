@@ -967,7 +967,7 @@ runs; a refusal that depends on the data (an overflow, a memory refusal, a cross
 | You sent | Answer |
 |---|---|
 | A retired member or form (below) | `400 QUERY_FORM_RETIRED`, `path` at the member, naming its replacement |
-| `POST …/query/count` | `404 QUERY_FORM_RETIRED`: use a `group` with `aggregates` `[{"fn": "count", "as": "count"}]` |
+| `POST …/query/count` | no route ((**Freeze-1, next train**); it answered `404 QUERY_FORM_RETIRED`): use a `group` with `aggregates` `[{"fn": "count", "as": "count"}]` |
 | A comparison with a `null` literal | `400 QUERY_NULL_COMPARISON`: use `isNull` / `isNotNull` |
 | `limit` 0, negative, or over 10000 | `400 QUERY_LIMIT_OUT_OF_RANGE` at `/limit` |
 | `offset` with no `orderBy`; `after` with no `orderBy` or with `offset`; `after` on a spec that cannot page | `400 QUERY_STAGE_INVALID` |
