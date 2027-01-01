@@ -63,12 +63,14 @@ and `ledger` is refused. `_serverauth`, `_auth` and `_settings` belong to the se
 | `writeConcern` | string | `"One"` | `"One"`, `"Majority"` or `"All"` |
 | `writeConcernTimeoutMs` | integer | `5000` | Milliseconds to wait for the write concern's acknowledgements; at least `100` |
 | `onWriteConcernTimeout` | string | unset: `Fail` on a replica-set member, `DegradeAndLog` on a standalone | `"Fail"`, `"Degrade"` or `"DegradeAndLog"` |
-| `defaultTemperature` | string | `"Auto"` | `"Auto"`, `"HotOnly"` or `"ColdPreferred"`, for new tables |
 | `memoryWeight` | number | `1` | Relative weight of this database's memory share; positive |
 | `maxMemoryShareBytes` | integer | none | Cap on the computed memory share, in bytes; not negative. `0` is no cap, as when it is absent |
 | `signup` | object | none | `auth` only: self-signup, `{ "enabled", "roles"?, "statements"? }` (below) (**BL-1464, 0.16.0**) |
 | `roles` | object | none | `auth` only: the auth database's roles, keyed by role name (below). On a `data` database it is refused (`DATABASE_FIELD_NOT_FOR_KIND`) |
 | `principals` | object | none | `auth` only: the auth database's principals, keyed by name (below) (**BL-1464, 0.16.0**) |
+
+`defaultTemperature` is no longer a member (**Freeze-1, next train**): no table create ever read it, so the option is deleted, and a
+declaration that names it is refused `DECLARATION_UNKNOWN_MEMBER`. A table's temperature is its own policy.
 
 The value rules (which `durability` an `auth` database may have, which `authDatabase` is a valid link, which combination of members
 a kind allows) are those of the `databases` stage and its codes, unchanged; they are listed with the codes in
@@ -455,12 +457,14 @@ replaces it and never showing the value. Beyond 50 findings one more says how ma
 | `Aouda:Databases:<db>:WriteConcern` | `databases.<db>.writeConcern` |
 | `Aouda:Databases:<db>:WriteConcernTimeoutMs` | `databases.<db>.writeConcernTimeoutMs` |
 | `Aouda:Databases:<db>:OnWriteConcernTimeout` | `databases.<db>.onWriteConcernTimeout` |
-| `Aouda:Databases:<db>:DefaultTemperature` | `databases.<db>.defaultTemperature` |
 | `Aouda:Databases:<db>:MemoryWeight` | `databases.<db>.memoryWeight` |
 | `Aouda:Databases:<db>:MaxMemoryShareBytes` | `databases.<db>.maxMemoryShareBytes` |
 | `Aouda:Databases:<auth>:Roles` | `databases.<auth>.roles`, each role `{ "statements": [...] }` |
 | `Aouda:Databases:<db>:MaxMemoryBytes` (refused before this, too) | `databases.<db>.maxMemoryShareBytes` and `databases.<db>.memoryWeight` |
 | `Aouda:Databases:<db>:EnableWal`, `DataDurability` (refused before this, too) | `databases.<db>.durability` |
+
+`Aouda:Databases:<db>:DefaultTemperature` has no replacement (**Freeze-1, next train**): the option is deleted, so the setting is
+refused like any other under `Aouda:Databases` and there is no member of `aouda.json` to move it to.
 
 Setting `Aouda:Declaration` and `Aouda:Databases` together is the same refusal: the two are never merged.
 
