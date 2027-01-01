@@ -605,6 +605,8 @@ await engine.CreateTableAsync(
     new[] { ("id", DataType.Int64, false) });
 ```
 
+(**Freeze-1, next train**) `("id", DataType.Int64, false)` is name, type and auto-increment; the engine API lost the encoder element with `EncoderPreference` (BL-768).
+
 Expected result: engine opens persistent layout with a WAL written through, and table is created under a table-id-based storage path (`tables/t{id}`).
 
 Common mistake: assuming `AoudaEngine` backup/restore APIs are automatically exposed as server HTTP admin endpoints.

@@ -588,6 +588,8 @@ await engine.CreateTableAsync(
     policy: new TablePolicy { StorageTemperature = StorageTemperaturePolicy.ColdPreferred });
 ```
 
+(**Freeze-1, next train**) The one-column tuple is `(name, type, isAutoIncrement)`: a column has no encoder preference since BL-768.
+
 Expected result: table is created with `ColdPreferred` policy and engine budget manager enforces memory options.
 
 Common mistake: assuming ADR 0011 memory-intent fields are available through this API path as shipped features.

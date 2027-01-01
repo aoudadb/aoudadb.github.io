@@ -450,6 +450,8 @@ var tableId = await engine.CreateEdgeTableAsync(
     });
 ```
 
+(**Freeze-1, next train**) The edge columns' tuples have no encoder element (0.20.x's third, `EncoderPreference.Auto`); the type is followed by `isAutoIncrement` (BL-768).
+
 **Insert edges:**
 
 ```csharp

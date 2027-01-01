@@ -386,6 +386,8 @@ var tableId = await engine.CreateTableAsync(
     });
 ```
 
+(**Freeze-1, next train**) Each series column is `(name, type, isAutoIncrement, pkOrder, partitionOrder, clusterOrder, partitionFunction)`; 0.20.x's encoder element is removed (BL-768).
+
 Expected result: table metadata includes cluster order and partition function; inserts route by derived day partition. Late rows need no option.
 
 Common mistake: assuming these advanced partition options are available through current HTTP create-table DTO.
