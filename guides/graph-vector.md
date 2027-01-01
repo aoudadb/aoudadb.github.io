@@ -64,9 +64,10 @@ schema document, `POST …/tables` or `POST …/tables/{name}/columns` ([Array c
   [dump and load](dump-load.md) carry it with its row.
 - **Searched by a `nearest` source in a query** —
   `{"from": {"nearest": {"table", "column", "vector", "k"}}, ...}` on `POST /api/databases/{db}/query`, the embedded engine and
-  [named queries](named-queries.md); C# `Source.Nearest(...)`, TypeScript `nearest(...)`. It answers the `k` nearest rows with the
-  table's columns and a `distance` column. See [Query — nearest rows](query.md#nearest-rows) and the
-  [reference](../reference/http-api.md#nearest-sources).
+  [named queries](named-queries.md); C# `Source.Nearest(...)`, TypeScript `nearest(...)`. It answers `k` near rows with the
+  table's columns and a `distance` column: by default (`exact: false`) near rows from an index the engine builds and keeps by itself
+  over an `l2` or `cosine` column, each with its true distance; `exact: true` answers the exact `k` nearest. See
+  [Query — nearest rows](query.md#nearest-rows) and the [reference](../reference/http-api.md#nearest-sources).
 - **Pre-filtered by row conditions.** The caller's `read` statements and the source's `filter` decide the candidates before any distance
   is computed, so a row-scoped reader gets `k` rows it may read whenever `k` candidates exist.
 - **Governed as any column.** Retention (`policy.retention`) and delete-before apply to a table with a vector column as to any table

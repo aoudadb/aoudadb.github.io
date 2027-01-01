@@ -1044,10 +1044,15 @@ query, `any` / `all`, array functions, `textMatch` and the zone argument of the 
 - **The distance** is a `Double`, smaller nearer: `l2` is the **squared** Euclidean distance, `cosine` is `1 − cos`, `dot` is the
   **negated** inner product. It is named `distance`, or `distanceAs`.
 - **`exact`.** `exact: true` asks for the exact top-`k`. The default, `false`, promises `min(k, candidates)` candidates, each with its
-  true distance, but not which ones: a later release may answer it approximately. Today both answer the exact top-`k`.
-- **No order of its own.** Order by the distance. Ties at the `k`-th place are decided by the table's key.
+  true distance, but not which ones (**Freeze-1, next train**): over an `l2` or `cosine` column a read scores, in each cold segment,
+  only the rows near the query vector in an index the engine builds and keeps by itself, and reads every row when that leaves fewer
+  than `k` candidates. Rows in the write buffer and in hot segments, a `dot` column, and a segment whose index is not built yet are
+  scored whole. The index is built in the background (a read that meets a segment without one starts it), so two equal calls can answer different rows when it
+  changes between them. Ask `exact: true` when the answer must be the exact top-`k`, or the same from one call to the next.
+- **No order of its own.** Order by the distance. Under `exact: true`, ties at the `k`-th place are decided by the table's key.
 - **Pages.** It pages with `after` like any ordered spec over a `Strict`-keyed table. Each page is its own read: a nearer row inserted
-  between two pages takes a place of the top-`k` and is not shown on a later page.
+  between two pages takes a place of the top-`k` and is not shown on a later page. Page with `exact: true` when the pages must be
+  cut from one ranking.
 - **Joins and groups.** It is a source like any other: join it, group it, select from it.
 - **Where it runs.** `/query`, the embedded engine and [named queries](named-queries.md). A subscription, a materialized query and
   the branch route refuse it.
