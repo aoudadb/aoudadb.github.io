@@ -1929,8 +1929,9 @@ await client.databases.drop('events');
 answers `{ database, effects, restartRequired }`. Per member, `effects` is `'live'` (the share split is in force now),
 `'restartRequired'` (in force when the database next opens) or `'unchanged'`. `maxMemoryShareBytes: 0` removes the cap. It needs
 `manage` on the **server**; on a database the declaration file declares, a member that would change is refused
-`409 DECLARED_IN_CONFIGURATION`. `DatabaseOptionsInfo.memoryWeight` reads the weight. A database's `defaultTemperature` is not
-changed this way: no new table takes it yet.
+`409 DECLARED_IN_CONFIGURATION`. `DatabaseOptionsInfo.memoryWeight` reads the weight. `CreateDatabaseOptions.defaultTemperature` and
+`DatabaseOptionsInfo.defaultTemperature` are gone (**Freeze-1, next train**): the server deleted the option, which no table create
+ever read, and refuses a create body that names it (`400 REQUEST_MEMBER_UNKNOWN`). A table's temperature is its own policy.
 
 ```typescript
 const { effects, database } = await client.databases.update('events', { memoryWeight: 2, maxMemoryShareBytes: 1 << 30 });

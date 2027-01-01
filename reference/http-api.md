@@ -815,7 +815,7 @@ A reload runs in two phases. **Phase 1** reads the declaration and validates it 
 }
 ```
 
-- `format`, `declaration` and `schemaFiles` are required; `declaration.databases` is required and `declaration.access` is optional. A database entry takes the members of a declared database in camelCase: `kind`, `authDatabase`, `schemaFile`, `schemaAllowDestructive`, `durability`, `maxMemoryShareBytes`, `memoryWeight`, `defaultTemperature`, `replicationMode`, `writeConcern`, `writeConcernTimeoutMs` and `onWriteConcernTimeout`. A declared `schemaFile` has its merged document under `schemaFiles.<database>.document`, and a document needs a database that names it. `access` is the declaration's access section as written (`server`, and per auth database `signup`, `roles` and `principals`), read with the file's own grammar: a stored key as its public id and SHA-256, a password seed as the marker `{ "seeded": true }` and nothing else.
+- `format`, `declaration` and `schemaFiles` are required; `declaration.databases` is required and `declaration.access` is optional. A database entry takes the members of a declared database in camelCase: `kind`, `authDatabase`, `schemaFile`, `schemaAllowDestructive`, `durability`, `maxMemoryShareBytes`, `memoryWeight`, `replicationMode`, `writeConcern`, `writeConcernTimeoutMs` and `onWriteConcernTimeout`. A declared `schemaFile` has its merged document under `schemaFiles.<database>.document`, and a document needs a database that names it. `access` is the declaration's access section as written (`server`, and per auth database `signup`, `roles` and `principals`), read with the file's own grammar: a stored key as its public id and SHA-256, a password seed as the marker `{ "seeded": true }` and nothing else.
 - Every member is **case-sensitive** and given once. A member nobody has is `400 INVALID_REQUEST` naming the JSON pointer, never the value; the 0.14 and 0.15 members for the identities file, its keys, the bootstrap key and the first admin are among them: those have no counterpart in the posted access section (**BL-1464, 0.16.0**). Database names are compared without regard to case.
 - Limits, fixed: 16 MiB (counted as the body is read: `413 INVALID_REQUEST`), JSON nested at most 64 deep, at most 4096 databases, labels of at most 4096 characters with no control character.
 - A schema document the schema reader refuses is a **finding** at its label (`SCHEMA_UNKNOWN_MEMBER`, `SCHEMA_INVALID`; `422`), not a malformed body.
@@ -1392,7 +1392,6 @@ Lists databases visible to the caller.
       "options": {
         "maxMemoryShareBytes": null,
         "memoryWeight": 1,
-        "defaultTemperature": "Auto",
         "durability": "strict",
         "replicationMode": "Replicate"
       },
@@ -1462,7 +1461,6 @@ Direct lookup of a specific database by name. Returns the database if it exists 
   "options": {
     "maxMemoryShareBytes": null,
     "memoryWeight": 1,
-    "defaultTemperature": "Auto",
     "durability": "strict",
     "replicationMode": "Replicate"
   },
@@ -1527,7 +1525,6 @@ Creates a new operator-facing database. The `isInternal` flag cannot be set by c
   "durability": "strict",
   "replicationMode": "Replicate",
   "maxMemoryShareBytes": null,
-  "defaultTemperature": "Auto",
   "schemaEvolution": "inferred",
   "kind": "data",
   "auth": { "enabled": true }
@@ -1540,11 +1537,14 @@ Creates a new operator-facing database. The `isInternal` flag cannot be set by c
 | `durability` | string | No | The database's durability level (**Lead S26, 0.6.0**): `strict` (default — WAL written through before a write is visible), `os` (WAL written to the operating system, not forced to disk), `unlogged` (no WAL; (**Lead S26c, 0.6.0**) emptied by an open that does not follow a clean close if it was being changed), `memory` (no WAL, no data files). Lower case, exactly these four: anything else — `"Strict"`, `"MemoryOnly"`, `"everysec"` — is **400** `INVALID_REQUEST` naming the four levels. Read at every open; tables that name no level inherit it. See [Write Path Durability](../guides/write-durability.md#durability-levels-lead-s26-060). |
 | `replicationMode` | string | No | `Replicate` (default) or `DoNotReplicate`. |
 | `maxMemoryShareBytes` | number \| null | No | Cap on this database's share of the server's memory budget, in bytes (null: no cap). Responses carry it as `options.maxMemoryShareBytes`. |
-| `defaultTemperature` | string | No | `Auto`, `HotOnly`, `ColdPreferred`. |
 | `schemaEvolution` | string | No | The setting a table created in this database without one takes: `declarative` (default), `inferred` or `open`; anything else is `400`. See [Schema evolution](../guides/schema.md#schema-evolution). Responses carry it as `options.schemaEvolution`. |
 | `kind` | string | No | `"auth"` creates a standalone auth database. `"data"` or omit for a data database; both may include `auth`. `kind: "auth"` together with an `auth` object is rejected (400). |
 | `auth.enabled` | bool | No | Shorthand: link to the single existing auth database (400 if none or more than one). |
 | `auth.database` | string | No | Link to (or create) a named auth database. |
+
+`defaultTemperature` is no longer a member of this body (**Freeze-1, next train**): no table create ever read it, so the option is
+deleted, and a body that names it is **400** `REQUEST_MEMBER_UNKNOWN` and creates nothing. Responses no longer carry
+`options.defaultTemperature`. A table's temperature is its own policy.
 
 A member this body does not have — the retired `enableWal` and `dataDurability` (the level is `durability`: `"unlogged"`, `"memory"`), the old name of the memory cap, and the old signup members among them — is **400** `REQUEST_MEMBER_UNKNOWN`, naming the member, with a `remedy` that lists the members the body takes (before, each of those had its own `400 INVALID_REQUEST`, and a `null` was accepted).
 
@@ -1600,15 +1600,14 @@ Refused on a read-only node (`503 READ_ONLY`), as drop and quarantine are.
 | `memoryWeight` | number | The database's relative weight in the split of the server's memory budget between databases: greater than `0`, at most `1000000`. |
 
 Any other member — `durability`, `replicationMode`, the write concern — is `400 REQUEST_MEMBER_UNKNOWN`: those are set at create or by
-the declaration. So is `defaultTemperature`: a database's default temperature does not decide the temperature of a new table yet (a
-table created without one is `Auto`), so a change here would do nothing. An empty body or a value out of range is `400 INVALID_REQUEST`; an unknown (or dropping) database `404
+the declaration. An empty body or a value out of range is `400 INVALID_REQUEST`; an unknown (or dropping) database `404
 DATABASE_NOT_FOUND`; an internal database (`_serverauth`, `_settings`) `400`; a database that is not `Active` (quarantined) `400`.
 
 **Success (200):**
 
 ```json
 {
-  "database": { "name": "myapp", "state": "Active", "options": { "maxMemoryShareBytes": 1073741824, "memoryWeight": 2, "defaultTemperature": "Auto", "durability": "strict", "replicationMode": "Replicate" }, "…": "…" },
+  "database": { "name": "myapp", "state": "Active", "options": { "maxMemoryShareBytes": 1073741824, "memoryWeight": 2, "durability": "strict", "replicationMode": "Replicate" }, "…": "…" },
   "effects": { "maxMemoryShareBytes": "live", "memoryWeight": "live" },
   "restartRequired": []
 }

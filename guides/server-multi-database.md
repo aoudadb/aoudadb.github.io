@@ -547,7 +547,6 @@ aouda.json: { "version": 1, "databases": { "analytics": { "kind": "data", "durab
 | `databases.<db>.durability` | `string` | `strict` | (**Lead S26, 0.6.0**) The database's durability level: `strict`, `os`, `unlogged` or `memory` ([levels](write-durability.md#durability-levels-lead-s26-060)). It replaces `EnableWal` and `DataDurability`: as a setting either is refused at start (`SETTING_REMOVED`, naming `databases.<db>.durability`), and in `aouda.json` either is an unknown member (`DECLARATION_UNKNOWN_MEMBER`). |
 | `databases.<db>.replicationMode` | `string` | `Replicate` | `Replicate` or `DoNotReplicate` |
 | `databases.<db>.maxMemoryShareBytes` | `long?` | `null` | Optional cap on this database's share of the server budget |
-| `databases.<db>.defaultTemperature` | `string` | `Auto` | `Auto`, `HotOnly`, `ColdPreferred` |
 | `databases.<db>.writeConcern` | `string` | `One` | `One`, `Majority`, `All` |
 | `databases.<db>.writeConcernTimeoutMs` | `int` | `5000` | ACK wait timeout (≥ 100 ms) |
 | `databases.<db>.onWriteConcernTimeout` | `string` | unset: `Fail` on a replica-set member, `DegradeAndLog` on a standalone | `Fail`, `Degrade`, `DegradeAndLog` |
@@ -631,8 +630,7 @@ var created = await client.Databases.CreateAsync("trading", new CreateDatabaseOp
 {
     Durability = "strict",   // Lead S26, 0.6.0: "strict" (default), "os", "unlogged", "memory"
     ReplicationMode = "Replicate",
-    MaxMemoryShareBytes = 2L * 1024 * 1024 * 1024,
-    DefaultTemperature = "Auto"
+    MaxMemoryShareBytes = 2L * 1024 * 1024 * 1024
 });
 
 // Query a table in the created database
@@ -762,12 +760,10 @@ curl -s -X POST http://localhost:5000/api/databases/app/query \
     "Databases": {
       "analytics": {
         "MaxMemoryShareBytes": 4294967296,
-        "DefaultTemperature": "ColdPreferred",
         "WriteConcern": "One"
       },
       "trading": {
         "MaxMemoryShareBytes": 2147483648,
-        "DefaultTemperature": "HotOnly",
         "WriteConcern": "Majority",
         "WriteConcernTimeoutMs": 3000,
         "OnWriteConcernTimeout": "Fail"

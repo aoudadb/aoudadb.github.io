@@ -141,7 +141,7 @@ If you create a table/database without tuning partition or multidb options:
   - Reading a partitioned table without a filter on its partition key requires an explicit opt-in: `crossPartitionAccess` on that source (`from.crossPartitionAccess` or `joins[i].source.crossPartitionAccess`, `.WithCrossPartitionAccess()` on a C# `Source`, `source(…).crossPartitionAccess()` in the TypeScript client; per call on a named query; `cross_partition_access` on a named subscribe). The flag is a **cost waiver** for the scan guard, never a grant (**BL-1227, 0.9.0**): it is ignored on the data-plane listener, so a browser cannot use it. See [the flag](#the-crosspartitionaccess-flag-a-cost-waiver-never-a-grant) and the browser-tier rule [partition-filter rule](#partition-filter-rule-p40).
 - Multitenancy:
   - Database-scoped HTTP routes are the default API shape.
-  - Database creation defaults to durability `strict` (WAL written through; **Lead S26, 0.6.0**), replication mode `Replicate`, default temperature `Auto`.
+  - Database creation defaults to durability `strict` (WAL written through; **Lead S26, 0.6.0**), replication mode `Replicate`.
   - Per-database memory cap is unlimited unless configured (`MaxMemoryShareBytes = null`).
 
 | Setting / behavior | Default | Allowed values | Practical impact |
@@ -154,7 +154,6 @@ If you create a table/database without tuning partition or multidb options:
 | `TableOptions.PkUniqueness` | `Strict` | `Strict`, `Recent`, `BestEffort` | Not a `PartitionOptions` field, but declarable on the schema (`pkUniqueness`, any table) and mutable after creation as of P45 — previously only reachable per bulk-load job. |
 | ~~`PartitionOptions.LateArrivalPolicy` / `LateArrivalThreshold`~~ | — | — | Deleted (**BL-762, 0.3.0**): `Delta` behaved as `Inline` and `Reject` was never enforced. A late row is flushed like any other |
 | ~~`MigrationOptions.Strategy`~~ | — | — | Removed (**WorkloadCore S17, 0.3.0**): the retrospective migration workers it configured were never started by any production path. A catalog that still carries `"Migration"` loads; the property is ignored |
-| `DatabaseOptions.DefaultTemperature` | `Auto` | `Auto`, `HotOnly`, `ColdPreferred` | New tables in that DB inherit auto temperature |
 | `DatabaseOptions.Durability` | `strict` | `strict`, `os`, `unlogged`, `memory` | (**Lead S26, 0.6.0**; replaces `EnableWal`) DB writes its WAL through before a write is visible unless set otherwise; see [durability levels](write-durability.md#durability-levels-lead-s26-060) |
 | `DatabaseOptions.ReplicationMode` | `Replicate` | `Replicate`, `DoNotReplicate` | DB participates in replication by default |
 | `DatabaseOptions.MaxMemoryShareBytes` | `null` | `null` (no cap); or any non-negative `long` (bytes) | No explicit per-database cap unless set |
@@ -741,7 +740,7 @@ Core modules:
 ### Walk-through D: Database create + engine bootstrap path
 
 1. Entry point: `POST /api/databases` in `DatabasesController.CreateDatabase`.
-2. Request validation parses replication mode, default temperature, memory constraints.
+2. Request validation parses durability, replication mode, memory constraints.
 3. `DatabaseManager.CreateDatabaseAsync(...)` runs lifecycle under mutation lock:
    - registry create (`Creating -> Active`) with persisted metadata,
    - directory layout creation,
@@ -782,7 +781,6 @@ Core modules:
 | ~~`PartitionOptions.LateArrivalPolicy` / `LateArrivalThreshold`~~ | — | — | — | — | Deleted (**BL-762, 0.3.0**): `Delta` behaved as `Inline` and `Reject` was never enforced. A late row is flushed like any other. |
 | ~~`PartitionOptions.Migration`~~ | — | — | — | — | Removed (**WorkloadCore S17, 0.3.0**) with `MigrationOptions` (its workers were never started by a production path); an old catalog's property is ignored on load |
 | `databases.<db>.maxMemoryShareBytes` | long? | `null` | null or non-negative | `aouda.json` (**BL-1463, 0.16.0**) | Cap on the db's share of the server budget (`MaxMemoryBytes` is refused at startup: "no longer supported") |
-| `databases.<db>.defaultTemperature` | string | `Auto` | `Auto`, `HotOnly`, `ColdPreferred` | `aouda.json` (**BL-1463, 0.16.0**) | Default table temperature in DB |
 | `databases.<db>.durability` | string | `strict` | `strict`, `os`, `unlogged`, `memory` | `aouda.json` (**BL-1463, 0.16.0**) | Per-db durability level (**Lead S26, 0.6.0**; replaces `EnableWal`) |
 | `databases.<db>.replicationMode` | string | `Replicate` | `Replicate`, `DoNotReplicate` | `aouda.json` (**BL-1463, 0.16.0**) | Per-db replication mode |
 | `databases.<db>.writeConcern` | string | `One` | `One`, `Majority`, `All` | `aouda.json` (**BL-1463, 0.16.0**) | Per-db write concern |
@@ -791,7 +789,6 @@ Core modules:
 | `CreateDatabaseRequest.durability` | string? | `null` (`strict`) | `strict`, `os`, `unlogged`, `memory` | create-db API | DB create-time durability level (**Lead S26, 0.6.0**; replaces `enableWal`, now refused) |
 | `CreateDatabaseRequest.replicationMode` | string | `Replicate` | `Replicate`, `DoNotReplicate` | create-db API | DB create-time operational setting |
 | `CreateDatabaseRequest.maxMemoryShareBytes` | long? | `null` | null or non-negative | create-db API | DB create-time cap on its share of the server budget (**BL-980, 0.4.0:** was `maxMemoryBytes`) |
-| `CreateDatabaseRequest.defaultTemperature` | string? | `null` (`Auto` in options) | `Auto`, `HotOnly`, `ColdPreferred` | create-db API | DB create-time default table temp |
 
 Precedence and operational notes:
 
