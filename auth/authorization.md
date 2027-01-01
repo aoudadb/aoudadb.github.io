@@ -117,13 +117,17 @@ An update's scope is the `write` statement's `where` alone. `returning` shows on
 
 ## Execute
 
-`execute` on a named query or named mutation runs that artifact. The artifact's own `where` scopes its primary table. Joins inside the artifact are unrestricted: the artifact author decided them, and `execute` is the grant to run that decision. A table `read` does not run an artifact, and `execute` does not grant the table API.
+`execute` on a named query or named mutation runs that artifact. The artifact's own `where` scopes its primary table. Joins inside the artifact are unrestricted: the artifact author decided them, and `execute` is the grant to run that decision. A `where` on the `execute` statement scopes the query's primary table only, never a table it joins; [public reach](#public-reach) counts the joined tables for that reason. A table `read` does not run an artifact, and `execute` does not grant the table API.
 
 On the data plane, a named artifact the caller may not execute is the unknown-name `404` (`NAMED_QUERY_NOT_FOUND` or `NAMED_MUTATION_NOT_FOUND`), the same answer as an artifact that does not exist.
 
 ## Public reach
 
 When any statement restricts a table with a `where`, `anonymous` and `signup` (and the roles they hold) may not read that table with no `where`. The refusal is `400 AUTH_PUBLIC_UNRESTRICTED`, remedy `add-where`, naming the table and the statement that restricts it. Mark the public statement `"unrestricted": true` when every row is meant to be public.
+
+The same holds for a public `execute` on a named query that **joins** a restricted table, **with or without** a `where` (**Freeze-1, next train**): the `where` scopes the query's own table, and the joined rows are read as the query defines them. The refusal names the query (`joinedBy=<db>/query/<name>` in the message) and carries remedy `none`, because a `where` cannot lift it. Filter the joined rows in the query itself and mark the statement `"unrestricted": true`, or do not make that query public. Before this, a public `execute` with a `where` on such a query was accepted and showed every joined row the query returned.
+
+A materialized result is a table of its query's name, restricted or opened by its own statements. A plan with no `--server` checks a public statement on a declared result as the server does (**Freeze-1, next train**).
 
 No publicly reachable statement may `manage`. `unrestricted` does not make `manage` public.
 
