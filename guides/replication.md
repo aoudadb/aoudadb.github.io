@@ -430,7 +430,7 @@ The runbook, on the survivor:
 2. **If the arbiter's data directory can be read** (its disk, its volume, a copy made after it stopped): adopt its last term on the stopped
    survivor —
    ```bash
-   aouda replication adopt-term --data-dir /var/lib/aouda --from /mnt/old-arbiter/data
+   aouda replication adopt-term --data-path /var/lib/aouda --from /mnt/old-arbiter/data
    ```
    It reads the arbiter's `replication/election.state` (a file of another version is refused by name, `FILE_FORMAT_REFUSED: kind=election-state …`),
    writes its term on the survivor with the vote cleared, never lowers a term, and is refused while a server holds the directory. An
@@ -465,7 +465,7 @@ looks for it and `CLUSTER_RECORD_IGNORED` is no longer logged.)
   starts unseeded, bootstraps every replicated database from the primary, and votes once it has caught up (in the gate a wiped member was
   recovered 10.9–12.1 s after the wipe, and a set that lost its primary meanwhile elected only after it).
 - **To take a node out of a set for good**: stop it, remove `Aouda:ReplicaSet`, and run
-  `aouda replication clear-member --data-dir <dir>` on its data directory. A member's data directory is marked a member's
+  `aouda replication clear-member --data-path <dir>` on its data directory. A member's data directory is marked a member's
   (`replication/election.state`): until it is cleared, every open that would write on it as a standalone — `aouda table backfill`, the
   embedded engine, a server started without the set's configuration — is refused, `MEMBER_DATA_DIRECTORY_REFUSED`. A cleared directory
   must never rejoin its set as it is: a member rejoins on an empty directory.

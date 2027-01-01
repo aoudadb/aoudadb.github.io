@@ -7773,7 +7773,7 @@ A server started with `--join` or `--role` (`Aouda:Join`, `Aouda:Role`), or with
 `…:HotTableHints`, is refused at start with `SETTING_REMOVED`, naming the setting. (**Freeze-1, next train**: a cluster record an older
 build's join saved in the `_settings` database can no longer be met — the data-directory format refuses every older directory — and
 `CLUSTER_RECORD_IGNORED` is no longer logged.) To take a node out of a set, stop it, remove
-`Aouda:ReplicaSet` and run `aouda replication clear-member --data-dir <dir>` on its data directory.
+`Aouda:ReplicaSet` and run `aouda replication clear-member --data-path <dir>` on its data directory.
 
 #### `POST /admin/cluster/promote`
 

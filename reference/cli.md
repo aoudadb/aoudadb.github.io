@@ -35,6 +35,8 @@ Composed, with a `format`: `plan`, `version`, `status`, `stop`, `doctor`, `init`
 
 Printed **unchanged from the server**, with no `format` (their shape is the [HTTP API](http-api.md)'s and moves with the client protocol): `whoami`, `login`, `reload`, `budget get` / `set`, `databases …`, `cluster …`, and the `backup` verbs that call the server.
 
+A command that fails may print no object at all: most print the reason as text on standard error. Read the exit code first, then the object if there is one.
+
 ## `start`
 
 `aouda start` runs the server in the foreground.
@@ -42,7 +44,7 @@ Printed **unchanged from the server**, with no `format` (their shape is the [HTT
 | Flag | Meaning |
 |---|---|
 | `--port` | Listen port. Code default `5000`. |
-| `--data-path` | Data directory. The one spelling: `--data-dir` and `-d` are not start options. |
+| `--data-path` | Data directory. The one spelling, here and on every command that opens a data directory (`doctor`, `service install`, `table backfill`, `databases inspect`, `replication clear-member`, `replication adopt-term`); `--data-dir` and `-d` are not options of any of them. The one exception is `plan --data-dir`, the directory a plan is made *against*, because `plan` also reads `--data-path` as the start would. |
 | `--declaration` | `aouda.json`. Also `AOUDA_DECLARATION` and `Aouda:Declaration`. |
 | `--env` | Overlay `aouda.<env>.json`. Also `AOUDA_ENVIRONMENT`. |
 | `--dev-admin` | Development only. Prints one line, `AOUDA-DEV-ADMIN email=… password=… key=…`. |
@@ -342,9 +344,9 @@ concluding nothing was written.
 | `doctor` | Findings for an install that will not start. |
 | `service install` / `uninstall` | Register with systemd or the Windows service manager. The data directory is not touched on uninstall. |
 | `databases` | `list`, `get`, `create`, `drop`, `quarantine`, `unquarantine`, `inspect`. |
-| `table backfill` | Offline backfill. Takes the data-directory lock. Refused on a replica-set member's data directory (`MEMBER_DATA_DIRECTORY_REFUSED`, exit 1). |
-| `replication clear-member --data-dir <dir>` | Clear the member mark of a stopped member's data directory, so an offline tool, the embedded engine or a server with no replica-set configuration may write on it. Refused while a server holds the directory. The directory must not rejoin its set as it is: start a member on an empty data directory. Exit 0, 1, 64. |
-| `replication adopt-term --data-dir <survivor> --from <dir or file>` | A tie-breaker lost for good (a set of two data members and an arbiter or a lease, the primary and the tie-breaker lost together): persist on the stopped survivor the last term the tie-breaker knew — `--from` is the arbiter's data directory, its `replication/election.state`, or the lease object of the set's highest generation (`<key>.g<n>`, downloaded from the store) — so every by-hand term it takes after you reconfigure it to the two-member shape is above every term the old pair could have used. Offline (it takes the data directory's lock); it never lowers a term and changes nothing else. A source this build does not read is refused by name (`FILE_FORMAT_REFUSED: kind=election-state …`, `TIEBREAKER_LEASE_REFUSED reason=…`), and so is a tie-breaker's state that was never seeded: then follow [the runbook](../guides/replication.md)'s re-root branch. Exit 0 (adopted, or nothing to adopt), 1, 64. |
+| `table backfill --data-path <dir>` | Offline backfill. Takes the data-directory lock. Refused on a replica-set member's data directory (`MEMBER_DATA_DIRECTORY_REFUSED`, exit 1). |
+| `replication clear-member --data-path <dir>` | Clear the member mark of a stopped member's data directory, so an offline tool, the embedded engine or a server with no replica-set configuration may write on it. Refused while a server holds the directory. The directory must not rejoin its set as it is: start a member on an empty data directory. Exit 0, 1, 64. |
+| `replication adopt-term --data-path <survivor> --from <dir or file>` | A tie-breaker lost for good (a set of two data members and an arbiter or a lease, the primary and the tie-breaker lost together): persist on the stopped survivor the last term the tie-breaker knew — `--from` is the arbiter's data directory, its `replication/election.state`, or the lease object of the set's highest generation (`<key>.g<n>`, downloaded from the store) — so every by-hand term it takes after you reconfigure it to the two-member shape is above every term the old pair could have used. Offline (it takes the data directory's lock); it never lowers a term and changes nothing else. A source this build does not read is refused by name (`FILE_FORMAT_REFUSED: kind=election-state …`, `TIEBREAKER_LEASE_REFUSED reason=…`), and so is a tie-breaker's state that was never seeded: then follow [the runbook](../guides/replication.md)'s re-root branch. Exit 0 (adopted, or nothing to adopt), 1, 64. |
 | `table bulk-load` | Load one table from JSONL. Exit `0` done, `64` misuse (an invalid option among them), `69` not reachable, `77` the key refused, `1` anything else (a duplicate key under `--validation strict`, a table locked by another job: the output names which) (**Freeze-1, next train**). |
 | `bulk-load` | Load several tables from JSONL, one commit. |
 | `mq refresh` | Refresh a materialized query; prints the refresh's `token` (in `--json` too) — wait for the queries to be covered for it ([Waiting for a refresh](../guides/materialized.md#waiting-for-a-refresh)) (**MqConverge, next train**). With one name and `--await`, a `complete` answer is checked against the query's status: a query that ended in `Error` is reported as a failed refresh, with its error (`--json`: `state` and `error`), and the command exits non-zero (**MqConverge, next train**; it printed "completed"). |
