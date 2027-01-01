@@ -970,8 +970,10 @@ the only readers of the files:
   or another version), a point-in-time restore treats every load as released and reads the archive. A replica's image is still cut
   in that case, because the release rule alone keeps the image's redo start past every released load, and the server logs a warning
   that names the file (**MqConverge, next train**).
-- **The archive's slot**, held until the archive has shipped the WAL segment and the files with it. An archive that has shipped
-  nothing yet has no slot, and its first segment's loads wait for it.
+- **The archive's slot**, held until the archive has shipped the WAL segment and the files with it. (**Freeze-1, next train**) An archive
+  that has shipped nothing yet holds its slot where the log starts, made when the database opens, so the log it has not shipped is
+  kept for it as well as the loads; it used to have no slot until its first shipment, and a segment sealed in between could be deleted
+  before the archive saw it.
 
 A branch never reads the store or its database's log: it is cut from the database as it is now, so it holds a released load's rows
 in the segments it shares with the database.
