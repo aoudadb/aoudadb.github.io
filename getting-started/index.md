@@ -439,10 +439,13 @@ This allows the same code to run ephemerally in tests and persistently in produc
 
 ### Low-Level Engine Access
 
-For advanced scenarios, you can access the underlying `AoudaEngine` directly:
+For advanced scenarios, you can access the underlying `AoudaEngine` directly. It is outside the 1.x promise
+(**Freeze-1, next train**): `db.Engine` is `[Experimental("AOUDA0001")]`, so the compiler asks you to acknowledge that a minor release may
+change it ([API baseline](../clients/dotnet.md#api-baseline)):
 
 ```csharp
 // CreateAsync returns EmbeddedDatabase with full engine access
+#pragma warning disable AOUDA0001 // the engine is outside the 1.x promise
 await using var db = await AoudaEmbedded.CreateAsync("./data");
 
 // Use the engine directly for explicit schema, custom options

@@ -94,7 +94,12 @@ From 1.0.0 every member names a version range on each replication port (already 
 ### SDK APIs, configuration, the CLI and MCP
 
 - **SDKs** follow SemVer within 1.x: a minor adds, nothing public is removed or changed before 2.0. The public API is what each SDK's
-  checked-in API baseline lists; a type outside it (an internal one, a reserved query feature not yet built) is not API.
+  checked-in API baseline lists; a type outside it (an internal one, a reserved query feature not yet built) is not API. In C# the
+  baseline is `PublicAPI.Shipped.txt` in `Aouda.Abstractions`, `Aouda.Client`, `Aouda.Client.Extensions.DependencyInjection`,
+  `Aouda.Embedded`, `Aouda.Testing` and the `Aouda.Protocol` and `Aouda.Schema.Contract` assemblies they carry; a member it marks
+  `[Experimental]` — the embedded engine (`AOUDA0001`), graph's wire types (`AOUDA0002`) — is listed but not promised, while the
+  engine types those packages' own members name (`BulkLoadOptions`, `TableSchema`, `ListenerProfile`, …) are promised as listed
+  ([API baseline](dotnet.md#api-baseline), **Freeze-1, next train**). A client handles an error code it does not know by its HTTP status.
 - **Configuration**: a key [Defaults reference](../guides/defaults-reference.md) documents keeps its meaning within 1.x. A key whose
   effect a later release removes is still accepted and logged once as inert; it never stops a start. A key the reference does not
   document is not public.

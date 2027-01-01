@@ -240,7 +240,7 @@ public sealed class QuoteReader(AoudaClient aouda)
 | `ApiKeyFile` | string | none | A file holding the key (a Docker or Kubernetes secret). Read **when the client is first resolved**, not when `AddAouda` runs, so a secret mounted late is found; leading and trailing white space (a trailing newline above all) is removed. A missing, unreadable or empty file is an `InvalidOperationException` that names the path and never the content |
 | `Timeout` | `hh:mm:ss` | the client's 30 s | `AoudaClientOptions.Timeout` |
 | `RefreshAwaitTimeout` (**MqConverge, next train**) | `hh:mm:ss` | the client's 120 s | `AoudaClientOptions.RefreshAwaitTimeout` |
-| `ApplicationName` | string | none | Sent in the `User-Agent`, so the server's log names this service |
+| `ApplicationName` | string | none | Sent in the `User-Agent`, so the server's log names this service: `<ApplicationName> (Aouda.Client/<version>)`, and `Aouda.Client/<version>` without it (**Freeze-1, next train**; it was the constant `Aouda.Abstractions/0.1.0`) |
 | `AutoCreateSchema` | bool | the client's `false` | `AoudaClientOptions.AutoCreateSchema` |
 | `TreatMissingAsEmpty` | bool | the client's `false` | `AoudaClientOptions.TreatMissingAsEmpty` |
 | `FailFastOnAuthFailure` | bool | `false` | `true` sets `AuthFailurePolicy.FailFast` (see §3a for the one gap in which it can trip during a start) |
@@ -1533,7 +1533,9 @@ realtime transports stop reconnecting — sign in again for that database. See
 ### MFA and password reset (**Hub-1, next train**)
 
 A password sign-in of an account that holds an active factor answers an `aal1` session with `MfaRequired = true` and `MfaFactors`
-(`MfaFactor(Id, Type, MaskedPhone, Status, CreatedAt)`). Step it up with a challenge and a code; `VerifyFactorAsync` adopts the new
+(`Aouda.Client.Access.MfaFactor`: `Id`, `Type`, `MaskedPhone`, `Status`, `CreatedAt` as a `DateTimeOffset`; the one factor type since
+(**Freeze-1, next train**), which `ListFactorsAsync` and the administrator's `Access.ListMfaFactorsAsync` answer too — `Aouda.Client.Auth.MfaFactor`,
+whose `CreatedAt` was a `DateTime`, is deleted). Step it up with a challenge and a code; `VerifyFactorAsync` adopts the new
 `aal2` session and raises `TokensChanged` with `SignedIn`, as `SignInAsync` does:
 
 ```csharp
@@ -1933,6 +1935,18 @@ handles (namespace `Aouda.Client` unless noted):
 | `InvalidDataException` (`System.IO`) | A cell is not its type's form, so the answer is not read: a tick number in a `Timestamp` column, a day number in a `Date` column, a number in a decimal column, a string in a float column other than `"NaN"`, `"Infinity"` or `"-Infinity"`. The message names the column. In a subscription it ends the stream ([Values in a subscription](#values-in-a-subscription)). |
 | `OverflowException` | A `Decimal128` read into a `decimal` property holds more than `System.Decimal` can hold exactly; the message names the column. Nothing is rounded: map the column to `Decimal128` ([Values in an answer](#values-in-an-answer)). |
 
+A code this client does not know — one a later server adds — is read by its status as the table says, with `ErrorCode` carrying it
+(**Freeze-1, next train**: pinned by a test; [compatibility](compatibility.md) says why a minor may add a code).
+
+(**Freeze-1, next train**) The embedded package answers a capacity refusal with the code and status a server answers: a
+query, a stream, an insert or a bulk load of an `EmbeddedDatabase` refused for a full disk throws `AoudaException` with `ErrorCode`
+`DISK_FULL` and `StatusCode` `507`; a page the memory pool could not give or a governor's refusal `503 MEMORY_BUDGET_EXCEEDED`
+(`AoudaRequestException` `400 STATEMENT_TOO_LARGE` when no retry can succeed); a spill past its limit `AoudaRequestException`
+`400 QUERY_SPILL_LIMIT_EXCEEDED`; the log at its cap `503 WAL_CAPACITY_EXCEEDED`. The engine's own exception is the
+`InnerException`. (A client's `AoudaCapacityException` is an `Aouda.Client` type, so an embedded `503` is a plain `AoudaException`:
+catch by `ErrorCode`.) Before, the engine's type (`DiskFullException`, `PageAllocationRefusedException`, …) reached the caller, so a host
+that caught by `ErrorCode` missed it.
+
 Bulk load adds its own (namespace `Aouda.Client.Exceptions`):
 
 | Exception | When |
@@ -1944,7 +1958,46 @@ Bulk load adds its own (namespace `Aouda.Client.Exceptions`):
 | `BulkLoadMissingDiscriminatorException` | A multi-table load's row has no `_table`. |
 | `BulkLoadCursorMismatchException` | The server's durable cursor disagrees with what the client sent. |
 | `BulkLoadProtocolException` | The server's answer to a phase was unusable (an empty body). Carries `Phase`, `JobId` and the cursors. |
-| `InvalidBulkLoadOptionsException` | The options are invalid or do not fit the server (e.g. `SkipReplication` on a cluster). |
+| `InvalidBulkLoadOptionsException` | The options are invalid or do not fit the server (e.g. `SkipReplication` on a cluster): the server's `400 BULK_LOAD_INVALID_OPTIONS`, an `AoudaRequestException`. |
+
+(**Freeze-1, next train**) Every one of them is an `AoudaException`, so one `catch (AoudaException)` sees a load's refusal and its outcome;
+before, they derived from `Exception` (and `InvalidBulkLoadOptionsException` from `ArgumentException`). `ErrorCode` is the server's code
+where the server named the refusal — `BULK_LOAD_TABLE_LOCKED`, `BULK_LOAD_DUPLICATE_PK`, `BULK_LOAD_MISSING_DISCRIMINATOR`,
+`BULK_LOAD_CURSOR_MISMATCH`, `BULK_LOAD_LOST`, `BULK_LOAD_INVALID_OPTIONS` — and null for what the client concluded itself (an append
+that kept failing in transit, an outcome it could not read, an unusable answer). `MaterializedQueryCreateFailedException` and
+`MaterializedQueryRefreshFailedException` are `AoudaException`s too.
+
+### The API baseline (**Freeze-1, next train**) {#api-baseline}
+
+The public API of the C# packages is what their checked-in `PublicAPI.Shipped.txt` files list — `Aouda.Abstractions`, `Aouda.Client`,
+`Aouda.Client.Extensions.DependencyInjection`, `Aouda.Embedded`, `Aouda.Testing`, and the `Aouda.Protocol` and `Aouda.Schema.Contract`
+assemblies the packages carry. A public change that is not in those files fails the build, so it shows in review; within 1.x nothing
+they list is removed or changed ([compatibility](compatibility.md)). Two surfaces are listed but marked `[Experimental]`, so the compiler
+tells you before you depend on them:
+
+| Diagnostic | What | Why it is outside the promise |
+|---|---|---|
+| `AOUDA0001` | `EmbeddedDatabase.Engine` — the engine behind the embedded facade | The engine assemblies `Aouda.Embedded` carries have no baseline; a minor may change any engine type. Suppress it (`#pragma warning disable AOUDA0001`) to use the engine anyway. |
+| `AOUDA0002` | Graph's wire types (`Aouda.Protocol.Graph`) | Graph is excluded from the 1.0 freeze. |
+
+The engine types the packages' own members name are part of the promise, as they stand: `Aouda.Embedded`'s `BulkLoadOptions`,
+`BulkLoadJobHandle`, `TableSchema`, `DurabilityLevel`, `SchemaEvolution` (and the types their members name in turn), and
+`Aouda.Testing`'s `ListenerProfile`. Their public members are checked in beside the baseline and a change to one fails the build's
+tests, so within 1.x none is removed or changed. What you reach only through `db.Engine` is not.
+
+What the baseline changed in the surface:
+
+- **One typed table surface**: `ITableOperations<T>` (`client.GetTable<T>()`, `db.GetTable<T>()`). `ITypedTableQuery<T>` and the embedded
+  `EmbeddedTable<T>.Query()` that returned it are deleted; its methods were the same ones `ITableOperations<T>` has.
+- **Internal now**: `CircuitBreaker` (read the state through `GetConnectionHealth()`), `TypedTableQuery<T>`, and the two streaming test
+  hooks `AoudaClientOptions.WebSocketConnectionFactory` and `StreamingHttpClient`.
+- **Moved**: `WebSocketTransportOptions` is in namespace `Aouda.Client` (it was `Aouda.Client.Internal`); its members are unchanged.
+- **Reserved query shapes are not API**: the C# types of `search`, `traverse`, the as-of match, `window`, `with`, `union` and the reserved
+  expression nodes are internal. A server still refuses them by name (`400 QUERY_FEATURE_RESERVED`); `nearest` is built and public.
+- **The packages install from a feed**: `Aouda.Abstractions` declares `MessagePack` (the MessagePack wire mode threw
+  `FileNotFoundException` without it), `Aouda.Embedded` declares `Blake3`, `MessagePack` and `ZstdSharp.Port` (an embedded bulk load threw
+  loading `Blake3`), and `Aouda.Testing` carries the server it starts instead of depending on the `Aouda.Cli` tool package, which made it
+  impossible to install.
 
 ---
 
