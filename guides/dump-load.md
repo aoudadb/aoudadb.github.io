@@ -117,7 +117,8 @@ release refuses it), and load it with the new release's. What a load of an older
   `DotProduct` → `dot`), `nullable` when it was declared so or when a row has no vector. Each vector goes into the row whose primary key
   equals its row key — what the side store's row key named — and the table is verified against the rows with their vectors. The load
   prints a `LOAD_VECTORS_CONVERTED` note per column, naming what the new column has no place for: the quantization, the IVF cells, the
-  embedding model, and each vector's embedding-model version (counted by version).
+  embedding model, and each vector's embedding-model version (counted by version). `load` holds one table's vectors in its own memory
+  while that table loads (about the size of its vector files), where a table's rows are streamed.
 - **A vector that has no single row is refused, never dropped**: `LOAD_VECTORS_NOT_CONVERTED` (exit 1, the table and column named,
   nothing written) when its key is no row's, when two vectors have one key (the side store kept a re-inserted key as another copy), when
   two rows have its key, when the table's primary key is not one `Int64` column, or for an `MdVector` column (0.20.x's dump fails on one,
