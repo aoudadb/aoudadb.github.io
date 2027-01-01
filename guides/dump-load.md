@@ -124,6 +124,8 @@ release refuses it), and load it with the new release's. What a load of an older
   nothing written) when its key is no row's, when two vectors have one key (the side store kept a re-inserted key as another copy), when
   two rows have its key, when the table's primary key is not one `Int64` column, or for an `MdVector` column (0.20.x's dump fails on one,
   so no released dump holds it). Load the other tables with `--tables`, and write that column's vectors again as a `Float32[]` column.
+- **A database's default temperature** (`options.defaultTemperature`, which 0.19.x and 0.20.x dumps carry) is read and not carried:
+  the setting is deleted in this release, and a database is created without it.
 - **A 0.19.x dump's tables have no auto-increment marks**: each is the highest id the dump holds, said in a `DUMP_AUTOINCREMENT_FROM_ROWS`
   note. An id only an expired, deleted or tee-copied row held on the 0.19.x server may be handed out again: check a keyed tee target's
   highest id after the load.
