@@ -7729,7 +7729,8 @@ The top-level `lagBytes` is this node's, the largest of its databases; `0` on a 
 
 `leaseGeneration` is the lease generation this node uses when its set's tie-breaker is a lease in an S3-compatible store ([form 3](../guides/replication.md#the-lease-in-an-s3-compatible-store-form-3)): the lease object is `<key>.g<leaseGeneration>`, and you may delete every `<key>.g<n>` below it (below the lower of the two data members' values, when they differ). It is `0` while the node knows no generation yet (a set's first start), and `null` on a node whose set has no lease and on a standalone server.
 
-`rootBudget` is the most replicated databases a member of this replica set may hold — live ones, and dropped ones a member keeps until every member holds the drop and it is forgotten — because every election message carries each one; `rootsHeld` is how many this node holds, and `rootsHeardLargest` the most a member reported in its last heartbeat (`null` until one is heard). A database create, a restore or a declaration reload that would take a member past `rootBudget` is refused with `409 REPLICA_SET_ROOT_BUDGET_EXCEEDED`, nothing changed — counting what each member is bound to hold: this node's databases, plus the dropped ones a member reported that this node no longer keeps (it receives every one this node holds), and never less than the most a member reported; a node-local (`DoNotReplicate`) database does not count. All three are `null` on a standalone server and a one-member set.
+`rootBudget` is the most replicated databases a member of this replica set may hold (256, a 1.0 limit: raising it needs a new election
+protocol version, **Freeze-1, next train**) — live ones, and dropped ones a member keeps until every member holds the drop and it is forgotten — because every election message carries each one; `rootsHeld` is how many this node holds, and `rootsHeardLargest` the most a member reported in its last heartbeat (`null` until one is heard). A database create, a restore or a declaration reload that would take a member past `rootBudget` is refused with `409 REPLICA_SET_ROOT_BUDGET_EXCEEDED`, nothing changed — counting what each member is bound to hold: this node's databases, plus the dropped ones a member reported that this node no longer keeps (it receives every one this node holds), and never less than the most a member reported; a node-local (`DoNotReplicate`) database does not count. All three are `null` on a standalone server and a one-member set.
 
 `perDatabaseLag` has one entry per database this node has a position for, and is this node's own view. `primaryPosition` is the
 primary's position as this node knows it — on a primary and on a standalone server its own (it was `0` there, or
@@ -7823,8 +7824,9 @@ timings — configured identically on every member; a change of members, or of t
 configuration change and a restart of every member. The routes that changed it at runtime are removed: `POST /admin/cluster/join`,
 `DELETE /admin/cluster/leave` and `POST /admin/cluster/drain/{nodeAddress}` answer `404`, and `PATCH /admin/cluster/config` answers `405`.
 A server started with `--join` or `--role` (`Aouda:Join`, `Aouda:Role`), or with `Aouda:ReplicaSet:ThisNode:TemperatureProfile` or
-`…:HotTableHints`, is refused at start with `SETTING_REMOVED`, naming the setting. A cluster record saved by an older build's join in the
-`_settings` database is not read (`CLUSTER_RECORD_IGNORED` is logged at start). To take a node out of a set, stop it, remove
+`…:HotTableHints`, is refused at start with `SETTING_REMOVED`, naming the setting. (**Freeze-1, next train**: a cluster record an older
+build's join saved in the `_settings` database can no longer be met — the data-directory format refuses every older directory — and
+`CLUSTER_RECORD_IGNORED` is no longer logged.) To take a node out of a set, stop it, remove
 `Aouda:ReplicaSet` and run `aouda replication clear-member --data-dir <dir>` on its data directory.
 
 #### `POST /admin/cluster/promote`

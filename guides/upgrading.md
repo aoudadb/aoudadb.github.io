@@ -81,7 +81,7 @@ The last column is the first line a server that **reads that version and carries
 | 28 | 0.19.0 | a column's catalog entry can carry the [`holds: "principal"`](schema.md#a-column-that-holds-a-principal) marker, and the catalog log has an op for it; every auth database's `_audit_log` has the `actor` column | `DATA_DIRECTORY_FORMAT_REFUSED: found=27 expected=28 path=<root file>` |
 | 29 | 0.20.0 development (never shipped alone; folded into 30) | a table policy's residency declarations per tier (`residency.hot`, `residency.keyMap`, `residency.keyCache`, `residency.writeBuffer`, `residency.table`), replacing the per-table hot-byte target | `DATA_DIRECTORY_FORMAT_REFUSED: found=28 expected=29 path=<root file>` |
 | 30 | 0.20.0 (and 0.20.1) | a table's catalog entry carries each auto-increment counter's reserved high-water mark, and the catalog log has an op for it, so an id is never handed out twice in a table's life | `DATA_DIRECTORY_FORMAT_REFUSED: found=29 expected=30 path=<root file>` |
-| 31 | (**Freeze-1, next train**) | the write-ahead log's 1.0 baseline: WAL segment header version 5 — a transaction's begin, commit and abort records carry only what replay reads (the begin and the abort the transaction id, the commit the id and its time), the names of retired frame types are deleted and their numbers reserved, a frame type this build does not define is refused by every reader that applies the log (never skipped), and a header's reserved bytes must be zero. A log of header 4 is refused (`FILE_FORMAT_REFUSED: kind=wal-segment found=4 expected=5 path=<segment>`), but the directory is refused first | `DATA_DIRECTORY_FORMAT_REFUSED: found=30 expected=31 path=<root file>` |
+| 31 | (**Freeze-1, next train**) | the write-ahead log's 1.0 baseline: WAL segment header version 5 — a transaction's begin, commit and abort records carry only what replay reads (the begin and the abort the transaction id, the commit the id and its time), an epoch's start and a database's drop record carry its term and writer and no longer its time, the names of retired frame types are deleted and their numbers reserved, a frame type this build does not define is refused by every reader that applies the log (never skipped), and a header's reserved bytes must be zero. A log of header 4 is refused (`FILE_FORMAT_REFUSED: kind=wal-segment found=4 expected=5 path=<segment>`), but the directory is refused first | `DATA_DIRECTORY_FORMAT_REFUSED: found=30 expected=31 path=<root file>` |
 
 In the shortened rows the line is the same as in the first two, with `path=<root file>`. Formats 1 to 5 (0.2.x and earlier) are not listed: a build
 with the code refuses a root declaring 2 to 5 under the same line with that `found`, and the format-1 flat catalog and an interrupted format-1
@@ -223,6 +223,25 @@ What an old client now gets from a server of 0.18.0 or 0.19.0. Upgrade the clien
 The wire rows above change no data-directory, WAL or backup format (the server's settings gain one key, `server.backup.lastRun`: the
 last backup's outcome). A replica set's members run one build: there is no joining across versions (
 `--join` is refused, membership is static), so upgrade every member together.
+
+## A replica set across the 1.0 baseline (**Freeze-1, next train**)
+
+The two replication ports move once, to the numbers 1.0 freezes: the stream protocol to **11** and the election protocol to **3**. Each
+now names a version **range** — on the stream, for the stream protocol, the WAL segment header and the data-directory format; on the
+election port, for the election protocol — and a pair of members answers with the highest version both speak, or refuses naming both
+ranges ([Replication](replication.md#one-build-on-every-member)). In this release every range holds one value, so the upgrade is as
+before: stop every member, upgrade them all, start them.
+
+| What | Gets |
+|---|---|
+| A 0.20.x member's stream `Hello` (protocol 10) at a primary of this release | `STREAM_PROTOCOL_REFUSED found=10 expected=11-11`; the old member logs it and stops streaming until it restarts |
+| This release's `Hello` (protocol 11) at a 0.20.x primary | that primary's own `STREAM_PROTOCOL_REFUSED found=11 expected=10`; this member stops streaming until it restarts |
+| A 0.20.x member's election message (protocol 2) | `ELECTION_PROTOCOL_REFUSED found=2 expected=3-3` here, and `found=3 expected=2` on the 0.20.x member: no vote or heartbeat crosses |
+| A 0.20.x data directory or WAL | refused at open by format 31 ([the bumps](#the-bumps)) |
+| HTTP clients, both SDKs, Studio | nothing changes |
+
+What is new is that from this release on, a **later** release can be rolled through a set one member at a time, if its notes and the
+[compatibility policy](../clients/compatibility.md) say it is.
 
 ## Protocol version
 
