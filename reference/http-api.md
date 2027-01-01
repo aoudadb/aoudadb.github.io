@@ -93,6 +93,7 @@ The protocol requires a **`database`** field in all request bodies that target a
 | `Content-Type` | Yes (for POST/PUT) | Must be `application/json` |
 | `X-Aouda-Protocol-Version` | No | The protocol version the client speaks: `5` (**MqConverge, next train**; `4` in 0.19.0). None named is served; any other value is `400 PROTOCOL_VERSION_UNSUPPORTED` ([Protocol Version](#protocol-version)). |
 | `X-Request-Id` | No | Correlation ID (echoed in response) |
+| `Idempotency-Key` | Never | **Refused**: any request that carries it, on any route and method (a WebSocket upgrade included), is `400 IDEMPOTENCY_KEY_HEADER_UNSUPPORTED` and nothing of it is applied (**Freeze-1, next train**). Aouda honours no such header: a retried write is not made safe by it, and before, a request carrying one was served as if it did not. Where a route takes an idempotency key it is a member of the request body — today a bulk load's `:begin` ([`idempotencyKey`](#idempotency-keys)). To retry a write whose response was lost, read the data first (`WRITE_APPLIED_RESPONSE_FAILED`). |
 | `X-Read-Preference` | No | Read preference for query routing |
 | `X-Aouda-Token` | No | Consistency token (`AtLeast`). 66-character lowercase hex (42 before). Query `at_least` **wins** when both are sent. Empty value is `TOKEN_MALFORMED`. **Not** the fencing header `X-Aouda-Current-Token`. No longer true: the fencing header is removed — a write in a replica set carries no fencing token. |
 | `X-Aouda-Wait-Ms` | No | Freshness wait budget in milliseconds (query `waitMs` wins). Default 250 when a token or lag budget is in play. Cap 30 000. |
@@ -1355,6 +1356,7 @@ or a heap exhaustion was `INVALID_REQUEST`, a refused snapshot `SNAPSHOT_FAILED`
 | Code | HTTP Status | Description |
 |------|-------------|-------------|
 | `PROTOCOL_VERSION_UNSUPPORTED` | 400 | The request named another protocol version than the server's, or named one badly (empty, repeated, not a plain integer). No `Retry-After`; terminal for both SDKs. Was `UNSUPPORTED_VERSION` |
+| `IDEMPOTENCY_KEY_HEADER_UNSUPPORTED` | 400 | The request carried an `Idempotency-Key` header, which this server does not honour; nothing of it was read or applied (**Freeze-1, next train**). No `Retry-After`; never retried by either SDK. Remove the header. A route that takes an idempotency key takes it as the body member `idempotencyKey` (a bulk load's `:begin`). |
 
 ---
 
@@ -4495,7 +4497,7 @@ List all tables with statistics.
 
 | Param | Default | Description |
 |-------|---------|-------------|
-| `includeSystemTables` | `false` | Include system tables (e.g., materialized query result tables). A materialized query's build table (`__mqbuild_<query>_<id>`, present while it rebuilds) is never listed, with either value (**BL-1468, 0.14.0**) |
+| `includeSystemTables` | `false` | Include system tables (e.g., materialized query result tables). A materialized query's build table (`__mqbuild_<query>_<id>`, present while it rebuilds) is never listed, with either value (**BL-1468, 0.14.0**); nor is any table whose name starts with `__`, the engine's own (**Freeze-1, next train**) |
 
 **Response:**
 
@@ -5113,7 +5115,17 @@ A table name:
 - is not empty and not whitespace only, and is not `.` or `..`;
 - contains none of `/ \ : * ? " < > |`;
 - does not start or end with a period (`.`) or a space;
-- does not start with `__mqbuild_`, which is reserved for the engine's own materialized-query build tables.
+- does not start with `__` (two underscores), which is reserved for the engine's own tables (**Freeze-1, next train**); until then the reserved prefix was
+  `__mqbuild_`, the materialized-query build tables'. One underscore (`_users`) or two anywhere else (`a__b`) is an ordinary name.
+
+<a id="engine-tables"></a>**The engine's own tables** (**Freeze-1, next train**). A table whose name starts with `__` is the engine's: no user creates
+one, no table list, statistics, schema export or generated type shows one, and **every user-facing way to name a table answers it as a
+table that does not exist** — a route whose path names it (`…/tables/{name}…`, `…/scenarios/{scenarioTable}/…`, rows, batch, export, a
+rename, a drop, a create by path included) is `404 TABLE_NOT_FOUND` whether or not such a table exists; a query's `from`, a join, a
+`nearest` source, a subscription, a named query's or a materialized query's source, a write stream's `stream_open`, a bulk load's
+`:begin`, a branch insert and a column `reference` answer it as missing; so does the embedded API. A later release keeps engine state in
+such tables (a write's idempotency key, for one); a server of this release that meets one — replayed, restored or received as a replica —
+keeps it, hidden.
 
 Anything else (letters, digits, `_`, `-`, other Unicode) is allowed. Matching is exact (`orders` and `Orders` are two tables). A
 name that breaks the rule is `400 INVALID_REQUEST` and the message names the rule it broke, for example *Table name cannot start or
@@ -5122,8 +5134,8 @@ rename, the graph and vector creates and the schema apply accepted any name.
 
 #### `DELETE /api/databases/{db}/tables/{name}`
 
-Delete a table. A `__mqbuild_*` name is `404 TABLE_NOT_FOUND` (**BL-1468, 0.14.0**): a materialized query's build table is not
-addressable. Refused `409 SCHEMA_EVOLUTION_FORBIDDEN` on a `declarative` table (it was `400 DECLARATIVE_SCHEMA_DDL_FORBIDDEN` on a table schema apply created, **BL-1177, 0.7.1**). To drop
+Delete a table. A name starting with `__` is `404 TABLE_NOT_FOUND` ([the engine's own tables](#engine-tables); `__mqbuild_*` since
+**BL-1468, 0.14.0**, every `__` name (**Freeze-1, next train**)): an engine table is not addressable. Refused `409 SCHEMA_EVOLUTION_FORBIDDEN` on a `declarative` table (it was `400 DECLARATIVE_SCHEMA_DDL_FORBIDDEN` on a table schema apply created, **BL-1177, 0.7.1**). To drop
 such a table, remove it from the schema file and apply with `allowDestructive: true`, or release it first (`PUT …/options`). Needs `manage` on the database.
 
 The table's edges and vectors still in their write buffers go with it. Before, they stayed: every flush of them
@@ -5135,7 +5147,7 @@ was under way when the table was dropped is answered `404 TABLE_NOT_FOUND`.
 
 #### `PATCH /api/databases/{db}/tables/{name}`
 
-Rename a table. `newName` follows the [table-name rule](#table-names): breaking it is `400 INVALID_REQUEST`. A `__mqbuild_*` `{name}` is `404 TABLE_NOT_FOUND`.
+Rename a table. `newName` follows the [table-name rule](#table-names): breaking it is `400 INVALID_REQUEST`. A `{name}` starting with `__` is `404 TABLE_NOT_FOUND` ([the engine's own tables](#engine-tables); `__mqbuild_*` before (**Freeze-1, next train**)).
 
 The rename rewrites every definition in the catalog that names the table, in the same change: other tables'
 `references` to it (its own self-references too) and every table's `tee` / `route` transform whose `to` is it. A point-in-time restore
