@@ -376,15 +376,17 @@ var tableId = await engine.CreateTableAsync(
     "metrics",
     new[]
     {
-        ("sensor_id", DataType.String, EncoderPreference.Auto, false, (int?)null, 1, (int?)null, (PartitionFunction?)null),
-        ("ts", DataType.Timestamp, EncoderPreference.Auto, false, (int?)null, 2, 1, PartitionFunction.TruncateToDay),
-        ("value", DataType.Double, EncoderPreference.Auto, false, (int?)null, (int?)null, (int?)null, (PartitionFunction?)null)
+        ("sensor_id", DataType.String, false, (int?)null, 1, (int?)null, (PartitionFunction?)null),
+        ("ts", DataType.Timestamp, false, (int?)null, 2, 1, PartitionFunction.TruncateToDay),
+        ("value", DataType.Double, false, (int?)null, (int?)null, (int?)null, (PartitionFunction?)null)
     },
     partitionOptions: new PartitionOptions
     {
         StorageMode = PartitionStorage.Auto
     });
 ```
+
+(**Freeze-1, next train**) Each series column is `(name, type, isAutoIncrement, pkOrder, partitionOrder, clusterOrder, partitionFunction)`; 0.20.x's encoder element is removed (BL-768).
 
 Expected result: table metadata includes cluster order and partition function; inserts route by derived day partition. Late rows need no option.
 

@@ -349,8 +349,8 @@ await engine.CreateTableAsync(
     "events",
     new[]
     {
-        ("id", DataType.Int64, EncoderPreference.Auto, false, 1, (int?)null, (int?)null, (PartitionFunction?)null),
-        ("v", DataType.String, EncoderPreference.Auto, false, (int?)null, (int?)null, (int?)null, (PartitionFunction?)null),
+        ("id", DataType.Int64, false, 1, (int?)null, (int?)null, (PartitionFunction?)null),
+        ("v", DataType.String, false, (int?)null, (int?)null, (int?)null, (PartitionFunction?)null),
     },
     pkUniqueness: PkUniquenessMode.Strict);
 
@@ -362,6 +362,8 @@ await engine.InsertRowsAsync("events", new[]
 var pkDiag = await engine.GetPkStructuresDiagnosticsAsync("events");
 Console.WriteLine($"{pkDiag.PkUniqueness} L1={pkDiag.L1Sparse.RamBytes} L2={pkDiag.L2HotCache.Entries}");
 ```
+
+(**Freeze-1, next train**) The key column's tuple starts `(name, type, isAutoIncrement, pkOrder, …)`: the encoder element 0.20.x took third is gone with `EncoderPreference` (BL-768).
 
 Common mistake: setting `BestEffort` expecting within-batch duplicates to be allowed; they still throw by design.
 
