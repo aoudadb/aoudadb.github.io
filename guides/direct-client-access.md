@@ -61,7 +61,7 @@ If `DataPlane:Bind` is **unset**, there is one listener, the admin one, with its
 
 **CORS is per listener.** Admin defaults include Studio / Hub origins (`https://studio.aouda.com`, `https://hub.aouda.com`, plus `Aouda:StudioOrigin`) unless `Aouda:CorsOrigins` replaces them. Data-plane origins come **only** from `Aouda:Listeners:DataPlane:CorsOrigins` (empty = no browser origins). The setting accepts `*` — that lets **any** website's JavaScript call public auth POSTs and, after login, any data-plane route the JWT can reach. Prefer an explicit origin list. Do not put the Studio origin on the data-plane.
 
-The profile is tagged on the **Kestrel connection**. There is no request header you can send to switch profiles.
+The profile is tagged on the **Kestrel connection**. There is no request header you can send to switch profiles. A connection on a listener Aouda did not open itself (a `Kestrel:Endpoints` entry, refused at the start but rebound by Kestrel when an `appsettings.json` gains one while the server runs) carries no profile and is answered an empty `404`, never served the admin profile (**Freeze-1, next train**: before, it was served as admin).
 
 ### What the data-plane returns 404 for
 
