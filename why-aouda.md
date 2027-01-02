@@ -8,7 +8,13 @@ description: "Who should not choose Aouda today, what is different about it, and
 
 {{ p.paragraph }}
 
-{{ p.kind }} This page is for deciding. It says first who should look elsewhere, then what is different, then takes each claim with its
+{{ p.kind }}
+
+**What it is for:** an application whose screens are live lists and totals over tables that change, read by a browser or a service, on a server
+that you host. For example, a dashboard in which each customer sees the totals of their own orders, and sees them move when an order comes
+in, without code of yours that recalculates, refreshes or sends them.
+
+This page is for deciding. It says first who should look elsewhere, then what is different, then takes each claim with its
 evidence and its limit. The measurements are of release **{{ b.release }}**, and the losses stand beside the wins. On a narrow screen the
 wide tables scroll sideways.
 
@@ -45,8 +51,7 @@ wide tables scroll sideways.
 {% endfor %}
 [Compare](compare.md#choose-something-else-if) names a product to look at for each of these.
 
-If none of that rules it out, Aouda is made for an application whose screens are live lists and totals over tables that change, which a
-browser or a service reads under row rules, on a server that you host.
+If none of that rules it out, read on.
 
 ## What is different: the parts are one engine
 {: #different }
@@ -64,6 +69,11 @@ The row rules are yours to write in Aouda too, and twice: a stored result has ru
 We read the documentation of the {{ cmp.products | size }} products on the [comparison page](compare.md) on {{ cmp.read }}, and **found none that describes all four
 parts in one product**. That is a reading, not a test of them, and a product can do more than its pages say.
 
+Aouda's own parts have conditions too. A stored result reads one table, and after a bulk load it catches up in the background. A rule on a
+result can only use a column that the result has: totals for each tenant can be divided between the tenants, one total of them all cannot. A
+bulk load ends the subscriptions of the table it loads, and each starts again from a new snapshot. A truncate, or a delete of everything
+before a time, reaches a table's subscribers as one notice that names no row.
+
 There is one more part that we did not look for elsewhere: a mistake in the access rules can be refused before it lands. `aouda plan`, and the server
 itself, refuse a public statement with no condition when it reaches a table that another statement restricts. It is one check for one mistake:
 [what it catches and what it misses](ai/index.md#merge-gate).
@@ -72,7 +82,8 @@ itself, refuse a public statement with no condition when it reaches a table that
 
 - **That you need a new engine for it.** PostgreSQL alone does much of it: a summary table that triggers keep is a table like any other, so
   [row policies](compare.md#postgres-and-redis) can protect it, and [Supabase](compare.md#supabase) documents how to send its changes. In our
-  measurement such a trigger was fresher than Aouda, with less CPU. What is yours there is the trigger code. If that code is small, or if two
+  measurement such a trigger was fresher than Aouda, with less CPU. What is yours there is the trigger code, and its memory limit is for one
+  operation, not for the server. If that code is small, or if two
   products that you already trust are joined with care, this difference is worth little to you.
 - **That the parts are the best of their kind.** Materialize and RisingWave keep joins current, which Aouda cannot. DuckDB and PostgreSQL
   answered every client in the memory test, which Aouda's server did not.

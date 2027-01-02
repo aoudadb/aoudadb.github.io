@@ -29,6 +29,8 @@ combination:
       - { group: analytics-engines, row: "Memory limits", product: duckdb }
       - { group: analytics-engines, row: "Memory limits", product: clickhouse }
       - { group: postgres-and-redis, row: "When memory is short", product: postgresql }
+      - { group: materialize-and-risingwave, row: "When memory is short", product: materialize }
+      - { group: materialize-and-risingwave, row: "When memory is short", product: risingwave }
 
 # The excerpts, by claim. `table` is an id of benchmark_tables.yml; `columns` are headers of it (a header used twice shows both columns);
 # `rows` are first cells, and without `rows` every row is shown. `note` is what must stand under the excerpt, said without a figure. Every system of the table stays in the excerpt: check-why.py compares.
