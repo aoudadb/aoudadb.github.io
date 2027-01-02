@@ -588,7 +588,7 @@ _Updated 2026-04-08 after P14/P16 completion._
 - ~~No CLI distribution~~ — ✅ **Resolved (P16)**: `aouda start`, `aouda stop`, schema/database subcommands. See `guides/cloud-hub.md` §3.
 - ~~No Kubernetes deployment~~ — ✅ **Resolved (P16)**: Helm chart (`charts/aouda-cluster/`) with StatefulSet, headless Service, PVCs, ConfigMap. Studio and witness optional. See [Kubernetes](../deployment/kubernetes.md).
 - Cloud/distribution phase intent from ADR 0022 — **still open**. Hub (organisations, a registry of servers, an identity token a server exchanges) is built on the principals model ([Cloud and Hub §6](../guides/cloud-hub.md#aouda-hub), **Hub-1, next train**); **managed clusters are not available** ([§7](../guides/cloud-hub.md#7-managed-cloud)): the control plane and the operator are a preview. Billing/payment deferred.
-- ~~TypeScript client SDK packaging~~ — ✅ **Resolved (P16 Epic H)**: `@aouda/client` now has full feature parity including aggregates, extended operators, materialized queries, columnar output, admin APIs, and MCP tools. See `docs/dev/Functionality-TypeScript-Client.md`.
+- ~~TypeScript client SDK packaging~~ — ✅ **Resolved (P16 Epic H)**: `@aouda/client` now has full feature parity including aggregates, extended operators, materialized queries, columnar output and admin APIs. (The cluster MCP tools it then shipped were removed, **Freeze-1, next train**.) See `docs/dev/Functionality-TypeScript-Client.md`.
 
 ### Remaining gaps
 

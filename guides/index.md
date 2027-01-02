@@ -192,13 +192,13 @@ This section tracks the per-domain documents and maturity level.
 | **Array columns** | `guides/array-columns.md` | **New** — (**BL-035, 0.9.0**): six array types (`Double[]`, `Float32[]`, `Int32[]`, `Int64[]`, `Byte[]`, `String[]`), the JSON and frame forms, limits (65,536 elements, 1 MiB), what is refused and where (`ARRAY_COLUMN_UNSUPPORTED`), subscriptions' `column_types`, sizing |
 | Replication and cluster behavior | `guides/replication.md` | **Replication is not supported yet** — run one node ([single-node deployment](single-node-deployment.md)); the page describes the code as it stands |
 | Backup and restore | `guides/backup.md` | **Published** — one set per backup, exact and point-in-time restore, retention, `aouda backup`; the runbook for a new host is [Restore to a new host](restore-to-a-new-host.md); how data crosses a format bump is [Dump and load](dump-load.md); the format refusals are in [Upgrading](upgrading.md) |
-| AI-native usage model | `docs/dev/Functionality-AI-Native-Usage.md` | Approved baseline — updated P14 (Extend mode, WhereClause groups), P16 (MCP cluster tools) |
+| AI-native usage model | `docs/dev/Functionality-AI-Native-Usage.md` | Approved baseline — updated P14 (Extend mode, WhereClause groups) |
 | Testing and developer experience | `docs/dev/Functionality-Testing-And-DX.md` | Approved baseline |
 | Distribution and licensing | `docs/dev/Functionality-Distribution-And-Licensing.md` | Approved baseline — updated P16 (CLI, Docker, Helm, K8s operator) |
 | **Server configuration** (precedence, install, persistence) | `guides/server-configuration.md` | **Published** — canonical operator reference |
 | Cloud, Hub, and deployment | [Cloud and Hub](cloud-hub.md) | **Published** — P16 (CLI, Docker, Helm), Hub-1 (Hub on the principals model); managed clusters are not available |
 | Studio management console | `docs/dev/Functionality-Studio.md` | **New** — P5/P6/P9/P12/P16 (data explorer, cluster ops, Hub integration) |
-| TypeScript client SDK | `docs/dev/Functionality-TypeScript-Client.md` | **New** — P5/P10/P12/P15/P16 (query builder, joins, aggregates, admin APIs, MCP tools) |
+| TypeScript client SDK | `docs/dev/Functionality-TypeScript-Client.md` | **New** — P5/P10/P12/P15/P16 (query builder, joins, aggregates, admin APIs) |
 | Market data / stock quotes (use case) | `guides/market-data.md` | **Rewritten P40 S09** — browser-tier first; `ifParam`, `orderByChoices`, computed MQ ranking, `collapse_inserts`. Fixture: `examples/p40-browser-tier/` |
 | **Building applications on Aouda** (flagship entry point) | `guides/build-apps.md` | **Published** — BL-183; canonical build path, capability map, agent contract. Adoption is its existing-app branch |
 
