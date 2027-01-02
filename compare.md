@@ -1,14 +1,14 @@
 ---
 title: "Compare"
 nav_order: 0.5
-description: "How Aouda differs from PostgreSQL with Redis, Supabase, Firebase, Convex, Materialize, RisingWave, ClickHouse, QuestDB, DuckDB and Valkey, and when to choose one of them"
+description: "How Aouda differs from PostgreSQL with Redis, Supabase, Neon Realtime, Zero, Firebase, Convex, SpacetimeDB, Materialize, RisingWave, ClickHouse, QuestDB, DuckDB and Valkey, and when to choose one of them"
 ---
 {% assign c = site.data.compare %}{% assign story = site.data.positioning %}
 # Compare Aouda with the alternatives
 
 {{ story.kind }} This page says where it differs from the products it is usually weighed against, and when one of them is the better choice.
 
-**How to read it.** Everything about another product comes from its own documentation, read on **{{ c.read }}**, and each statement links its page.
+**How to read it.** Everything about another product comes from its own documentation, and in a few cells its public source code, read on **{{ c.read }}**, and each statement links its page.
 "Not found" means we looked there and did not find it, not that it cannot be done. The statements on this page are read, not measured, so it
 says nothing about speed or price; what we did measure, against some of these products, is on the [benchmarks page](benchmarks.md), losses included. Products change: check the linked page before you decide. What Aouda claims, with the evidence, the
 measurements and the limit of each claim, is on [Why Aouda](why-aouda.md).
@@ -28,6 +28,8 @@ measurements and the limit of each claim, is on [Why Aouda](why-aouda.md).
 - you want to declare how much memory a table may hold, and have the server spill or refuse with a reason when memory is short;
 - you want the tables, the results computed from them and the push to clients in one server that you host;
 - a .NET process needs a typed, queryable store inside it. The embedded engine applies no row rules: it trusts the process it runs in.
+
+SpacetimeDB, the nearest of the products here, fits much of this list too: [what differs](why-aouda.md#nearest).
 
 **What that costs you today.** {{ story.early_access.status }}
 
