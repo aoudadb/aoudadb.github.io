@@ -678,7 +678,7 @@ Common mistake: using the `aouda.backup.*` metrics of `GET /api/admin/metrics` a
 |---|---|---|---|---|
 | Trigger/list backup operations over server API | — | — | Shipped (P16 SA4) | — |
 | Trigger restore over server API | REST + TS SDK wrappers | — | Shipped (P16 SA4) | — |
-| Trigger PITR over HTTP/SDK | — | Studio UI and MCP tool stay exact-restore-only | Shipped (BL-186 S07) | — |
+| Trigger PITR over HTTP/SDK | — | Studio's UI and AI tools stay exact-restore-only | Shipped (BL-186 S07) | — |
 | Manage archive worker lifecycle (start/stop/state) via API | Archive admin endpoints | Inspect metrics and server logs; custom host wiring | P4/P6 operationalization follow-up | Medium |
 | Table durability endpoint parity | REST/TS update path for table `EnableReplication` / write concern (the level goes through the declarative schema since Lead S26) | Use .NET engine/catalog API | P6 + API parity follow-up | Medium |
 | Per-database checkpoint sync controls in replication API | Explicit API/status for each DB checkpoint sync state | Current first-database checkpoint behavior | P6 replication checkpoint follow-up | Medium |

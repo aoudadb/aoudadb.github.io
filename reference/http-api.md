@@ -5708,10 +5708,10 @@ stored `"3"` and `"2.50"` there (see [values](#column-arrays-the-write-body)).
 unsupported `Content-Type`, gets none; browsers can read the header through CORS), and `GET /admin/capabilities` lists
 `insertColumnBatch: true`. A server that predates this does not send the header, and answers a frame with
 `415 Unsupported Media Type`. The official SDKs send JSON until they have seen the header (see [.NET](../clients/dotnet.md)
-and [TypeScript](../clients/typescript.md)). `@aouda/client` goes back to JSON on a `415` and stays on JSON for **five
-minutes**, whatever a later response advertises (**BL-716, 0.2.0**). (**BL-980, 0.4.0**) `Aouda.Client` no longer
-does: a `415` on a frame is an error like any other — the fallback existed only for an older server behind the same address,
-and pre-1.0 the client and server are upgraded together. The advertisement itself is unchanged.
+and [TypeScript](../clients/typescript.md)). A `415` on a frame is an error like any other, in both SDKs — `Aouda.Client`
+since (**BL-980, 0.4.0**), `@aouda/client` since (**Freeze-1 FZ6, next train**): a fallback to JSON, with a five-minute cool-down,
+existed only for an older server behind the same address (**BL-716, 0.2.0**), and a server of another protocol version is refused before
+any insert is sent. The advertisement itself is unchanged.
 
 **JSON is read into columns too.** A JSON body is not deserialized into one dictionary per row: the server reads each
 array of `data` straight into the table's typed columns (**Lead S12, 0.6.0**: the arrays are the body's own, where it located

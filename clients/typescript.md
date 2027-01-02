@@ -6,7 +6,7 @@ parent: "Clients"
 
 # Aouda TypeScript Client SDK (`@aouda/client`)
 
-_Domain: TypeScript client library, CLI, MCP tools_
+_Domain: TypeScript client library, CLI_
 _Status: MVP Complete (2026-04-08)_
 _Primary Phases: P5, P10, P12, P14, P15, P16_
 _Repo: `aouda-client-ts`_
@@ -24,7 +24,6 @@ _Repo: `aouda-client-ts`_
 - **Real-time streaming** — WebSocket subscriptions for live data
 - **Admin API coverage** — health, metrics, replication, cluster, backup, config, node
 - **Authentication and access** — one credential (a key or a session), `client.auth` for sign-in and sessions, `client.whoami()`, `client.access` for principals, roles and credentials
-- **MCP tools** — AI-consumable tool definitions for cluster management
 - **CLI** — type generation, schema seed, and more
 
 ---
@@ -44,7 +43,7 @@ _Repo: `aouda-client-ts`_
 | Execute named queries / batch | §4 [Named queries](#named-queries-execute-page-and-batch) and the [guide](../guides/named-queries.md) — `client.namedQueries.execute(name, args, { after })`, `.batch([{ name, args, after }])`, `subscribe(name)` |
 | Execute named mutations | [Named queries](../guides/named-queries.md#named-mutations) — `client.namedMutations.execute(name, args)` |
 | Manage cluster via API | §11 Admin APIs |
-| Use MCP tools for AI | §12 MCP Tools |
+| Know what 1.x keeps: the API report, how an unknown error code is read | §12 The surface 1.x keeps |
 
 ---
 
@@ -233,8 +232,9 @@ the client holds, and a call in flight belongs to the session it was made in:
 - A request answered 401 after its session was replaced or ended is thrown, not sent again, and a `retryPolicy` sends nothing again once the
   session changed (the last failure is thrown). A call that was waiting for a refresh when another session was stored is rejected with
   `AUTH_REFRESH_SUPERSEDED`, unsent. Make it again if it is meant for the new session.
-- An insert whose binary body the server refused (`415`) is not sent again as JSON in another session: it is rejected with
-  `AUTH_REFRESH_SUPERSEDED`, and nothing was inserted.
+- An insert whose frame the server refused (`415`) is thrown as that refusal, and nothing is sent again: there is no second request to
+  send as another user (**Freeze-1 FZ6, next train**; before it, the rows were sent again as JSON, and in another session were rejected
+  with `AUTH_REFRESH_SUPERSEDED`).
 - A `bulkLoadJobs` sequence is the user's who made the call (or, when nobody was signed in, the user's who is when its
   first job begins). Once another user is signed in, or nobody, nothing more is sent for it — no further job, and no rows, commit or abort of
   the one under way: it ends, after every earlier job's handle, with an `AoudaSessionReplacedError` whose `code` is `AUTH_SESSION_REPLACED`.
@@ -1462,8 +1462,9 @@ The JSON body is [column arrays](../reference/http-api.md#column-arrays-the-writ
 absent?}`), as this server requires (a body of row objects is refused `400 ROW_OBJECTS_UNSUPPORTED`). `insert` and
 `insertMany` also take a [`ColumnBatch`](#column-batches-lead-s14-060). Rows holding an object, an
 array, a column whose rows disagree on type, a number in exponent notation (`1e21`), or more than the frame holds (4,096
-columns, 1,000,000 rows, a 16 MB string, an empty or 1 KB+ column name) are sent as JSON; so is everything for five
-minutes after a `415`, whatever a later response advertises (**BL-716, 0.2.0**).
+columns, 1,000,000 rows, a 16 MB string, an empty or 1 KB+ column name) are sent as JSON. A `415` on a frame is thrown like any other refusal and the rows are not sent again as JSON
+(**Freeze-1 FZ6, next train**; before it, JSON was used for five minutes after one, **BL-716, 0.2.0**): a server that advertised frames
+reads them, and a server of another protocol version is refused before an insert is sent.
 A `Date` goes as its JSON text (`toJSON()`), as the JSON body carries it, and a `bigint` as the integer's digits, unrounded
 (**Lead S15, 0.6.0**; it was refused, as `JSON.stringify` refuses it). A number goes in the frame as the kind its JSON text takes on the server — an integer as an integer, a
 fraction as a decimal, digit for digit (**BL-704, 0.2.0**) — so the inserted rows are the same either way. A
@@ -3336,53 +3337,49 @@ database drop — and `client.jobs.get(jobId)` reads one that belongs to it.
 
 ---
 
-## 12) MCP Tools for AI Agents
+## 12) The surface 1.x keeps (**Freeze-1, next train**)
 
-`@aouda/client` ships MCP-consumable tool definitions in `src/mcp/`. These are not a standalone MCP server — they are tool objects that hosts (Cursor, custom agents, Studio) can register with an MCP implementation.
+**The API report is the contract.** `api/aouda-client.api.md`, in the `aouda-client-ts` repository, is the
+[API Extractor](https://api-extractor.com/) report of the package's built declarations: every export, with its signature. `npm run ci`
+builds the package and fails when its surface differs from the checked-in report, so an export is added, changed or removed only in a commit
+that shows it (`npm run api:update` rewrites the report; a reviewer reads the diff). What the report lists is what
+[1.x keeps](compatibility.md#sdk-apis-configuration-the-cli-and-mcp); a declaration the report marks `@internal` is not. The constructors of the classes the client builds for you
+(`TablesApi`, `SchemaApi`, `AuthClient`, the admin and access APIs, `SourceBuilder`, …) are `@internal`: use the instance the client gives you
+(`client.tables`, `source(...)`, `nearest(...)`), never `new`. The package's own helpers that no application calls (the address-space lookup
+behind `localNetworkFetch`, the consistency-token comparison, the API-key classifier, the server's frame limits and maintenance bounds) are
+not exported. The command the package's `bin` installs (`npx @aouda/client generate …`, `npx @aouda/client schema …`) is a command-line
+surface, not part of the report.
 
-### Available Tools
+**An error code this release does not know is read by its HTTP status.** A later 1.x server may add a code. The SDK's typed errors cover the
+codes of its own release; a code it does not know is thrown as the class of its status, with the server's `code`, message and `statusCode`
+unchanged:
 
-| Tool Name | Purpose |
-|-----------|---------|
-| `aouda_cluster_status` | Replication status, topology, and optional WAL coverage |
-| `aouda_cluster_health` | Health, readiness, replication health, and optional detail + node info |
-| `aouda_backup_trigger` | Trigger an immediate backup |
-| `aouda_backup_list` | List existing backups |
-| `aouda_backup_restore` | Restore a backup by ID — an **exact** restore only: it takes no `targetTime`, and point-in-time restore, retention and prune are not offered to an agent |
-| `aouda_backup_get_schedule` | Get current backup schedule |
-| `aouda_backup_set_schedule` | Update backup schedule |
-| `aouda_cluster_join` | Join this node to a replica set |
-| `aouda_cluster_leave` | Leave cluster and return to standalone |
-| `aouda_cluster_promote` | Trigger election to promote this node to primary |
-| `aouda_cluster_failover` | Step down current primary and trigger new election |
-| `aouda_cluster_drain` | Mark a node as draining for maintenance |
-| `aouda_cluster_get_config` | Get mutable cluster configuration |
-| `aouda_cluster_patch_config` | Patch mutable cluster config fields (`heartbeatIntervalMs`, `electionTimeoutMs`) |
+| Status | Class |
+|---|---|
+| `400` | `AoudaValidationError` |
+| `401` | `AoudaAuthenticationError` |
+| `404` | `AoudaNotFoundError` |
+| `409` | `AoudaConflictError` |
+| `500` and above | `AoudaServerError` |
+| any other | `AoudaApiError` |
 
-### Usage
+So `catch (e) { if (e instanceof AoudaNotFoundError) … }` keeps working when a later server names a new not-found code. The `.NET` SDK reads
+such a code by its status too, in its own exception types (it has no conflict or server class: a `409` is its
+`AoudaRequestException`, a `500` its base `AoudaException`; it has classes for `421` and `504` that this SDK has not).
 
-```typescript
-import { createAoudaClusterMcpToolSet } from '@aouda/client';
+**One `MfaFactor`.** `client.auth.listFactors()`, a sign-in's `mfaFactors` and `client.access.authDatabase(name).principals.mfa(principal).list()` all return
+`MfaFactor` (`id`, `type`, `maskedPhone`, `status`, `createdAt`), as `Aouda.Client.Access.MfaFactor` does in .NET. `PrincipalMfaFactor` is gone.
 
-const tools = createAoudaClusterMcpToolSet(client);
-// tools is an object keyed by tool name, e.g. tools.aouda_cluster_status
-// Each value: { name, description, inputSchema, execute }
-// Register individual tools with your MCP host implementation
+**A schema document carries a `version`.** `SchemaDocument.version?: 1`: absent reads as `1`, and any other value is refused
+`400 SCHEMA_VERSION_UNSUPPORTED` (an `AoudaValidationError`) naming both versions.
 
-// Example: read cluster status
-const status = await tools.aouda_cluster_status.execute({ includeCoverage: true });
+**Two helpers for a browser page served from elsewhere.** `localNetworkFetch(input, init?, baseFetch?)` and `installLocalNetworkFetch()` add Chrome's
+local-network-access address space to a `fetch` to a loopback or private address (a hosted page calling a server on the visitor's machine);
+the second patches the global `fetch` once, and does nothing outside a browser. The client's own requests already go through the first.
 
-// Example: trigger backup
-const result = await tools.aouda_backup_trigger.execute({ incremental: true });
-```
-
-Each tool definition has:
-- `name` — stable tool name (e.g. `aouda_cluster_status`)
-- `description` — human-readable description for the MCP host
-- `inputSchema` — JSON Schema object describing valid inputs
-- `execute(params)` — async handler calling typed `client.admin.*` methods
-
-Documentation: `aouda-client-ts/docs/dev/MCP-Cluster-Tools.md`.
+**No MCP tools.** Earlier releases exported `createAoudaClusterMcpToolSet` (ten tool definitions for cluster and backup operations). They
+are removed (**Freeze-1 FZ6, next train**), with `BulkLoadCoordinator`'s export (no caller could construct one) and the capability flags
+`clusterLifecycle` and `capabilityDiscovery`, which the server no longer sends. An MCP surface is not part of this package.
 
 ---
 
@@ -3971,7 +3968,7 @@ exactly. A result read as JSON has no `typedColumns`, so no `exact()`; its text 
 | P16 H.4 | Columnar output API | `.toColumnar()` |
 | P16 H.5 | Schema seed CLI | `npx @aouda/client schema seed` |
 | P16 H.6 | Admin API coverage (cluster, backup, config, node) | `client.admin.cluster.*`, `client.admin.backup.*`, etc. |
-| P16 G.1–G.4 | MCP cluster tools + docs | `createAoudaClusterMcpToolSet()` |
+| P16 G.1–G.4 | MCP cluster tools + docs | removed, **Freeze-1 FZ6, next train** |
 | BL-126b (0.1.6) | `DiffSummary.columnsAltered` field; `UpdateColumnAutoIncrement` schema change type surfaced in diffs | `diff.summary.columnsAltered` |
 | Query-3 | One composable query spec: `client.query(...)`, `fx`, `agg`, `source`, `on`, paging by cursor, expression writes, `materializedQueries.create(name, spec)` | `build()`, `execute()`, `pages()`, `subscribe()` |
 | Query-3 values and notices | An answer's values exactly as the server writes them on every transport (decimals as strings, `Timestamp` / `Date` as text, `bigint` past 2^53, non-finite floats), `Decimal(38)` frames (kind 10), the `dates` option, and the `truncated`, `loaded` and `ended` notices | `ResultColumn.exact()`, `column.scaledDecimal128`, `onTruncated`, `onLoaded`, `AoudaSubscriptionServerError.path` |
