@@ -868,7 +868,7 @@ See [Server configuration](server-configuration.md) for precedence vs `AOUDA_COR
 
 | Scenario | What Happens |
 |----------|-------------|
-| `docker run ghcr.io/aoudadb/aouda-server` | Single-node server, port 5000, data at `/data`, no auth, CORS allows Hub + `studio.aouda.com` (not localhost) |
+| `docker run ghcr.io/aoudadb/aouda-server` | Single-node server, port 5000, data at `/data`, in setup mode until it has an operator (`503 SETUP_REQUIRED`), CORS allows Hub + `studio.aouda.com` (not localhost) |
 | `aouda start` (temp data dir) | Ephemeral data path, schema inference, auth via API |
 | `aouda start` | Persistent storage in current directory, port 5000 |
 | Hub unreachable | Servers continue operating normally, Studio direct-mode works |

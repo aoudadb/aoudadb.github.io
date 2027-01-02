@@ -185,16 +185,16 @@ using static Aouda.Abstractions.Query.Ex;
 
 await using IAoudaDatabase db = await AoudaEmbedded.OpenDatabaseAsync();
 
-await db.GetTable<CacheEntry>().InsertAsync(new CacheEntry("result:abc", "42", DateTime.UtcNow));
+await db.GetTable<StepResult>().InsertAsync(new StepResult("parse", "42", DateTime.UtcNow));
 
 var result = await db.QueryAsync(
-    Query.From("CacheEntry")
-        .Where(Eq(Col("Key"), Literal("result:abc")))
+    Query.From("StepResult")
+        .Where(Eq(Col("Step"), Literal("parse")))
         .Build());
 // result.Columns, result.Data (one array per column), result.RowCount
 Console.WriteLine($"rows={result.RowCount}");   // rows=1
 
-public sealed record CacheEntry(string Key, string Value, DateTime CreatedAt);
+public sealed record StepResult(string Step, string Value, DateTime CreatedAt);
 ```
 
 <!-- snippet: embedded bash expect=rows=1 -->

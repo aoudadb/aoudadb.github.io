@@ -171,7 +171,7 @@ Key implementation anchors:
 - `src/Aouda.Testing/AoudaTestServer.cs`
 - `src/Aouda.Server/DevServer/DevServerHost.cs`
 - `src/Aouda.Server/Bootstrap/DisabledSetupModeState.cs`
-- `src/Aouda.Cli/Program.cs`
+- `src/Aouda.Server/Cli/Tool/Program.cs`
 - `src/Aouda.TestHarness/Program.cs`
 - `src/Aouda.TestHarness/Infrastructure/ScenarioRunner.cs`
 

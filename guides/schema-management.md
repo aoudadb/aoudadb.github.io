@@ -26,6 +26,8 @@ This is a thin facade package that exposes only the schema model types and resul
 
 You can get schema management working with a single JSON file and one of two CLIs: **.NET** (`dotnet aouda`) or **TypeScript** (`npx @aouda/client`).
 
+⚠️ In `@aouda/client` 0.20.0 the TypeScript CLI does not start through `npx` on Linux and macOS, and it sends no credential, so it reaches no secured server. It is being mended; until then use the .NET tool `aouda`.
+
 ### 1. Create a schema file
 
 In your project root, create `aouda.schema.json`:
