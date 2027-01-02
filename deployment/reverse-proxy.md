@@ -83,6 +83,15 @@ AOUDA_FORWARDEDHEADERS__FORWARDLIMIT=1
 
 If nginx runs on another host or as a sidecar, use that host's IP or its CIDR in `KNOWNNETWORKS` instead of loopback.
 
+**Header buffers need no setting** (**Freeze-1, next train**). nginx reads a response's whole header block into one `proxy_buffer_size` — a memory
+page by default, 4 KiB on x86-64 — and answers `502 Bad Gateway` (*upstream sent too big header*) past it. Aouda keeps every response's header
+block under that: the two headers that grow with a result, `X-Aouda-Column-Types` and `X-Aouda-Next-Cursor`, carry at most 3,072 bytes together,
+and a result whose headers would be longer is answered as JSON with both in the body ([the frame response's headers](../reference/http-api.md#column-batch-frame-response)).
+The one header a client can grow is its own `X-Correlation-ID`, which is echoed: keep it short. Until this train a result of more than about 450
+`Int64` columns, or a page with a long `orderBy` key, was a `502` through nginx at its defaults. If you raise `proxy_buffer_size` for another
+upstream, raise `proxy_buffers` with it (`proxy_buffer_size 16k; proxy_buffers 4 16k;`): nginx refuses to start when `proxy_busy_buffers_size`,
+which follows `proxy_buffer_size`, is not below the `proxy_buffers` total less one buffer.
+
 Caddy's `reverse_proxy` sets `X-Forwarded-For` and `X-Forwarded-Proto` by default; the Aouda side is the same: enable the feature and name Caddy's peer address.
 
 ---
