@@ -151,6 +151,11 @@ class NugetAndSecretTests(unittest.TestCase):
         import xml.dom.minidom
         xml.dom.minidom.parseString(cs.nuget_config('https://f/"x"&y', 'u"ser', 'tok"en'))
 
+    def test_a_jwt_or_a_key_nobody_told_it_about_is_removed_too(self):
+        jwt = "eyJhbGciOiJSUzI1NiJ9.eyJhdWQiOiJfc2VydmVyYXV0aCJ9.c2lnbmF0dXJl"
+        out = cs.redact(f"token {jwt} key aouda_abc123def_secret456xyz done", [])
+        self.assertEqual(out, "token *** key *** done")
+
     def test_redact_removes_every_secret_and_ignores_empty_ones(self):
         self.assertEqual(cs.redact("a SECRET b aouda_K c", ["SECRET", "aouda_K", ""]), "a *** b *** c")
 
@@ -307,6 +312,204 @@ class RunFlowTests(unittest.TestCase):
         self.assertIn("already listens", results[0].detail)
 
 
+FAKE_SETUP_SERVER = textwrap.dedent('''
+    import http.server, sys
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200); self.end_headers(); self.wfile.write(b"ok")
+        def log_message(self, *a): pass
+    http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
+''')
+
+
+class NewKindsExtractTests(unittest.TestCase):
+    def test_a_quoted_value_keeps_its_spaces(self):
+        snips, problems = cs.extract('<!-- snippet: f skip reason="the image is private, so it cannot run" -->\n```bash\ndocker run x\n```\n', "p.md")
+        self.assertEqual(problems, [])
+        self.assertEqual(snips[0].opts["reason"], "the image is private, so it cannot run")
+
+    def test_a_skip_needs_a_reason_of_three_words(self):
+        for marker in ("<!-- snippet: f skip -->", '<!-- snippet: f skip reason="no" -->', '<!-- snippet: f skip reason="too short" -->'):
+            snips, problems = cs.extract(marker + "\n```bash\nx\n```\n", "p.md")
+            self.assertEqual(snips, [], marker)
+            self.assertIn("at least three words", problems[0], marker)
+
+    def test_an_unbalanced_quote_is_a_problem(self):
+        snips, problems = cs.extract('<!-- snippet: f skip reason="oops -->\n```bash\nx\n```\n', "p.md")
+        self.assertEqual(snips, [])
+        self.assertIn("does not parse", problems[0])
+
+    def test_a_harness_has_no_fence_and_needs_a_command(self):
+        snips, problems = cs.extract('<!-- snippet: f harness run="dotnet new console -o app" -->\n\nprose\n', "p.md")
+        self.assertEqual((len(snips), problems, snips[0].kind, snips[0].opts["run"]), (1, [], "harness", "dotnet new console -o app"))
+        snips, problems = cs.extract("<!-- snippet: f harness -->\n", "p.md")
+        self.assertEqual(snips, [])
+        self.assertIn("needs run=", problems[0])
+
+    def test_expect_or_fails_on_a_file_without_run_would_check_nothing(self):
+        for opt in ("expect=x", "fails=x"):
+            snips, problems = cs.extract(f"<!-- snippet: f file path=a.txt {opt} -->\n```text\nx\n```\n", "p.md")
+            self.assertEqual(snips, [], opt)
+            self.assertIn("nothing would be checked", problems[0], opt)
+
+    def test_a_file_is_either_expected_to_succeed_or_to_fail(self):
+        snips, problems = cs.extract('<!-- snippet: f file path=a.txt run="true" expect=x fails=y -->\n```text\nx\n```\n', "p.md")
+        self.assertEqual(snips, [])
+        self.assertIn("not both", problems[0])
+
+    def test_a_block_in_a_list_item_or_a_quote_is_read_with_its_prefix_removed(self):
+        text = "- item:\n  <!-- snippet: f bash -->\n  ```bash\n  echo a\n  ```\n> <!-- snippet: f bash -->\n> ```bash\n> echo b\n> ```\n"
+        snips, problems = cs.extract(text, "p.md")
+        self.assertEqual((problems, [s.body for s in snips]), ([], ["echo a\n", "echo b\n"]))
+
+    def test_append_and_into_need_no_sentence_that_names_the_path(self):
+        text = '<!-- snippet: f file path=p/Program.cs append=yes -->\n```csharp\nx\n```\n<!-- snippet: f file path=p/Program.cs into=s.cs -->\n```csharp\ny\n```\n'
+        snips, problems = cs.extract(text, "p.md")
+        self.assertEqual((len(snips), problems), (2, []))
+
+
+class CoverageTests(unittest.TestCase):
+    def test_an_unmarked_code_block_is_found_with_its_line(self):
+        found = cs.unmarked_blocks("prose\n\n```csharp\nvar x = 1;\n```\n", "getting-started/index.md")
+        self.assertEqual(len(found), 1)
+        self.assertIn("getting-started/index.md:3", found[0])
+
+    def test_a_marker_before_the_block_covers_it_whatever_its_kind(self):
+        text = ('<!-- snippet: f skip reason="a fragment of the block above" -->\n```csharp\nx\n```\n'
+                '<!-- golden: some-example -->\n```json\n{}\n```\n'
+                '<!-- snippet: f bash -->\n<!-- declaration-example -->\n```bash\nx\n```\n')
+        self.assertEqual(cs.unmarked_blocks(text, "p.md"), [])
+
+    def test_blocks_of_other_languages_need_no_marker(self):
+        self.assertEqual(cs.unmarked_blocks("```text\nout\n```\n```\ntree\n```\n```mermaid\nx\n```\n", "p.md"), [])
+
+    def test_a_block_inside_a_list_item_or_a_quote_is_found(self):
+        found = cs.unmarked_blocks("- a\n  ```ts\n  x\n  ```\n> ```csharp\n> y\n> ```\n", "p.md")
+        self.assertEqual(len(found), 2)
+
+    def test_the_block_after_a_marked_one_is_not_covered_by_it(self):
+        text = '<!-- snippet: f skip reason="the output of the command above" -->\n```json\n{}\n```\n\n```json\n{}\n```\n'
+        self.assertEqual(len(cs.unmarked_blocks(text, "p.md")), 1)
+
+    def test_a_fence_inside_another_is_not_a_block_of_its_own(self):
+        text = '<!-- snippet: f skip reason="a page as it is written" -->\n````markdown\n```bash\nx\n```\n````\n'
+        self.assertEqual(cs.unmarked_blocks(text, "p.md"), [])
+
+    def test_collect_applies_the_guard_to_a_covered_page_only(self):
+        root = tempfile.mkdtemp(prefix="cs-cover-")
+        self.addCleanup(shutil.rmtree, root, True)
+        for name in ("getting-started/index.md", "other.md"):
+            os.makedirs(os.path.dirname(os.path.join(root, name)), exist_ok=True)
+            with open(os.path.join(root, name), "w") as f:
+                f.write("<!-- snippet: f bash -->\n```bash\necho 1\n```\n\n```csharp\nx\n```\n")
+        _, problems = cs.collect(root, None, [])
+        self.assertEqual([p for p in problems if "no `snippet:` marker" in p], ["getting-started/index.md:6: " + problems[0].split(": ", 1)[1]])
+
+    def test_an_unknown_scaffold_is_a_problem_of_the_page(self):
+        root = tempfile.mkdtemp(prefix="cs-scaffold-")
+        self.addCleanup(shutil.rmtree, root, True)
+        with open(os.path.join(root, "x.md"), "w") as f:
+            f.write("<!-- snippet: f file path=a.cs into=nope.cs -->\n```csharp\nx\n```\n")
+        _, problems = cs.collect(root, None, [])
+        self.assertTrue(any("no such scaffold" in p for p in problems), problems)
+
+
+class NewKindsRunTests(RunFlowTests):
+    """The new kinds, on the same fixture as the old ones."""
+
+    def test_a_file_that_runs_is_green_on_exit_0_with_its_expected_text(self):
+        results = self.run_flow(self.flow(("file", {"path": "a.txt", "run": "cat a.txt", "expect": ["hello"]}, "hello\n")))
+        self.assertTrue(all(r.ok for r in results), [r.detail for r in results])
+
+    def test_a_file_that_runs_and_prints_the_wrong_thing_is_red(self):
+        results = self.run_flow(self.flow(("file", {"path": "a.txt", "run": "cat a.txt", "expect": ["bye"]}, "hello\n")))
+        self.assertFalse(results[0].ok)
+        self.assertIn("does not contain 'bye'", results[0].detail)
+
+    def test_a_file_whose_command_fails_is_red_with_the_tail(self):
+        results = self.run_flow(self.flow(("file", {"path": "a.txt", "run": "echo boom >&2; exit 3"}, "x\n")))
+        self.assertFalse(results[0].ok)
+        self.assertIn("exit 3", results[0].detail)
+        self.assertIn("boom", results[0].detail)
+
+    def test_fails_is_green_only_when_the_command_fails_with_the_text(self):
+        ok = self.run_flow(self.flow(("file", {"path": "a.txt", "run": "echo NU1212 >&2; exit 1", "fails": "NU1212"}, "x\n")))
+        self.assertTrue(ok[0].ok, ok[0].detail)
+
+    def test_fails_is_red_when_the_command_now_succeeds(self):
+        results = self.run_flow(self.flow(("file", {"path": "a.txt", "run": "true", "fails": "NU1212"}, "x\n")))
+        self.assertFalse(results[0].ok)
+        self.assertIn("out of date", results[0].detail)
+
+    def test_fails_is_red_when_it_fails_for_another_reason(self):
+        results = self.run_flow(self.flow(("file", {"path": "a.txt", "run": "echo other >&2; exit 1", "fails": "NU1212"}, "x\n")))
+        self.assertFalse(results[0].ok)
+        self.assertIn("without 'NU1212'", results[0].detail)
+
+    def test_append_adds_to_the_file(self):
+        fl = self.flow(("file", {"path": "a.txt"}, "one\n"), ("file", {"path": "a.txt", "append": "yes", "run": "cat a.txt", "expect": ["one\ntwo"]}, "two\n"))
+        results = self.run_flow(fl)
+        self.assertTrue(all(r.ok for r in results), [r.detail for r in results])
+
+    def test_into_puts_the_block_in_the_scaffold_and_moves_its_usings_up(self):
+        old = cs.SCAFFOLD_DIR
+        cs.SCAFFOLD_DIR = os.path.join(self.tmp, "scaffolds")
+        self.addCleanup(setattr, cs, "SCAFFOLD_DIR", old)
+        os.makedirs(cs.SCAFFOLD_DIR)
+        with open(os.path.join(cs.SCAFFOLD_DIR, "s.cs"), "w") as f:
+            f.write("using System;\nvar db = 1;\n// @@BLOCK@@\nvar end = 2;\n")
+        block = "using System.Text;\nvar x = db + 1;\n"
+        results = self.run_flow(self.flow(("file", {"path": "P.cs", "into": "s.cs", "run": "cat P.cs", "expect": ["using System.Text;\nusing System;\nvar db = 1;\nvar x = db + 1;\nvar end = 2;"]}, block)))
+        self.assertTrue(all(r.ok for r in results), [r.detail for r in results])
+
+    def test_a_skip_is_not_run_and_a_flow_of_skips_alone_is_not_vacuous(self):
+        results = self.run_flow(self.flow(("skip", {"reason": "the image is private"}, "exit 9\n")))
+        self.assertTrue(results[0].ok)
+        self.assertIn("skipped", results[0].detail)
+
+    def test_a_skip_may_hold_placeholders_that_nothing_fills(self):
+        results = self.run_flow(self.flow(("skip", {"reason": "the token is a placeholder"}, "curl -H <admin-token> <key>\n")))
+        self.assertTrue(results[0].ok, results[0].detail)
+
+    def test_a_skip_does_not_make_a_flow_that_ran_nothing_else_green(self):
+        results = self.run_flow(self.flow(("skip", {"reason": "the image is private"}, "x\n"), ("file", {"path": "a.txt"}, "x\n")))
+        self.assertIn("proved nothing", results[-1].detail)
+
+    def test_a_harness_runs_its_command_and_its_environment_carries(self):
+        fl = self.flow(("harness", {"run": "export WHO=harness"}, ""), ("bash", {"expect": ["harness"]}, "echo $WHO\n"))
+        self.assertTrue(all(r.ok for r in self.run_flow(fl)))
+
+    def test_a_setup_server_is_ready_on_its_health_url_and_needs_no_key(self):
+        with open(os.path.join(self.tmp, "setup_server.py"), "w") as f:
+            f.write(FAKE_SETUP_SERVER)
+        cmd = f"{sys.executable} {os.path.join(self.tmp, 'setup_server.py')} {self.port}\n"
+        fl = self.flow(("server", {"ready": self.ready, "setup": "yes", "timeout": "20"}, cmd), ("bash", {"expect": ["ok"]}, f"curl -s {self.ready}\n"))
+        results = self.run_flow(fl)
+        self.assertTrue(all(r.ok for r in results), [r.detail for r in results])
+
+    def test_admin_token_is_replaced_from_a_harness_and_never_printed(self):
+        fl = self.flow(("harness", {"run": "export AOUDA_ADMIN_TOKEN=tok-SECRET-1"}, ""),
+                       ("bash", {"expect": ["with tok-SECRET-1"]}, "echo with <admin-token>\n"),
+                       ("bash", {}, "echo <admin-token>; exit 3\n"))
+        results = self.run_flow(fl)
+        self.assertTrue(results[1].ok, results[1].detail)
+        self.assertFalse(results[2].ok)
+        self.assertNotIn("tok-SECRET-1", results[2].detail)
+
+    def test_admin_token_before_a_harness_set_it_is_red(self):
+        results = self.run_flow(self.flow(("bash", {}, "echo <admin-token>\n")))
+        self.assertFalse(results[0].ok)
+        self.assertIn("<admin-token>", results[0].detail)
+
+    def test_a_server_without_setup_still_waits_for_its_admin_line(self):
+        with open(os.path.join(self.tmp, "setup_server.py"), "w") as f:
+            f.write(FAKE_SETUP_SERVER)
+        cmd = f"{sys.executable} {os.path.join(self.tmp, 'setup_server.py')} {self.port}\n"
+        results = self.run_flow(self.flow(("server", {"ready": self.ready, "timeout": "2"}, cmd)))
+        self.assertFalse(results[0].ok)
+        self.assertIn("no AOUDA-DEV-ADMIN line", results[0].detail)
+
+
 class MainTests(unittest.TestCase):
     def setUp(self):
         self.root = tempfile.mkdtemp(prefix="cs-main-")
@@ -344,8 +547,10 @@ class MainTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("no package feed", out)
 
-    def test_the_default_required_pages_are_the_three_quick_starts(self):
-        self.assertEqual(cs.REQUIRED_PAGES, ["index.md", "ai/quick-start.md", "ai/index.md", "ai/local-cli-testing.md", "guides/build-apps.md"])
+    def test_the_default_required_pages_are_the_quick_starts_and_the_two_getting_started_pages(self):
+        self.assertEqual(cs.REQUIRED_PAGES, ["index.md", "ai/quick-start.md", "ai/index.md", "ai/local-cli-testing.md", "guides/build-apps.md",
+                                             "getting-started/index.md", "getting-started/testing.md"])
+        self.assertEqual(cs.COVERED_PAGES, ["getting-started/index.md", "getting-started/testing.md"])
 
     def test_this_repository_marks_every_required_page(self):
         flows, problems = cs.collect(cs.ROOT, None, cs.REQUIRED_PAGES)
