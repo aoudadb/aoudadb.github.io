@@ -499,12 +499,12 @@ def compose(scaffold: str, block: str, cs: bool) -> str:
     return ("\n".join(top) + "\n" if top else "") + text
 
 
-def surround(block: str, before: str, after: str) -> str:
-    """The block with `before` after its leading `using` / `import` lines and `after` at the end of its statements: before the first type it declares, since
-    C# takes no statement after one."""
+def surround(block: str, before: str, after: str, cs: bool) -> str:
+    """The block with `before` after its leading `using` / `import` lines and `after` at the end of its statements: in C# before the first type it
+    declares, since no statement may follow one."""
     lines = block.rstrip("\n").split("\n")
     top = max((n + 1 for n, ln in enumerate(lines) if _USING.match(ln)), default=0)
-    end = next((n for n, ln in enumerate(lines) if n >= top and _TYPE.match(ln)), len(lines))
+    end = next((n for n, ln in enumerate(lines) if cs and n >= top and _TYPE.match(ln)), len(lines))
     return "\n".join(lines[:top] + ([before] if before else []) + lines[top:end] + ([after] if after else []) + lines[end:]) + "\n"
 
 
@@ -567,7 +567,7 @@ def run_flow(flow: Flow, scratch: str, feed: str | None, user: str | None, token
             if s.kind == "file":
                 path = os.path.join(cwd, s.opts["path"])
                 os.makedirs(os.path.dirname(path) or cwd, exist_ok=True)
-                text = surround(body, s.opts.get("before", ""), s.opts.get("after", "")) if {"before", "after"} & set(s.opts) else body
+                text = surround(body, s.opts.get("before", ""), s.opts.get("after", ""), s.opts["path"].endswith(".cs")) if {"before", "after"} & set(s.opts) else body
                 if "into" in s.opts:
                     with open(os.path.join(SCAFFOLD_DIR, s.opts["into"]), encoding="utf-8") as f:
                         text = compose(f.read(), text, s.opts["path"].endswith((".cs", ".ts")))

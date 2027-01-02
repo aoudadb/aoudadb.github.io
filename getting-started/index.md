@@ -642,10 +642,16 @@ CLI flags and `AOUDA_*` environment variables override values in this file.
 
 #### Option C: Hosting in Your Own ASP.NET Application
 
-You can embed the Aouda server inside your own ASP.NET Core application:
+> ⚠️ **On 0.20.1 no package lets you do this.** The server is published only as the .NET tool `Aouda.Cli`, and a project that references a tool is refused
+> (`NU1212`). Until there is such a package, run the server as a process of its own (the other options here).
 
-<!-- snippet: skip skip reason="hosts the server inside an ASP.NET project, which needs packages the check does not restore" -->
+The server's own registration, for an ASP.NET Core application that has the server's assembly:
+
+<!-- snippet: skip skip reason="no package holds the server as a library on 0.20.1, as the note above says" -->
 ```csharp
+using Aouda.Server.Auth;
+using Aouda.Server.Configuration;
+
 var builder = WebApplication.CreateBuilder(args);
 
 // Register Aouda server services

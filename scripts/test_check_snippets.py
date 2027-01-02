@@ -397,11 +397,15 @@ class NewKindsExtractTests(unittest.TestCase):
 class SurroundTests(unittest.TestCase):
     def test_before_goes_after_the_usings_and_after_goes_before_the_first_type(self):
         block = "using A;\nusing B;   // why\n\nvar x = y;\n\npublic sealed record R(int Id);\n"
-        self.assertEqual(cs.surround(block, "var y = 1;", "Console.WriteLine(x);"),
+        self.assertEqual(cs.surround(block, "var y = 1;", "Console.WriteLine(x);", True),
                          "using A;\nusing B;   // why\nvar y = 1;\n\nvar x = y;\n\nConsole.WriteLine(x);\npublic sealed record R(int Id);\n")
 
     def test_a_block_with_neither_usings_nor_types_has_them_at_its_ends(self):
-        self.assertEqual(cs.surround("b();\n", "a();", "c();"), "a();\nb();\nc();\n")
+        self.assertEqual(cs.surround("b();\n", "a();", "c();", True), "a();\nb();\nc();\n")
+
+    def test_a_typescript_interface_ends_no_statements(self):
+        block = 'import { a } from "x";\n\ninterface P {\n  id: number;\n}\nconst r = a();\n'
+        self.assertEqual(cs.surround(block, "", "console.log(r);", False), block + "console.log(r);\n")
 
     def test_a_line_with_an_import_and_a_statement_stays_where_it_is(self):
         self.assertEqual(cs.compose("top();\n// @@BLOCK@@\n", 'import { fx } from "x"; await go();\n', True), 'top();\nimport { fx } from "x"; await go();\n')
