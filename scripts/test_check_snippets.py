@@ -339,6 +339,10 @@ class NewKindsExtractTests(unittest.TestCase):
             self.assertEqual(snips, [], marker)
             self.assertIn("at least three words", problems[0], marker)
 
+    def test_single_quotes_keep_the_double_quotes_of_a_json_expectation(self):
+        snips, problems = cs.extract("""<!-- snippet: f bash expect='"rowsInserted":2' expect='"data":[[1]]' -->\n```bash\nx\n```\n""", "p.md")
+        self.assertEqual((problems, snips[0].opts["expect"]), ([], ['"rowsInserted":2', '"data":[[1]]']))
+
     def test_an_unbalanced_quote_is_a_problem(self):
         snips, problems = cs.extract('<!-- snippet: f skip reason="oops -->\n```bash\nx\n```\n', "p.md")
         self.assertEqual(snips, [])

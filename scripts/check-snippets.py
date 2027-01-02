@@ -14,7 +14,8 @@ A marker on the line before a fence says the block is run:
 - `server` is the start command. It runs in the background; the checker waits for its `AOUDA-DEV-ADMIN email=… password=… key=…` line on
   standard output and for `ready=` to answer 200, and stops it (its own process group) when the flow ends. Something that already listens
   on that port is red: its answer would be taken for the server's.
-- `bash` runs with `set -euo pipefail`; with `expect=<text>` (repeatable, no spaces in it) its output must contain the text (a run that
+- A marker's words are split as a shell splits them: a value with a space, or with a double quote (`expect='"ok":true'`), is in single quotes.
+- `bash` runs with `set -euo pipefail`; with `expect=<text>` (repeatable) its output must contain the text (a run that
   prints nothing proves nothing). What a block exports, and the directory it ends in, carry to the next one, as they do for a reader who
   types the blocks into one shell. `<key>` in a block is replaced with the key the server printed, and `<admin-token>` with `$AOUDA_ADMIN_TOKEN` when a harness set it.
 - `file` writes the block to `path` (relative to where the flow's last block left off): the text is what the reader copies. A marker is a
