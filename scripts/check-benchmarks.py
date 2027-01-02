@@ -42,6 +42,7 @@ PRIVATE = [
     (r"\b(claude|opus|sonnet|haiku|fable)\b", "a model"),
     (r"/home/|~/", "a path on a machine"),
     (r"\bthe (coordinator|reviewer|builder)\b", "how the work was organised"),
+    (r"§", "a section of a private document"),
 ]
 # The keyed-read runs: nothing of them, but the one sentence.
 KEYED = re.compile(r"KV-1|YCSB|memtier|requests a second|workload [ABC]\b", re.IGNORECASE)

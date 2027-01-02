@@ -67,7 +67,7 @@ tables:
       - ["Valkey (`maxmemory` 3 GiB, `noeviction`)", "**2,426,791** (2,426,781–2,426,802)", "2,573,209", "**0**", "no: it is full", "3,112 MiB"]
   - id: ls-sentences
     row: "LS"
-    heading: "Columnar, like for like (P03)"
+    heading: "Columnar, like for like"
     header: ["The sentence", "What it needed", "What we found"]
     rows:
       - ["\"columnar performance\", without a number", "at most twice the best system's time, or its CPU, in `LS-1` and `LS-2`, warm and cold", "**fails**: 2.3 to 2.4 times at 100 million rows, 7.7 to 12.9 times at a million"]
@@ -170,7 +170,7 @@ tables:
   - id: lr-2
     row: "LR-2"
     heading: "LR-2: a live leaderboard, kept in six ways (every system at strict; Aouda's result at currency: current)"
-    header: ["System", "How it is kept (§2's `currency`)", "Inserts shown", "Updates and deletes shown", "Players wrong at the end", "Insert, sent to shown", "Update or delete, sent to shown"]
+    header: ["System", "How it is kept (Aouda's `currency` levels)", "Inserts shown", "Updates and deletes shown", "Players wrong at the end", "Insert, sent to shown", "Update or delete, sent to shown"]
     rows:
       - ["Aouda, a materialized query", "`current`", "100 %", "**100 %**", "**0**", "22 / 40 (39–44)", "**243** (238–247) / 446 (425–529)"]
       - ["ClickHouse, an incremental view", "`current`, weaker", "100 %", "**0 %**", "**30,545**", "47 / 80 (77–82)", "never"]

@@ -29,13 +29,12 @@ products, from their own documentation, is on [Compare](compare.md).
 
 {% include bench_table.md t=t %}
 It is a modest server CPU from 2017 in a virtual machine: compare systems **on it**, not its absolute numbers with another machine's. Each server is
-held to logical CPUs 0 to 3 and its clients to 4 to 7. DuckDB runs in the client's process, on 0 to 3, so its CPU includes the client's. Containers use
-the host's network: Docker's published ports go through a proxy that costs more than a keyed read does. Each section names the kernel it ran on.
+held to logical CPUs 0 to 3 and its clients to 4 to 7. DuckDB runs in the client's process, on 0 to 3, so its CPU includes the client's. A container uses the
+host's network, except where a row says that its port was published through Docker's proxy, which costs more than a keyed read does. Each section names the kernel it ran on.
 
 {% assign t = all | where: "id", "versions" | first %}### The versions
 
-The latest stable release of each on the day the method was written, held fixed. PostgreSQL is the exception: 17, the series the two-product
-stack runs, although 19 is out.
+The latest stable release of each on the day the method was written, held fixed. PostgreSQL is the exception: 17, although 19 is out.
 
 {% include bench_table.md t=t %}
 {% assign t = all | where: "id", "presets" | first %}### The guarantees, side by side

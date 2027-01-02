@@ -75,10 +75,10 @@ class DataTests(unittest.TestCase):
         self.assertEqual(["table mp-1: a row of 3 cells under a header of 2"], check(tables=tables))
 
     def test_private_words_are_reported_in_the_prose_and_in_a_cell(self):
-        for word in ("BL-2215", "runs/P03/counted", "ADR 0066", "a model called Opus", "/home/kb"):
+        for word in ("BL-9999", "runs/x/counted", "ADR 9999", "claude-x-1", "/home/kb", "§2"):
             self.assertTrue(check(mutated(lambda d: d["sections"][0]["losses"].append(f"See {word}."))), word)
         tables = copy.deepcopy(TABLES)
-        tables["tables"][0]["rows"][0][1] = "27 (BL-2213)"
+        tables["tables"][0]["rows"][0][1] = "27 (BL-9999)"
         self.assertTrue(check(tables=tables))
 
     def test_nothing_of_the_keyed_read_runs_is_allowed(self):
