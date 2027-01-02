@@ -714,27 +714,14 @@ curl -s -X POST http://localhost:5000/api/databases/app/query \
 
 **When to use:** hosting multiple application workloads with isolated memory budgets.
 
+The server's settings, in `appsettings.Production.json`:
+
 ```json
-// appsettings.Production.json
 {
   "Aouda": {
     "DataPath": "/var/aouda/data",
     "Port": 5000,
     "Memory": { "MaxTotalRamBytes": 8589934592 },
-    "Databases": {
-      "analytics": {
-        "MaxMemoryShareBytes": 4294967296,
-        "DefaultTemperature": "ColdPreferred",
-        "WriteConcern": "One"
-      },
-      "trading": {
-        "MaxMemoryShareBytes": 2147483648,
-        "DefaultTemperature": "HotOnly",
-        "WriteConcern": "Majority",
-        "WriteConcernTimeoutMs": 3000,
-        "OnWriteConcernTimeout": "Fail"
-      }
-    },
     "Logging": {
       "Console": { "FormatterName": "aouda-json" }
     }
@@ -742,20 +729,45 @@ curl -s -X POST http://localhost:5000/api/databases/app/query \
 }
 ```
 
-```bash
-# Start with declarative config (databases provisioned automatically at startup)
-ASPNETCORE_ENVIRONMENT=Production aouda start
+The databases, in `aouda.json`. (`Aouda:Databases` in the settings file is no longer read: a server that finds it [refuses to start](declaration.md#from-aoudadatabases).)
 
-# Verify both databases are active
-curl -s http://localhost:5000/api/databases
-# → { "databases": [{"name":"analytics","state":"Active"}, {"name":"trading","state":"Active"}], "count": 2 }
+<!-- declaration-example -->
+```json
+{
+  "version": 1,
+  "databases": {
+    "analytics": {
+      "kind": "data",
+      "maxMemoryShareBytes": 4294967296,
+      "defaultTemperature": "ColdPreferred",
+      "writeConcern": "One"
+    },
+    "trading": {
+      "kind": "data",
+      "maxMemoryShareBytes": 2147483648,
+      "defaultTemperature": "HotOnly",
+      "writeConcern": "Majority",
+      "writeConcernTimeoutMs": 3000,
+      "onWriteConcernTimeout": "Fail"
+    }
+  }
+}
+```
+
+```bash
+# Start with the declaration (databases provisioned automatically at startup)
+ASPNETCORE_ENVIRONMENT=Production aouda start --declaration ./aouda.json
+
+# Verify both databases are active, as an operator (AOUDA_TOKEN is a key of the server auth database)
+curl -s -H "Authorization: Bearer $AOUDA_TOKEN" http://localhost:5000/api/databases
+# → both names, each with "state": "Active"
 
 # Check per-database memory
-curl -s http://localhost:5000/api/server/memory
+curl -s -H "Authorization: Bearer $AOUDA_TOKEN" http://localhost:5000/api/server/memory
 ```
 
 **Expected result:** both databases open at startup without manual `POST /api/databases` calls; memory partitioned as declared.  
-**Common mistake:** declaring `MaxMemoryShareBytes` that exceeds the server `MaxTotalRamBytes` ceiling — server validates at startup.
+**Common mistake:** declaring a `maxMemoryShareBytes` that exceeds the server `MaxTotalRamBytes` ceiling — server validates at startup.
 
 ---
 

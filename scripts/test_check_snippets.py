@@ -377,7 +377,41 @@ class NewKindsExtractTests(unittest.TestCase):
         self.assertEqual((len(snips), problems), (2, []))
 
 
+    def test_a_run_that_expects_nothing_is_a_problem(self):
+        snips, problems = cs.extract('<!-- snippet: f file path=P.cs run="dotnet run" -->\n```csharp\nx\n```\n', "p.md")
+        self.assertEqual(snips, [])
+        self.assertIn("proves nothing", problems[0])
+
+    def test_before_and_after_are_for_a_block_that_is_run(self):
+        for opt in ("before=x;", "after=x;"):
+            snips, problems = cs.extract(f"In `P.cs`:\n<!-- snippet: f file path=P.cs {opt} -->\n```csharp\nx\n```\n", "p.md")
+            self.assertEqual(snips, [], opt)
+            self.assertIn("written as it stands", problems[0], opt)
+
+    def test_a_harness_marker_between_the_sentence_and_the_file_does_not_hide_the_sentence(self):
+        text = 'Save `a.json`:\n\n<!-- snippet: f harness run="true" -->\n<!-- snippet: f file path=a.json -->\n```json\n{}\n```\n'
+        snips, problems = cs.extract(text, "p.md")
+        self.assertEqual((len(snips), problems), (2, []))
+
+
+class SurroundTests(unittest.TestCase):
+    def test_before_goes_after_the_usings_and_after_goes_before_the_first_type(self):
+        block = "using A;\nusing B;   // why\n\nvar x = y;\n\npublic sealed record R(int Id);\n"
+        self.assertEqual(cs.surround(block, "var y = 1;", "Console.WriteLine(x);"),
+                         "using A;\nusing B;   // why\nvar y = 1;\n\nvar x = y;\n\nConsole.WriteLine(x);\npublic sealed record R(int Id);\n")
+
+    def test_a_block_with_neither_usings_nor_types_has_them_at_its_ends(self):
+        self.assertEqual(cs.surround("b();\n", "a();", "c();"), "a();\nb();\nc();\n")
+
+    def test_a_line_with_an_import_and_a_statement_stays_where_it_is(self):
+        self.assertEqual(cs.compose("top();\n// @@BLOCK@@\n", 'import { fx } from "x"; await go();\n', True), 'top();\nimport { fx } from "x"; await go();\n')
+
+
 class CoverageTests(unittest.TestCase):
+    def test_a_language_nobody_listed_and_every_form_of_fence_is_found(self):
+        for opening, closing in (("```js", "```"), ("```sql", "```"), ("```cs", "```"), ("```csharp title=x", "```"), ("``` csharp", "```"), ("~~~csharp", "~~~"), ("````json", "`````")):
+            self.assertEqual(len(cs.unmarked_blocks(f"prose\n\n{opening}\nx\n{closing}\n\nprose\n", "p.md")), 1, opening)
+
     def test_an_unmarked_code_block_is_found_with_its_line(self):
         found = cs.unmarked_blocks("prose\n\n```csharp\nvar x = 1;\n```\n", "getting-started/index.md")
         self.assertEqual(len(found), 1)
@@ -454,6 +488,41 @@ class NewKindsRunTests(RunFlowTests):
         results = self.run_flow(self.flow(("file", {"path": "a.txt", "run": "echo other >&2; exit 1", "fails": "NU1212"}, "x\n")))
         self.assertFalse(results[0].ok)
         self.assertIn("without 'NU1212'", results[0].detail)
+
+    def serve(self, status):
+        import http.server
+        import threading
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(status)
+                self.end_headers()
+                self.wfile.write(b'{"error":"REFUSED analytics"}')
+
+            def log_message(self, *a):
+                pass
+        srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        return f"http://127.0.0.1:{srv.server_port}/x"
+
+    def test_a_refused_curl_is_red_although_curl_exits_0_and_the_text_is_there(self):
+        url = self.serve(401)
+        for command in (f"curl -s {url}\n", f"curl -s {url}; echo\n", f"curl -s {url} | cat\n"):
+            results = self.run_flow(self.flow(("bash", {"expect": ["analytics"]}, command)))
+            self.assertFalse(results[0].ok, command)
+            self.assertIn("REFUSED", results[0].detail, command)   # the server's words are in the report
+
+    def test_a_curl_that_is_answered_or_that_fails_by_itself_is_left_alone(self):
+        ok, refused = self.serve(200), self.serve(409)
+        results = self.run_flow(self.flow(("bash", {"expect": ["analytics"]}, f"curl -s {ok}\n"), ("bash", {"expect": ["refused=22"]}, f"curl -fsS {refused} || echo refused=$?\n")))
+        self.assertTrue(all(r.ok for r in results), [r.detail for r in results])
+
+    def test_before_and_after_are_in_the_file_that_runs(self):
+        fl = self.flow(("file", {"path": "a.sh", "before": "x=4", "after": "echo got $x", "run": "bash a.sh", "expect": ["got 5"]}, "x=$((x+1))\n"))
+        results = self.run_flow(fl)
+        self.assertTrue(all(r.ok for r in results), [r.detail for r in results])
 
     def test_append_adds_to_the_file(self):
         fl = self.flow(("file", {"path": "a.txt"}, "one\n"), ("file", {"path": "a.txt", "append": "yes", "run": "cat a.txt", "expect": ["one\ntwo"]}, "two\n"))
@@ -545,6 +614,12 @@ class MainTests(unittest.TestCase):
         self.assertEqual((code, "1 snippets in 1 flows, 0 problems" in out), (0, True), out)
         code, out = self.run_main("--list", "--page", "missing.md")
         self.assertEqual(code, 1)
+
+    def test_the_summary_counts_a_harness_step_apart_from_the_pages_blocks(self):
+        with open(os.path.join(self.root, "q.md"), "w") as f:
+            f.write('<!-- snippet: f harness run="true" -->\n<!-- snippet: f bash -->\n```bash\necho 1\n```\n<!-- snippet: f skip reason="not run for this test" -->\n```bash\nx\n```\n')
+        code, out = self.run_main("--page", "q.md", "--no-feed", "--out", os.path.join(self.root, "logs"))
+        self.assertEqual((code, "1 blocks run, 1 skipped with a reason, 1 harness steps, 0 red" in out), (0, True), out)
 
     def test_no_feed_is_exit_2_not_green(self):
         old = os.environ.pop("AOUDA_FEED_URL", None)

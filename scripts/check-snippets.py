@@ -5,7 +5,7 @@ A marker on the line before a fence says the block is run:
 
     <!-- snippet: <flow> server ready=http://localhost:5433/ready [timeout=120] -->
     <!-- snippet: <flow> bash [timeout=600] [expect=<text> ...] -->
-    <!-- snippet: <flow> file path=client/Program.cs [run="dotnet run --project client" expect=<text> | fails=<text>] [append=yes] [into=<scaffold>] -->
+    <!-- snippet: <flow> file path=client/Program.cs [run="dotnet run --project client" expect=<text> | fails=<text>] [append=yes] [into=<scaffold>] [before=<code>] [after=<code>] -->
     <!-- snippet: <flow> skip reason="why this block is not run" -->
     <!-- snippet: <flow> harness run="a command the page does not show" [expect=<text>] -->
 
@@ -17,19 +17,22 @@ A marker on the line before a fence says the block is run:
 - A marker's words are split as a shell splits them: a value with a space, or with a double quote (`expect='"ok":true'`), is in single quotes.
 - `bash` runs with `set -euo pipefail`; with `expect=<text>` (repeatable) its output must contain the text (a run that
   prints nothing proves nothing). What a block exports, and the directory it ends in, carry to the next one, as they do for a reader who
-  types the blocks into one shell. `<key>` in a block is replaced with the key the server printed, and `<admin-token>` with `$AOUDA_ADMIN_TOKEN` when a harness set it.
+  types the blocks into one shell. A `curl` the server refuses (status 400 or more) fails the block: curl itself exits 0, and a 401 would be green. `<key>` in a block is replaced with the key the server printed, and `<admin-token>` with `$AOUDA_ADMIN_TOKEN` when a harness set it.
 - `file` writes the block to `path` (relative to where the flow's last block left off): the text is what the reader copies. A marker is a
   comment nobody sees on the page, so the paragraph before the block must name the same path.
 - `file` with `run="…"` runs the command after the file is written and is green on exit 0 with every `expect=`; with `fails=<text>` it is green only when
   the command fails and prints the text (a page that says "this fails with X" is held to it). `append=yes` adds the block to the end of the file.
   `into=<scaffold>` puts the block at the `// @@BLOCK@@` line of `scripts/snippet-scaffolds/<scaffold>` (its `using` lines move to the top): a fragment
-  that the page shows without the `db` or `client` it uses runs in that context.
+  that the page shows without the `db` or `client` it uses runs in that context. `before=` and `after=` are statements put before the block's own (after its
+  `using` lines) and after them (before the types it declares): a variable the page leaves to the reader, and the line that prints the result.
+  `run=` needs an `expect=` or a `fails=`: a program that compiles, reads nothing and prints nothing would be green.
 - `skip` is a block that is not run, and says why (`reason`, at least three words): the reason is printed by `--list`. `harness` has no fence: it runs a
   command the page does not show (a project to create), which is scaffolding and never a claim. `server setup=yes` starts a server without `--dev-admin`
   (setup mode): it is ready when `ready=` (its `/health`) answers 200, and no key is read.
 - A `file` that is run (`run=`), appended or put into a scaffold need not be named in the sentence before it: the reader is not told to save it, the check places it.
-- **Coverage.** In the pages of COVERED_PAGES every fenced block of a language that holds code or data (`bash`, `csharp`, `typescript`, `json`, …) must have a
-  marker before it (`snippet:`, `golden:` or `declaration-example:`): an unmarked block is red, so a new example cannot be added unchecked.
+- **Coverage.** In the pages of COVERED_PAGES every fenced block must have a marker before it (`snippet:`, `golden:` or `declaration-example:`), whatever its
+  language, `~~~` fences and fences with a title included; only a fence with no language, or `text` or `mermaid` (a tree, a diagram), needs none. An
+  unmarked block is red, so a new example cannot be added unchecked.
 - An option a kind does not know is an error: a mistyped `expect` would check nothing and be green.
 
 Packages come from the feed named by `--feed` / AOUDA_FEED_URL (a directory or a URL), with AOUDA_FEED_USER and AOUDA_FEED_TOKEN when it
@@ -60,17 +63,19 @@ ROOT = os.path.dirname(HERE)
 REQUIRED_PAGES = ["index.md", "ai/quick-start.md", "ai/index.md", "ai/local-cli-testing.md", "guides/build-apps.md",
                   "getting-started/index.md", "getting-started/testing.md"]
 COVERED_PAGES = ["getting-started/index.md", "getting-started/testing.md"]   # every code block here is run, or says why it is not
-COVERED_LANGS = {"bash", "sh", "powershell", "csharp", "typescript", "ts", "http", "json", "xml", "yaml"}
+UNCOVERED_LANGS = {"", "text", "mermaid"}   # a tree or a diagram; every other language is an example, one nobody thought of included
 SCAFFOLD_DIR = os.path.join(HERE, "snippet-scaffolds")
 PLACE = "@@BLOCK@@"
 SKIP_DIRS = {".git", "_site", ".jekyll-cache", "vendor", "node_modules", ".bundle", ".claude", "__pycache__", "_drafts"}
 KINDS = {"server": ("ready", "timeout", "setup"), "bash": ("expect", "timeout"),   # a kind and the options it knows
-         "file": ("path", "run", "expect", "fails", "append", "into", "timeout"),
+         "file": ("path", "run", "expect", "fails", "append", "into", "before", "after", "timeout"),
          "skip": ("reason",), "harness": ("run", "expect", "timeout")}
 DEV_ADMIN = re.compile(r"^AOUDA-DEV-ADMIN\s+(?P<fields>.*)$")
 _MARK = re.compile(r"^<!--\s*snippet:(?P<rest>.*?)-->\s*$")
 _FENCE = re.compile(r"^(?P<pre>[ \t]*(?:>[ \t]?)*)(?P<ticks>`{3,})(?P<lang>[A-Za-z0-9_+-]*)\s*$")   # a fence in a list item or a quote has a prefix
-_USING = re.compile(r"^(using\s+(static\s+)?[A-Za-z_][\w.]*\s*;|import\s.+;)\s*$")   # a C# using directive, or a one-line TypeScript import
+_ANY_FENCE = re.compile(r"^(?P<pre>[ \t]*(?:>[ \t]?)*)(?P<ticks>`{3,}|~{3,})[ \t]*(?P<lang>[^\s`]*)(?P<rest>[^`]*)$")   # what Markdown takes for a fence: the guard looks for these
+_TYPE = re.compile(r"^(?:(?:public|internal|file|sealed|abstract|static|partial|readonly)\s+)*(?:class|record|enum|struct|interface)\s+\w")   # C#: no statement may follow
+_USING = re.compile(r"^(using\s+(static\s+)?[A-Za-z_][\w.]*\s*;|import\s[^;]+;)\s*(//.*)?$")   # a C# using directive, or a one-line TypeScript import
 DEFAULT_TIMEOUT = 600
 SERVER_TIMEOUT = 120
 
@@ -111,7 +116,7 @@ class Flow:
 def paragraph_before(lines: list[str], i: int) -> str:
     """The visible text just before line index `i`: the paragraph above it, or nothing when a block or a heading's gap is there."""
     i -= 1
-    while i >= 0 and not lines[i].strip():
+    while i >= 0 and (not lines[i].strip() or _MARK.match(_plain(lines[i]))):   # a harness marker in between is not visible either
         i -= 1
     out: list[str] = []
     while i >= 0 and lines[i].strip() and not lines[i].startswith(("```", "<!--")):
@@ -206,6 +211,12 @@ def extract(text: str, page: str) -> tuple[list[Snippet], list[str]]:
             elif ("expect" in opts or "fails" in opts) and "run" not in opts:
                 problems.append(f"{page}:{mark_line}: expect= and fails= on a file snippet check the output of run=, which is missing: nothing would be checked")
                 bad = True
+            elif "run" in opts and not {"expect", "fails"} & set(opts):
+                problems.append(f"{page}:{mark_line}: run= without expect= or fails=: a program that prints nothing proves nothing (after= can print the result)")
+                bad = True
+            elif {"before", "after"} & set(opts) and "run" not in opts:
+                problems.append(f"{page}:{mark_line}: before= and after= are for a block that is run (run=): a file the reader copies is written as it stands")
+                bad = True
             elif "fails" in opts and "expect" in opts:
                 problems.append(f"{page}:{mark_line}: a file snippet has expect= (it must succeed) or fails= (it must fail), not both")
                 bad = True
@@ -242,12 +253,12 @@ _KNOWN_MARKS = ("snippet:", "golden:", "declaration-example:")
 
 
 def unmarked_blocks(text: str, page: str) -> list[str]:
-    """The fenced blocks of a code or data language that no marker precedes: in a COVERED page such a block is red."""
+    """The fenced blocks, of any language but a diagram's, that no marker precedes: in a COVERED page such a block is red."""
     lines = text.split("\n")
     out: list[str] = []
     i = 0
     while i < len(lines):
-        fm = _FENCE.match(lines[i].rstrip())
+        fm = _ANY_FENCE.match(lines[i].rstrip())
         if not fm:
             i += 1
             continue
@@ -258,10 +269,10 @@ def unmarked_blocks(text: str, page: str) -> list[str]:
             marked = marked or any(k in lines[j] for k in _KNOWN_MARKS)
             j -= 1
         i += 1
-        while i < len(lines) and _strip_prefix(lines[i], pre).rstrip() != ticks:
+        while i < len(lines) and not re.fullmatch(re.escape(ticks[0]) + "{%d,}" % len(ticks), _strip_prefix(lines[i], pre).strip()):
             i += 1
         i += 1
-        if lang in COVERED_LANGS and not marked:
+        if lang not in UNCOVERED_LANGS and not marked:
             out.append(f"{page}:{start + 1}: a {lang} block has no `snippet:` marker: run it, or mark it `skip reason=\"…\"` (this page's examples are all checked)")
     return out
 
@@ -346,7 +357,7 @@ def base_env(home: str, work: str, state: str) -> dict:
         if keep in os.environ:
             env[keep] = os.environ[keep]
     env.update({
-        "HOME": home, "PWD": work, "AOUDA_STATE_DIR": state,
+        "HOME": home, "PWD": work, "AOUDA_STATE_DIR": state, "SNIPPET_SCAFFOLDS": SCAFFOLD_DIR,
         "DOTNET_CLI_TELEMETRY_OPTOUT": "1", "DOTNET_NOLOGO": "1", "DOTNET_SKIP_FIRST_TIME_EXPERIENCE": "1",
         "NO_COLOR": "1", "CI": "1",
         # no build server may outlive the flow: it would hold a HOME that is deleted, and the output pipe of the block that started it
@@ -365,12 +376,19 @@ def parse_env0(data: bytes) -> dict:
     return out
 
 
+# `curl` exits 0 when the server answers 401 or 409, so a block whose call was refused would be green. A call that asks for its own failure (`-f`) is left alone.
+CURL_FAILS = """curl() {
+  local a; for a in "$@"; do case "$a" in --fail*|-f|-[a-zA-Z]*f|-f[a-zA-Z]*|-[a-zA-Z]*f[a-zA-Z]*) command curl "$@"; return;; esac; done
+  command curl --fail-with-body "$@"
+}"""
+
+
 def run_bash(body: str, env: dict, cwd: str, timeout: int) -> tuple[int, str, dict | None]:
     """Run a block under `set -euo pipefail`; returns (status, output, the environment it ended with, or None when it failed)."""
     dump = os.path.join(env["HOME"], ".envdump")
     if os.path.exists(dump):
         os.remove(dump)
-    script = f"set -euo pipefail\n{body}\nenv -0 > {dump}\n"
+    script = f"set -euo pipefail\n{CURL_FAILS}\n{body}\nenv -0 > {dump}\n"
     p = subprocess.Popen(["bash", "-c", script], cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
     try:
         raw = p.communicate(timeout=timeout)
@@ -481,6 +499,15 @@ def compose(scaffold: str, block: str, cs: bool) -> str:
     return ("\n".join(top) + "\n" if top else "") + text
 
 
+def surround(block: str, before: str, after: str) -> str:
+    """The block with `before` after its leading `using` / `import` lines and `after` at the end of its statements: before the first type it declares, since
+    C# takes no statement after one."""
+    lines = block.rstrip("\n").split("\n")
+    top = max((n + 1 for n, ln in enumerate(lines) if _USING.match(ln)), default=0)
+    end = next((n for n, ln in enumerate(lines) if n >= top and _TYPE.match(ln)), len(lines))
+    return "\n".join(lines[:top] + ([before] if before else []) + lines[top:end] + ([after] if after else []) + lines[end:]) + "\n"
+
+
 def listens(url: str) -> bool:
     """Whether something accepts connections where `url` points."""
     u = urllib.parse.urlsplit(url)
@@ -540,10 +567,10 @@ def run_flow(flow: Flow, scratch: str, feed: str | None, user: str | None, token
             if s.kind == "file":
                 path = os.path.join(cwd, s.opts["path"])
                 os.makedirs(os.path.dirname(path) or cwd, exist_ok=True)
-                text = body
+                text = surround(body, s.opts.get("before", ""), s.opts.get("after", "")) if {"before", "after"} & set(s.opts) else body
                 if "into" in s.opts:
                     with open(os.path.join(SCAFFOLD_DIR, s.opts["into"]), encoding="utf-8") as f:
-                        text = compose(f.read(), body, s.opts["path"].endswith((".cs", ".ts")))
+                        text = compose(f.read(), text, s.opts["path"].endswith((".cs", ".ts")))
                 with open(path, "a" if "append" in s.opts else "w", encoding="utf-8", newline="\n") as f:
                     f.write(text)
                 if "run" not in s.opts:
@@ -551,7 +578,8 @@ def run_flow(flow: Flow, scratch: str, feed: str | None, user: str | None, token
                     continue
             if s.kind in ("file", "harness"):
                 ran_block = True
-                status, out, new_env = run_bash(s.opts["run"], env, cwd, int(s.opts.get("timeout", DEFAULT_TIMEOUT)))
+                command = s.opts["run"].replace("<key>", key or "<key>")
+                status, out, new_env = run_bash(command, env, cwd, int(s.opts.get("timeout", DEFAULT_TIMEOUT)))
                 with open(os.path.join(logdir, f"{n:02d}-line{s.line}.log"), "w", encoding="utf-8") as f:
                     f.write(redact(out, secrets))
                 tail = "\n".join(redact(out, secrets).rstrip().split("\n")[-40:])
@@ -680,6 +708,7 @@ def main(argv=None) -> int:
     red = 0
     total = 0
     skipped = 0
+    harness = 0
     try:
         for fl in flows:
             print(f"check-snippets: flow {fl.name} of {fl.page} ({len(fl.snippets)} blocks)")
@@ -688,6 +717,7 @@ def main(argv=None) -> int:
             for r in results:
                 total += 1
                 skipped += r.snippet.kind == "skip"
+                harness += r.snippet.kind == "harness"
                 mark = "ok " if r.ok else "RED"
                 print(f"  {mark} {r.snippet.where} {r.snippet.kind} ({r.seconds:.0f} s)" + (f"  -- {r.detail}" if r.snippet.kind == "skip" else ""))
                 if not r.ok:
@@ -698,7 +728,7 @@ def main(argv=None) -> int:
         if not args.keep:
             shutil.rmtree(scratch, ignore_errors=True)
     red += len(problems)
-    print(f"check-snippets: {'RED' if red else 'green'} - {len(flows)} flows, {total - skipped} snippets run, {skipped} skipped with a reason, {red} red; logs in {out}")
+    print(f"check-snippets: {'RED' if red else 'green'} - {len(flows)} flows, {total - skipped - harness} blocks run, {skipped} skipped with a reason, {harness} harness steps, {red} red; logs in {out}")
     return 1 if red else 0
 
 

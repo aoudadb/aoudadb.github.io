@@ -205,14 +205,22 @@ string operatorKey = aouda.OperatorKey;               // the built-in admin of t
 
 ### OIDC Authority for JWT Validation
 
-If your application validates Aouda JWTs using `options.Authority` (standard ASP.NET Core JWT Bearer):
+If your application validates Aouda JWTs with ASP.NET Core's `AddJwtBearer`, give it the address of the discovery document as well. The document is under
+`/auth`, and with `Authority` alone the handler asks for a path that does not exist ([why](../auth/reference.md#discovery-endpoints)). The server has no port, so the
+handler must also fetch through the test server:
 
 <!-- snippet: testing skip reason="needs Aouda.Testing, which cannot be installed from 0.20.1 (BL-2199)" -->
 ```csharp
-string oidcAuthority = aouda.OidcAuthority("myapp");
-// → "http://localhost/api/databases/myapp"
-// → OIDC discovery document at: {oidcAuthority}/auth/.well-known/openid-configuration
-// → Use as: options.Authority = oidcAuthority
+string oidcAuthority = aouda.OidcAuthority("myapp");   // "http://localhost/api/databases/myapp"
+
+services.AddAuthentication("Bearer").AddJwtBearer("Bearer", options =>
+{
+    options.Authority = oidcAuthority;
+    options.MetadataAddress = $"{oidcAuthority}/auth/.well-known/openid-configuration";
+    options.RequireHttpsMetadata = false;                                    // the test server speaks http
+    options.BackchannelHttpHandler = aouda.GetTestServer().CreateHandler();  // not the network
+    options.Audience = "myapp";                                              // SignInAsync("myapp", …) limits the token to it
+});
 ```
 
 ### Using the Operator's Client
@@ -223,6 +231,7 @@ The operator holds the built-in role `admin` of the server auth database: every 
 ```csharp
 var adminClient = aouda.CreateClient("myapp");             // the operator's key
 var backend = aouda.CreateClient("myapp", backendKey);     // a declared principal
+// "products" exists (created as in section 3): an insert does not create it
 await adminClient.GetTable("products").InsertAsync(new { id = 1, name = "Widget", tenant_id = "acme" });
 ```
 
@@ -242,7 +251,7 @@ var anonymous = aouda.CreateAnonymousClient("myapp");
 
 ## 5. Auth Helpers — Creating Users and Tokens
 
-Test setup often needs to create users and obtain tokens. `Aouda.Testing` provides helpers that call the auth engine directly — bypassing the HTTP layer for maximum speed.
+Test setup often needs to create users and obtain tokens. `Aouda.Testing` provides helpers that call the auth engine directly — bypassing the HTTP layer.
 
 ### Creating a User
 
@@ -262,14 +271,15 @@ string token = await aouda.SignInAsync("myapp", "alice@test.com", "Pass123!");
 
 ### Getting a Pre-Authenticated HttpClient
 
-The most common test pattern: create a user, sign in, and get an `HttpClient` that sends `Authorization: Bearer <token>` on every request.
+The most common test pattern: create a user, then get an `HttpClient` that is signed in as that user and sends `Authorization: Bearer <token>` on every request.
 
 <!-- snippet: testing skip reason="needs Aouda.Testing, which cannot be installed from 0.20.1 (BL-2199)" -->
 ```csharp
+await aouda.CreateUserAsync("myapp", "alice@test.com", "Pass123!");   // the next call signs in; it creates no user
 HttpClient aliceClient = await aouda.CreateUserHttpClientAsync(
     "myapp", "alice@test.com", "Pass123!");
 
-// All requests from aliceClient carry Alice's JWT
+// All requests from aliceClient carry Alice's JWT. She holds no role yet, so this is 403 AUTH_POLICY_DENIED
 var response = await aliceClient.PostAsJsonAsync(
     "/api/databases/myapp/query", new { database = "myapp", from = new { table = "orders" }, limit = 10 });
 ```
@@ -278,7 +288,7 @@ var response = await aliceClient.PostAsJsonAsync(
 
 `CreateUserAsync` and `SignInAsync` call `IUserService` and `ITokenService` inside the in-process server — they do not go through HTTP. This means:
 
-- Setup is ~0.1 ms, not ~5 ms
+- Setup costs no HTTP round trip. Hashing the password still takes its time, so create a user once for a class and not for each test
 - No `Authorization: Bearer` header needed for setup calls
 - The first request that touches the auth HTTP API is your test itself
 
@@ -294,17 +304,27 @@ Here is the standard setup for a .NET API gateway (`WebApplicationFactory`) that
 
 <!-- snippet: testing skip reason="needs Aouda.Testing, which cannot be installed from 0.20.1 (BL-2199)" -->
 ```csharp
-public class AuthControllerTests : IClassFixture<AoudaTestFixture>, IAsyncLifetime
+// IAsyncLifetime is what starts the server: AoudaTestFixture alone is never started
+public sealed class AppAoudaFixture : AoudaTestFixture, IAsyncLifetime
 {
-    private readonly AoudaTestFixture _aouda;
-    private WebApplicationFactory<Program> _factory = null!;
+    protected override AoudaTestServerOptions Options => new()
+    {
+        Databases = [new TestDatabase("myapp", EnableAuth: true)]
+    };
+}
+
+public class AuthControllerTests : IClassFixture<AppAoudaFixture>, IAsyncLifetime
+{
+    private readonly AppAoudaFixture _aouda;
+    // Any public type of your application names its assembly. Not Program: Aouda.Server has one too, and the name is ambiguous
+    private WebApplicationFactory<AoudaAuthConfig> _factory = null!;
     private HttpClient _api = null!;
 
-    public AuthControllerTests(AoudaTestFixture aouda) => _aouda = aouda;
+    public AuthControllerTests(AppAoudaFixture aouda) => _aouda = aouda;
 
     public async Task InitializeAsync()
     {
-        _factory = new WebApplicationFactory<Program>()
+        _factory = new WebApplicationFactory<AoudaAuthConfig>()
             .WithWebHostBuilder(b => b.ConfigureServices(services =>
             {
                 // Override your application's Aouda connection settings
@@ -312,9 +332,9 @@ public class AuthControllerTests : IClassFixture<AoudaTestFixture>, IAsyncLifeti
                 services.Configure<AoudaAuthConfig>(o =>
                 {
                     o.ServerUrl    = _aouda.Server.ServerUrl;
-                    o.DatabaseName = "derive";
+                    o.DatabaseName = "myapp";
                     o.ServiceKey   = _aouda.Server.OperatorKey; // or a declared principal's DerivedKey
-                    o.Authority    = _aouda.Server.OidcAuthority("derive");
+                    o.Authority    = _aouda.Server.OidcAuthority("myapp"); // and the metadata address of section 4
                     o.Audience     = "*"; // a sign-in with no `databases` limit
                 });
             }));
@@ -332,7 +352,7 @@ public class AuthControllerTests : IClassFixture<AoudaTestFixture>, IAsyncLifeti
     public async Task Login_ValidCredentials_ReturnsTokens()
     {
         // Arrange: create a user in the in-process Aouda server
-        await _aouda.Server.CreateUserAsync("derive", "alice@test.com", "Pass123!");
+        await _aouda.Server.CreateUserAsync("myapp", "alice@test.com", "Pass123!");
 
         // Act: call your application's login endpoint (not Aouda's directly)
         var loginResponse = await _api.PostAsJsonAsync("/auth/login", new
@@ -349,7 +369,7 @@ public class AuthControllerTests : IClassFixture<AoudaTestFixture>, IAsyncLifeti
 }
 ```
 
-**Derive / gateway pattern:** If your app talks to Aouda via a base URL, inject the test server's base address (from `AoudaTestServer.ServerUrl` and your factory's `HttpClient.BaseAddress`) through configuration or `WebHostBuilder` overrides so the same code paths run in tests as in production.
+**Gateway pattern:** If your app talks to Aouda via a base URL, inject the test server's base address (from `AoudaTestServer.ServerUrl` and your factory's `HttpClient.BaseAddress`) through configuration or `WebHostBuilder` overrides so the same code paths run in tests as in production.
 
 Exact JWT and OIDC wiring for .NET and TypeScript clients is covered in [Getting-Started-Auth.md](auth.md); this guide only ensures the **Aouda side** of the contract is available inside `dotnet test`.
 
@@ -460,6 +480,7 @@ xUnit runs test classes in parallel by default. Two classes each with their own 
 
 <!-- snippet: testing skip reason="needs Aouda.Testing, which cannot be installed from 0.20.1 (BL-2199)" -->
 ```csharp
+using Aouda.Testing;
 using Aouda.Testing.Adapters.NUnit;
 using NUnit.Framework;
 
@@ -475,7 +496,8 @@ public class OrderTests : AoudaNUnitFixture
     public async Task Insert_Order_IsQueryable()
     {
         var adminClient = Server.CreateClient("myapp");
-        await adminClient.GetTable("orders").InsertAsync(new { id = 1, amount = 100.0m });
+        // "orders" exists (created as in section 3): an insert does not create it
+        await adminClient.GetTable("orders").InsertAsync(new { id = 1, amount = 100.0 });
         var rows = await adminClient.GetTable("orders").ToListAsync();
         Assert.That(rows, Has.Count.GreaterThanOrEqualTo(1));
     }
@@ -607,7 +629,7 @@ await aouda.CreateUserAsync("orders_db", "alice@test.com", "Pass123!");
 
 Every `AoudaTestServer` uses a unique temp directory for its data. When `DisposeAsync` is called, that directory is deleted. This means:
 
-- Two test classes using `IClassFixture<AoudaTestFixture>` each get their own server instance with clean state.
+- Two test classes using `IClassFixture<MyAoudaFixture>` each get their own server instance with clean state.
 - Tests within the same class share a server — use unique IDs or clean up after each test.
 - `dotnet test --parallel` works without cross-test contamination (each class has its own server).
 
