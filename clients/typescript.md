@@ -2070,8 +2070,8 @@ changed; it is not retried. Drop or redefine them, rename, then re-create them b
 [the HTTP API](../reference/http-api.md) (`COLUMN_RENAME_REFERENCED`). Before, the same `409` was a plain `AoudaApiError`.
 
 **A refused drop of a column**: `dropColumn` rejects with an `AoudaConflictError` coded `COLUMN_DROP_REFERENCED` (409) when a materialized query uses
-the column: its key, a filter, a group key, an aggregate's input, an order or tie column, or a window column. The message names each query and nothing was changed; it is not
-retried, and the drop is refused again until the query is dropped or redefined. A column a result only carries is dropped from the result instead. Before, the same `409` was a
+the column: its key, a filter, a group key, an aggregate's input, an order or tie column, or a window column, or (**Freeze-1, next train**) when an access-policy statement's `where` reads it. The message names each query or statement's holder and nothing was changed; it is not
+retried, and the drop is refused again until the query is dropped or redefined (or the statement edited). A column a result only carries is dropped from the result instead. Before, the same `409` was a
 plain `AoudaApiError` (its `code` was there already).
 
 (**MqConverge, next train**) Dropping one column of a composite primary key changes the key to the rest. When two rows share that rest, `dropColumn` rejects with an
