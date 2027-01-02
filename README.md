@@ -115,6 +115,8 @@ of a feed (`Aouda.Cli`, `Aouda.Client`, `Aouda.Embedded`, and `@aouda/client` fr
 example is run, or says why it is not, and a block with no marker is red. A `skip` is for what cannot run here (the private Docker image, a
 service on a production host, Windows, a server's answer shown beside the request that gets it, `Aouda.Testing`, which cannot be installed on
 0.20.1). `--flow <name>` runs one flow, to iterate on it.
+A marker's words are split as a shell splits them: a value with a space or a double quote is in single quotes (`expect='"ok":true'`); inside double
+quotes the quotes are dropped and the check looks for less.
 
 A flow is the blocks of one page that share a name; flows share nothing (each has its own `HOME`, so no tool or package of the machine
 leaks in). **A page you change that a marker covers is run before it is merged**: edit the block, not a copy of it, and give a run block an
