@@ -342,7 +342,7 @@ groups:
         aouda: { text: "Row conditions in the engine.", url: "/auth/authorization/#row-conditions" }
         cells:
           materialize: { text: "Privileges on objects, granted to roles.", url: "https://materialize.com/docs/security/self-managed/access-control/", not_found: "a row-level policy in the access control pages" }
-          risingwave: { text: "Not native. They document views combined with access control.", url: "https://docs.risingwave.com/operate/row-level-security", quote: "While RisingWave does not natively support Row Security Policies" }
+          risingwave: { text: "Not native. They document views with access control, a view for each role, as an equivalent.", url: "https://docs.risingwave.com/operate/row-level-security", quote: "While RisingWave does not natively support Row Security Policies" }
       - label: "The application's own writes"
         aouda: { text: "Inserts, updates and deletes, one table at a time.", url: "/guides/bulk-mutations/" }
         cells:

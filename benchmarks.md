@@ -8,10 +8,12 @@ description: "What was measured about Aouda 0.20.1 against DuckDB, ClickHouse, Q
 
 These are the numbers of **Aouda {{ b.release }}**, measured against other systems, with how each was set, and with the losses in the same
 tables as the wins. They will be measured again before 1.0 and replaced: each table says which release it is of. What Aouda claims, and
-where each claim stops, is on the [first page](index.md#what-aouda-claims-and-where-each-claim-stops); how it differs from other
+where each claim stops, is on [Why Aouda](why-aouda.md); how it differs from other
 products, from their own documentation, is on [Compare](compare.md).
 
 {{ b.measured_on }}
+
+On a narrow screen the wide tables scroll sideways.
 
 ## The short version
 
@@ -36,13 +38,13 @@ host's network, except where a row says that its port was published through Dock
 
 The latest stable release of each on the day the method was written, held fixed. PostgreSQL is the exception: 17, although 19 is out.
 
-{% include bench_table.md t=t %}
+{% include bench_table.md t=t ial="{: .wrap-code }" %}
 {% assign t = all | where: "id", "presets" | first %}### The guarantees, side by side
 
 What each system was set to for a level of Aouda's. A `*` marks the level a system runs at when nobody sets anything. **Match** says whether the
 two promises about an acknowledged write are the same, weaker (the other system promises less, so the comparison favours it) or stronger.
 
-{% include bench_table.md t=t %}
+{% include bench_table.md t=t ial="{: .long-last }" %}
 {% for s in b.sections %}
 ## {{ s.title }}
 {: #{{ s.id }} }

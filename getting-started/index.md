@@ -438,31 +438,47 @@ This allows the same code to run ephemerally in tests and persistently in produc
 
 ### Low-Level Engine Access
 
-For advanced scenarios, you can access the underlying `AoudaEngine` directly:
+`AoudaEmbedded.CreateAsync` returns the database with its `Engine`, an `AoudaEngine`. Wrap it in an `EmbeddedAoudaDatabase` to have the usual
+API beside it. A table with a key, or with columns you choose, is declared first:
 
 ```csharp
-// CreateAsync returns EmbeddedDatabase with full engine access
-await using var db = await AoudaEmbedded.CreateAsync("./data");
+using Aouda.Abstractions;
+using Aouda.Abstractions.Query;
+using Aouda.Embedded;
+using Aouda.Protocol.Schema;
+using static Aouda.Abstractions.Query.Ex;
 
-// Use the engine directly for explicit schema, custom options
-await db.Engine.CreateTableAsync("sensors", new[]
+await using var host = await AoudaEmbedded.CreateAsync("./data");   // an EmbeddedDatabase: it has the Engine
+IAoudaDatabase db = new EmbeddedAoudaDatabase(host);                // the same database, with the usual API
+
+await db.Schema.CreateTableAsync(new CreateTableRequest
 {
-    new ColumnDef("sensor_id", DataType.String, isPrimaryKey: true),
-    new ColumnDef("timestamp", DataType.Timestamp),
-    new ColumnDef("value", DataType.Double)
+    Name = "sensors",
+    Columns =
+    [
+        new CreateColumnRequest { Name = "sensor_id", Type = "String", PrimaryKeyOrder = 1 },
+        new CreateColumnRequest { Name = "timestamp", Type = "Timestamp", PrimaryKeyOrder = 2 },
+        new CreateColumnRequest { Name = "value", Type = "Double" },
+    ],
+});
+
+await db.GetTable("sensors").InsertAsync(new Dictionary<string, object?>
+{
+    ["sensor_id"] = "boiler", ["timestamp"] = DateTime.UtcNow, ["value"] = 71.5,
 });
 
 // A read is a spec, with the same builder as everywhere (the engine's own read builders are not public)
-var recent = await db.QueryAsync(Query.From("sensors")
+var recent = await host.Engine.QueryAsync(Query.From("sensors")
     .Where(Gte(Col("timestamp"), Param("since")))
     .OrderBy(Col("timestamp").Desc(), Col("sensor_id"))
     .Limit(100)
     .Param("since", DateTime.UtcNow.AddHours(-1))
     .Build());
+Console.WriteLine(recent.RowCount);                                 // 1
 ```
 
-`db.Engine.QueryAsync(spec)` is the engine's own entry (it answers the same `ColumnarResult`); a refused spec throws `QuerySpecRefusedException` there, with `ErrorCode`,
-`Path` and `Errors`, where `db.QueryAsync` throws an `AoudaException`.
+`host.Engine.QueryAsync(spec)` is the engine's own entry, and it answers the same `ColumnarResult` as `db.QueryAsync(spec)`. A refused spec throws
+`QuerySpecRefusedException` there, with `ErrorCode`, `Path` and `Errors`, where `db.QueryAsync` throws an `AoudaException`.
 
 ### Embedded Options Reference
 

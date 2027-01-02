@@ -154,7 +154,7 @@ a date: none is published.
 {% for l in p.not_today %}- {{ l }}
 {% endfor %}- {{ p.mcp }}
 
-The [comparison](compare.md) says where to choose something else. Each claim on the [home page](index.md#what-aouda-claims-and-where-each-claim-stops) also carries its own limit.
+The [comparison](compare.md) says where to choose something else. [Why Aouda](why-aouda.md#not-for-you) begins with who should not choose it, and gives each claim its evidence and its limit.
 
 ## Where to check what this page says
 

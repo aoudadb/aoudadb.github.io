@@ -10,8 +10,8 @@ description: "How Aouda differs from PostgreSQL with Redis, Supabase, Firebase, 
 
 **How to read it.** Everything about another product comes from its own documentation, read on **{{ c.read }}**, and each statement links its page.
 "Not found" means we looked there and did not find it, not that it cannot be done. The statements on this page are read, not measured, so it
-says nothing about speed or price; what we did measure, against some of these products, is on the [benchmarks page](benchmarks.md), losses included. Products change: check the linked page before you decide. What Aouda claims, and where each claim stops, is on the
-[first page](index.md#what-aouda-claims-and-where-each-claim-stops).
+says nothing about speed or price; what we did measure, against some of these products, is on the [benchmarks page](benchmarks.md), losses included. Products change: check the linked page before you decide. What Aouda claims, with the evidence, the
+measurements and the limit of each claim, is on [Why Aouda](why-aouda.md).
 
 **On this page:** [Choose something else if](#choose-something-else-if) · [Choose Aouda if](#choose-aouda-if){% for g in c.groups %} · [{{ g.title }}](#{{ g.id }}){% endfor %}
 

@@ -1,0 +1,73 @@
+# What why-aouda.md shows beside the claims: which cells of the comparison, and which rows of the measured tables. It holds no
+# number: the texts are compare.yml's (each with its source), the figures benchmark_tables.yml's (generated from the scoreboard), the claims and limits positioning.yml's, and what a measurement supports is benchmarks.yml's.
+#
+# scripts/check-why.py (in scripts/ci.sh) fails when something named here is not there, or is not on the page.
+
+# The parts that Aouda has in one engine. `claim`: where this page says what Aouda does. `nearest`: cells of compare.yml, by the group's
+# id, the row's label and the product.
+combination:
+  - part: "A stored result that follows every insert, update and delete of its table"
+    claim: live-results
+    nearest:
+      - { group: materialize-and-risingwave, row: "What can be kept current", product: materialize }
+      - { group: materialize-and-risingwave, row: "What can be kept current", product: risingwave }
+      - { group: analytics-engines, row: "A stored result after an update or a delete", product: clickhouse }
+  - part: "Row rules that the database applies to that stored result"
+    claim: live-results
+    nearest:
+      - { group: supabase, row: "Stored results", product: supabase }
+      - { group: materialize-and-risingwave, row: "Who may read which row", product: risingwave }
+      - { group: materialize-and-risingwave, row: "Who may read which row", product: materialize }
+  - part: "The same kind of rules on the live changes, deletes included"
+    claim: live-results
+    nearest:
+      - { group: supabase, row: "Live changes under those rules", product: supabase }
+      - { group: firebase-and-convex, row: "Who may read", product: convex }
+  - part: "One memory ceiling for the server, under which work spills to disk or is refused by name"
+    claim: memory-control
+    nearest:
+      - { group: analytics-engines, row: "Memory limits", product: duckdb }
+      - { group: analytics-engines, row: "Memory limits", product: clickhouse }
+      - { group: postgres-and-redis, row: "When memory is short", product: postgresql }
+      - { group: materialize-and-risingwave, row: "When memory is short", product: materialize }
+      - { group: materialize-and-risingwave, row: "When memory is short", product: risingwave }
+
+# The excerpts, by claim. `table` is an id of benchmark_tables.yml; `columns` are headers of it (a header used twice shows both columns);
+# `rows` are first cells, and without `rows` every row is shown. `note` is what must stand under the excerpt, said without a figure. Every system of the table stays in the excerpt: check-why.py compares.
+measured:
+  - claim: memory-control
+    section: memory-under-pressure
+    excerpts:
+      - table: mp-1
+        columns: ["System", "4 GiB: answered", "of the 48 clients, refused", "8 GiB: answered"]
+        note: >-
+          The embedded engine answered every client because its budget is advisory: it does not refuse a query for it, and it went past it here.
+          Both forms of Aouda refuse the one-group `COUNT(DISTINCT)`, as documented, and the other two answer it.
+      - table: mp-3
+        columns: ["System", "Keys held", "Keys never acknowledged", "Were writes taken again?"]
+        note: >-
+          Valkey keeps its data in memory, and refusing writes when that is full is what its documentation says it does. Aouda's server stopped
+          because its log filled, which is a defect.
+  - claim: live-results
+    section: live-results
+    excerpts:
+      - table: lr-2
+        columns: ["System", "Players wrong at the end", "Insert, sent to shown", "Update or delete, sent to shown"]
+        note: >-
+          ClickHouse's documentation says that an incremental view does not follow updates and deletes, and describes cancel rows for data that
+          changes: with them the same view is right. The trigger and the cancel rows are code that the application owns.
+  - claim: columnar-reads
+    section: columnar
+    excerpts:
+      - table: ls-2
+        columns: ["", "Aouda", "DuckDB", "ClickHouse", "QuestDB"]
+        rows: ["**load and the three reads, warm, s**", "**CPU, warm**, s per million rows", "group by, warm, ms", "select, warm, ms"]
+        note: >-
+          Two things favour Aouda here. Its loads overlap and the others' do not. And QuestDB, which is made for rows in the order of time, got
+          them ticker by ticker: given them in the order of time, in one run, it needed about half of Aouda's time and less CPU.
+      - table: rd-1
+        columns: ["", "Aouda server", "Aouda embedded", "DuckDB", "ClickHouse", "QuestDB"]
+        rows: ["`total`, p50, ms", "`by-day`, p50, ms", "`distinct`, p50, ms", "`earliest`, p50, ms", "`top`, p50, ms"]
+        note: >-
+          `total` is answered from the statistics that each block of rows keeps, so it is fast for a whole table and not for a filter that the
+          statistics cannot decide. ClickHouse does the same, on less CPU. `by-day`, `distinct` and `top` must look at the rows.
