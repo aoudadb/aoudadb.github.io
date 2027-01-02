@@ -72,8 +72,9 @@ We read the documentation of the {{ cmp.products | size }} products on the [comp
 inserts, and a memory limit that moves data to disk or refuses by name. Two things differ:
 {: #nearest }
 
-- **The rule is code.** What a caller may see of a view is decided by the function that you write for it. The row rules that one declares there are for
-  tables, and its documentation calls them experimental.
+- **The rule is code.** What a caller may see of a view is decided by the function that you write for it, which finds its rows through an index and may
+  not scan a table. Row rules can be declared too, in SQL, for the queries and subscriptions on a public table. Its documentation calls them
+  experimental and advises views instead.
 - **The memory limit is their cloud's.** It is documented for each database there, and covers the data that the database holds in memory. We found none for a
   server that you host.
 
