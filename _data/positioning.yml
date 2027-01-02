@@ -64,16 +64,14 @@ claims:
     numbers:
       - id: memory-oom-kills
         label: "of the server in the memory incident runs (containers of 4 and 8 GiB, under the incidents we gave it)"
-        value: 0
-        unit: "kernel kills"
-        version: "0.20.1"
-        runs: 3
-        scoreboard: "MP-1, MP-2, MP-3"
-        alongside: >-
-          No answer was wrong, and what the server did not answer it refused by name. DuckDB, PostgreSQL and Valkey were not killed
-          either, so this is no difference between them and Aouda. The server refused up to 27 of 48 clients where DuckDB and PostgreSQL
-          refused none. One long insert ended its writes, and a restart then closed the database, a defect of 0.20.1. It holds for the
-          server, not for the embedded engine.
+        # Stays empty: the others were not killed either, so in large type a zero reads as a difference that is not there. It is in the
+        # tables of /benchmarks/.
+        value:
+        unit:
+        version:
+        runs:
+        scoreboard:
+        alongside:
 
   - id: live-results
     area: "Live results under row security"
@@ -163,8 +161,8 @@ claims:
       answers some aggregates from the statistics alone. The rows an app writes are the rows its analytics read.
     limit: >-
       We make no claim about speed. On 0.20.1 it loads and reads back more slowly than DuckDB and ClickHouse and uses more CPU, and so
-      it did against QuestDB in the one run that gave it rows in the order of time. It is slower than all three when rows must be grouped; the benchmarks page has the tables, with the
-      one case where it is ahead. There is no SQL: a query is a JSON spec or an SDK builder.
+      it did against QuestDB in the one run that gave it rows in the order of time. Asked again and again to group ten million rows, it is slower than all three; the benchmarks page
+      has the tables, with the cases where it is ahead. There is no SQL: a query is a JSON spec or an SDK builder.
     evidence:
       - { text: "how a query runs", url: "/guides/query/#how-a-query-runs" }
       - { text: "what one query can do", url: "/guides/query/#what-one-query-can-do" }

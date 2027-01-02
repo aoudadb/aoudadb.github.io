@@ -22,8 +22,8 @@ summary:
   - >-
     **We do not claim that Aouda is fast.** On 0.20.1, DuckDB and ClickHouse® load and read columns faster than Aouda and with less CPU,
     at a million rows and at a hundred million, and so did QuestDB in the one run at a hundred million that gave it rows in the order
-    of time. Aouda answers a count and sum over a whole table from statistics in about 3 milliseconds,
-    and takes 1.5 to 3.9 times the others' time when rows must be grouped. [The columnar tables](#columnar)
+    of time. Asked again and again, Aouda answers a count and sum over a whole table of 10 million rows from statistics in about 3
+    milliseconds, and takes 1.5 to 3.9 times the others' time when those rows must be grouped. [The columnar tables](#columnar)
   - >-
     **Memory:** in 4 and 8 GiB containers, under the incidents we gave it, the kernel never killed Aouda 0.20.1 and no answer was wrong.
     DuckDB, PostgreSQL and Valkey® were not killed either. Aouda's server refused up to 27 of 48 clients where DuckDB and PostgreSQL
@@ -155,7 +155,7 @@ sections:
       DuckDB, PostgreSQL and Valkey, where they ran, were not killed either, so this is not a difference between them and Aouda. The
       server refused up to 27 of 48 clients where DuckDB and PostgreSQL refused none, and a long insert ended its writes where
       PostgreSQL's went on. It holds for the server, not for the embedded engine. The refusals follow from how reads share memory, the
-      ended writes are a defect of 0.20.1, and both will be measured again before 1.0.
+      ended writes are a defect of 0.20.1, and both will be measured again.
     not_tested:
       - "A container under 4 GiB, and a limit set below the memory a process already holds, where the kernel kills at once."
       - "Data that is not synthetic."
@@ -255,7 +255,7 @@ sections:
       An update or a delete took about a quarter of a second, and the server took fewer commits than were offered. A PostgreSQL trigger
       kept the same leaderboard right, fresher, with less CPU. Aouda's difference here is that the result needs no trigger code, not that
       it is the freshest, and not that only Aouda can push a maintained result. The slow updates and deletes are a defect of 0.20.1, and
-      the rows will be measured again before 1.0.
+      the rows will be measured again.
     not_tested:
       - "More than one writer; a result with few groups, where every commit touches the same rows; a network between server and subscriber; many subscribers."
       - "The totals of ordinary players while the changes run; a PostgreSQL trigger's changes pushed to a client; a trigger under concurrent writers."

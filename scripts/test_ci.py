@@ -48,7 +48,7 @@ class RunAllTests(unittest.TestCase):
 class ChecksTests(unittest.TestCase):
     def test_each_check_is_in_the_lane(self):
         names = [c[0] for c in ci.checks(base="abc", aouda="/a", site="/s")]
-        self.assertEqual(names, ["jekyll-build", "check-anchors", "check-positioning", "check-benchmarks", "check-compare", "check-removed-concepts",
+        self.assertEqual(names, ["jekyll-build", "check-anchors", "check-positioning", "check-benchmarks", "check-why", "check-compare", "check-removed-concepts",
                                  "check-code-fences", "check-declaration-examples", "check-next-train", "no-bom", "unit-tests"])
         fences = dict((c[0], c[1]) for c in ci.checks(base="abc", aouda="/a", site="/s"))["check-code-fences"]
         self.assertEqual(fences[-2:], ["--base", "abc"])

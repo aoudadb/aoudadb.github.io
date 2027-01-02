@@ -4,6 +4,8 @@ This repository is the **canonical public documentation** for [Aouda](https://gi
 
 **What Aouda is, what it claims and where each claim stops is written once, in [`_data/positioning.yml`](_data/positioning.yml).** `index.md` and `llms.txt` render from it, and a page that needs the story, a claim or a headline number quotes it. `scripts/check-positioning.py` (in `scripts/ci.sh`) fails on a page that drifts, a claim with no limit or evidence, and a number with no measurement behind it.
 
+**Why Aouda (`why-aouda.md`) types no figure.** Its claims are the positioning file's, its measurements the benchmarks page's and its statements about other products the comparison's; [`_data/why.yml`](_data/why.yml) names which. `scripts/check-why.py` (in `scripts/ci.sh`) fails on a typed figure, a claim without its limit, a measurement without what must stand beside it, and an excerpt that leaves a system out.
+
 **What the comparison page says about another product is in [`_data/compare.yml`](_data/compare.yml)**, each statement with its source and the sentence it rests on. `scripts/check-compare.py` (in `scripts/ci.sh`) fails on a statement without one; `python3 scripts/check-compare.py --fetch` reads every source again, and is run before the page is published and whenever its date moves.
 
 **Published site:** https://aoudadb.github.io/  

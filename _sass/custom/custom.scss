@@ -1,0 +1,29 @@
+// Added to the theme's styles (just-the-docs reads this file last).
+
+// On a narrow screen a wide table scrolls sideways: its first column stays, so that a number keeps the name of its system or its row.
+@media (max-width: 50rem) {
+  .main-content .table-wrapper {
+    th,
+    td {
+      min-width: 5.5rem;
+    }
+
+    th:first-child,
+    td:first-child {
+      position: sticky;
+      left: 0;
+      z-index: 1;
+      box-shadow: 1px 0 0 #eeebee;
+    }
+  }
+}
+
+// A table whose last column is prose: room for it, so that the rows do not become tall and empty.
+.main-content table.long-last td:last-child {
+  min-width: 22rem;
+}
+
+// A table with long names in code (image digests): they break, and the table keeps to the page.
+.main-content table.wrap-code td code {
+  overflow-wrap: anywhere;
+}
