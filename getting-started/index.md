@@ -18,6 +18,7 @@ The quickest ways to get Aouda running:
 
 ### 1. CLI — instant, no Docker needed
 
+<!-- snippet: cli server ready=http://localhost:5433/ready timeout=300 -->
 ```bash
 # Install once
 dotnet tool install -g Aouda.Cli
@@ -35,14 +36,16 @@ Set `--data-path` to a stable path so data survives restarts, matches production
 
 In a second terminal, give the CLI the server and the key, and create your first database:
 
+<!-- snippet: cli bash expect=myapp -->
 ```bash
 export AOUDA_SERVER=http://localhost:5433
-export AOUDA_TOKEN=<the key= value>
+export AOUDA_TOKEN=<key>        # the key= value of the line above
 aouda databases create --name myapp
 ```
 
 A server you keep has an admin of its own. Start it without `--dev-admin`: until its first admin exists it is in setup mode, and answers `503 SETUP_REQUIRED` to everything but its health and setup calls. Then create the admin:
 
+<!-- snippet: skip skip reason="needs a server in setup mode; the same command runs in the setup flow, in section 8" -->
 ```bash
 printf '%s' "ChangeMeNow!" | aouda init \
   --admin-email admin@example.com \
@@ -53,6 +56,7 @@ printf '%s' "ChangeMeNow!" | aouda init \
 
 On Windows, `printf` is not a command in PowerShell or `cmd`. Pipe the password from an environment variable instead:
 
+<!-- snippet: skip skip reason="Windows PowerShell; the bash form of the same step runs" -->
 ```powershell
 $env:ADMIN_PASSWORD | aouda init `
   --admin-email admin@example.com `
@@ -78,6 +82,7 @@ Required and optional arguments:
 
 Create whatever databases your application needs as explicit follow-up steps:
 
+<!-- snippet: skip skip reason="needs the admin token that aouda init prints; the same command runs in the setup flow, in section 8" -->
 ```bash
 aouda databases create --name auth --kind auth --server http://localhost:5433 --token <admin-token>
 aouda databases create --name user --auth-enabled --auth-database auth --server http://localhost:5433 --token <admin-token>
@@ -98,6 +103,7 @@ This explicit server-then-database flow is intentional: it maps cleanly to produ
 
 ### 2. Docker
 
+<!-- snippet: skip skip reason="needs the private Docker image, which the check cannot pull" -->
 ```bash
 docker run -d --name aouda -m 2g --cpus 4 -p 127.0.0.1:5000:5000 -v aouda-data:/data \
   ghcr.io/aoudadb/aouda-server:<version>
@@ -107,6 +113,7 @@ The image is private (`docker login ghcr.io` with a token that has `read:package
 
 ### 3. Docker Compose — server + Studio
 
+<!-- snippet: skip skip reason="needs the repository's compose file and the private Docker image" -->
 ```bash
 docker compose up
 ```
@@ -148,6 +155,7 @@ For direct mode, use a server auth credential (`/api/auth/...`) such as:
 - a short-lived access token from `aouda init --json` or `/api/auth/signin`
 - or a long-lived key (`aouda_...`) of a `_serverauth` principal. Check what it may do with:
 
+<!-- snippet: skip skip reason="a server on port 5000 and a key variable the page does not define" -->
 ```bash
 curl -s http://localhost:5000/api/auth/whoami \
   -H "Authorization: Bearer $AOUDA_KEY"
@@ -283,6 +291,8 @@ Aouda runs as a **standalone HTTP server** built on ASP.NET Core. Clients connec
 
 ### Installation
 
+<!-- snippet: emb harness run="dotnet new console -o emb && cd emb" -->
+<!-- snippet: emb bash -->
 ```bash
 dotnet add package Aouda.Embedded
 ```
@@ -291,6 +301,7 @@ dotnet add package Aouda.Embedded
 
 An ephemeral database uses a temporary directory that is automatically deleted when the database is disposed. Perfect for tests and throwaway workloads.
 
+<!-- snippet: emb file path=Program.cs run="dotnet run" after='Console.WriteLine($"{page.RowCount} of {first10.Count}");' expect="1 of 1" -->
 ```csharp
 using Aouda.Abstractions;
 using Aouda.Abstractions.Query;                 // Query, Agg, Source
@@ -333,7 +344,11 @@ and `Skip`, an update's `Limit` and a truncate of a narrowed handle are refused 
 
 A persistent database writes to a specific directory. Data survives process restarts. The WAL (write-ahead log) ensures crash safety.
 
+<!-- snippet: emb file path=Program.cs run="dotnet run" after='Console.WriteLine("users " + (await db.GetTable<User>().ToListAsync()).Count);' expect="users 1" -->
 ```csharp
+using Aouda.Abstractions;
+using Aouda.Embedded;
+
 await using IAoudaDatabase db = await AoudaEmbedded.OpenDatabaseAsync(
     new AoudaEmbeddedOptions
     {
@@ -352,17 +367,13 @@ public sealed record User(long Id, string Name, string Email);
 
 A row can be a C# class or a record. Aouda infers the table's columns from the type:
 
+<!-- snippet: emb file path=Program.cs run="dotnet run" after='Console.WriteLine($"{bigOrders.Count} {bigOrders[0].Customer}");' expect="1 Acme Corp" -->
 ```csharp
+using Aouda.Abstractions;
 using Aouda.Abstractions.Attributes;
-
-public class Order
-{
-    public long Id { get; set; }
-    public string Customer { get; set; } = "";
-    [AoudaDecimal(18, 2)]              // a decimal declares its precision and scale
-    public decimal Total { get; set; }
-    public DateTime CreatedAt { get; set; }
-}
+using Aouda.Abstractions.Query;
+using Aouda.Embedded;
+using static Aouda.Abstractions.Query.Ex;
 
 await using var db = await AoudaEmbedded.OpenDatabaseAsync();
 
@@ -379,6 +390,15 @@ await db.GetTable<Order>().InsertAsync(new Order
 List<Order> bigOrders = await db.GetTable<Order>()
     .Where(Gte(Col("Total"), Literal(100m)))
     .ToListAsync();
+
+public class Order
+{
+    public long Id { get; set; }
+    public string Customer { get; set; } = "";
+    [AoudaDecimal(18, 2)]              // a decimal declares its precision and scale
+    public decimal Total { get; set; }
+    public DateTime CreatedAt { get; set; }
+}
 ```
 
 **Positional records and other constructor-built types** (**BL-1390, 0.11.0**). A row type with no public parameterless
@@ -386,13 +406,14 @@ constructor, such as a positional record, is built through its single public con
 column of the same name (case-insensitive; a `[AoudaColumn]` on the same-named property renames the column), then the remaining
 settable properties (`init`, `required`, `set`) are written:
 
+<!-- snippet: emb file path=Program.cs into=embedded-db.cs run="dotnet run" before='await db.GetTable<Trade>().InsertAsync(new Trade(1, "ACME", 10.5, 3) { Desk = "north" });' after='Console.WriteLine(trades[0]);' expect="Lots = 3, Desk = north" -->
 ```csharp
+List<Trade> trades = await db.GetTable<Trade>().ToListAsync();
+
 public sealed record Trade(long Id, string Name, double Price, int? Lots = null)
 {
     public string? Desk { get; init; }
 }
-
-List<Trade> trades = await db.GetTable<Trade>().ToListAsync();
 ```
 
 - A column the type does not use is ignored.
@@ -414,7 +435,11 @@ The same holds in the embedded engine and for `ClientColumnarResult.ToObjects<T>
 
 For simple scripts or AI agent scenarios where async isn't needed:
 
+<!-- snippet: emb file path=Program.cs run="dotnet run" after='Console.WriteLine("inserted and closed");' expect="inserted and closed" -->
 ```csharp
+using Aouda.Abstractions;
+using Aouda.Embedded;
+
 IAoudaDatabase db = AoudaEmbedded.OpenDatabase();
 
 // Synchronous — blocks the calling thread
@@ -441,6 +466,7 @@ This allows the same code to run ephemerally in tests and persistently in produc
 `AoudaEmbedded.CreateAsync` returns the database with its `Engine`, an `AoudaEngine`. Wrap it in an `EmbeddedAoudaDatabase` to have the usual
 API beside it. A table with a key, or with columns you choose, is declared first:
 
+<!-- snippet: emb file path=Program.cs run="dotnet run" expect=1 -->
 ```csharp
 using Aouda.Abstractions;
 using Aouda.Abstractions.Query;
@@ -496,6 +522,7 @@ walks the rows held in memory, and it is slow when many are. `ITableOperations` 
 `NotSupportedException` in process. The engine is reached through `AoudaEmbedded.CreateAsync`; the `IAoudaDatabase` that `OpenDatabaseAsync`
 returns does not expose it.
 
+<!-- snippet: emb file path=Program.cs run="dotnet run" expect="1 cart" -->
 ```csharp
 using Aouda.Abstractions;
 using Aouda.Embedded;
@@ -537,6 +564,7 @@ memory, so use it for a bounded set of keys ([what it costs](../guides/named-que
 
 #### Option A: CLI Tool
 
+<!-- snippet: schema server ready=http://localhost:5433/ready timeout=300 -->
 ```bash
 dotnet tool install -g Aouda.Cli
 ASPNETCORE_ENVIRONMENT=Development aouda start --port 5433 --data-path ./data --dev-admin
@@ -546,9 +574,10 @@ This starts the server at `http://localhost:5433` and prints a throwaway admin's
 
 Then create one or more databases via CLI or API (see [Creating Databases via API](#creating-databases-via-api)).
 
+<!-- snippet: schema bash expect=myapp -->
 ```bash
 export AOUDA_SERVER=http://localhost:5433
-export AOUDA_TOKEN=<the key= value>
+export AOUDA_TOKEN=<key>        # the key= value of the line above
 aouda databases create --name myapp
 ```
 
@@ -558,14 +587,21 @@ The `aouda` tool is the recommended local/developer command surface. It can star
 
 **1. Development admin — prototyping and testing**
 
+<!-- snippet: ddl harness run="dotnet tool install -g Aouda.Cli" -->
+<!-- snippet: ddl server ready=http://localhost:5433/ready timeout=300 -->
 ```bash
 ASPNETCORE_ENVIRONMENT=Development aouda start --port 5433 --dev-admin
 ```
+<!-- snippet: ddl harness run="export AOUDA_SERVER=http://localhost:5433 AOUDA_TOKEN=<key>; for d in myapp extra ops; do aouda databases create --name $d; done; aouda schema apply --file $SNIPPET_SCAFFOLDS/extra.schema.json --database extra" expect="5 applied" -->
+<!-- snippet: ddl harness run="dotnet new console -o cs && dotnet add cs package Aouda.Client" -->
+<!-- snippet: ddl harness run='mkdir ts && cd ts && npm init -y && npm pkg set type=module scripts.ex="f() { tsc --noEmit --strict --skipLibCheck --target es2022 --module nodenext --types node \$1 && tsx \$1; }; f" && npm install @aouda/client tsx typescript @types/node && cd ..' -->
 
 The server prints a throwaway admin's key, and every request carries it. There is no mode without authentication: a server started with no admin and nothing declared answers `503 SETUP_REQUIRED` until it has one. See [Development admin](../guides/development-admin.md).
 
 **2. With Application Auth — building user-facing apps**
 
+<!-- snippet: setup harness run="dotnet tool install -g Aouda.Cli" -->
+<!-- snippet: setup server ready=http://localhost:5433/startup setup=yes -->
 ```bash
 aouda start --port 5433 --data-path ./data
 ```
@@ -582,22 +618,22 @@ For development that mirrors production without application auth, create an admi
 
 For local development, you may place an optional `appsettings.json` in the directory from which you run `aouda start`. **Release installs and Setup do not use this file** — they pass `--data-path` and `--port` on the service command line instead. See [Server configuration](../guides/server-configuration.md).
 
+<!-- snippet: config harness run="dotnet tool install -g Aouda.Cli" -->
+<!-- snippet: config file path=appsettings.json -->
 ```json
 {
   "Aouda": {
     "DataPath": "./data",
-    "Port": 5433,
-    "Databases": {
-      "myapp": {
-        "Durability": "strict"
-      }
-    }
+    "Port": 5433
   }
 }
 ```
 
+It holds the server's settings, not its databases: those are created by a call, or declared in `aouda.json` ([section 10](#10-managing-multiple-databases)).
+
 Run Aouda from the directory containing this config:
 
+<!-- snippet: config server ready=http://localhost:5433/startup setup=yes -->
 ```bash
 aouda start
 ```
@@ -606,9 +642,16 @@ CLI flags and `AOUDA_*` environment variables override values in this file.
 
 #### Option C: Hosting in Your Own ASP.NET Application
 
-You can embed the Aouda server inside your own ASP.NET Core application:
+> ⚠️ **On 0.20.1 no package lets you do this.** The server is published only as the .NET tool `Aouda.Cli`, and a project that references a tool is refused
+> (`NU1212`). Until there is such a package, run the server as a process of its own (the other options here).
 
+The server's own registration, for an ASP.NET Core application that has the server's assembly:
+
+<!-- snippet: skip skip reason="no package holds the server as a library on 0.20.1, as the note above says" -->
 ```csharp
+using Aouda.Server.Auth;
+using Aouda.Server.Configuration;
+
 var builder = WebApplication.CreateBuilder(args);
 
 // Register Aouda server services
@@ -631,6 +674,7 @@ This gives you a full Aouda server running inside your own host, alongside your 
 
 Run the official Docker image:
 
+<!-- snippet: skip skip reason="needs the private Docker image, which the check cannot pull" -->
 ```bash
 docker run -d --name aouda -m 2g --cpus 4 -p 127.0.0.1:5000:5000 -v aouda-data:/data \
   ghcr.io/aoudadb/aouda-server:<version>
@@ -650,6 +694,7 @@ Key environment variables:
 
 For production with custom configuration, pass environment variables:
 
+<!-- snippet: skip skip reason="needs the private Docker image, which the check cannot pull" -->
 ```bash
 docker run -d --name aouda -m 2g --cpus 4 -p 127.0.0.1:5000:5000 \
   -v aouda-data:/data \
@@ -661,6 +706,7 @@ docker run -d --name aouda -m 2g --cpus 4 -p 127.0.0.1:5000:5000 \
 
 The `docker-compose.yml` in the Aouda repository starts the server and Studio together:
 
+<!-- snippet: skip skip reason="needs the repository's compose file and the private Docker image" -->
 ```bash
 docker compose up
 ```
@@ -682,16 +728,17 @@ Start with one node ([Single-node deployment](../guides/single-node-deployment.m
 
 Once the server is running, create databases via HTTP. **List and create** (`GET` / `POST /api/databases`) need `manage` on `server`, which only a `_serverauth` principal can hold (the role `admin` does). A service's key does not list or create databases — it checks existence with `GET /api/databases/{name}` (`read` on `<name>/table/*`). Declaring the databases in `aouda.json` needs no call at all.
 
+<!-- snippet: cli bash expect=analytics -->
 ```bash
 # Create a database
 curl -X POST http://localhost:5433/api/databases \
-  -H "Authorization: Bearer $AOUDA_SERVER_KEY" \
+  -H "Authorization: Bearer $AOUDA_TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{ "name": "myapp" }'
+  -d '{ "name": "demo" }'
 
 # Create a database with a durability level and memory limits
 curl -X POST http://localhost:5433/api/databases \
-  -H "Authorization: Bearer $AOUDA_SERVER_KEY" \
+  -H "Authorization: Bearer $AOUDA_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "name": "analytics",
@@ -700,21 +747,57 @@ curl -X POST http://localhost:5433/api/databases \
   }'
 
 # List databases
-curl -H "Authorization: Bearer $AOUDA_SERVER_KEY" http://localhost:5433/api/databases
+curl -H "Authorization: Bearer $AOUDA_TOKEN" http://localhost:5433/api/databases
 
 # Get database info
-curl -H "Authorization: Bearer $AOUDA_SERVER_KEY" http://localhost:5433/api/databases/myapp
+curl -H "Authorization: Bearer $AOUDA_TOKEN" http://localhost:5433/api/databases/demo
 
 # Drop a database
-curl -X DELETE -H "Authorization: Bearer $AOUDA_SERVER_KEY" http://localhost:5433/api/databases/myapp
+curl -X DELETE -H "Authorization: Bearer $AOUDA_TOKEN" http://localhost:5433/api/databases/demo
 ```
 
 ### Connecting with the .NET Client
 
+The client examples that follow use a `products` table and an `orders` table. Declare them in `aouda.schema.json`, and apply the file to the database you made:
+
+<!-- snippet: cli file path=aouda.schema.json -->
+```json
+{
+  "tables": {
+    "products": {
+      "columns": {
+        "id":       { "type": "Int64", "primaryKey": 1 },
+        "name":     { "type": "String" },
+        "price":    { "type": "Double" },
+        "category": { "type": "String", "nullable": true }
+      }
+    },
+    "orders": {
+      "columns": {
+        "id":       { "type": "Int64", "primaryKey": 1 },
+        "customer": { "type": "String" },
+        "total":    { "type": "Double" },
+        "status":   { "type": "String" }
+      }
+    }
+  }
+}
+```
+
+<!-- snippet: cli bash expect=Applied -->
+```bash
+aouda schema apply --file aouda.schema.json --database myapp
+```
+
+In a console project (`dotnet new console`):
+
+<!-- snippet: cli harness run="dotnet new console -o cs && cd cs" -->
+<!-- snippet: cli bash -->
 ```bash
 dotnet add package Aouda.Client
 ```
 
+<!-- snippet: cli file path=Program.cs run="dotnet run" expect=1 -->
 ```csharp
 using Aouda.Client;
 using Aouda.Client.Auth;
@@ -738,12 +821,12 @@ await client.GetTable("products").InsertAsync(new Dictionary<string, object?>
     ["category"] = "Tools"
 });
 
-// Insert a typed object
-await client.GetTable<Product>().InsertAsync(new Product
+// Insert a typed object: GetTable<Product>("products") names the table (GetTable<Product>() alone is the table "Product")
+await client.GetTable<Product>("products").InsertAsync(new Product
 {
     Id = 2,
     Name = "Gadget",
-    Price = 29.99m,
+    Price = 29.99,
     Category = "Electronics"
 });
 
@@ -755,11 +838,21 @@ var cheap = await client.QueryAsync(Query.From("products")
     .Limit(50)
     .Build());
 List<Dictionary<string, object?>> cheapRows = cheap.ToRows();
+Console.WriteLine(cheapRows.Count);   // 1: the Widget
+
+public class Product
+{
+    public long Id { get; set; }
+    public string Name { get; set; } = "";
+    public double Price { get; set; }
+    public string Category { get; set; } = "";
+}
 ```
 
 **Data you already hold as columns** (**Lead S13, 0.6.0**) — read from Parquet or Arrow, a data frame, another database —
 goes in as a `ColumnBatch`, without a dictionary per row. It is the fast path for inserts and bulk loads alike:
 
+<!-- snippet: cli file path=Program.cs into=dotnet-client.cs run="dotnet run" after='Console.WriteLine($"{inserted.RowsInserted} inserted, {(await client.GetTable("products").ToListAsync()).Count} in all");' expect="2 inserted, 6 in all" -->
 ```csharp
 using Aouda.Protocol.BulkLoad;
 
@@ -769,7 +862,12 @@ var batch = ColumnBatch.Of(
     ColumnBatchColumn.FromDecimals("price", new[] { 4.50m, 12.00m }, scale: 2));
 
 var inserted = await client.GetTable("products").InsertAsync(batch);   // InsertResult: RowsInserted, GeneratedValues
-await client.BulkLoadAsync("products", batches);                       // IAsyncEnumerable<ColumnBatch>, a list, or one batch
+
+var more = ColumnBatch.Of(
+    ColumnBatchColumn.FromInt64s("id", new long[] { 5, 6 }),
+    ColumnBatchColumn.FromStrings("name", new[] { "Bracket", "Hinge" }),
+    ColumnBatchColumn.FromDecimals("price", new[] { 1.25m, 2.50m }, scale: 2));
+await client.BulkLoadAsync("products", more);                          // IAsyncEnumerable<ColumnBatch>, a list, or one batch
 ```
 
 The full .NET client reference — options, inserts, column batches, bulk load, what is retried, errors — is
@@ -777,7 +875,12 @@ The full .NET client reference — options, inserts, column batches, bulk load, 
 
 #### Client Options
 
+<!-- snippet: ddl file path=cs/Program.cs run="dotnet run --project cs" before='string key = Environment.GetEnvironmentVariable("AOUDA_TOKEN")!;' after='Console.WriteLine("missing table: " + (await client.GetTable("nosuch").ToListAsync()).Count);' expect="missing table: 0" -->
 ```csharp
+using Aouda.Client;
+using Aouda.Client.Auth;
+using Aouda.Client.Resilience;   // RetryPolicy, CircuitBreakerPolicy, AuthFailurePolicy
+
 var client = new AoudaClient(new AoudaClientOptions
 {
     ServerUrl = "http://localhost:5433",
@@ -793,8 +896,9 @@ var client = new AoudaClient(new AoudaClientOptions
 
 ##### A rejected key is not a retry (**BL-1386, 0.11.0**)
 
-The client does not retry a rejected key (a signed-in session may refresh its token; a key cannot): HTTP 401 (`AUTH_KEY_MALFORMED`, `AUTH_CREDENTIAL_*`) or an HTTP 403 that refuses the credential itself (`AUTH_WRONG_AUTH_DATABASE`). Retrying with the same key cannot succeed, and a writer that treats the error as "try again later" drops or endlessly re-buffers every row while the key is bad. `AuthFailurePolicy` makes it explicit, and is opt-in (the default changes nothing):
+The client does not retry a rejected key (a signed-in session may refresh its token; a key cannot): HTTP 401 (`AUTH_KEY_MALFORMED`, `AUTH_CREDENTIAL_*`) or an HTTP 403 that refuses the credential itself (`AUTH_WRONG_AUTH_DATABASE`). Retrying with the same key cannot succeed, and a writer that treats the error as "try again later" drops or endlessly re-buffers every row while the key is bad. `AuthFailurePolicy` makes it explicit, and is opt-in (the default changes nothing). It is an option of the client, in `Aouda.Client.Resilience`:
 
+<!-- snippet: ddl file path=cs/Program.cs run="dotnet run --project cs" before='using Aouda.Client; using Aouda.Client.Auth; using Aouda.Client.Resilience; var alerts = new Alerts(); var options = new AoudaClientOptions { ServerUrl = "http://localhost:5433", DatabaseName = "myapp", Credential = AoudaCredential.Session("a.refused.token"),' after='}; using var client = new AoudaClient(options); for (int i = 0; i < 3; i++) try { await client.GetTable("orders").ToListAsync(); } catch (Exception e) { Console.WriteLine(e.GetType().Name); } class Alerts { public void Raise(string text) => Console.WriteLine(text); }' expect=AoudaAuthenticationFatalException expect="Aouda rejected our key: AUTH_" -->
 ```csharp
 AuthFailurePolicy = new AuthFailurePolicy
 {
@@ -809,10 +913,16 @@ AuthFailurePolicy = new AuthFailurePolicy
 
 ### Connecting with the TypeScript Client
 
+<!-- snippet: cli harness run='cd .. && mkdir ts && cd ts && npm init -y && npm pkg set type=module scripts.ex="f() { tsc --noEmit --strict --skipLibCheck --target es2022 --module nodenext --types node \$1 && tsx \$1; }; f" && npm install tsx typescript @types/node' -->
+<!-- snippet: cli bash -->
 ```bash
 npm install @aouda/client
 ```
 
+This example inserts the same products as the .NET one, so after that one it is refused as a duplicate key: run one of the two, or use other ids.
+
+<!-- snippet: cli harness run="curl -fsS -X DELETE http://localhost:5433/api/databases/myapp/tables/products/rows -H \"Authorization: Bearer $AOUDA_TOKEN\" -H \"Content-Type: application/json\" -d '{\"database\":\"myapp\",\"where\":{\"type\":\"call\",\"fn\":\"gte\",\"args\":[{\"type\":\"colRef\",\"col\":\"id\"},{\"type\":\"literal\",\"value\":0}]}}'" -->
+<!-- snippet: cli file path=client.ts run="npm run -s ex -- client.ts" expect=Doohickey -->
 ```typescript
 import { createAoudaClient, fx } from "@aouda/client";
 
@@ -853,6 +963,7 @@ console.log(results.rows);
 
 Describe the rows as types for type-safe queries. The server writes them from its schema:
 
+<!-- snippet: cli bash -->
 ```bash
 curl -s http://localhost:5433/api/databases/myapp/schema/typescript \
   -H "Authorization: Bearer $AOUDA_TOKEN" > schema.ts
@@ -860,6 +971,7 @@ curl -s http://localhost:5433/api/databases/myapp/schema/typescript \
 
 or you write them:
 
+<!-- snippet: cli file path=typed.ts run="npm run -s ex -- typed.ts" after='console.log("rows", results.rows.length, results.rows[0].name.length > 0);' expect="rows 3 true" -->
 ```typescript
 import { createAoudaClient, SchemaLike } from "@aouda/client";
 
@@ -889,6 +1001,7 @@ const results = await client.query("products").execute();
 
 ### Tables API (TypeScript)
 
+<!-- snippet: cli file path=tables.ts into=ts-client.ts run="npm run -s ex -- tables.ts" after='console.log(tables.length, schema.name, (await client.tables.get("order_lines")).columns.length, typeof rels);' expect="2 products 4 object" -->
 ```typescript
 // List tables
 const tables = await client.tables.list();
@@ -899,7 +1012,7 @@ const schema = await client.tables.get("products");
 // Create table explicitly
 await client.tables.createTable({
   database: "myapp",
-  name: "orders",
+  name: "order_lines",
   columns: [
     { name: "id", type: "Int64", primaryKeyOrder: 1 },
     { name: "product_id", type: "Int64" },
@@ -914,15 +1027,16 @@ const rels = await client.tables.relationships();
 
 ### Databases API (TypeScript)
 
+<!-- snippet: cli file path=databases.ts into=ts-client.ts run="npm run -s ex -- databases.ts" after='console.log(JSON.stringify(dbs).includes("myapp"), JSON.stringify(await client.databases.list()).includes("reports"));' expect="true false" -->
 ```typescript
 // List databases
 const dbs = await client.databases.list();
 
 // Create database
-await client.databases.create("analytics");
+await client.databases.create("reports");
 
 // Drop database
-await client.databases.drop("old-db");
+await client.databases.drop("reports");
 ```
 
 ---
@@ -931,9 +1045,15 @@ await client.databases.drop("old-db");
 
 These patterns work in both embedded and server modes. The API is the same — `IAoudaDatabase` (embedded) and `AoudaClient` (server) expose matching methods.
 
+The examples use an `orders` table with the columns `id` (the primary key), `customer`, `total`, `status` and, for the later queries, the nullable `category`, `notes`, `customerId` and `amount`.
+
 ### Insert
 
+<!-- snippet: emb2 harness run="dotnet new console -o emb2 && cd emb2 && dotnet add package Aouda.Embedded" -->
+<!-- snippet: emb2 file path=Program.cs into=embedded-orders.cs run="dotnet run" after='Console.WriteLine("orders " + (await db.GetTable("orders").ToListAsync()).Count);' expect="orders 6" -->
 ```csharp
+using Aouda.Abstractions.Attributes;
+
 // Dictionary insert: the table exists already
 await db.GetTable("orders").InsertAsync(new Dictionary<string, object?>
 {
@@ -943,11 +1063,20 @@ await db.GetTable("orders").InsertAsync(new Dictionary<string, object?>
     ["status"] = "pending"
 });
 
-// Typed insert
-await db.GetTable<Order>().InsertAsync(new Order
+// Typed insert: GetTable<Order>("orders") names the table; GetTable<Order>() alone is the table "Order"
+await db.GetTable<Order>("orders").InsertAsync(new Order
 {
     Id = 2, Customer = "Globex", Total = 500.00m, Status = "shipped"
 });
+
+public class Order
+{
+    public long Id { get; set; }
+    public string Customer { get; set; } = "";
+    [AoudaDecimal(18, 2)]
+    public decimal Total { get; set; }
+    public string Status { get; set; } = "";
+}
 ```
 
 ### Query with Predicates
@@ -956,6 +1085,7 @@ A read is a **query spec**: `from` (a table, an alias, a source filter), `where`
 `limit` and, for aggregates and joins, `group` and `joins`. The C# builder (`Query.From(…)`, with `Ex` for expressions) is shared by the embedded database and the
 client, and `@aouda/client` has the same one (`client.query(…)` with `fx`). Every builder writes the JSON of the [HTTP API](../reference/http-api/databases-and-queries.md#post-apidatabasesdbquery).
 
+<!-- snippet: emb2 file path=Program.cs into=embedded-orders.cs run="dotnet run" after='Console.WriteLine("ids " + string.Join(",", results.Data[0].Cast<object>()));' expect="ids 3,4" -->
 ```csharp
 // Filter + select + order + limit
 var results = await db.QueryAsync(Query.From("orders")
@@ -973,6 +1103,7 @@ true: write `IsNull` / `IsNotNull`. A null in a column makes a comparison unknow
 null). An `In` / `NotIn` without a list is refused by the server (`400`). `Like` is ordinal and case-sensitive; `.IgnoringCase()` on an `Eq`, `Ne`, `In`, `NotIn` or `Like` ignores case.
 A value from the caller is a **parameter** (`Param("t")`, bound by `.Param("t", value)`; an array for an `In`), not text in the spec.
 
+<!-- snippet: emb2 file path=Program.cs into=embedded-orders.cs run="dotnet run" after='Console.WriteLine("ids " + string.Join(",", byIds.Data[0].Cast<object>()));' expect="ids 3" -->
 ```csharp
 // Several values: In over literals
 var byIds = await db.QueryAsync(Query.From("orders")
@@ -1004,6 +1135,7 @@ Content-Type: application/json
 }
 ```
 
+<!-- snippet: skip skip reason="the answer to the request above, shown not run" -->
 ```json
 { "columns": ["id"], "types": ["Int64"], "data": [[3, 5]], "rowCount": 2 }
 ```
@@ -1015,6 +1147,7 @@ A query with no `limit` answers at most 1 000 rows (`limit` is 1 to 10 000). A p
 
 **Table not found:** Querying a table that does not exist throws `AoudaNotFoundException` (HTTP 404) unless `TreatMissingAsEmpty` is `true` (the default in `AoudaEmbeddedOptions`, not in `AoudaClientOptions`).
 
+<!-- snippet: ddl file path=cs/Program.cs run="dotnet run --project cs" before='using Aouda.Client; using Aouda.Client.Auth; string key = Environment.GetEnvironmentVariable("AOUDA_TOKEN")!;' after='Console.WriteLine("missing table: " + (await client.GetTable("nosuch").ToListAsync()).Count);' expect="missing table: 0" -->
 ```csharp
 // AoudaClientOptions.TreatMissingAsEmpty defaults to false — throws if table missing
 // AoudaEmbeddedOptions.TreatMissingAsEmpty defaults to true — returns empty
@@ -1024,12 +1157,14 @@ var client = new AoudaClient(new AoudaClientOptions
 {
     ServerUrl = "http://localhost:5433",
     DatabaseName = "myapp",
+    Credential = AoudaCredential.Key(key),
     TreatMissingAsEmpty = true  // returns empty list for non-existent tables
 });
 ```
 
 **Schema mismatch on insert:** Inserting a value of the wrong type (e.g., a string into an `Int64` column) is refused with HTTP 400, and the message names the row, the column and its type:
 
+<!-- snippet: skip skip reason="an error body, shown not sent" -->
 ```json
 {
   "error": "Row 0: primary-key column 'id' (Int64) cannot accept this value. Cannot convert 'abc' to Int64. (Parameter 'value') (Parameter 'rows')",
@@ -1047,6 +1182,7 @@ var client = new AoudaClient(new AoudaClientOptions
 
 An expression is the same on both: a range is two comparisons, a list is `In`, and a null test is `IsNull`.
 
+<!-- snippet: emb2 file path=Program.cs into=embedded-orders.cs run="dotnet run" after='Console.WriteLine("ids " + string.Join(",", results.Data[0].Cast<object>()) + " and " + string.Join(",", filtered.Data[0].Cast<object>()));' expect="ids 3,4 and 4,5" -->
 ```csharp
 var results = await db.QueryAsync(Query.From("orders")
     .Where(And(Gte(Col("total"), Literal(100)), Eq(Col("status"), Literal("pending"))))
@@ -1069,6 +1205,7 @@ The engine's own read builders (`engine.Table(…).Where(r => r.Col(…))`, `Bet
 
 ### TypeScript Queries
 
+<!-- snippet: cli file path=queries.ts into=ts-client.ts run="npm run -s ex -- queries.ts" before='await client.table("orders").insertMany([{ id: 1, customer: "Acme", total: 250, status: "pending" }, { id: 2, customer: "Globex", total: 20, status: "pending" }]);' expect="1 Acme 250" -->
 ```typescript
 import { desc, fx } from "@aouda/client";
 
@@ -1088,7 +1225,7 @@ for (const row of results.rows) {
 
 // every page of a query that can be continued
 for await (const page of client.query("orders").orderBy(fx.col("id")).limit(500).pages()) {
-  handle(page.rows);
+  console.log(page.rows.length);
 }
 ```
 
@@ -1100,7 +1237,10 @@ for await (const page of client.query("orders").orderBy(fx.col("id")).limit(500)
 A write names its rows with an expression, as its first argument, and the server refuses a write with no `where`. `truncate()` is the call that
 clears a table.
 
+<!-- snippet: cli file path=writes.ts into=ts-client.ts run="npm run -s ex -- writes.ts" after='console.log("left", (await client.query("orders").execute()).rows.map((r) => r.id).join());' expect="left 2" -->
 ```typescript
+import { fx } from "@aouda/client";
+
 // Update — the rows `where` selects
 await client.table("orders")
   .update(fx.eq(fx.col("id"), fx.lit(1)), { status: "shipped" });
@@ -1110,6 +1250,8 @@ await client.table("orders")
   .delete(fx.eq(fx.col("id"), fx.lit(1)));
 ```
 
+<!-- snippet: cli harness run="cd ../cs" -->
+<!-- snippet: cli file path=Program.cs into=dotnet-client.cs run="dotnet run" before='await client.GetTable("orders").InsertAsync(new Dictionary<string, object?> { ["id"] = 1, ["customer"] = "Acme", ["total"] = 250.0, ["status"] = "pending" });' after='Console.WriteLine("left " + (await client.GetTable("orders").ToListAsync()).Count);' expect="left 1" -->
 ```csharp
 // .NET — the same: the filter is the first argument
 await client.GetTable("orders")
@@ -1132,15 +1274,18 @@ The same delete over HTTP (`DELETE /api/databases/{db}/tables/{name}/rows`; gold
 **Bulk mutation features (P27):** The update and delete surfaces have been extended with:
 
 - **Expression SET** — evaluate server-side expressions without a read round-trip:
+  <!-- snippet: ddl file path=ts/set.ts into=ts-client.ts run="AOUDA_DATABASE=extra npm run --prefix ts -s ex -- set.ts" before='import { fx } from "@aouda/client"; await client.table("products").insert({ id: 1, status: "active", price: 10, attempts: 0 });' after='console.log(JSON.stringify((await client.query("products").execute()).rows));' expect="\"price\":9,\"attempts\":1" -->
   ```ts
   await client.table('products')
     .update(fx.eq(fx.col('status'), fx.lit('active')), { price: { $mul: 0.9 }, attempts: { $inc: 1 } });
   ```
 - **TRUNCATE** — clear all rows atomically (requires `Truncate` auth scope):
+  <!-- snippet: ddl file path=ts/truncate.ts into=ts-client.ts run="AOUDA_DATABASE=extra npm run --prefix ts -s ex -- truncate.ts" before='await client.table("logs").insert({ id: 1 });' after='console.log("left", (await client.query("logs").execute()).rows.length);' expect="left 0" -->
   ```ts
   await client.table('logs').truncate();
   ```
 - **DELETE with LIMIT** — safe rolling deletes with a `hasMore` loop:
+  <!-- snippet: ddl file path=ts/limit.ts into=ts-client.ts run="AOUDA_DATABASE=extra npm run --prefix ts -s ex -- limit.ts" before='import { fx } from "@aouda/client"; const cutoff = "2021-01-01T00:00:00Z"; await client.table("auditLog").insert({ id: 1, createdAt: "2020-01-01T00:00:00Z" });' after='console.log("deleted", result.rowsAffected);' expect="deleted 1" -->
   ```ts
   const result = await client.table('auditLog')
     .delete(fx.lt(fx.col('createdAt'), fx.lit(cutoff)), {   // cutoff: an ISO-8601 text
@@ -1150,12 +1295,14 @@ The same delete over HTTP (`DELETE /api/databases/{db}/tables/{name}/rows`; gold
   // result.hasMore → true if more rows remain
   ```
 - **RETURNING** — capture which rows were changed in the same response:
+  <!-- snippet: ddl file path=ts/returning.ts into=ts-client.ts run="AOUDA_DATABASE=extra npm run --prefix ts -s ex -- returning.ts" before='import { fx } from "@aouda/client"; const now = "2021-01-01T00:00:00Z"; await client.table("sessions").insert({ id: 1, userId: 7, expiresAt: "2020-01-01T00:00:00Z" });' after='console.log(JSON.stringify(result.rows));' expect="\"userId\":7" -->
   ```ts
   const result = await client.table('sessions')
     .delete(fx.lt(fx.col('expiresAt'), fx.lit(now)), { returning: ['id', 'userId'] });
   // result.rows contains the deleted session data
   ```
 - **Computed columns in SELECT** — server-side column math without storing, as a `select` item:
+  <!-- snippet: ddl file path=ts/computed.ts into=ts-client.ts run="AOUDA_DATABASE=extra npm run --prefix ts -s ex -- computed.ts" before='import { fx } from "@aouda/client"; ' after='console.log(JSON.stringify(result.rows));' expect="\"discounted\":8.1" -->
   ```ts
   const result = await client.query('products')
     .select(fx.col('id'), fx.mul(fx.col('price'), fx.lit(0.9)).as('discounted'))
@@ -1173,6 +1320,7 @@ count route.
 
 On an `orders` table with `customerId`, `amount` and `status` columns:
 
+<!-- snippet: emb2 file path=Program.cs into=embedded-orders.cs run="dotnet run" after='Console.WriteLine($"{string.Join(",", byCustomer.Data[0].Cast<object>())} totals {string.Join(",", byCustomer.Data[2].Cast<object>())} paid {totals.Data[0].GetValue(0)}");' expect="1,2 totals 370" expect="paid 2" -->
 ```csharp
 // golden: group-having — one row per customer: customerId, orders, total
 var byCustomer = await db.QueryAsync(Query.From("orders")
@@ -1208,6 +1356,7 @@ The same question over HTTP (`POST /api/databases/shop/query`), and its answer; 
 }
 ```
 
+<!-- snippet: skip skip reason="the answer to the request above, shown not run" -->
 ```json
 {
   "columns": ["customerId", "orders", "total"],
@@ -1228,8 +1377,12 @@ In TypeScript the same query is `client.query("orders").groupBy(fx.col("customer
 
 When `AutoCreateSchema` is enabled (the default in embedded mode), the first insert of a **typed row** into a missing table creates it, with the columns of the class. A dictionary insert does not create a table, whatever the option says. **Auto-increment must be declared explicitly** using `[AutoIncrement]` — plain integer properties are not auto-assigned by the server:
 
+<!-- snippet: emb2 file path=Program.cs into=embedded-db.cs run="dotnet run" after='foreach (var e in await db.GetTable<Event>().ToListAsync()) Console.WriteLine($"{e.Name} has id {e.Id}");' expect="page_view has id 1" -->
 ```csharp
 using Aouda.Abstractions.Attributes;
+
+await db.GetTable<Event>().InsertAsync(new Event { Name = "page_view", Timestamp = DateTime.UtcNow });
+// Table "Event" created; the engine assigns Id
 
 public class Event
 {
@@ -1240,9 +1393,6 @@ public class Event
     public double DurationMs { get; set; }
     public bool IsBot { get; set; }
 }
-
-await db.GetTable<Event>().InsertAsync(new Event { Name = "page_view", Timestamp = DateTime.UtcNow });
-// Table "Event" created; the engine assigns Id
 ```
 
 > **Why explicit attributes?**
@@ -1297,6 +1447,7 @@ follows). The forms: [.NET values](../clients/dotnet.md#values-in-an-answer), [T
 >
 > A C# enum declared the ordinary way —
 >
+> <!-- snippet: emb2 file path=Program.cs into=embedded-db.cs run="dotnet run" after='Console.WriteLine(RoomType.Group);' expect=Group -->
 > ```csharp
 > public enum RoomType { Direct = 0, Group = 1, Public = 2 }
 > ```
@@ -1343,10 +1494,11 @@ Sometimes you need to insert **client-chosen** values into an `autoIncrement` co
 | Mode | When to use |
 |------|-------------|
 | Normal insert (`identityInsert` omitted/`false`) | Everyday writes. `0` or **omitting** the column means “please generate” (`generatedValues` returns the allocated id; BL-429). An explicit non-zero id is stored, and the counter moves past it so a later generated id cannot repeat it (**ColumnarMerge S02, 0.2.0**) — whether sent as an integer, a numeric string or an integral number such as `5.0` (**BL-703, 0.2.0**). |
-| Identity-insert (`identityInsert: true`) | Seed / reserved IDs. Every autoIncrement column required and non-null; `0` is a real stored value; after success the counter becomes `max(inserted)`. |
+| Identity-insert (`identityInsert: true`) | Seed / reserved IDs. Every autoIncrement column required and non-null; `0` is a real stored value; after success the counter is past the highest id inserted, and it never goes back. |
 | Schema toggle (BL-126) | Permanently switch the column between Auto and Manual for all future writes. |
 | Bulk-load `options.identityInsert` (BL-131) | Same semantics as identity-insert for large P20 begin/append/commit jobs — see [Bulk Load guide](../guides/bulk-load.md). |
 
+<!-- snippet: emb2 file path=Program.cs into=embedded-db.cs run="dotnet run" before='await db.Schema.CreateTableAsync(new Aouda.Protocol.Schema.CreateTableRequest { Name = "t", Columns = [new() { Name = "Id", Type = "Int64", PrimaryKeyOrder = 1, IsAutoIncrement = true }, new() { Name = "Name", Type = "String" }] }); var table = db.GetTable("t");' after='foreach (var r in await table.ToListAsync()) Console.WriteLine($"{r["Id"]} {r["Name"]}");' expect="1001 Auto" -->
 ```csharp
 // C# / Embedded — Bond equivalent: isAutoIncrementDisabled: true
 await table.InsertAsync(
@@ -1357,6 +1509,7 @@ await table.InsertAsync(
 await table.InsertAsync(new Dictionary<string, object?> { ["Id"] = 0L, ["Name"] = "Auto" });
 ```
 
+<!-- snippet: ddl file path=ts/identity.ts into=ts-client.ts run="AOUDA_DATABASE=extra npm run --prefix ts -s ex -- identity.ts" after='const made = await client.table("orders").insert({ status: "auto" }); console.log(JSON.stringify(made));' expect="1001" -->
 ```typescript
 await client.table("orders").insert(
   { id: 1000, status: "seeded" },
@@ -1370,9 +1523,10 @@ await client.table("orders").insertMany(
   ],
   { identityInsert: true }
 );
-// Next auto-generated id is max(0, 500) + 1 = 501
+// The next auto-generated id is 1001: the counter stays past the 1000 above. On a new table it would be 501
 ```
 
+<!-- snippet: skip skip reason="the request body of the same insert, shown not sent" -->
 ```http
 POST /api/databases/mydb/tables/orders/rows
 Content-Type: application/json
@@ -1399,6 +1553,7 @@ Rules of thumb:
 
 For production use, you often want explicit control over data types, primary keys, partition keys, and auto-increment:
 
+<!-- snippet: ddl file path=cs/Program.cs run="dotnet run --project cs" before='using Aouda.Client; using Aouda.Client.Auth; using Aouda.Protocol.Schema; using var client = new AoudaClient(new AoudaClientOptions { ServerUrl = "http://localhost:5433", DatabaseName = "myapp", Credential = AoudaCredential.Key(Environment.GetEnvironmentVariable("AOUDA_TOKEN")!) });' after='Console.WriteLine("created");' expect=created -->
 ```csharp
 // The same request in the .NET client (client.Schema) and the embedded engine (db.Schema)
 await client.Schema.CreateTableAsync(new CreateTableRequest
@@ -1421,6 +1576,7 @@ await client.Schema.CreateTableAsync(new CreateTableRequest
 
 ### Schema Operations via TypeScript Client
 
+<!-- snippet: ddl file path=ts/schema.ts into=ts-client.ts run="AOUDA_DATABASE=ops npm run --prefix ts -s ex -- schema.ts" before='const schemaDefinition = { tables: { zones: { columns: { id: { type: "Int64", primaryKey: 1 } } } } }; const newSchema = { tables: { zones: { columns: { id: { type: "Int64", primaryKey: 1 }, name: { type: "String", nullable: true } } } } };' after='console.log(typeof schema, JSON.stringify(diff), JSON.stringify(history).length > 2);' expect="AddColumn" -->
 ```typescript
 // Export schema as JSON
 const schema = await client.schema.export();
@@ -1437,8 +1593,9 @@ const history = await client.schema.history();
 
 ### Declarative Schema (`aouda.schema.json`)
 
-Aouda supports a declarative schema file that serves as the source of truth. Define your schema in JSON, and Aouda will diff and apply changes:
+Aouda supports a declarative schema file that serves as the source of truth. Define your schema in JSON, and Aouda will diff and apply changes. Save this as `aouda.schema.json`:
 
+<!-- snippet: schema file path=aouda.schema.json -->
 ```json
 {
   "tables": {
@@ -1455,6 +1612,7 @@ Aouda supports a declarative schema file that serves as the source of truth. Def
 }
 ```
 
+<!-- snippet: schema bash expect=Applied -->
 ```bash
 aouda schema apply --file aouda.schema.json --database myapp
 ```
@@ -1463,10 +1621,14 @@ See [Schema management](../guides/schema-management.md).
 
 ### Adding Columns
 
-Adding a column to an existing table does not backfill existing rows. Existing rows return the column's default value (null or type default) at query time. A table that a schema file declares is changed in the file: this call is then `409 SCHEMA_EVOLUTION_FORBIDDEN` ([Schema evolution](../guides/schema.md#schema-evolution)).
+Adding a column to an existing table does not backfill existing rows. Existing rows return the column's default value (null or type default) at query time. A table is `declarative` unless you say otherwise, whether a schema file or a call created it: only a schema file changes its columns, and `addColumn` is `409 SCHEMA_EVOLUTION_FORBIDDEN`. To change a table by calls, release it first ([Schema evolution](../guides/schema.md#schema-evolution)):
 
+<!-- snippet: ddl file path=ts/add-column.ts into=ts-client.ts run="AOUDA_DATABASE=myapp npm run --prefix ts -s ex -- add-column.ts" after='console.log((await client.tables.get("orders")).columns.map((c) => c.name).join());' expect="created_at,shipped_at" -->
 ```typescript
+await client.tables.updateTableOptions("orders", { schemaEvolution: "inferred" });
+
 await client.tables.addColumn("orders", {
+  database: "myapp",
   name: "shipped_at",
   type: "Timestamp",
 });
@@ -1602,12 +1764,14 @@ Every other request gets `503 SETUP_REQUIRED` with **no `Retry-After`**: setup m
 
 You can inspect first-run state in a machine-readable way:
 
+<!-- snippet: setup bash expect=setupMode -->
 ```bash
 curl http://localhost:5433/api/auth/setup/status
 ```
 
 Response while setup is required:
 
+<!-- snippet: skip skip reason="the answer to the request above, shown not run" -->
 ```json
 {
   "setupMode": true,
@@ -1624,6 +1788,7 @@ The three flags follow setup mode alone (**BL-1462, 0.14.0**): a server with a d
 
 For server setup, prefer the retryable initializer:
 
+<!-- snippet: setup bash expect=accessToken -->
 ```bash
 printf '%s' "ChangeMeNow!" | aouda init \
   --admin-email admin@example.com \
@@ -1636,6 +1801,8 @@ This assumes the server is already running. `aouda init` creates the first serve
 
 After server init, create databases explicitly:
 
+<!-- snippet: setup harness run="export AOUDA_ADMIN_TOKEN=$(curl -fsS -X POST http://localhost:5433/api/auth/signin -H 'Content-Type: application/json' -d '{\"email\":\"admin@example.com\",\"password\":\"ChangeMeNow!\"}' | python3 -c 'import sys,json;print(json.load(sys.stdin)[\"accessToken\"])')" -->
+<!-- snippet: setup bash -->
 ```bash
 aouda databases create --name auth --kind auth --server http://localhost:5433 --token <admin-token>
 aouda databases create --name user --auth-enabled --auth-database auth --server http://localhost:5433 --token <admin-token>
@@ -1645,6 +1812,7 @@ aouda databases create --name user --auth-enabled --auth-database auth --server 
 
 #### Option A: Setup Endpoint
 
+<!-- snippet: skip skip reason="an alternative to the initializer above: a server has one first admin" -->
 ```bash
 curl -X POST http://localhost:5433/api/auth/setup \
   -H "Content-Type: application/json" \
@@ -1656,6 +1824,7 @@ curl -X POST http://localhost:5433/api/auth/setup \
 
 Response:
 
+<!-- snippet: skip skip reason="the answer to the request above, shown not run" -->
 ```json
 {
   "accessToken": "eyJhbG...",
@@ -1672,6 +1841,7 @@ Setup mode automatically disables after the first admin is created.
 Declare the admin in the declaration file, `aouda.json`: a `server.principals` entry named by the email, holding the role `admin`,
 with a password seed read from a file or an environment variable (or `{ "hash": ... }`), never written into the file:
 
+<!-- snippet: skip skip reason="a declaration file for a server that is started with it" -->
 ```json
 { "version": 1, "server": { "principals": { "admin@example.com": { "roles": ["admin"],
     "credentials": { "password": { "env": "AOUDA_ADMIN_PASSWORD" } } } } } }
@@ -1686,6 +1856,7 @@ The old first-admin setting (an email and a password in `appsettings.json` or th
 
 #### Option C: `aouda init`
 
+<!-- snippet: skip skip reason="the same command as the initializer above, with a password variable" -->
 ```bash
 printf '%s' "$PASSWORD" | aouda init \
   --admin-email admin@example.com \
@@ -1701,6 +1872,7 @@ operator (Option B).
 
 After bootstrap, clients sign in to get a JWT:
 
+<!-- snippet: setup bash expect=accessToken -->
 ```bash
 curl -X POST http://localhost:5433/api/auth/signin \
   -H "Content-Type: application/json" \
@@ -1712,6 +1884,7 @@ curl -X POST http://localhost:5433/api/auth/signin \
 
 Response:
 
+<!-- snippet: skip skip reason="the answer to the request above, shown not run" -->
 ```json
 {
   "user": { "id": "...", "email": "admin@example.com" },
@@ -1727,6 +1900,7 @@ The `accessToken` is a JWT valid for 15 minutes. The `refreshToken` is valid for
 
 Include the access token in the `Authorization` header on database requests:
 
+<!-- snippet: skip skip reason="a query with a placeholder token, eyJhbG" -->
 ```bash
 # Query a protected database
 curl http://localhost:5433/api/databases/myapp/query \
@@ -1739,6 +1913,7 @@ curl http://localhost:5433/api/databases/myapp/query \
 
 When the access token expires, use the refresh token to get a new one:
 
+<!-- snippet: skip skip reason="a refresh with a placeholder token" -->
 ```bash
 curl -X POST http://localhost:5433/api/auth/refresh \
   -H "Content-Type: application/json" \
@@ -1749,6 +1924,7 @@ curl -X POST http://localhost:5433/api/auth/refresh \
 
 Revoke the session and invalidate the refresh token:
 
+<!-- snippet: skip skip reason="a sign-out with a placeholder token" -->
 ```bash
 curl -X POST http://localhost:5433/api/auth/signout \
   -H "Authorization: Bearer eyJhbG..."
@@ -1786,6 +1962,7 @@ One credential: a key or a session. [Client integration](../auth/client-integrat
 
 #### .NET Client
 
+<!-- snippet: skip skip reason="a server on port 5000 and a key variable the page does not define" -->
 ```csharp
 using Aouda.Client;
 using Aouda.Client.Auth;
@@ -1803,6 +1980,7 @@ var rows = await client.GetTable("orders").Limit(10).ToListAsync();
 
 #### TypeScript Client
 
+<!-- snippet: skip skip reason="a server on port 5000 and a key variable the page does not define" -->
 ```typescript
 import { createAoudaClient } from "@aouda/client";
 
@@ -1822,6 +2000,7 @@ const rows = await client.query("orders").limit(10).execute();
 
 A service is a principal with a key (`aouda_<id>_<secret>`). Mint a stored key on that principal. The body is `{ "name"?, "expiresAt"? }`. The answer shows the key once. A declared principal uses `aouda keys derive` instead, and the key is the same after a wipe. What the key may do is the principal's statements. `GET /api/auth/whoami` says which principal the caller is.
 
+<!-- snippet: skip skip reason="a principal, ops, and a server on port 5000 that the page does not set up" -->
 ```bash
 curl -s -X POST http://localhost:5000/api/auth/_serverauth/principals/ops/keys \
   -H "Authorization: Bearer $AOUDA_KEY" \
@@ -1829,11 +2008,13 @@ curl -s -X POST http://localhost:5000/api/auth/_serverauth/principals/ops/keys \
   -d '{ "name": "orders-api" }'
 ```
 
+<!-- snippet: skip skip reason="the answer to the request above, shown not run" -->
 ```json
 { "key": "aouda_<id>_<secret>", "id": "aouda_<id>", "principal": "ops", "name": "orders-api" }
 ```
 A service of one application is a principal of that application's auth database, with the statements it needs. For example a key that may read and write every table of `myapp` and read `analytics`, and nothing else:
 
+<!-- snippet: skip skip reason="a server on port 5000 and an auth database the page does not set up" -->
 ```bash
 curl -s -X POST http://localhost:5000/api/auth/auth/principals \
   -H "Authorization: Bearer $AOUDA_KEY" \
@@ -1845,6 +2026,7 @@ curl -s -X POST http://localhost:5000/api/auth/auth/principals/myapp-backend/key
   -H "Authorization: Bearer $AOUDA_KEY" -H "Content-Type: application/json" -d '{}'
 ```
 
+<!-- snippet: skip skip reason="keys of the principals of the block above" -->
 ```bash
 # myapp — allowed
 curl http://localhost:5000/api/databases/myapp/query -H "Authorization: Bearer $MYAPP_KEY" \
@@ -1887,13 +2069,16 @@ The list, including `remedy`, is [whoami and remedy](../auth/whoami.md). `AUTH_T
 A database may be linked to no auth database: market data, a scratch database, data only your services read. It is not an open database. **`_serverauth`
 governs it** (**BL-1464, 0.16.0**):
 
+<!-- snippet: ddl bash expect=scratch -->
 ```bash
 curl -X POST http://localhost:5433/api/databases \
-  -H "Authorization: Bearer $AOUDA_SERVER_KEY" \
+  -H "Authorization: Bearer $AOUDA_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{ "name": "scratch" }'
 ```
 
+<!-- snippet: ddl harness run="curl -sS -X POST $AOUDA_SERVER/api/databases/scratch/tables -H \"Authorization: Bearer $AOUDA_TOKEN\" -H \"Content-Type: application/json\" -d '{\"database\":\"scratch\",\"name\":\"fx_quotes\",\"columns\":[{\"name\":\"key\",\"type\":\"String\",\"primaryKeyOrder\":1},{\"name\":\"value\",\"type\":\"Double\"},{\"name\":\"timestamp\",\"type\":\"Timestamp\"}]}'" expect=fx_quotes -->
+<!-- snippet: ddl file path=cs/Program.cs run="dotnet run --project cs" before='string key = Environment.GetEnvironmentVariable("AOUDA_TOKEN")!;' after='Console.WriteLine("quotes " + (await client.GetTable("fx_quotes").ToListAsync()).Count);' expect="quotes 1" -->
 ```csharp
 using Aouda.Client;
 using Aouda.Client.Auth;
@@ -1905,6 +2090,7 @@ var client = new AoudaClient(new AoudaClientOptions
     Credential = AoudaCredential.Key(key), // a _serverauth principal with statements on scratch
 });
 
+// The table exists: an insert of a dictionary does not create one
 await client.GetTable("fx_quotes").InsertAsync(new Dictionary<string, object?>
 {
     ["key"] = "EURUSD.BID",
@@ -1913,6 +2099,7 @@ await client.GetTable("fx_quotes").InsertAsync(new Dictionary<string, object?>
 });
 ```
 
+<!-- snippet: ddl file path=ts/scratch.ts run="npm run --prefix ts -s ex -- scratch.ts" before='import { createAoudaClient } from "@aouda/client"; const key = process.env.AOUDA_TOKEN!;' after='console.log((await client.query("fx_quotes").execute()).rows.length, "quote");' expect="1 quote" -->
 ```typescript
 const client = createAoudaClient({
   serverUrl: "http://localhost:5433",
@@ -1944,43 +2131,54 @@ data-plane listener.
 
 A single Aouda server can host many databases. Each database is independent — separate storage, separate schema, separate auth configuration.
 
+<!-- snippet: cli bash expect=app_scratch -->
 ```bash
 # Create databases for different purposes
 curl -X POST http://localhost:5433/api/databases \
-  -H "Authorization: Bearer $AOUDA_SERVER_KEY" \
+  -H "Authorization: Bearer $AOUDA_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{ "name": "app_production", "durability": "strict" }'
 
 curl -X POST http://localhost:5433/api/databases \
-  -H "Authorization: Bearer $AOUDA_SERVER_KEY" \
+  -H "Authorization: Bearer $AOUDA_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{ "name": "app_staging", "durability": "strict" }'
 
 curl -X POST http://localhost:5433/api/databases \
-  -H "Authorization: Bearer $AOUDA_SERVER_KEY" \
+  -H "Authorization: Bearer $AOUDA_TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{ "name": "scratch", "durability": "unlogged" }'
+  -d '{ "name": "app_scratch", "durability": "unlogged" }'
 
 # List all databases
-curl -H "Authorization: Bearer $AOUDA_SERVER_KEY" http://localhost:5433/api/databases
+curl -H "Authorization: Bearer $AOUDA_TOKEN" http://localhost:5433/api/databases
 ```
 
-Or declare them in an optional `appsettings.json` for local dev (API-created databases are the usual path in production):
+Or declare them, so that a start creates them. Save this as `aouda.json`:
 
+<!-- snippet: declared harness run="dotnet tool install -g Aouda.Cli" -->
+<!-- snippet: declared file path=aouda.json -->
+<!-- declaration-example -->
 ```json
 {
-  "Aouda": {
-    "DataPath": "./data",
-    "Databases": {
-      "production": { "Durability": "strict" },
-      "staging": { "Durability": "strict" },
-      "scratch": { "Durability": "unlogged" }
-    }
+  "version": 1,
+  "databases": {
+    "production": { "kind": "data", "durability": "strict" },
+    "staging": { "kind": "data", "durability": "strict" },
+    "scratch": { "kind": "data", "durability": "unlogged" }
   }
 }
 ```
 
-See [Server configuration](../guides/server-configuration.md) for when this file applies vs service CLI flags.
+and name the file at start:
+
+<!-- snippet: declared server ready=http://localhost:5433/startup setup=yes -->
+```bash
+aouda start --port 5433 --data-path ./data --declaration ./aouda.json
+```
+<!-- snippet: declared harness run="TOKEN=$(printf '%s' ChangeMeNow! | aouda init --admin-email admin@example.com --admin-password-stdin --server http://localhost:5433 --json | python3 -c 'import sys,json;print(json.load(sys.stdin)[\"accessToken\"])'); curl -s -H \"Authorization: Bearer $TOKEN\" http://localhost:5433/api/databases" expect='"name":"production"' expect='"name":"staging"' expect='"durability":"unlogged"' -->
+
+The section `Aouda:Databases` of `appsettings.json`, which older versions read, is refused: a server that finds it does not start
+([Declare a server in one file](../guides/declaration.md#from-aoudadatabases)).
 
 Databases are stored in separate directories under the data path:
 
@@ -2009,6 +2207,7 @@ Databases are stored in separate directories under the data path:
 
 Each table can have a different storage temperature policy. It is part of the table's `policy` in `aouda.schema.json`:
 
+<!-- snippet: schema file path=policy.schema.json run="aouda databases create --name hotcold && aouda schema apply --file policy.schema.json --database hotcold" expect=Applied -->
 ```json
 {
   "tables": {
@@ -2032,6 +2231,7 @@ There is no time-based setting here: to keep only recent rows, declare [retentio
 
 Control the total memory Aouda uses:
 
+<!-- snippet: skip skip reason="server settings that take effect at the next start" -->
 ```json
 {
   "Aouda": {
@@ -2050,6 +2250,7 @@ When `MaxHotBytes` and `MaxPageCacheBytes` are 0, the engine derives them from t
 
 A limit on the memory a table's hot data may take, 1 GiB here. The body of `PUT /api/databases/myapp/tables/orders/policy`:
 
+<!-- snippet: schema file path=policy-body.json run="curl -fsS -X PUT http://localhost:5433/api/databases/myapp/tables/orders/policy -H \"Authorization: Bearer $AOUDA_TOKEN\" -H \"Content-Type: application/json\" -d @policy-body.json" expect='"ceiling":1073741824' -->
 ```json
 {
   "database": "myapp",
@@ -2067,6 +2268,8 @@ See [Hot and cold](../guides/hot-cold.md) and [Residency per tier](../reference/
 Create lightweight branches for testing or migrations. A new branch holds every row the database had acknowledged when it was
 created, rows still in the write buffer included — an edge table's buffered edges and buffered vectors too — except a `memory` table's (empty in a branch):
 
+<!-- snippet: cli harness run="cd ../ts" -->
+<!-- snippet: cli file path=branches.ts into=ts-client.ts run="npm run -s ex -- branches.ts" after='console.log(branch.name, JSON.stringify(branches).includes("feature-x"), JSON.stringify(await client.branches.list()).includes("feature-x"));' expect="feature-x true false" -->
 ```typescript
 // Create a branch (`from` is its parent; `main` when left out)
 await client.branches.create({ name: "feature-x", from: "main" });
@@ -2153,6 +2356,7 @@ single line of Aouda code runs* — so there is no Aouda error message at all, a
 The install scripts check for it first and print what to run; `aouda doctor` reports the runtime's
 **version**, because by the time it can run, the runtime is present by definition.
 
+<!-- snippet: skip skip reason="installs a service on a production host with sudo; not run on a CI machine" -->
 ```bash
 sudo apt-get install -y aspnetcore-runtime-10.0          # Debian / Ubuntu
 dotnet --list-runtimes | grep Microsoft.AspNetCore.App  # verify
@@ -2200,6 +2404,7 @@ key-only operator in its declaration file needs no admin at all.
 
 *A file, readable only by its owner:*
 
+<!-- snippet: skip skip reason="installs a service on a production host with sudo; not run on a CI machine" -->
 ```bash
 sudo install -m 600 /dev/null /etc/aouda/admin-password
 sudo sh -c 'printf "%s" "$PASSWORD" > /etc/aouda/admin-password'
@@ -2214,6 +2419,7 @@ found and the `chmod 600` to fix it); on Windows, by DACL (naming `icacls` if `E
 
 *Standard input, which touches no filesystem — the right answer in a pipeline or for an agent:*
 
+<!-- snippet: skip skip reason="the same command as the initializer in section 8, with a password variable" -->
 ```bash
 printf '%s' "$PASSWORD" | aouda init \
   --admin-email admin@example.com --admin-password-stdin --server http://localhost:5433
@@ -2226,6 +2432,7 @@ diagnoses from the symptom.
 *A declared first admin, which is the right answer for a service — the server creates the first
 admin itself on its first start* (**BL-1464, 0.16.0**). In the declaration file:
 
+<!-- snippet: skip skip reason="a declaration file for a server that is started with it" -->
 ```json
 { "version": 1, "server": { "principals": { "admin@example.com": { "roles": ["admin"],
     "credentials": { "password": { "file": "/etc/aouda/admin-password" } } } } } }
@@ -2239,6 +2446,7 @@ when the principal is created, with a forced password change at the first sign-i
 
 *Or, first run only, over loopback:*
 
+<!-- snippet: skip skip reason="an alternative to the initializer: a server has one first admin" -->
 ```bash
 curl -X POST http://localhost:5433/api/auth/setup \
   -H "Content-Type: application/json" \
@@ -2251,6 +2459,7 @@ JSON
 
 Mint a stored key on the operator's principal, or derive one (`aouda keys derive`) for a principal the declaration owns. The key is shown once.
 
+<!-- snippet: skip skip reason="a server on port 5000 with a principal the page does not set up" -->
 ```bash
 curl -s -X POST http://localhost:5000/api/auth/_serverauth/principals/ops/keys \
   -H "Authorization: Bearer $AOUDA_KEY" \
@@ -2264,10 +2473,12 @@ Store the returned key in a secret manager immediately. Do not keep it in source
 
 One command, on either platform:
 
+<!-- snippet: skip skip reason="installs a service on a production host with sudo; not run on a CI machine" -->
 ```bash
 sudo aouda service install                 # Linux: writes and starts a systemd unit
 ```
 
+<!-- snippet: skip skip reason="Windows PowerShell, elevated: installs a service" -->
 ```powershell
 aouda service install                      # Windows, elevated: registers with the SCM
 ```
@@ -2284,6 +2495,7 @@ guess; `LimitNOFILE`, because Aouda stores a file per column; and a hardening bl
 
 Day-to-day:
 
+<!-- snippet: skip skip reason="a list of commands for an installed service" -->
 ```bash
 aouda service status | start | stop | uninstall
 aouda status        # running? ready? where? which version? what budget?
@@ -2301,10 +2513,12 @@ The install scripts remain the entry point for CI/CD and scripted deployment, an
 exactly one thing the binary cannot: check for the .NET 10 runtime before running a binary that needs
 it. Everything else they delegate.
 
+<!-- snippet: skip skip reason="Windows PowerShell, elevated: installs a service" -->
 ```powershell
 .\scripts\install-aouda.ps1 -ArtifactDir .\win-x64 --port 5433
 ```
 
+<!-- snippet: skip skip reason="installs a service on a production host with sudo; not run on a CI machine" -->
 ```bash
 sudo ./scripts/install-aouda.sh --artifact-dir ./linux-x64 --port 5433
 ```

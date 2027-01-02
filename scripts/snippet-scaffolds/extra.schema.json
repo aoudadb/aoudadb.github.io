@@ -1,0 +1,9 @@
+{
+  "tables": {
+    "products": { "columns": { "id": { "type": "Int64", "primaryKey": 1 }, "status": { "type": "String" }, "price": { "type": "Double" }, "attempts": { "type": "Int64" } } },
+    "logs": { "columns": { "id": { "type": "Int64", "primaryKey": 1 } } },
+    "auditLog": { "columns": { "id": { "type": "Int64", "primaryKey": 1 }, "createdAt": { "type": "Timestamp" } } },
+    "sessions": { "columns": { "id": { "type": "Int64", "primaryKey": 1 }, "userId": { "type": "Int64" }, "expiresAt": { "type": "Timestamp" } } },
+    "orders": { "columns": { "id": { "type": "Int64", "primaryKey": 1, "autoIncrement": true }, "status": { "type": "String" } } }
+  }
+}

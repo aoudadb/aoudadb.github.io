@@ -253,7 +253,7 @@ needs a restart is in [Reload or restart](../guides/server-configuration.md#relo
 
 Look at the result as the public does. Add one order for each of two tenants as the operator, then run the query with no credential:
 
-<!-- snippet: operate bash expect="rowsInserted":2 expect="data":[[1],["demo"],[30]] -->
+<!-- snippet: operate bash expect='"rowsInserted":2' expect='"data":[[1],["demo"],[30]]' -->
 ```bash
 curl -s -H "Authorization: Bearer $AOUDA_TOKEN" -H "Content-Type: application/json" \
   "$AOUDA_SERVER/api/databases/app/tables/orders/rows" \
@@ -325,7 +325,7 @@ A caller with no credential on the data plane gets no `remedy`. All codes are in
 
 Memory asks for an operator's key (`manage` on `server`), a query's status for `read` on `<db>/table/*`. Reading them changes nothing.
 
-<!-- snippet: operate bash expect="effectiveBytes" expect="current":true -->
+<!-- snippet: operate bash expect='"effectiveBytes"' expect='"current":true' -->
 ```bash
 curl -s -H "Authorization: Bearer $AOUDA_TOKEN" "$AOUDA_SERVER/api/server/memory"
 curl -s -H "Authorization: Bearer $AOUDA_TOKEN" "$AOUDA_SERVER/api/databases/app/materialized-queries/orders_by_tenant"
