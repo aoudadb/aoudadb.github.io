@@ -60,6 +60,12 @@ cd linux-x64
 sha256sum -c SHA256SUMS
 ```
 
+(**Freeze-1, next train**) Every archive also carries the server's licence, `LICENSE` (Business Source License 1.1), and
+`THIRD-PARTY-NOTICES.txt`: one entry for each third-party package the server is published with, with its version, its licence as the
+package states it, its copyright line and the licence text or notice the package itself carries. The file is generated from the
+published output, never written by hand, and `SHA256SUMS` covers both files. The release is not published unless the archives, the
+server image and the `Aouda.Cli` tool packages hold them.
+
 ---
 
 ## Install
