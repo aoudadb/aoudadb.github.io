@@ -1972,6 +1972,12 @@ Any other member is `400 REQUEST_MEMBER_UNKNOWN` at it — `metric` included: th
 - **Stored definitions.** While a named query searches a column, renaming the column, or renaming another column **to** its
   distance's name (or adding a column so named, any case), is refused `409 COLUMN_RENAME_REFERENCED`, naming the query. Dropping the
   column is not refused, as dropping a column a named query's expression names is not: the query then answers `400 COLUMN_NOT_FOUND`.
+  (**Freeze-1, next train**) A schema apply's dry run (`"dryRun": true`) reports such an added column `Failed` with the sentence the apply
+  gives, as it does every refusal that does not depend on the rows; one apply that both renames the query's `distanceAs` and adds the
+  column is refused too (the add meets the stored definition), and the second apply, with the query changed, converges.
+- **Memory.** The `k` rows are held while the query runs, and charged to it (ADR 0076 `D-14`): the columns the query reads from them and the
+  distance, **not** the vector column they were ranked by unless the query selects it. A `select` of `id` and
+  `distance` over `k` = 10,000 of 4,096-dimension vectors holds a few hundred kilobytes, not 164 MB (**Freeze-1, next train**).
 
 Example — the five documents nearest to a query vector, among tenant `acme`'s:
 
