@@ -9,7 +9,7 @@
 # Changing a statement means reading its source again. `python3 scripts/check-compare.py --fetch` reads every source and reports each quote
 # that is gone. When all have been read again, move `read` to that day.
 
-read: "2026-12-31"
+read: "2027-01-02"
 
 products:
   postgresql:
