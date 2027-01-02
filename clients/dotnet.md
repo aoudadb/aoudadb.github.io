@@ -651,6 +651,49 @@ For rows that arrive one at a time, `orders.CreateBatchWriter()` buffers them an
 every 1,000 rows or 20 ms). Its `AddAsync` returns once the row is buffered; a failure surfaces on a later call, on
 `FlushAsync`, or on disposal.
 
+### Upserts (**Freeze-1, next train**) {#upserts}
+
+`UpsertAsync` writes each row by the table's primary key: a row whose key a live row holds **replaces** that row, any other row is
+inserted. It is on `ITableOperations` (a dictionary row, dictionary rows, a typed object, typed objects) and on the typed
+`ITableOperations<T>` (`UpsertAsync(entity)`, `UpsertManyAsync(entities)`), remote and embedded alike, so a cache or a "latest value
+per key" table needs no read before its write:
+
+```csharp
+public sealed class Price
+{
+    [PrimaryKey] public string Symbol { get; set; } = "";
+    public double? Last { get; set; }
+}
+
+await using IAoudaDatabase db = await AoudaEmbedded.OpenDatabaseAsync();   // or an AoudaClient's database: the same calls
+await db.Schema.CreateTableAsync<Price>();                                 // the table "Price", keyed by Symbol
+
+ITableOperations prices = db.GetTable("Price");
+await prices.UpsertAsync(new Dictionary<string, object?> { ["Symbol"] = "ACME", ["Last"] = 10.5 });
+await prices.UpsertAsync(new Dictionary<string, object?> { ["Symbol"] = "ACME", ["Last"] = 10.75 });   // replaces the row
+int written = await prices.UpsertAsync((IEnumerable<Dictionary<string, object?>>)
+[
+    new() { ["Symbol"] = "ACME", ["Last"] = 11.0 },
+    new() { ["Symbol"] = "INIT", ["Last"] = 3.2 },
+]);                                                                        // 2: one replaced, one inserted
+
+await db.GetTable<Price>().UpsertAsync(new Price { Symbol = "INIT", Last = 3.3 });   // typed: replaces INIT
+long rows = await prices.CountAsync();                                     // 2
+```
+
+- **A table without a primary key is refused**, `UPSERT_REQUIRES_PRIMARY_KEY` (an `AoudaRequestException`), and nothing is written. An
+  upsert of such a table was an insert until this train, so two upserts of one key left two rows without an error. Give the table a key,
+  or insert.
+- **A table made from a type takes the type's key**: `CreateTableAsync<T>()`, `EnsureTableAsync<T>()` and a first typed insert read
+  `[PrimaryKey]`, and the embedded database now reads `[AoudaTable]`, `[AoudaColumn]`, `[AoudaNullable]` and `[AoudaCulture]` as the
+  remote client does (it read none of them, so a table it made from a type had **no key**). `EnsureTableAsync<T>()` of an existing table
+  whose key is not the type's throws `AoudaSchemaException` naming both and changes nothing: recreate the table, or declare its key. A type
+  marks one property `[PrimaryKey]`; a composite key is declared with a `CreateTableRequest`.
+- **Remote**, the call is one [write stream](../reference/http-api.md#stream_open) in `upsert` mode, opened, written and closed
+  before it returns; a keyless table is refused at its open. No generated value is written back into a typed object (in process it is).
+- Like an insert, a collection passed as one entity is refused with an `ArgumentException`; pass it as an `IEnumerable<T>`. A
+  `List<Dictionary<…>>` binds the single-entity overload through the interface and is upserted as rows, without the count.
+
 ### Column batches (**Lead S13, 0.6.0**)
 
 When your data is already in columns (read from Parquet or Arrow, a data frame, another database's export), insert it as a

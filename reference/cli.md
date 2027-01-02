@@ -102,6 +102,17 @@ The CLI records the server it started in a state file (`server-state.json` in `-
 
 `aouda reload` asks a running server to re-read its declaration and converge it. Exit `0` nothing to change, `2` applied, `1` refused or partial. The key is `--key-file` or `--key-env`.
 
+A reload that stops part-way ends with the step, the cause's code and message, and what to do (**Freeze-1, next train**; it said "run aouda reload again" every time, and the reason was in the server's log only):
+
+```text
+partial: stopped at schema (app): SCHEMA_CHANGE_REFUSED  Column 'state' not found in 'orders' …
+         the steps before it are applied; reloading again cannot help: fix what it names, then run aouda reload.
+```
+
+It says `run aouda reload again.` only when the server's `failedStep.retry` is `true` (a capacity refusal, a conflict, the deadline), and
+`read the server log first` for `INTERNAL_ERROR`. `--json` prints the server's answer, whose `failedStep` carries `code`, `message` and
+`retry` ([the reload endpoint](http-api.md#post-apiadminreload)).
+
 ## `keys`
 
 Offline. Nothing is stored or sent.

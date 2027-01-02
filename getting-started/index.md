@@ -1233,6 +1233,14 @@ has added looks like.
 
 Anything else throws `NotSupportedException` at inference time, naming the type.
 
+**The attributes are read the same way in process and over the network** (**Freeze-1, next train**): `[AoudaTable]` names the table,
+`[AoudaColumn]` a column, `[AoudaNullable]` makes a column nullable, `[AoudaCulture]` sets the table's culture, `[AoudaIgnore]` leaves a
+property out, and `[PrimaryKey]` makes the column the table's key — one property per type; a composite key is declared with a
+`CreateTableRequest`. The embedded database read none of the first five until this train, so a table it made from a type had no key,
+and an upsert on it added a row instead of replacing one. An upsert of a table without a key is now refused
+(`UPSERT_REQUIRES_PRIMARY_KEY`, [Upserts](../clients/dotnet.md#upserts)). The one difference left: in process, an array or list property is a
+`String` column holding JSON, where the remote client makes the [array column](../guides/array-columns.md) of its type.
+
 A `DateTime` of kind `Local` or `Utc` is written with its offset, and a `DateTime` of kind `Unspecified` (`new DateTime(2026, 3, 1)`) is
 read as UTC; a `Timestamp` is the instant and a `Date` is the calendar day on the value, on every machine. See
 [Timestamp — time zones](../reference/timestamp.md#which-instant-which-day-time-zones-bl-1225-090) (**BL-1225, 0.9.0**).

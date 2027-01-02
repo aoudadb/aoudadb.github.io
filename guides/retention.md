@@ -209,9 +209,9 @@ Four cases worth knowing:
     hand out an id only an expired row's copy held, and a target keyed by the id refused the new copy as a duplicate). An
     auto-increment id is unique for the table's life, whether its row is stored, deleted, expired or copied
     ([Schema](schema.md#scenario-5-enable-autoincrement-on-an-existing-integer-column)).
-- **An upsert into a table with no primary key** is an insert, so its rows below the horizon are left out by the insert's rule above:
-  its tees copy them and its routes land them, and `expiredRows` counts them (**BL-1070, next train**; before, the upsert left them
-  out first and the copies were lost). The upsert-specific case in the first bullet applies only to a table with a key.
+- **An upsert into a table with no primary key** is refused, `UPSERT_REQUIRES_PRIMARY_KEY`, before its rows are looked at: nothing is
+  written, copied, landed or counted (**Freeze-1, next train**; it was an insert, whose rows below the horizon were left out by the
+  insert's rule above and copied by its tees, BL-1070). Insert into such a table; the upsert case in the first bullet is a keyed table's.
 
 ### How the rows leave: whole segments
 
