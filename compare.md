@@ -9,8 +9,8 @@ description: "How Aouda differs from PostgreSQL with Redis, Supabase, Firebase, 
 {{ story.kind }} This page says where it differs from the products it is usually weighed against, and when one of them is the better choice.
 
 **How to read it.** Everything about another product comes from its own documentation, read on **{{ c.read }}**, and each statement links its page.
-"Not found" means we looked there and did not find it, not that it cannot be done. Nothing on this page was measured, so it says nothing
-about speed or price. Products change: check the linked page before you decide. What Aouda claims, and where each claim stops, is on the
+"Not found" means we looked there and did not find it, not that it cannot be done. The statements on this page are read, not measured, so it
+says nothing about speed or price; what we did measure, against some of these products, is on the [benchmarks page](benchmarks.md), losses included. Products change: check the linked page before you decide. What Aouda claims, and where each claim stops, is on the
 [first page](index.md#what-aouda-claims-and-where-each-claim-stops).
 
 **On this page:** [Choose something else if](#choose-something-else-if) · [Choose Aouda if](#choose-aouda-if){% for g in c.groups %} · [{{ g.title }}](#{{ g.id }}){% endfor %}
@@ -51,7 +51,7 @@ about speed or price. Products change: check the linked page before you decide. 
 {% endfor %}
 ## What this page does not compare
 
-- **Speed, latency, memory use and price.** A fair number needs the same data, the same guarantees and the same machine on both sides.
+- **Speed, latency, memory use and price.** A fair number needs the same data, the same guarantees and the same machine on both sides. The [benchmarks page](benchmarks.md) has the ones we measured, with their methods; it is not a measurement of every product here, and this page has none.
 - **Hosted editions.** We did not run or test any hosted service. Where a product has a hosted and a self-hosted form, the cell says which one it means if they differ.
 - **How well each product works in practice.** We read documentation; we did not test the statements in it.
 

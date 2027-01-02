@@ -12,25 +12,25 @@ description: "The application database an AI agent can build on and run without 
 
 > **Early access.** {{ p.early_access.status }} {% if site.early_access_contact and site.early_access_contact != "" %}{{ p.early_access.ask }} {% if site.early_access_contact contains "@" %}[{{ site.early_access_contact }}](mailto:{{ site.early_access_contact }}){% else %}<{{ site.early_access_contact }}>{% endif %}.{% else %}{{ p.early_access.no_contact }}{% endif %}
 
-[Quick start](#install-and-run-in-60-seconds) · [Build an app](guides/build-apps.md) · [Compare](compare.md) · [Where to start](#where-to-start) · for AI agents: [llms.txt]({{ "/llms.txt" | relative_url }})
+[Quick start](#install-and-run-in-60-seconds) · [Build an app](guides/build-apps.md) · [Compare](compare.md) · [Benchmarks](benchmarks.md) · [Where to start](#where-to-start) · for AI agents: [llms.txt]({{ "/llms.txt" | relative_url }})
 
 ---
 
 ## What Aouda claims, and where each claim stops
 
-{% for c in p.claims %}
+{% for c in p.claims %}{% unless c.held %}
 ### {{ c.area }}
 {: #{{ c.id }} }
 
 {{ c.claim }}
 {% for n in c.numbers %}{% if n.value %}
-**{{ n.value }} {{ n.unit }}** {{ n.label }} ({{ n.version }}).
+**{{ n.value }} {{ n.unit }}** {{ n.label }} ({{ n.version }}). {{ n.alongside }}
 {% endif %}{% endfor %}
 **Limit.** {{ c.limit }}
 
 **Read:** {% for e in c.evidence %}[{{ e.text }}]({{ e.url | relative_url }}){% unless forloop.last %} · {% endunless %}{% endfor %}
 
-{% endfor %}
+{% endunless %}{% endfor %}
 **Not today.**
 
 {% for l in p.not_today %}- {{ l }}
@@ -54,7 +54,7 @@ The installer prints how to put `~/.dotnet/tools` on your `PATH` if it is not th
 
 <!-- snippet: quickstart server ready=http://localhost:5433/ready -->
 ```bash
-ASPNETCORE_ENVIRONMENT=Development aouda start --port 5433 --data-dir ./data --dev-admin
+ASPNETCORE_ENVIRONMENT=Development aouda start --port 5433 --data-path ./data --dev-admin
 ```
 
 It prints one line on standard output and keeps running:

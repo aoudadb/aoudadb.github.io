@@ -415,14 +415,14 @@ The same holds in the embedded engine and for `ClientColumnarResult.ToObjects<T>
 For simple scripts or AI agent scenarios where async isn't needed:
 
 ```csharp
-using IAoudaDatabase db = AoudaEmbedded.OpenDatabase();
+IAoudaDatabase db = AoudaEmbedded.OpenDatabase();
 
 // Synchronous — blocks the calling thread
-db.GetTable("cache").InsertAsync(new Dictionary<string, object?>
-{
-    ["key"] = "session:abc",
-    ["value"] = "data"
-}).GetAwaiter().GetResult();
+db.GetTable<Reading>().InsertAsync(new Reading(1, "boiler", 71.5)).GetAwaiter().GetResult();
+
+db.DisposeAsync().AsTask().GetAwaiter().GetResult();
+
+public sealed record Reading(long Id, string Sensor, double Value);
 ```
 
 ### Environment Variable Configuration
@@ -470,8 +470,46 @@ var recent = await db.QueryAsync(Query.From("sensors")
 |--------|------|---------|----------------|-------------|
 | `DataPath` | `string?` | `null` | `null` (ephemeral); any valid filesystem path | Directory for data files. `null` = ephemeral (temp dir, auto-deleted). |
 | `Durability` | `string` | `"strict"` | `"strict"`, `"os"`, `"unlogged"`, `"memory"` | (**Lead S26, 0.6.0**) The database's durability level: `strict` writes the WAL through to disk before a write is visible (survives a power loss), `os` writes it to the operating system (survives a process crash), `unlogged` has no WAL (kept whole by a clean close; after any other stop it keeps its flushed rows, or is emptied if it was being changed — (**Lead S26c, 0.6.0**)), `memory` has no WAL and no data files. Also set by config `Aouda:Durability`. It replaces `EnableWal`: setting `EnableWal` (in code or as `Aouda:EnableWal`) makes the open throw, naming `Durability`. See [Write Path Durability](../guides/write-durability.md#durability-levels-lead-s26-060). |
-| `MemoryBudget` | `long?` | `null` | `null` (no limit); any non-negative `long` (bytes) | Maximum memory in bytes. `null` = no limit. |
-| `TreatMissingAsEmpty` | `bool` | `true` | `true`, `false` | When `true`, querying a non-existent table returns empty results instead of an error. Useful for cache-style usage. |
+| `MemoryBudget` | `long?` | `null` | `null` (the engine's default of 2 GiB, not the container's limit and not "no limit"); any non-negative `long` (bytes) | The memory budget in bytes. **It is advisory in process**: the engine counts against it and spills to stay near it, and it does not keep the process under it. See [Sizing](../guides/sizing.md#query-memory). |
+| `TreatMissingAsEmpty` | `bool` | `true` | `true`, `false` | When `true`, querying a non-existent table returns empty results instead of an error. |
+
+### Upsert in process
+
+To overwrite one row a key in process, use the engine's `UpsertRowsAsync`, not `UpdateAsync`: on 0.20.1 an update of a recently written row
+walks the rows held in memory, and it is slow when many are. `ITableOperations` has no upsert of its own, and `OpenWriteStreamAsync` throws
+`NotSupportedException` in process. The engine is reached through `AoudaEmbedded.CreateAsync`; the `IAoudaDatabase` that `OpenDatabaseAsync`
+returns does not expose it.
+
+```csharp
+using Aouda.Abstractions;
+using Aouda.Embedded;
+using Aouda.Protocol.Schema;
+
+await using var host = await AoudaEmbedded.CreateAsync("./data");   // an EmbeddedDatabase: it has the Engine
+IAoudaDatabase db = new EmbeddedAoudaDatabase(host);                // the same database, with the usual API
+
+await db.Schema.CreateTableAsync(new CreateTableRequest
+{
+    Name = "sessions",
+    Columns =
+    [
+        new CreateColumnRequest { Name = "UserId", Type = "Int64", PrimaryKeyOrder = 1 },
+        new CreateColumnRequest { Name = "Page", Type = "String" },
+    ],
+});
+
+await host.Engine.UpsertRowsAsync("sessions", [new Dictionary<string, object?> { ["UserId"] = 1L, ["Page"] = "home" }]);
+await host.Engine.UpsertRowsAsync("sessions", [new Dictionary<string, object?> { ["UserId"] = 1L, ["Page"] = "cart" }]);
+
+List<Session> sessions = await db.GetTable<Session>("sessions").ToListAsync();
+Console.WriteLine($"{sessions.Count} {sessions[0].Page}");          // 1 cart
+
+public sealed record Session(long UserId, string Page);
+```
+
+Declare the key as above. On 0.20.1 a table that the embedded engine creates from a type has **no primary key**, even with `[PrimaryKey]` on the
+property, and an upsert into a table without a key inserts a second row and gives no error. An upsert also keeps the table's rows in
+memory, so use it for a bounded set of keys ([what it costs](../guides/named-queries.md)).
 
 **Integration tests that need Application Auth** (OIDC discovery, JWT validation, real signup/signin against the HTTP API) cannot use embedded mode alone, because Application Auth requires the Aouda HTTP server. For those tests, use the **`Aouda.Testing`** package to start an in-process server from `dotnet test` — see [Getting-Started-Testing.md](testing.md).
 
@@ -1196,7 +1234,7 @@ await db.GetTable<Event>().InsertAsync(new Event { ... });
 
 | Attribute | Meaning |
 |---|---|
-| `[PrimaryKey]` | This column is the primary key (uniqueness, fast lookup). |
+| `[PrimaryKey]` | This column is the primary key (uniqueness). On 0.20.1 the embedded engine ignores it when it creates a table from a type ([declare the key](#upsert-in-process)). |
 | `[AutoIncrement]` | The server assigns the value on insert (auto-incrementing integer). |
 
 Use both together for the common surrogate-key pattern. You can have a primary key without auto-increment (e.g. a `Guid` you supply), or an auto-incrementing column that is not the primary key.

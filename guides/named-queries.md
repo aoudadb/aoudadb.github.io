@@ -907,10 +907,13 @@ An `ifParam` makes a conjunct of the `where` optional, exactly as in a query ([o
 > heartbeat working correctly, and one that *only* ever inserts is a key that is not matching.
 >
 > **What `upsert` costs.** Matching by key means the target is kept resident as a mutable keyed
-> tier, so lookups stay O(1) and an updated key never seals into a hot copy the write path would
-> have to tombstone. That is the right trade for a **bounded** keyspace — one row per user, per
+> tier, so an updated key never seals into a hot copy the write path would have to tombstone.
+> That is the right trade for a **bounded** keyspace — one row per user, per
 > device, per session — and the wrong one for an unbounded stream of new keys, which should stay
-> `insert`. The same mechanism backs the upsert write-stream
+> `insert`. **On 0.20.1 it does not make a keyed read constant-time:** a read by the whole primary
+> key walks the rows still in the write buffer, so its time grows with them, and a plain update of a
+> recently written row, or a delete, walks the rows in memory. Both are known and being mended
+> ([benchmarks](../benchmarks.md#keyed)). The same mechanism backs the upsert write-stream
 > ([HTTP API `stream_open`](../reference/http-api/websocket.md#stream_open)).
 >
 > **Apply-time checks.** `upsert` on a table with no primary key is refused at schema apply —

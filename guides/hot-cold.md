@@ -97,7 +97,7 @@ If you do nothing beyond default server config:
     - `PromoteForQueryAsync` — cold → immutable columnar hot (query path)
     - `PromoteForUpdateAsync` — cold → mutable keyed tier (update/cache path), with two-phase dissolution for crash safety. Phase 2 retires the cold segment only after a flush has written the rows that promotion loaded. A promotion that lands after the flush has frozen waits for a later flush. The cold segment remains the crash copy until then. A clean shutdown lists the segment as dissolving only when the snapshot contains those rows (**BL-1198, 0.9.0**).
 - **Hot-first flush** (P30): Flush produces only an immutable hot segment (`.hot` file). Cold segments come exclusively from the demotion path. Prior to P30 this invariant was violated.
-- **Mutable keyed tier** (P30): `MutableKeyedStore` provides in-place upsert by PK. Dead-row reclamation via lazy tombstone compaction. Bounded memory at keyspace size. Serves `LatestPerKey` and cache/UPSERT workloads.
+- **Mutable keyed tier** (P30): `MutableKeyedStore` provides in-place upsert by PK. Dead-row reclamation via lazy tombstone compaction. Bounded memory at keyspace size. Serves `LatestPerKey` and one-row-a-key (upsert) workloads.
 - **Representation selector** (P30): `RepresentationSelector` routes incoming write streams by: intent hint (`Mutable` policy) → mutation rate (rolling writes/s) → segment size (below seal floor) → defaults to immutable hot.
 - **Hot segment merge** (P30): `HotSegmentMergeWorker` coalesces small immutable hot segments and compacts mutable-tier tombstones.
 - **Deleted rows** (**Horizon, 0.5.0**): a hot or cold segment with no live row is retired whole by its coalescer's next pass
@@ -155,7 +155,7 @@ From ADR intent and follow-up planning, not shipped as end-to-end behavior:
 | `memory` durability level enforcement (writes nothing) | Yes | No | No | P30 S2, `DefaultPageStoreRouter.cs`, storage tests | Fully enforced end-to-end — no `.hot`, `.col`, `.hra`, or WAL written. `MemoryOnly` before **Lead S26, 0.6.0** |
 | `strict` / `os` / `unlogged` durability enforcement | Yes | No | No | P30 S2, `DefaultPageStoreRouter.cs`, Lead S26 | Persists per representation; old bypass removed. `unlogged` writes no WAL (**Lead S26, 0.6.0**; `DiskBacked` before) |
 | Hot-first flush invariant | Yes | No | No | P30 S1, `HraCompactor.cs`, flush tests | Flush produces only immutable hot segment; cold segments come from demotion only |
-| Mutable keyed tier (`MutableKeyedStore`) | Yes | No | No | P30 S3, `MutableKeyedStore.cs` | In-place upsert by PK; O(1) point lookup; dead-row reclamation |
+| Mutable keyed tier (`MutableKeyedStore`) | Yes | No | No | P30 S3, `MutableKeyedStore.cs` | In-place upsert by PK; dead-row reclamation. A point read by the whole key is **not** constant-time on 0.20.1: it walks the write buffer |
 | Representation selector | Yes | No | No | P30 S4, `RepresentationSelector.cs` | Routes by intent → mutation rate → size |
 | Hot segment merge worker | Yes | No | No | P30 S5, `HotSegmentMergeWorker.cs` | Coalesces small hot segments; compacts tombstones |
 | Segment temperature persistence (`Hot`/`Cold`) | Yes | No | No | P3 Task reports, `Policies.cs`, `HotColdMetadataTests` | Preserved through restart semantics |
@@ -174,7 +174,7 @@ From ADR intent and follow-up planning, not shipped as end-to-end behavior:
 **Two orthogonal axes (P30 / ADR 0034):**
 
 - **Temperature axis** — controls data representation:
-  - Mutable keyed tier: in-place upsert by PK; serves cache and UPSERT workloads
+  - Mutable keyed tier: in-place upsert by PK; serves one-row-a-key workloads
   - Immutable hot tier: append-optimised columnar; serves read-heavy workloads
   - Cold tier: encoded/compressed on disk; demoted from hot
 - **Durability axis** — controls persistence (**Lead S26, 0.6.0**: one level per table, inherited from the database unless the table names its own; see [Write Path Durability](write-durability.md#durability-levels-lead-s26-060)):
@@ -187,7 +187,7 @@ From ADR intent and follow-up planning, not shipped as end-to-end behavior:
 - `StorageTemperaturePolicy`: Table-level intent for the temperature axis. Values: `Auto`, `HotOnly`, `ColdPreferred`, `Mutable` (P30).
 - `DurabilityLevel` (**Lead S26, 0.6.0**; replaces `DataDurabilityMode`): Values `Strict`, `Os`, `Unlogged`, `Memory`. A table names `Strict`, `Unlogged` or `Memory` in `TableDurabilityOptions.Level`, or inherits the database's; a change to or from `Memory` after creation is refused.
 - `SegmentTemperature`: Actual per-segment state (`Hot`, `Cold`) used by execution and maintenance.
-- `MutableKeyedStore`: In-place upsert by PK. Dead-row reclamation via tombstone compaction. Serves `LatestPerKey` and cache workloads.
+- `MutableKeyedStore`: In-place upsert by PK. Dead-row reclamation via tombstone compaction. Serves `LatestPerKey` and one-row-a-key (upsert) workloads.
 - `RepresentationSelector`: Routes incoming write streams to the appropriate tier based on intent → mutation rate → segment size.
 
 **Hot-first flush invariant (P30):**

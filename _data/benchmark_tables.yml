@@ -1,0 +1,222 @@
+# Generated from the benchmark scoreboard of the engine repository (tools/bench/public/site_tables.py). Do not edit by hand:
+# benchmarks.md shows each table as it is here, and a change of a number is a change of the scoreboard first.
+
+tables:
+  - id: presets
+    row: "method"
+    heading: "2. The guarantees, side by side"
+    header: ["Aouda's level", "Survives a process crash", "Survives a power loss", "System", "Setting", "Match", "What still differs"]
+    rows:
+      - ["**`strict`** (the default)", "yes", "yes", "ClickHouse", "`fsync_after_insert=1`, `fsync_part_directory=1` on every table; `async_insert=0`", "[same](https://clickhouse.com/docs/reference/settings/merge-tree-settings/fsync)", "Rows can be read before they are on the disk (`group_fsync_before_insert_finish`, its default since 26.11); a merged part is not fsynced (its inputs are kept for a while instead)."]
+      - ["**`strict`** (the default)", "yes", "yes", "QuestDB", "`cairo.commit.mode=adaptive`, `cairo.adaptive.commit.group.window=0`", "[same](https://questdb.com/docs/concepts/durability/)", "WAL tables only. The log is flushed at each commit and the table files at save points: cheaper than `sync`, and what its docs recommend for this promise."]
+      - ["**`strict`** (the default)", "yes", "yes", "DuckDB *", "`fsync_mode=STANDARD` (its default)", "[same](https://duckdb.org/docs/2.0/configuration/overview)", "In process: no request crosses a connection, and the client's CPU is in its number."]
+      - ["**`strict`** (the default)", "yes", "yes", "PostgreSQL *", "`fsync=on`, `synchronous_commit=on`, `full_page_writes=on` (its defaults)", "[same](https://www.postgresql.org/docs/17/runtime-config-wal.html)", "—"]
+      - ["**`strict`** (the default)", "yes", "yes", "Valkey", "`appendonly yes`, `appendfsync always`", "[same](https://valkey.io/topics/persistence/)", "One fsync covers the commands that arrived together, before their replies: Aouda's group commit does the same."]
+      - ["**`os`**", "yes", "no", "ClickHouse *", "defaults for fsync (off); `async_insert=0`", "[same](https://clickhouse.com/docs/reference/settings/merge-tree-settings/fsync)", "`async_insert` is on by default since 26.2, so a synchronous insert is asked for by name. After a power loss any recent part can be missing or damaged; Aouda keeps a prefix of what it acknowledged."]
+      - ["**`os`**", "yes", "no", "QuestDB *", "`cairo.commit.mode=nosync` (its default)", "[same](https://questdb.com/docs/concepts/durability/)", "After a power loss table files can be left damaged; Aouda keeps a prefix of what it acknowledged."]
+      - ["**`os`**", "yes", "no", "DuckDB", "`fsync_mode=NONE`", "[same](https://duckdb.org/docs/2.0/configuration/overview)", "In process: no request crosses a connection, and the client's CPU is in its number. New in 2.0. Its docs warn that a power loss may corrupt the database file; Aouda keeps a prefix of what it acknowledged."]
+      - ["**`os`**", "yes", "no", "PostgreSQL", "`synchronous_commit=off`", "[weaker](https://www.postgresql.org/docs/17/runtime-config-wal.html)", "No exact match. A crash of the server can lose the last commits too (at most three times `wal_writer_delay`, 0.6 s by default), which Aouda's `os` does not. `fsync=off` keeps those and can corrupt the cluster on a power loss; its docs prefer this one."]
+      - ["**`os`**", "yes", "no", "Valkey", "`appendonly yes`, `appendfsync no`", "[same](https://valkey.io/topics/persistence/)", "Valkey's usual AOF setting is `everysec` (up to about a second lost on a power loss); Aouda has no such level."]
+  - id: versions
+    row: "method"
+    heading: "3. The versions"
+    header: ["System", "Version", "Released", "Image or package", "Licence"]
+    rows:
+      - ["ClickHouse", "26.12.12.6", "2026-12-30", "`clickhouse/clickhouse-server:26.12.12.6@sha256:95ef599cb1e06fafe62a40e8f409e466b701b4cc65d141cbb4d5ade22e57b73b`", "[Apache-2.0](https://github.com/ClickHouse/ClickHouse/blob/v26.12.12.6-stable/LICENSE)"]
+      - ["QuestDB", "10.4.0", "2026-12-18", "`questdb/questdb:10.4.0@sha256:0f76204aadafb6ce23a82807a272f219ad56a5685e78d6dbca71ef7478e85d00`", "[Apache-2.0](https://github.com/questdb/questdb/blob/10.4.0/LICENSE.txt)"]
+      - ["DuckDB", "2.0.1", "2026-11-20", "`duckdb==2.0.1`", "[MIT](https://github.com/duckdb/duckdb/blob/v2.0.1/LICENSE)"]
+      - ["PostgreSQL", "17.12", "2026-11-12", "`postgres:17.12@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57`", "[PostgreSQL](https://www.postgresql.org/about/licence/)"]
+      - ["Valkey", "9.2.2", "2026-12-09", "`valkey/valkey:9.2.2@sha256:4f4df4329a2987d49cc51196136f523cbba2f8bd331cca23a7d85ca058e2d28d`", "[BSD-3-Clause](https://github.com/valkey-io/valkey/blob/9.2.2/COPYING)"]
+  - id: machine
+    row: "method"
+    heading: "4. The machine"
+    header: ["", ""]
+    rows:
+      - ["CPU", "Intel Xeon Silver 4110 @ 2.10 GHz, 1 socket: 8 cores, 16 logical CPUs; L3 11 MiB; AVX2, AVX-512 (F, BW, VL)"]
+      - ["Virtual machine", "yes, on Hyper-V"]
+      - ["Memory", "60.7 GiB; swap 4.0 GiB"]
+      - ["Transparent huge pages", "`madvise`, defrag `madvise`"]
+      - ["Disk", "a 200 GB virtual disk; ext4 (`rw,relatime`) on LVM. **The physical disk's model is not visible to the virtual machine.**"]
+      - ["Docker", "29.1.3, cgroup v2, overlayfs"]
+      - [".NET SDK, Python", "10.0.116, 3.14.4"]
+  - id: mp-1
+    row: "MP-1"
+    heading: "MP-1: three large queries and a one-group COUNT(DISTINCT), then 48 clients at once"
+    header: ["System", "4 GiB: answered", "of the 48 clients, refused", "peak memory¹", "8 GiB: answered", "of the 48 clients, refused", "peak memory¹"]
+    rows:
+      - ["Aouda server", "**27** of 52", "**27, 15, 24**", "2,222 MiB", "**44** of 52", "**25, 0, 7**", "2,863 MiB"]
+      - ["Aouda embedded", "**51** of 52", "0, 0, 0", "2,462 MiB", "**51** of 52", "0, 0, 0", "2,388 MiB"]
+      - ["DuckDB", "**52** of 52", "0, 0, 0", "2,751 MiB", "**52** of 52", "0, 0, 0", "5,156 MiB"]
+      - ["PostgreSQL", "**52** of 52", "0, 0, 0", "2,020 MiB", "**52** of 52", "0, 0, 0", "3,082 MiB"]
+  - id: mp-2
+    row: "MP-2"
+    heading: "MP-2: incidents only Aouda was given"
+    header: ["System", "Container", "Answered", "Refused", "Peak memory¹", "Nearest to the limit in force"]
+    rows:
+      - ["Aouda server", "4 GiB", "**116** (112–120)", "**6**", "1,769 MiB", "61 % (54–63)"]
+      - ["Aouda embedded", "4 GiB", "**117** (114–126)", "**6**", "1,823 MiB", "85 % (82–89)"]
+      - ["Aouda server", "8 GiB", "**115** (115–117)", "**6**", "2,215 MiB", "32 % (29–46)"]
+      - ["Aouda embedded", "8 GiB", "**128** (122–138)", "**6**", "1,779 MiB", "43 % (41–46)"]
+  - id: mp-3
+    row: "MP-3"
+    heading: "MP-3: 5,000,000 keys of 1,024 characters into 4 GiB"
+    header: ["System", "Keys held", "Keys never acknowledged", "Acknowledged keys lost, of those read back", "Were writes taken again?", "Peak memory¹"]
+    rows:
+      - ["Aouda server", "**3,905,000** (3,905,000–4,097,000)", "1,095,000", "**0**", "**no, in 3 of 3**", "1,166 MiB"]
+      - ["PostgreSQL", "**5,000,000**", "0", "**0**", "it never stopped taking them", "1,094 MiB"]
+      - ["Valkey (`maxmemory` 3 GiB, `noeviction`)", "**2,426,791** (2,426,781–2,426,802)", "2,573,209", "**0**", "no: it is full", "3,112 MiB"]
+  - id: ls-sentences
+    row: "LS"
+    heading: "Columnar, like for like"
+    header: ["The sentence", "What it needed", "What we found"]
+    rows:
+      - ["\"columnar performance\", without a number", "at most twice the best system's time, or its CPU, in `LS-1` and `LS-2`, warm and cold", "**fails**: 2.3 to 2.4 times at 100 million rows, 7.7 to 12.9 times at a million"]
+      - ["\"faster than S\", \"less CPU than S\"", "our slowest run beats its best run", "DuckDB and ClickHouse: **never** in loading and reading back. QuestDB, in this order of rows: less CPU at both sizes, faster only at 100 million. **Neither at 100 million in time order** (one run); a million in time order was not tried"]
+      - ["\"a repeated aggregate over 10 million rows answers in *X* ms\"", "per question", "about 3 ms from statistics, over the whole table and without a filter; 320 to 505 ms when rows must be grouped, which all three others do faster"]
+  - id: ls-2
+    row: "LS-2"
+    heading: "LS-2: 100,000,000 trades in 1,120 commits, then three reads (strict)"
+    header: ["", "Aouda", "DuckDB", "ClickHouse", "QuestDB"]
+    rows:
+      - ["**load and the three reads, warm, s**", "129 (127–134)", "57.1 (56.1–57.5)", "75.1 (65.4–75.2)", "136 (136–141)"]
+      - ["the same, cold, s", "133 (129–137)", "57.7 (56.6–57.7)", "73.4 (65.6–73.5)", "143 (140–147)"]
+      - ["**CPU, warm**, s per million rows", "2.41 (2.39–2.50)", "1.02 (1.01–1.03)", "1.74 (1.54–1.75)", "2.90 (2.82–2.90)"]
+      - ["CPU, cold, s per million rows", "2.49 (2.46–2.57)", "1.03 (1.02–1.03)", "1.58 (1.47–1.59)", "2.87 (2.86–2.88)"]
+      - ["load, s", "109 (106–113)", "51.4 (50.6–51.7)", "62.1 (54.9–62.1)", "123 (123–129)"]
+      - ["load, CPU-s per million rows", "1.96 (1.93–2.05)", "0.82 (0.81–0.83)", "1.30 (1.22–1.31)", "2.57 (2.51–2.62)"]
+      - ["group by, warm, ms", "5,326 (5,154–5,559)", "1,897 (1,888–1,941)", "3,222 (1,919–3,370)", "2,107 (1,274–2,898)"]
+      - ["export, warm, ms", "7,842 (7,840–8,376)", "3,363 (3,264–3,508)", "8,134 (7,112–8,139)", "10,049 (9,781–10,434)"]
+      - ["select, warm, ms", "7,701 (7,171–7,914)", "362 (356–369)", "1,548 (1,453–1,616)", "359 (348–390)"]
+      - ["group by, cold, ms", "8,386 (8,223–8,886)", "2,729 (2,691–2,822)", "2,398 (2,056–2,412)", "6,195 (5,844–7,642)"]
+      - ["export, cold, ms", "8,078 (8,025–8,106)", "3,003 (2,894–3,042)", "7,744 (7,603–7,783)", "11,518 (11,080–11,744)"]
+      - ["select, cold, ms", "7,530 (6,800–7,543)", "354 (351–359)", "1,195 (968–1,229)", "255 (243–269)"]
+  - id: ls-1-strict
+    row: "LS-1"
+    heading: "LS-1: the same at 1,000,000 trades in 15 commits"
+    header: ["", "Aouda", "DuckDB", "ClickHouse", "QuestDB"]
+    rows:
+      - ["**load and the three reads, warm, s**", "4.47 (4.23–4.55)", "0.57 (0.53–0.65)", "0.77 (0.74–0.81)", "3.46 (3.35–4.29)"]
+      - ["the same, cold, s", "4.50 (4.47–4.59)", "0.59 (0.55–0.68)", "0.83 (0.79–0.89)", "3.70 (3.43–4.95)"]
+      - ["**CPU, warm**, s per million rows", "12.6 (10.7–13.0)", "0.98 (0.88–1.00)", "1.37 (1.15–1.42)", "16.7 (16.7–19.0)"]
+      - ["CPU, cold, s per million rows", "8.21 (8.16–8.40)", "0.85 (0.81–0.88)", "0.96 (0.94–1.08)", "12.7 (12.2–17.1)"]
+      - ["load, s", "3.66 (3.50–3.73)", "0.48 (0.45–0.57)", "0.62 (0.58–0.66)", "2.35 (2.32–3.30)"]
+      - ["load, CPU-s per million rows", "6.89 (6.86–6.94)", "0.56 (0.49–0.57)", "0.59 (0.58–0.68)", "8.86 (8.82–11.9)"]
+      - ["group by, warm, ms", "353 (322–363)", "26.9 (26.3–28.2)", "35.5 (30.4–41.6)", "584 (521–608)"]
+      - ["export, warm, ms", "323 (274–340)", "50.3 (46.8–50.6)", "94.1 (92.1–94.5)", "439 (382–491)"]
+      - ["select, warm, ms", "127 (127–136)", "6.28 (6.19–7.41)", "20.4 (20.2–24.6)", "37.7 (32.3–41.7)"]
+      - ["group by, cold, ms", "500 (474–567)", "45.6 (42.9–49.5)", "99.0 (96.2–104)", "699 (463–733)"]
+      - ["export, cold, ms", "228 (208–256)", "54.0 (49.5–57.1)", "88.8 (85.2–109)", "630 (564–874)"]
+      - ["select, cold, ms", "150 (136–155)", "6.75 (5.66–6.80)", "23.1 (22.9–25.3)", "51.6 (44.6–57.5)"]
+  - id: ls-1-os
+    row: "LS-1"
+    heading: "LS-1: the same at 1,000,000 trades in 15 commits"
+    header: ["", "Aouda", "DuckDB", "ClickHouse", "QuestDB"]
+    rows:
+      - ["**load and the three reads, warm, s**", "4.17 (4.15–4.36)", "0.49 (0.48–0.55)", "0.48 (0.47–0.53)", "3.17 (3.01–3.83)"]
+      - ["the same, cold, s", "4.38 (4.20–4.41)", "0.51 (0.50–0.56)", "0.55 (0.54–0.60)", "3.22 (3.21–3.93)"]
+      - ["**CPU, warm**, s per million rows", "12.5 (10.2–13.0)", "0.97 (0.93–1.07)", "1.12 (1.06–1.18)", "15.4 (13.9–17.6)"]
+      - ["CPU, cold, s per million rows", "7.84 (7.57–8.23)", "0.83 (0.79–0.90)", "0.90 (0.86–0.95)", "11.8 (11.7–14.0)"]
+      - ["load, s", "3.46 (3.34–3.60)", "0.41 (0.40–0.46)", "0.32 (0.31–0.37)", "2.01 (1.92–2.78)"]
+      - ["load, CPU-s per million rows", "6.54 (6.30–7.02)", "0.55 (0.52–0.62)", "0.50 (0.49–0.58)", "7.78 (7.36–10.2)"]
+      - ["group by, warm, ms", "322 (321–339)", "27.2 (26.3–28.6)", "44.5 (44.4–45.3)", "528 (502–568)"]
+      - ["export, warm, ms", "311 (264–350)", "52.1 (50.5–52.5)", "93.4 (89.9–98.0)", "561 (486–563)"]
+      - ["select, warm, ms", "128 (125–131)", "6.69 (6.11–7.47)", "21.1 (21.0–21.9)", "30.5 (25.7–40.3)"]
+      - ["group by, cold, ms", "485 (467–538)", "40.6 (37.1–40.8)", "102 (97.7–104)", "602 (557–706)"]
+      - ["export, cold, ms", "232 (211–233)", "52.5 (51.2–57.6)", "106 (105–109)", "561 (525–579)"]
+      - ["select, cold, ms", "150 (135–153)", "6.49 (6.25–6.60)", "22.4 (21.0–27.2)", "36.4 (28.0–53.5)"]
+  - id: fi-1
+    row: "FI-1"
+    heading: "FI-1: the first impression (1,000,000 trades, strict)"
+    header: ["", "Aouda, image", "Aouda, process", "DuckDB", "ClickHouse", "QuestDB"]
+    rows:
+      - ["**the whole window, s**", "10.2 (9.83–10.5)", "9.81 (9.81–10.5)", "0.95 (0.95–0.97)", "3.13 (3.03–3.18)", "9.17 (9.01–9.36)"]
+      - ["its CPU, s", "15.8 (15.2–16.4)", "16.5 (16.3–16.8)", "1.57 (1.56–1.59)", "2.64 (2.61–2.80)", "26.3 (26.0–27.6)"]
+      - ["start, s", "4.12 (3.97–4.25)", "3.72 (3.54–3.88)", "0.40 (0.40–0.41)", "2.40 (2.33–2.42)", "5.46 (5.39–5.53)"]
+      - ["load, s", "4.19 (3.99–4.28)", "4.29 (4.12–4.29)", "0.47 (0.46–0.47)", "0.58 (0.56–0.59)", "2.42 (2.39–2.59)"]
+      - ["group by, s", "0.36 (0.35–0.38)", "0.38 (0.37–0.38)", "0.027 (0.026–0.028)", "0.033 (0.032–0.038)", "0.54 (0.53–0.63)"]
+      - ["export, s", "0.32 (0.30–0.34)", "0.35 (0.32–0.37)", "0.052 (0.051–0.055)", "0.086 (0.078–0.096)", "0.51 (0.47–0.51)"]
+      - ["select, s", "0.16 (0.15–0.20)", "0.17 (0.16–0.17)", "0.006", "0.021 (0.021–0.022)", "0.042 (0.031–0.043)"]
+      - ["restart to the first answer, s", "3.77 (3.66–4.15)", "3.69 (3.69–3.87)", "0.42 (0.42–0.47)", "1.50 (1.45–1.52)", "5.40 (5.24–5.75)"]
+      - ["the same, page cache dropped, s", "4.56 (4.17–4.76)", "4.32 (4.18–4.34)", "0.73 (0.71–0.80)", "2.68 (2.63–2.75)", "6.13 (5.61–6.15)"]
+  - id: rd-1
+    row: "RD-1"
+    heading: "RD-1: one client asks the same question again and again (10,000,000 trades and 10,000,000 searches, strict)"
+    header: ["", "Aouda server", "Aouda embedded", "DuckDB", "ClickHouse", "QuestDB"]
+    rows:
+      - ["`total`, p50, ms", "2.78 (2.57–3.09)", "5.59 (4.77–5.61)", "19.5 (19.2–20.2)", "2.96 (2.94–3.14)", "14.2 (14.2–15.3)"]
+      - ["`by-day`, p50, ms", "323 (321–326)", "324 (311–328)", "198 (198–201)", "186 (186–189)", "82.8 (82.6–84.6)"]
+      - ["`distinct`, p50, ms", "505 (496–510)", "481 (442–483)", "143 (137–143)", "166 (157–169)", "296 (285–336)"]
+      - ["`earliest`, p50, ms", "10.0 (9.49–10.8)", "7.31 (6.95–7.76)", "43.7 (40.8–45.0)", "9.37 (9.33–9.79)", "7.56 (6.76–7.98)"]
+      - ["`top`, p50, ms", "495 (440–507)", "480 (467–481)", "173 (165–178)", "237 (235–240)", "329 (316–335)"]
+      - ["`total`, CPU, ms", "5.40 (5.20–7.00)", "15.9 (13.1–16.1)", "73.5 (72.3–75.8)", "4.45 (4.29–4.62)", "59.3 (58.1–60.2)"]
+      - ["`by-day`, CPU, ms", "1,282 (1,273–1,295)", "1,289 (1,221–1,305)", "777 (774–782)", "782 (782–809)", "344 (330–346)"]
+      - ["`distinct`, CPU, ms", "1,569 (1,527–1,597)", "1,445 (1,366–1,447)", "558 (535–561)", "647 (616–659)", "1,204 (1,165–1,367)"]
+      - ["`earliest`, CPU, ms", "18.4 (17.2–21.2)", "13.7 (12.8–14.8)", "175 (166–181)", "27.0 (26.6–28.3)", "29.1 (27.3–32.2)"]
+      - ["`top`, CPU, ms", "1,583 (1,451–1,650)", "1,484 (1,483–1,497)", "677 (638–700)", "929 (918–932)", "1,302 (1,254–1,305)"]
+      - ["`total`, cold, ms", "445 (443–452)", "1,819 (1,815–1,873)", "143 (139–144)", "20.9 (19.7–26.8)", "372 (369–397)"]
+      - ["`by-day`, cold, ms", "1,301 (1,214–1,340)", "3,068 (3,056–3,390)", "347 (344–698)", "290 (279–308)", "1,017 (951–1,045)"]
+      - ["`distinct`, cold, ms", "1,965 (1,835–2,796)", "2,129 (2,090–2,275)", "278 (270–571)", "199 (190–209)", "4,359 (3,157–5,086)"]
+      - ["`earliest`, cold, ms", "726 (718–732)", "1,230 (1,157–2,282)", "266 (206–279)", "198 (197–216)", "492 (484–1,300)"]
+      - ["`top`, cold, ms", "2,071 (1,997–2,351)", "2,546 (2,462–2,622)", "311 (308–318)", "272 (261–274)", "3,044 (2,479–5,296)"]
+  - id: ls-settings
+    row: "LS"
+    heading: "How each system was set, and where that is not its vendor's advice"
+    header: ["System", "What its documentation says", "What the row does"]
+    rows:
+      - ["DuckDB", "[1 to 4 GB of memory a thread](https://duckdb.org/docs/2.0/guides/performance/environment); answers streamed as Arrow", "4 threads, 48.5 GiB (its default, 80 % of the machine); streamed. One `INSERT` from a Parquet file a commit"]
+      - ["ClickHouse", "[`Native` is the most efficient format for inserts; rows sorted by the key save it a sort](https://clickhouse.com/docs/best-practices/selecting-an-insert-strategy)", "`Native`, made before the clock, in the files' order; key `(Ticker, Source, DateTime)`, `LowCardinality` names; 4 threads, no memory limit. Its export is sent uncompressed, which is faster on one machine than its default (LZ4). Its query condition cache is on, as by default; the query cache is off, as by default"]
+      - ["QuestDB", "[rows in the order of time](https://questdb.com/docs/ingestion/ilp/overview/); columns through its client's `dataframe()` and `query()`", "the client as advised; price as `DOUBLE`, as in its examples; 4 workers, a Java heap of 2 to 4 GB. **Not as advised in `LS-1`, `LS-2` and `FI-1`: the rows come ticker by ticker.** In `RD-1` they are loaded in the order of time"]
+      - ["Aouda", "[Server GC for a program that holds the engine](https://aoudadb.github.io/guides/sizing/)", "the server as released; 8 GiB in `LS-1`, `LS-2` and `FI-1`, its default of 40 % of the machine in `RD-1`; embedded with Server GC and 8 GiB"]
+  - id: lr-2
+    row: "LR-2"
+    heading: "LR-2: a live leaderboard, kept in six ways (every system at strict; Aouda's result at currency: current)"
+    header: ["System", "How it is kept (Aouda's `currency` levels)", "Inserts shown", "Updates and deletes shown", "Players wrong at the end", "Insert, sent to shown", "Update or delete, sent to shown"]
+    rows:
+      - ["Aouda, a materialized query", "`current`", "100 %", "**100 %**", "**0**", "22 / 40 (39–44)", "**243** (238–247) / 446 (425–529)"]
+      - ["ClickHouse, an incremental view", "`current`, weaker", "100 %", "**0 %**", "**30,545**", "47 / 80 (77–82)", "never"]
+      - ["ClickHouse, the same with cancel rows", "by the application", "100 %", "100 %", "0", "47 / 83 (73–322)", "47 / 80 (68–470)"]
+      - ["ClickHouse, a view refreshed every second", "like `rebuild`", "100 %", "100 %", "0", "723 (638–808) / 1,141 (1,122–1,162)", "552 (514–588) / 906 (872–933)"]
+      - ["PostgreSQL, a view refreshed every second", "like `rebuild`", "100 %", "100 %", "0", "1,384 (1,328–1,403) / 1,814 (1,702–1,841)", "1,229 (1,159–1,282) / 1,651 (1,536–1,813)"]
+      - ["PostgreSQL, a summary table kept by triggers", "by the application", "100 %", "100 %", "0", "**13** / 23 (23–26)", "**15** / 26"]
+  - id: lr-2-sent
+    row: "LR-2"
+    heading: "LR-2: a live leaderboard, kept in six ways (every system at strict; Aouda's result at currency: current)"
+    header: ["System", "Acknowledged to shown, p50 / p99, ms", "Commits taken, of 10 a second", "Insert p50, ms", "Update p50, ms", "Delete p50, ms", "Top ten p50, ms", "Server CPU, cores"]
+    rows:
+      - ["Aouda, a materialized query", "11.4 (11.3–12.7) / 32 (31–35)", "**8.6** (8.3–8.8)", "4.9", "**268** (265–271)", "**285** (279–288)", "3.5", "1.31"]
+      - ["ClickHouse, an incremental view", "0 / 8.4 (8.4–9.2), inserts only", "10", "53 (48–53)", "33", "98 (95–101)", "14", "2.15"]
+      - ["ClickHouse, the same with cancel rows", "0 / 9.0 (8.4–9.2)", "10", "51 (48–52)", "50 (47–52)", "53 (48–53)", "14", "1.96"]
+      - ["ClickHouse, a view refreshed every second", "583 (534–653) / 1,083 (1,073–1,111)", "10", "26", "33", "93 (90–96)", "7.5", "2.00"]
+      - ["PostgreSQL, a view refreshed every second", "1,301 (1,273–1,336) / 1,804 (1,778–1,822)", "10", "2.5", "3.1 (2.8–3.4)", "2.4 (2.2–3.0)", "0.50", "1.53"]
+      - ["PostgreSQL, a summary table kept by triggers", "5.4 (5.3–5.5) / 11", "10", "6.7 (5.5–8.2)", "8.6 (7.0–10.8)", "8.3 (6.6–9.4)", "0.63", "**0.11**"]
+  - id: lr-2-settings
+    row: "LR-2"
+    heading: "LR-2: a live leaderboard, kept in six ways (every system at strict; Aouda's result at currency: current)"
+    header: ["What the row does", "What the documentation says", "Tried instead"]
+    rows:
+      - ["ClickHouse: `UPDATE` with the table's block columns on", "for \"frequent, small UPDATEs (up to ~10% of table)\" ([updating data](https://clickhouse.com/docs/updating-data/overview)); beta ([update](https://clickhouse.com/docs/sql-reference/statements/update))", "—"]
+      - ["ClickHouse: `DELETE FROM` as it ships, a mutation", "`lightweight_delete_mode` can make it a lightweight update ([setting](https://clickhouse.com/docs/reference/settings/session-settings/lightweight)); no advice on which to use", "with it, a delete took 48 ms instead of 93 to 98, and an update 45 to 49 instead of 33. The incremental view was as wrong; the refreshed one no fresher"]
+      - ["ClickHouse: sums and counts in an `AggregatingMergeTree` of `SimpleAggregateFunction(sum)`", "its guide uses a `SummingMergeTree` for them ([incremental views](https://clickhouse.com/docs/materialized-view/incremental-materialized-view)): the same sums", "—"]
+      - ["PostgreSQL: `REFRESH … CONCURRENTLY`", "the plain form \"will tend to use fewer resources and complete more quickly\" when many rows change, but can block readers ([refresh](https://www.postgresql.org/docs/17/sql-refreshmaterializedview.html))", "the plain form: 912 ms for an insert and 1,112 for a change at p50, 0.4 to 0.5 and 0.1 s sooner; the top ten's p99 went from 2 ms to 546"]
+      - ["PostgreSQL: statement-level triggers with transition tables", "its summary-table example uses row triggers; transition tables \"can be significantly faster\" ([triggers](https://www.postgresql.org/docs/17/plpgsql-trigger.html), 41.6 and 41.7)", "—"]
+  - id: lr-3
+    row: "LR-3"
+    heading: "LR-3: the same changes, pushed to two subscribers (Aouda only, at strict, currency: current)"
+    header: ["Subscriber", "Commits that arrived", "Players wrong at the end", "Insert, sent to pushed", "Update or delete, sent to pushed", "Any commit, acknowledged to pushed"]
+    rows:
+      - ["the whole leaderboard, 50,000 players", "**100 %**", "**0**", "**10.9** (10.7–10.9) / 22 (21–25)", "**216** (215–216) / 426 (403–431)", "4.4 (4.3–4.4) / 12.8 (12.0–13.7)"]
+      - ["three players of it", "**100 %**", "not compared", "9.9 (9.9–10.0) / 21 (20–23)", "215 (215–216) / 426 (404–431)", "3.7 / 11.6 (11.0–12.8)"]
+  - id: lr-1
+    row: "LR-1"
+    heading: "LR-1: twelve results over 50,000,000 quotes (Aouda only, at strict)"
+    header: ["All twelve current, from the first refresh", "Compared with a second, whole refresh", "Differ", "Push p50, ms", "Push p99, ms", "Rows wrong at the subscriber"]
+    rows:
+      - ["**133 s** (131–137)", "8 of 12", "**0**", "14 (14–19)", "152 (147–444)", "**0**"]
+  - id: tenants
+    row: "tenants"
+    heading: "Who sees what: a test, not a measurement"
+    header: ["Server", "Outcome"]
+    rows:
+      - ["0.20.1", "**passed**, all 23 checks, three runs of three. The longest, with other changes and 1,500 commits: 540 rebuilds, and about 20,000 messages with no row, old value or key of the other tenant"]
+      - ["0.20.1, the row conditions left out", "failed, as it must: the test sees a leak"]
+      - ["0.20.0", "failed: both tenants' subscriptions of the result were cut off (`PERMISSION_REVOKED`) by a rebuild, the defect that 0.20.1 fixed. Nothing of the other tenant's was sent"]

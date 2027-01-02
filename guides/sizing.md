@@ -672,8 +672,8 @@ enforcement needs either a container memory limit or `Aouda:Memory:MaxTotalRamBy
 boot's sample — `min(0.40 × total, 0.70 × available)` — **every boot logs one warning** saying so and naming both remedies,
 and nothing is remembered across boots: a restart while a neighbour is busy can derive a smaller budget. That is the honest
 consequence of running without a grant, and the warning is there so it is not a hidden one. An over-committed host stays a
-refusal inside Aouda rather than a kernel OOM kill. `Advisory` enforcement (embedded, `aouda dev`) enforces nothing and does
-not warn.
+refusal inside Aouda rather than a kernel OOM kill. `Advisory` enforcement (embedded, `aouda dev`) does not hold the process under
+the budget and does not warn; what cannot be held or spilled is still refused ([a query's memory](#query-memory)).
 
 (**BL-784, 0.3.0**) **A runtime shrink checks the live heap first.** A shrink is refused when its heap limit would put
 the live heap above 85 % of it, and a shrink that cannot drain within 10 minutes is rejected and the budget restored. Before,
@@ -918,6 +918,30 @@ up to 4 GiB.
 
 The upward crossings, the refuse episode and a resize are Warnings; "Back under" is Information. A refusal used to be
 visible only in the HTTP answer. (The figures above are illustrative.)
+
+### When writes are refused and do not come back {#when-writes-are-refused-and-do-not-come-back}
+
+**On 0.20.1 a long, steady insert can end a database's writes for good.** Normally `503 WAL_CAPACITY_EXCEEDED` is a pause: checkpoints and
+retention free the log and the `Retry-After` says when to come back. Under a steady insert from several writers the log can fill and not
+be pruned, and the writes do not come back when the load stops. Reads go on. Whether a load meets it depends on its timing and on the free
+disk: the cap is a tenth of the free disk at open and at most 4 GiB, so it comes sooner with less than 40 GiB free. In the measurements on the
+[benchmarks page](../benchmarks.md#memory-under-pressure) 5,000,000 keys of 1 KiB from 4 clients ended writes after about 4 GB in all three runs.
+
+**A restart makes it worse, not better.** A database whose log is at the refuse line does not open again: the server quarantines it, **reads
+included** (`503 DATABASE_QUARANTINED`), and the command the message names, `unquarantine`, is refused while the log is still full. No backup
+can be taken of a database that is not open (`409 BACKUP_DATABASE_NOT_OPEN`).
+
+What to do, in this order:
+
+1. **Stop the writers, and do not restart the server yet.** Waiting, a flush and a checkpoint did not bring the writes back in our tries.
+2. **Take a full backup first** (`aouda backup create --full`, [Backup](backup.md)). A backup taken before the restart and restored after it
+   had every acknowledged key, and writes worked again (one try, under a 2 GiB cap).
+3. **If the server has already restarted**, free disk, so that a tenth of the free space is clearly more than the log, then run
+   `aouda databases unquarantine`. It worked in two of two tries under a 2 GiB cap. It **cannot help a log that filled at the 4 GiB
+   maximum**, because the cap does not grow past it: restore a backup then.
+
+None of this was tried at the 4 GiB maximum, and a fix is not released: this text holds for 0.20.1, and says from which version it
+changes once a release carries the fix.
 
 ### The bulk-load store: what `bulk-wal` keeps on disk {#bulk-wal}
 
@@ -1419,8 +1443,30 @@ each row's string counted as if it were its own, came to more than the read may 
 state alone passes the most one request may hold on an idle server, so the same query is refused the same way on any retry;
 `503 MEMORY_BUDGET_EXCEEDED` with `Retry-After` when other work holds the memory and a retry can succeed. A client that honours
 `Retry-After` retries the second and fixes the first (a narrower `where`, a smaller `limit`, fewer `group.by` keys, or more memory).
-The embedded engine's `Advisory` enforcement refuses nothing: it charges and counts every stage, and a join still spills at the
-point a step would have been refused.
+
+**On 0.20.1 the first code can be wrong for a moment after a load.** A group-by can be refused `400 STATEMENT_TOO_LARGE`, "retrying cannot
+succeed", although it could spill, and be answered a few seconds later: on 16 CPUs 8 of 12 fresh servers refused it right after a load of
+500,000 rows and none of 8 did 30 seconds after it. Of the 8 that refused, 6 refused the second try as well and all answered the third.
+Treat `STATEMENT_TOO_LARGE` as final, with one exception: a group-by refused soon after a load is worth asking again, a few seconds apart,
+until about 30 seconds after the load. A refusal after that is final.
+
+**The pool that large reads share.** What reads may hold at once is one pool, the transient pool `T15`: 4 % of the database's share of the
+governed budget, and at least 4 MB ([Defaults](defaults-reference.md)). A database's share is its `memoryWeight` over the sum of the weights
+of the databases the server has open (`1` unless you set it, [Declared databases](declared-databases.md)), cut at `maxMemoryShareBytes` if set.
+In the 4 GiB and 8 GiB containers we measured, with default settings, the pool was about 34 MB and 68 MB. One large query can take all of
+it. Another large query then waits for its turn, up to 30 s, and is refused `503 MEMORY_BUDGET_EXCEEDED` with a `Retry-After` while most
+of the server's memory is free: a burst of many large queries meets this first, and up to 27 of 48 clients were refused so
+([benchmarks](../benchmarks.md#memory-under-pressure)). Raising a database's `memoryWeight` raises its share, and its pool with it,
+and takes the same from the other open databases' shares; with no other database open it changes nothing. That was read in the code and
+not tried against the burst.
+
+**The embedded engine refuses some things too.** Its `Advisory` enforcement does not hold the process under the budget and refuses no
+write or read for it: it charges and counts every stage, and a join, a group or a distinct still spills at the point a step would have
+been refused. What cannot be spilled or written is still refused, by a typed exception that derives from `EngineRefusalException`: a stage
+whose state does not fit the pool, such as a one-group `countDistinct` over millions of distinct values, throws
+`PageAllocationRefusedException`; a spill that finds the disk full throws `DiskFullException`. Catch them by type. The budget is not a
+ceiling on the process either: it took its 2 GiB default and went past it in our tests, and a kernel limit below what the process holds
+kills it.
 
 ## What happens when the GC heap gets tight
 

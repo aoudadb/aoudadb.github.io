@@ -23,7 +23,7 @@ dotnet tool install -g Aouda.Cli
 
 <!-- snippet: agent server ready=http://localhost:5433/ready -->
 ```bash
-ASPNETCORE_ENVIRONMENT=Development aouda start --port 5433 --data-dir ./data --dev-admin
+ASPNETCORE_ENVIRONMENT=Development aouda start --port 5433 --data-path ./data --dev-admin
 ```
 
 The server stays in the foreground, so run it as a background process and keep its standard output. It prints **one line** there and never to a log:
@@ -160,7 +160,7 @@ Data already held as columns inserts and bulk-loads as a `ColumnBatch` (`ColumnB
 then `InsertAsync(batch)` or `client.BulkLoadAsync(table, batches)`), without a dictionary per row (**Lead S13, 0.6.0**). See
 [.NET client](../clients/dotnet.md).
 
-`aouda start --help` lists the flags and does not start a server. For a throwaway probe that must not collide with an existing server, use unused ports, a `--data-dir` under the OS temp folder and its own `--state-dir`, then `aouda stop --force`: the full recipe and the schema and data-plane traps are in [Local CLI testing (agents)](local-cli-testing.md).
+`aouda start --help` lists the flags and does not start a server. For a throwaway probe that must not collide with an existing server, use unused ports, a `--data-path` under the OS temp folder and its own `--state-dir`, then `aouda stop --force`: the full recipe and the schema and data-plane traps are in [Local CLI testing (agents)](local-cli-testing.md).
 
 ---
 

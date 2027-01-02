@@ -28,7 +28,7 @@ Start it on ports nobody uses, with a data directory and a state directory of it
 
 <!-- snippet: probe server ready=http://127.0.0.1:26133/ready -->
 ```bash
-ASPNETCORE_ENVIRONMENT=Development aouda start --port 26133 --bind 127.0.0.1 --data-plane-bind 127.0.0.1:26134 --data-dir ./probe-data --state-dir ./probe-state --dev-admin
+ASPNETCORE_ENVIRONMENT=Development aouda start --port 26133 --bind 127.0.0.1 --data-plane-bind 127.0.0.1:26134 --data-path ./probe-data --state-dir ./probe-state --dev-admin
 ```
 
 Run it as a background process and keep its standard output: `--dev-admin` prints one line there, `AOUDA-DEV-ADMIN email=… password=… key=aouda_…`,
@@ -120,5 +120,5 @@ Aouda__Listeners__DataPlane__CorsOrigins=https://app.example.com
 
 - [Quick start for AI agents](quick-start.md) — minimal connect / insert path
 - [How to build apps](../guides/build-apps.md#rules-for-ai-agents) — hard rules once a server exists
-- [Server configuration](../guides/server-configuration.md) — ports, data-dir, env naming
+- [Server configuration](../guides/server-configuration.md) — ports, data path, env naming
 - [HTTP API](../reference/http-api.md) — wire truth for apply / named-query execute

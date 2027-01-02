@@ -54,15 +54,30 @@ class DataTests(unittest.TestCase):
         self.assertEqual(["claim memory: the id is used twice"], self.check(data))
 
     def test_a_number_with_everything_behind_it_is_fine_zero_included(self):
-        self.assertEqual([], self.check(with_number(value=0, unit="kills", version="1.0.0", runs=3, scoreboard="M-1")))
+        self.assertEqual([], self.check(with_number(value=0, unit="kills", version="1.0.0", runs=3, scoreboard="M-1", alongside="The others too.")))
 
     def test_a_value_with_no_scoreboard_row_or_too_few_runs_is_reported(self):
         self.assertEqual(["number kills: a value with no `scoreboard`"],
-                         self.check(with_number(value=0, unit="kills", version="1.0.0", runs=3)))
+                         self.check(with_number(value=0, unit="kills", version="1.0.0", runs=3, alongside="A.")))
         self.assertEqual(["number kills: a value from 1 runs; at least 3"],
-                         self.check(with_number(value=0, unit="kills", version="1.0.0", runs=1, scoreboard="M-1")))
+                         self.check(with_number(value=0, unit="kills", version="1.0.0", runs=1, scoreboard="M-1", alongside="A.")))
         self.assertEqual(["number kills: a value from no stated runs; at least 3"],
-                         self.check(with_number(value=0, unit="kills", version="1.0.0", scoreboard="M-1")))
+                         self.check(with_number(value=0, unit="kills", version="1.0.0", scoreboard="M-1", alongside="A.")))
+
+    def test_a_value_with_nothing_alongside_it_is_reported(self):
+        self.assertEqual(["number kills: a value with no `alongside`"],
+                         self.check(with_number(value=0, unit="kills", version="1.0.0", runs=3, scoreboard="M-1")))
+        self.assertEqual(["number kills: a value with no `alongside`"],
+                         self.check(with_number(value=0, unit="kills", version="1.0.0", runs=3, scoreboard="M-1", alongside=" ")))
+
+    def test_a_held_claim_says_why(self):
+        data = copy.deepcopy(DATA)
+        data["claims"][0]["held"] = True
+        self.assertEqual(["claim memory: held, with no `held_reason`"], self.check(data))
+        data["claims"][0]["held_reason"] = "Not measured again yet."
+        self.assertEqual([], self.check(data))
+        data["claims"][0]["held"] = "yes"
+        self.assertEqual(["claim memory: `held` is true or absent"], self.check(data))
 
     def test_the_config_description_must_be_the_files(self):
         self.assertEqual(["_config.yml: `description` is not positioning.yml's"], self.check(DATA, dict(CONFIG, description="Another.")))
@@ -107,6 +122,29 @@ class SiteTests(unittest.TestCase):
         self.write("llms.txt", LLMS)
         self.write("index.html", INDEX.replace("Not when embedded.", ""))
         self.assertEqual(["index.html: claim memory's limit is not positioning.yml's"], self.check())
+
+    def test_a_value_is_on_both_pages_with_what_stands_alongside_it(self):
+        data = with_number(value=0, unit="kills", version="1.0.0", runs=3, scoreboard="M-1", label="kernel kills", alongside="The others too.")
+        line = "0 kills kernel kills (1.0.0). The others too."
+        self.write("index.html", INDEX + f"<p><strong>0 kills</strong> kernel kills (1.0.0). The others too.</p>")
+        self.write("llms.txt", LLMS.replace("It holds a ceiling.", f"It holds a ceiling. {line}"))
+        self.assertEqual([], self.check(data))
+        self.write("llms.txt", LLMS.replace("It holds a ceiling.", "It holds a ceiling. 0 kills kernel kills (1.0.0)."))
+        self.assertEqual(["llms.txt: number kills's value and what stands alongside it is not positioning.yml's"], self.check(data))
+        self.write("index.html", INDEX)
+        self.assertEqual(["index.html: number kills's value and what stands alongside it is not positioning.yml's",
+                          "llms.txt: number kills's value and what stands alongside it is not positioning.yml's"], self.check(data))
+
+    def test_a_held_claim_is_on_no_page_and_the_others_still_are(self):
+        data = copy.deepcopy(DATA)
+        data["claims"].append({"id": "cache", "area": "Cache", "claim": "It stands in for a cache.", "limit": "Only embedded.",
+                               "held": True, "held_reason": "Not measured again yet.", "evidence": [{"text": "sizing", "url": "/guides/sizing/#ceiling"}]})
+        self.assertEqual([], self.check(data))
+        self.write("index.html", INDEX + "<p>It stands in for a cache.</p>")
+        self.assertEqual(["index.html: claim cache is held and its text is on the page"], self.check(data))
+        self.write("index.html", INDEX)
+        self.write("llms.txt", LLMS + "- Only embedded.\n")
+        self.assertEqual(["llms.txt: claim cache is held and its text is on the page"], self.check(data))
 
     def test_a_dropped_not_today_or_licence_or_mcp_line_is_reported(self):
         self.write("llms.txt", LLMS.replace("L. M. Early. No SQL.", "Early."))

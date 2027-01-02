@@ -173,7 +173,7 @@ aouda plan --declaration aouda.json
 
 <!-- snippet: app server ready=http://localhost:5433/ready -->
 ```bash
-ASPNETCORE_ENVIRONMENT=Development aouda start --declaration aouda.json --port 5433 --data-dir ./data --dev-admin
+ASPNETCORE_ENVIRONMENT=Development aouda start --declaration aouda.json --port 5433 --data-path ./data --dev-admin
 ```
 
 The server prints one line, `AOUDA-DEV-ADMIN email=… password=… key=aouda_…`, and keeps running. At this start it created the `auth` and `tasks` databases, linked them, applied `aouda.schema.json` to `tasks` and granted the signup statements. In a second terminal, in the same directory, give the CLI the server and the key:
