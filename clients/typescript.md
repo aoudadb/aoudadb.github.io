@@ -3343,10 +3343,11 @@ database drop — and `client.jobs.get(jobId)` reads one that belongs to it.
 [API Extractor](https://api-extractor.com/) report of the package's built declarations: every export, with its signature. `npm run ci`
 builds the package and fails when its surface differs from the checked-in report, so an export is added, changed or removed only in a commit
 that shows it (`npm run api:update` rewrites the report; a reviewer reads the diff). What the report lists is what
-[1.x keeps](compatibility.md#sdk-apis-configuration-the-cli-and-mcp); a declaration the report marks `@internal` is not. Seven public signatures
-name a type the package does not export — the constructor parameters of classes the client builds for you (`Transport`, `AuthHandler`,
-`StreamingTransport`, `NamedArtifactWarningSink`, `SourceRest`, `NearestPart`) and the helper type of `fx` (`Decorated`) — and are marked in
-the report: do not construct those classes yourself. The `aouda` command the package installs (`generate`, `schema seed`) is a command-line
+[1.x keeps](compatibility.md#sdk-apis-configuration-the-cli-and-mcp); a declaration the report marks `@internal` is not. The constructors of the classes the client builds for you
+(`TablesApi`, `SchemaApi`, `AuthClient`, the admin and access APIs, `SourceBuilder`, …) are `@internal`: use the instance the client gives you
+(`client.tables`, `source(...)`, `nearest(...)`), never `new`. The package's own helpers that no application calls (the address-space lookup
+behind `localNetworkFetch`, the consistency-token comparison, the API-key classifier, the server's frame limits and maintenance bounds) are
+not exported. The command the package's `bin` installs (`npx @aouda/client generate …`, `npx @aouda/client schema …`) is a command-line
 surface, not part of the report.
 
 **An error code this release does not know is read by its HTTP status.** A later 1.x server may add a code. The SDK's typed errors cover the
@@ -3363,7 +3364,8 @@ unchanged:
 | any other | `AoudaApiError` |
 
 So `catch (e) { if (e instanceof AoudaNotFoundError) … }` keeps working when a later server names a new not-found code. The `.NET` SDK reads
-the same statuses the same way.
+such a code by its status too, in its own exception types (it has no conflict or server class: a `409` is its
+`AoudaRequestException`, a `500` its base `AoudaException`; it has classes for `421` and `504` that this SDK has not).
 
 **One `MfaFactor`.** `client.auth.listFactors()`, a sign-in's `mfaFactors` and `client.access.authDatabase(name).principals.mfa(principal).list()` all return
 `MfaFactor` (`id`, `type`, `maskedPhone`, `status`, `createdAt`), as `Aouda.Client.Access.MfaFactor` does in .NET. `PrincipalMfaFactor` is gone.
