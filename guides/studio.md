@@ -544,7 +544,7 @@ restore, retention or prune. The server's own point-in-time restore is available
 | Restore onto a new server | Static help, no control: the server does not restore into another directory over HTTP. Start a fresh server with the same archive destination and restore the set from this page, or restore offline with `aouda backup restore <set id> --from <destination> --to <empty data dir>`. S3 credentials are the server's configuration and are never shown; see [Restore to a new host](restore-to-a-new-host.md) |
 | Errors | Every backup error is shown with its code, its message and the server's `remedy` text; a **Retry** button for `409 BACKUP_IN_PROGRESS` and for a timed-out call that is safe to repeat |
 
-Studio's AI tools and the MCP `aouda_backup_restore` tool restore an **exact** backup only; point-in-time restore, retention and prune are
+Studio's AI tools restore an **exact** backup only; point-in-time restore, retention and prune are
 operator acts and are not offered to an agent. After a restore Studio discards its data clients' consistency tokens: a token from before
 the restore is ahead of the rewound node, and every read carrying it would answer `409 TOKEN_UNSATISFIED` until it is discarded.
 
