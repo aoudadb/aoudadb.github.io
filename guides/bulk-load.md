@@ -6,15 +6,6 @@ parent: "Guides"
 
 # Aouda Functionality: Bulk Load
 
-Document status: Complete
-Primary owner: Engineering
-Last updated: 2026-12-08
-
-Coverage phases: P20, BL (Post20-S1, Post20-S3), P31, P46
-Primary task folders: `docs/tasks/P20/`, `docs/tasks/BL-COMPLETION.md`, `docs/tasks/P31/`, `docs/tasks/P46/`
-Primary ADRs: `docs/decisions/0030-bulk-load-replication.md`, `docs/decisions/0036-bulk-load-mq-refresh.md`
-Related functionality docs: `docs/dev/Functionality-Write-Path-Durability.md`, `docs/dev/Functionality-Replication-And-Clustering.md`, `docs/dev/Functionality-Server-And-Multi-Database.md`, `docs/dev/Functionality-TypeScript-Client.md`, `docs/dev/Functionality-Studio.md`, `docs/dev/Functionality-Graph-And-Vector.md`
-
 ---
 
 ## Start Here
@@ -26,7 +17,6 @@ If your question is "How do I bulk load data safely with commit semantics?", sta
 
 If your question is "What is implemented vs incomplete?", jump to:
 - `2.4` (availability status)
-- `2.5` (phase coverage matrix)
 - `2.6` (capability coverage matrix)
 
 If your question is "How replication behaves for bulk load?", jump to:
@@ -41,7 +31,6 @@ If your question is "How replication behaves for bulk load?", jump to:
 | API/CLI and protocol coverage | `2.11` |
 | Operational checks and recovery | `2.13` |
 | Troubleshooting by symptom | `2.14` |
-| Verification/test evidence | `2.15`, `2.16` |
 | Known gaps and backlog links | `2.18` |
 
 ---
@@ -73,22 +62,7 @@ Scope boundaries:
 | App developer (.NET) | `2.11` `.NET` surface + `2.12` Scenario 1 |
 | App developer (HTTP/non-.NET) | `2.11` HTTP protocol + `2.12` Scenario 2 |
 | Operator/SRE | `2.10` config + `2.13` observability + `2.14` troubleshooting |
-| Replication maintainer | `2.8.1` path B + `2.16` replication tests |
 | CLI user | `2.11` CLI + `2.12` Scenario 3 |
-
-**Source map**
-
-| Source type | Evidence |
-|---|---|
-| Primary completion source | `docs/tasks/P20-COMPLETION.md` (`3.3`, `5`) |
-| ADR authority | `docs/decisions/0030-bulk-load-replication.md` |
-| Cross-phase closure source | `docs/tasks/BL-COMPLETION.md` (Post20-S1, Post20-S3) |
-| Engine/storage implementation | `src/Aouda.Engine.Api/AoudaEngine.BulkLoad.cs`, `src/Aouda.Engine.Storage/BulkLoad/` |
-| Replication replay/apply | `src/Aouda.Engine.Replication/Replay/`, `src/Aouda.Engine.Replication/Checkpoint/` |
-| HTTP protocol/server behavior | `src/Aouda.Server/Controllers/BulkLoadController.cs`, `src/Aouda.Server/Services/BulkLoadSessionRegistry.cs` |
-| .NET client surface | `src/Aouda.Client/AoudaClient.cs`, `src/Aouda.Client/Internal/BulkLoadCoordinator.cs`, `src/Aouda.Client/Exceptions/BulkLoadExceptions.cs` |
-| CLI surface | `src/Aouda.Cli/Commands/TableBulkLoadCommand.cs` |
-| Representative tests | `tests/Aouda.Engine.Api.Durability.Tests/BulkLoad/*`, `tests/Aouda.Server.Tests/BulkLoad/*`, `tests/Aouda.Engine.Replication.Tests/*BulkLoad*`, `tests/Aouda.Client.Tests/BulkLoad/*` |
 
 ---
 
@@ -105,7 +79,6 @@ Scope boundaries:
 | Server `Aouda:BulkLoad:MaxQueuedAppendBytes` | `67108864` (64 MB) | (**IngestAtSpeed S10, 0.1.40**) How many bytes of decoded rows a job may hold for the engine before an `:append` waits (TCP backpressure follows). The queued rows are charged to the memory governor. One batch always fits an empty queue. Before this, the queue was bounded at `4 × MaxRowsPerAppend` rows, whatever their width, and charged nothing. |
 | Server `Aouda:BulkLoad:SessionRetentionMinutes` | `10` | Completed/failed/aborted sessions remain queryable for 10 minutes before sweep. Idempotency does not depend on this (see the next row). |
 | Server `Aouda:BulkLoad:IdempotencyWindowMinutes` | `10` | How long after **commit** a `:begin` with the same idempotency key answers with the committed job (`alreadyCompleted: true`) instead of loading again. This holds after the session has been swept and after a server restart, because committed keys are journalled per database (`bulk-load-idempotency.log`; **Lead S20a, 0.6.0**: the key is in the job's commit record itself — the catalog record that publishes its segments — so nothing is written after the commit and a crash right after it cannot lose the key; the side file is gone, and a data directory written before this release is refused at open, catalog format 11). (**IngestAtSpeed S02, 0.1.40.** Before this, the setting was read nowhere: a key stopped matching once `SessionRetentionMinutes` swept its session, and at any restart. A retried `:begin` then committed the whole window a second time.) A key belongs to the database **as it is**, not to its name: dropping the database and creating it again, restoring it in place from a backup taken before the job, or dropping the job's table frees the key, and the same key loads again (`alreadyCompleted: false`) — before, the new database answered the dropped one's job, `alreadyCompleted: true` with a token, over a table with none of its rows. A quarantine and reopen keeps it (the database's records are the same), and so does a restore from a backup that holds the job. `TRUNCATE` and `DELETE` do not free it: the job committed, and its key replays it for the window. A key whose job loaded several tables, some of which have been dropped since, is refused `409 BULK_LOAD_JOB_EXISTS` (below). A job in flight when its database is dropped and created again is not the new database's: every call on it answers `404 BULK_LOAD_JOB_NOT_FOUND`, and `:list` and `GET {jobId}` do not show it. |
-| Server `Aouda:BulkLoad:AllowWritePermission` | `false` | Bulk load remains admin-only unless compatibility mode is enabled. |
 | Cluster `Aouda:BulkLoad:ForceLogShipBulkLoad`, `…:SegmentRetention`, `…:VotingMemberCount` | — | Removed: there is no replication mode to forbid, no segment held from compaction for replicas, and no bulk-load acknowledgement count. A value for any of them refuses the start (`SETTING_REMOVED`, naming it). |
 | Client `AppendBatchSize` | `50000` | Client sends up to 50K rows per append, then honors server lower cap if returned. |
 | Client `WriteConcern` | `Acknowledged` | Maps to server `acknowledged` commit concern request. |
@@ -180,7 +153,7 @@ a warning for the first failed retry and every tenth after it, naming the job.
   - `aouda table bulk-load`
   - `aouda bulk-load`
 - **Materialized Query auto-refresh after bulk-load (P31 / ADR 0036, ingest-fed path P46):**
-  - `PostLoadMqBehavior` option on `BulkLoadOptions`: `Auto` (default) accumulated, until **WorkloadCore S10** (next bullet), every affected MQ of all four types **during** the load's own pass and published at commit — except (**BatchFirst S12, 0.1.40**) when every query over the table is an `Aggregate` or `LatestPerKey`/`FirstPerKey` the engine can fold: then the load writes only the table, and the table's pass (the one a `Deferred` load waits for) starts at the commit and folds the load into every query at once. (**ColumnarCore S12, 0.2.0**) Such a load was maintained **in its own commit**: its queries, and the queries built on them, were written before the load returned, with `mqRebuildStatus` already `completed`. (**WorkloadCore S09, 0.3.0**) That is gone: the load still folded its rows as its segments were written, but the table's pass wrote its queries from that fold **after** the commit, in the background, as for every other `Auto` load (**WorkloadCore S10, 0.3.0**: the load no longer folds anything; see the next bullet). What you see: the handle (and the `:commit` response) comes back with `mqRebuildStatus` `pending` or `inProgress`; the server's `:commit` waits for the queries up to `mqWaitMs` (`MqWait` in `Aouda.Client`; default 30 s in 0.3.0, **0 — no wait — from the 0.4.0**, LoadSpeed M.2) and says in `mqStatus` whether they were current by then. `MqRebuildCompleted` still resolves only when the queries **and the queries built on them** are current; until then each reports `isStale`, a reason naming the pending load, `currentLagMs` and `pendingDeferredJobs`. Loads that commit while a pass runs are taken together by the next one. A table with any other query (a filter, a direct top-N) kept the accumulate-during-the-load path until **WorkloadCore S10** (next bullet); `Skip` creates no sinks and leaves existing results as they were — and marks every affected query **stale**, so `staleOnly` finds them and a restart before you refresh rebuilds them rather than reattaching a result missing this load's rows (BL-474). See [What a `Skip` load leaves behind](materialized.md#what-a-skip-load-leaves-behind). `Deferred` (**BatchFirst S08, 0.1.40**) is `Skip` with a record: the load writes only the table, the queries are marked behind, and the job is kept as pending so the engine can bring every query on the table current in one pass over the load's segments — see [Deferred loads and the table's pass](#deferred-loads-and-the-tables-pass) below and [Deferred loads](materialized.md#deferred-loads). (**LoadSpeed K31, 0.4.0**) `Deferred` is gone: folded into `Auto`, which now leaves a loading table's pass to the quiet period the same way; `"deferred"` is refused `400`.
+  - `PostLoadMqBehavior` option on `BulkLoadOptions`: `Auto` (default) accumulated, until **WorkloadCore S10** (next bullet), every affected MQ of all four types **during** the load's own pass and published at commit — except (**BatchFirst S12, 0.1.40**) when every query over the table is an `Aggregate` or `LatestPerKey`/`FirstPerKey` the engine can fold: then the load writes only the table, and the table's pass (the one a `Deferred` load waits for) starts at the commit and folds the load into every query at once. (**ColumnarCore S12, 0.2.0**) Such a load was maintained **in its own commit**: its queries, and the queries built on them, were written before the load returned, with `mqRebuildStatus` already `completed`. (**WorkloadCore S09, 0.3.0**) That is gone: the load still folded its rows as its segments were written, but the table's pass wrote its queries from that fold **after** the commit, in the background, as for every other `Auto` load (**WorkloadCore S10, 0.3.0**: the load no longer folds anything; see the next bullet). What you see: the handle (and the `:commit` response) comes back with `mqRebuildStatus` `pending` or `inProgress`; the server's `:commit` waits for the queries up to `mqWaitMs` (`MqWait` in `Aouda.Client`; default 30 s in 0.3.0, **0 — no wait — from 0.4.0**, LoadSpeed M.2) and says in `mqStatus` whether they were current by then. `MqRebuildCompleted` still resolves only when the queries **and the queries built on them** are current; until then each reports `isStale`, a reason naming the pending load, `currentLagMs` and `pendingDeferredJobs`. Loads that commit while a pass runs are taken together by the next one. A table with any other query (a filter, a direct top-N) kept the accumulate-during-the-load path until **WorkloadCore S10** (next bullet); `Skip` creates no sinks and leaves existing results as they were — and marks every affected query **stale**, so `staleOnly` finds them and a restart before you refresh rebuilds them rather than reattaching a result missing this load's rows (BL-474). See [What a `Skip` load leaves behind](materialized.md#what-a-skip-load-leaves-behind). `Deferred` (**BatchFirst S08, 0.1.40**) is `Skip` with a record: the load writes only the table, the queries are marked behind, and the job is kept as pending so the engine can bring every query on the table current in one pass over the load's segments — see [Deferred loads and the table's pass](#deferred-loads-and-the-tables-pass) below and [Deferred loads](materialized.md#deferred-loads). (**LoadSpeed K31, 0.4.0**) `Deferred` is gone: folded into `Auto`, which now leaves a loading table's pass to the quiet period the same way; `"deferred"` is refused `400`.
   - (**WorkloadCore S10, 0.3.0**) **One maintenance path.** Every load into a table with materialized queries, except a `Skip` load, records a pending job, and the table's pass is its maintenance: a fold of the job's segments for every query the fold can plan, the job's rows applied as inserts for any other query directly over the table, a rebuild for the rest (**WorkloadCore S17, 0.3.0**: by a background rebuild job after the pass, so the table's other queries are not held behind it). `Auto` starts each written table's pass as soon as the load commits — multi-table and transform loads included — and `:commit` waits for it up to `mqWaitMs` and answers `mqStatus` as before; `Deferred` leaves the pass to the quiet period (2 s quiet, at most 60 s) — until **LoadSpeed K31** (0.4.0), which folds it into `Auto`. A load does no materialized-query work while its rows stream, so its segment writes cost what they cost on a table without queries, and it is no longer paced to a materialized-query drain. The accumulate-during-the-load ("ingest-fed") path is gone, and with it the fold built inside the load's segment writes, the merging of waiting publishes, the heap-pressure deferral and the drain pacer. `:refresh`, restore and a fallback rebuild read the table, as before. Until its pass has run, a query the load reaches is readable and behind — `isStale: true`, `pendingDeferredJobs` ≥ 1, `current: false` — but not marked stale: the load owes it work, it does not leave a hole.
   - (**Lead S27b, 0.6.0**) A query whose `currency` is `rebuild` is never folded or replayed into: the load's pass rebuilds it (one scan of the table with the table's other rebuilds). And a load emits **no `change` event per row** on the table it loads. It is announced instead: each subscription to a table the load wrote rows into receives one `loaded` notice, published before the load's write-concern wait, and ends ([below](#a-load-ends-its-tables-subscriptions-loaded-query-3-next-train); [Real-time](real-time.md#notices-truncated-loaded-and-ended)); a subscriber to a query's result sees the result's changes.
     (**BL-980, 0.4.0**) A pending-job record without its commit time (only an older build wrote one) is set aside as
@@ -209,7 +182,7 @@ a warning for the first failed retry and every tenth after it, naming the job.
   - Ordinary insert identity-insert is documented in [HTTP API insert](../reference/http-api.md) and [Getting Started](../getting-started/index.md) (BL-130).
   - `BulkLoadJobHandle.MqRebuildStatus`: tracks rebuild state (`Pending / InProgress / Completed / Skipped / Failed`; C#/TS clients also expose `Unknown` — see below, **BL-419, 0.1.22**).
   - `BulkLoadJobHandle.MqRebuildCompleted`: `Task` that resolves when all dependent MQ rebuilds finish.
-  - (**WorkloadCore S09, 0.3.0**) `:commit`'s bounded wait for the load's queries: `BulkLoadOptions.MqWait` (`TimeSpan?`; null = the server's default: 30 s in 0.3.0, no wait (**LoadSpeed M.2, 0.4.0**)) / wire `mqWaitMs`, and `BulkLoadJobHandle.MqStatus` (`MqCommitStatus`: `Unknown`, `None`, `Current`, `Behind`, `Skipped`; `Deferred` until the 0.4.0, **LoadSpeed K31**) and `MqFrontierToken` in `Aouda.Client`; `mqWaitMs`, `handle.mqStatus`, `handle.mqFrontierToken` and `handle.mqWaitedMs` in `@aouda/client`. `Unknown` is an older server's answer. See [HTTP API — `:commit`](../reference/http-api.md#post-jobidcommit).
+  - (**WorkloadCore S09, 0.3.0**) `:commit`'s bounded wait for the load's queries: `BulkLoadOptions.MqWait` (`TimeSpan?`; null = the server's default: 30 s in 0.3.0, no wait (**LoadSpeed M.2, 0.4.0**)) / wire `mqWaitMs`, and `BulkLoadJobHandle.MqStatus` (`MqCommitStatus`: `Unknown`, `None`, `Current`, `Behind`, `Skipped`; `Deferred` until 0.4.0, **LoadSpeed K31**) and `MqFrontierToken` in `Aouda.Client`; `mqWaitMs`, `handle.mqStatus`, `handle.mqFrontierToken` and `handle.mqWaitedMs` in `@aouda/client`. `Unknown` is an older server's answer. See [HTTP API — `:commit`](../reference/http-api/bulk-load.md#post-jobidcommit).
   - (**LoadSpeed M.2, 0.4.0**) **`mqWaitMs` defaults to `0`**: `:commit` answers as soon as the load is durable and does not wait for its queries unless the request says how long (it waited up to 30 s). A load whose queries are still catching up answers `mqStatus: "behind"` with `mqFrontierToken`; that is not an error. To go on only once they are current, send `mqWaitMs` (up to `600000`), or read with the commit's `token`, which waits for them.
   - (**WorkloadCore S16, 0.3.0**) The wait does not wait for a query only a rebuild can bring current (holed, in `Error`, or waiting for memory to rebuild): `mqStatus` is `"behind"` as soon as the others are current, instead of after the whole `mqWaitMs`.
   - (**WorkloadCore S16, 0.3.0**) **`:append` can be paced.** When the database's debt — WAL fill, materialized-query maintenance lag, unflushed rows or hot bytes — is past its soft line, each batch of an `:append` waits (at most 10 s) before it is queued — whatever the batch's size (**WorkloadCore group 5 review, 0.3.0**) — so the load settles at the rate the debt drains; see the sizing guide, *Debt slows the writer*. An `:append` whose load already failed for capacity answers `503` with `Retry-After`, as `:commit` does, rather than `409`. That job has failed, and says so on `:status`; its idempotency key begins a new job at the next `:begin`, so the load runs again from its first row once `Retry-After` has passed (it used to hand back the dead job, which answered the same `503` until the idle sweep). A load's buffer growth refused for a moment's queue no longer caps the buffer for the rest of the load.
@@ -219,15 +192,14 @@ a warning for the first failed retry and every tenth after it, naming the job.
   - Replica coordinator: `MqRebuildScheduler` delegate triggers rebuild after all segments fetched.
   - Explicit on-demand refresh: `engine.RefreshMaterializedQueryAsync(name, ct)` and `POST .../materialized-queries/{name}:refresh`.
   - **After a `Skip` load, refresh once — pooled, not per query (BL-474).** Queries over one source table are rebuilt from a single traversal of it, so `POST .../materialized-queries:refresh` with `{ "sourceTable": "EquityTrade", "staleOnly": true }` decodes `EquityTrade` once for all of its rollups instead of once each. `staleOnly` selects exactly what the `Skip` load left behind. See [Materialized queries — pooled refresh](materialized.md#211a-refreshing-several-queries-at-once-pooled-refresh).
-  - C# client: `client.MaterializedQueries.RefreshAsync(name, awaitCompletion, ct)` — (**MqConverge, next train**) it returns the outcome and the refresh's `Token`; wait for it with `WaitUntilCoveredAsync(names, token)`.
+  - C# client: `client.MaterializedQueries.RefreshAsync(name, awaitCompletion, ct)` — it returns the outcome and the refresh's `Token`; wait for it with `WaitUntilCoveredAsync(names, token)`.
   - TypeScript client: `client.materializedQueries.refresh(name, { await: true })`.
   - CLI: `aouda mq refresh <name> [--await]` and `--skip-mq-refresh` on `aouda table bulk-load`.
   - `mqRebuildStatus` field in bulk-load job status response, and (**BL-419, 0.1.22**) in the `:commit` response too.
 
 > **Do not hand-refresh an MQ after a Bulk Load.** With `postLoadMqBehavior: "auto"` (the default),
 > affected materialized queries are brought current after the commit, in the background, by the
-> table's pass, which starts at the commit — or, while the table is loading, once it has gone quiet (**LoadSpeed M.3, next
-> train**) (**WorkloadCore S10, 0.3.0**; until S10 most were
+> table's pass, which starts at the commit — or, while the table is loading, once it has gone quiet (**WorkloadCore S10, 0.3.0**; until S10 most were
 > accumulated during the load's own pass and published, and in 0.2.0 a table of aggregates and
 > latest / first-per-key queries was written before the load returned, **ColumnarCore S12**) — there is nothing left to trigger. `:commit` waits for them up to `mqWaitMs`
 > (by default not at all, **LoadSpeed M.2, 0.4.0**) and says in `mqStatus` whether they were current; read with the commit's `token` to wait for them. Calling `POST .../materialized-queries/{name}:refresh` yourself
@@ -260,7 +232,7 @@ a warning for the first failed retry and every tenth after it, naming the job.
 (**LoadSpeed K31, 0.4.0**) **`postLoadMqBehavior: "deferred"` is gone — use `"auto"`.** Since `auto` coalesces while a table
 is loading (below) and `:commit` no longer waits by default (`mqWaitMs` 0), `deferred` differed from `auto` in only two things: its
 `:commit` never waited, even when `mqWaitMs` asked it to, and a load into a quiet table did not start its pass until the table had
-been quiet for 2 s. A server from the 0.4.0 refuses `"deferred"` at `:begin` with `400 BULK_LOAD_INVALID_OPTIONS` ("use
+been quiet for 2 s. A server from 0.4.0 refuses `"deferred"` at `:begin` with `400 BULK_LOAD_INVALID_OPTIONS` ("use
 'auto'"), and `:commit` never answers `mqStatus: "deferred"` or `mqRebuildStatus: "deferred"`. Everything below about the pending
 job and the table's pass is how an `auto` load is maintained; read "a deferred load" as "a load whose pass has not run yet". To have
 `:commit` return without waiting, leave `mqWaitMs` at its default, 0.
@@ -284,7 +256,7 @@ onto its result, a filter or direct `topNPerGroup` given the jobs' rows as inser
 rebuilt (**WorkloadCore S17, 0.3.0**: by a background rebuild job after the pass, not inside it — the table's
 other queries are current without waiting for it), and queries cascaded from them (a `topNPerGroup` over a rollup) caught up. A pass that does not start at a load's commit runs
 (an `auto` load's starts at its commit, **WorkloadCore S10, 0.3.0** — while its table is quiet; while it is loading, an `auto`
-load's pass waits like this, **LoadSpeed M.3, 0.4.0**, as a `deferred` load's always did until the 0.4.0):
+load's pass waits like this, **LoadSpeed M.3, 0.4.0**, as a `deferred` load's always did until 0.4.0):
 
 - once bulk ingest into the table has been **quiet for 2 s**, or the oldest pending job has waited
   **60 s**, whichever comes first — many back-to-back loads, one pass;
@@ -298,7 +270,7 @@ refresh, and not lost across compaction (a pending job's segments are not merged
 incorporated) or a restart (pending jobs are durable; a query that still owes one has no ready
 marker, so the restart rebuilds it).
 
-**When it was the choice** (0.1.40 to 0.3.x; refused `400` from the 0.4.0 — use `auto`). `auto` kept queries current as each
+**When it was the choice** (0.1.40 to 0.3.x; refused `400` from 0.4.0 — use `auto`). `auto` kept queries current as each
 load committed; `deferred` was for loading a lot at once (an initial import, a backfill, a nightly batch) and letting the queries
 catch up a few seconds after the last load. (**LoadSpeed M.3 / K31, 0.4.0**: `auto` makes that choice per table as it loads — a
 stream of loads is caught up once, a single load at its commit — so there is nothing left to choose.) Both ran the same pass over the same segments
@@ -322,18 +294,6 @@ difference is *when* the work is paid — per load, or once for many — not how
 | `ReplicationMode.MarkForSnapshot` | Enum/API value exists; operationally reserved path | `src/Aouda.Engine.Api/BulkLoadOptions.cs` |
 | `BulkLoadInFlightSnapshot`/`ResumedFromDurableCursor` restart adoption path | DTO and model exist, but no reconstruction path | `BulkLoadSessionRegistry.AdoptInFlight` |
 | Cluster-wide in-flight admin endpoint from ADR ops section | ADR intent exists; not present in controller routes listed above | ADR 0030 operational changes vs current `BulkLoadController` |
-
----
-
-## 2.5 Phase coverage matrix
-
-| Phase | Tasks/Reports | Delivered capability | Undone/deferred | Backlog link |
-|---|---|---|---|---|
-| P20 (`3.3`, `5`) | `docs/tasks/P20-COMPLETION.md` | Core bulk-load primitive, WAL frame model, HTTP `begin/append/commit/abort/status`, .NET client + CLI surface | Multi-node durability polish, restart reconstruction maturity | `BL-066`, `BL-067`, `BL-069` |
-| BL Post20-S1 | `docs/tasks/BL-COMPLETION.md` Post20-S1 | Replication completion: replay coordinator, checkpoint segment fetch protocol (removed, **BL-1193, 0.9.0**: nothing used it), force-log-ship cluster setting, watchdog lifecycle integration | Further replication scalability behaviors | `BL-066` |
-| BL Post20-S3 | `docs/tasks/BL-COMPLETION.md` Post20-S3 | Admin list/force-abort routes and Studio-facing server support | Studio UX evolution sits outside this repo | (tracked in Studio/task stream) |
-| P31 (S1+S2) | `docs/tasks/P31/` | Materialized Query auto-refresh after bulk-load: `PostLoadMqBehavior`, `BulkLoadJobHandle.MqRebuildStatus`/`MqRebuildCompleted`, `RefreshMaterializedQueryAsync`, replica scheduler, HTTP refresh endpoint, C# + TS clients, CLI | Cross-MQ dependency ordering; WebSocket rebuild progress | ADR 0036 |
-| P46 | `docs/tasks/P46/` | Ingest-fed materialization: `Auto` loads accumulate affected MQs during the load's own pass (all four types); scan-fed path retained for `:refresh`, fallback, restore (**WorkloadCore S10, 0.3.0**: replaced by the table's pass) | Incremental maintenance from cold-segment arrival outside a bulk load; cross-MQ dependency ordering | ADR 0036 D-9…D-15 |
 
 ---
 
@@ -425,7 +385,7 @@ a decimal in any of three forms, and the table ends up with the same value which
 | Form | What it carries |
 |---|---|
 | **A frame column of kind 8**, `ScaledDecimal` | `scale:u8` for the column (0–18), then 8 bytes a row: the unscaled value `v × 10^scale` as a signed 64-bit integer. What a `Decimal(p ≤ 18, s)` column is stored as |
-| **A frame column of kind 10**, `ScaledDecimal128` | `scale:u8` for the column (0–18), then **16 bytes a row, little-endian two's complement**: the unscaled value `v × 10^scale`. A null or absent row is marked by the frame's bitmaps, as in every kind. What a `Decimal(p > 18, s)` column is stored as; a read answers a wide column and every computed decimal in it too ([the frame](../reference/http-api.md#the-column-batch-frame-acb2)) |
+| **A frame column of kind 10**, `ScaledDecimal128` | `scale:u8` for the column (0–18), then **16 bytes a row, little-endian two's complement**: the unscaled value `v × 10^scale`. A null or absent row is marked by the frame's bitmaps, as in every kind. What a `Decimal(p > 18, s)` column is stored as; a read answers a wide column and every computed decimal in it too ([the frame](../reference/http-api/bulk-load.md#the-column-batch-frame-acb2)) |
 | **A JSON column array** | each decimal a JSON number, read from its **text** and so exact whatever its magnitude (never through a double), or a string of the same grammar (`"187.5000"`) |
 
 **Into a wide column, kinds 1, 4, 8 and 10 bind exactly.** A signed integer column (kind 1) is the logical value (`5` is `5.00`); a string
@@ -449,7 +409,7 @@ for kind 10.
 batches, rows, `applyTransforms`, `preTransformed`, partitioned and clustered tables, and a load that spills.
 
 - **A JSON column-array body** carries an array column as one JSON array per row (a `Byte[]` as one base64 string, a null row as
-  `null`, an empty array as `[]`); **a frame** carries it as [kind 9](../reference/http-api.md#the-column-batch-frame-acb2) with the
+  `null`, an empty array as `[]`); **a frame** carries it as [kind 9](../reference/http-api/bulk-load.md#the-column-batch-frame-acb2) with the
   column's own element kind (nothing is widened: an `Int32` run for a `Double[]` column is refused). The limits are the value's:
   65,536 elements and 1 MiB of elements.
 - **An invalid array value is refused at `:append`**, `400 INVALID_REQUEST`, naming the table, column, frame and row. None of that
@@ -566,12 +526,12 @@ The factories, the null and absent bitmaps, `ColumnBatchBuilder` and `ColumnBatc
 - **Checked before it is sent.** Each batch is validated before any of it is written: a malformed batch throws `ArgumentException`
   naming the column and row, and the load is not committed. Rows from earlier batches already appended stay in the open session
   until the server reclaims it.
-- **A string with an unpaired surrogate is refused, not changed** (**BL-855, next train**). A .NET `string` can hold half of a
+- **A string with an unpaired surrogate is refused, not changed**. A .NET `string` can hold half of a
   surrogate pair (`"\uDC00"`), which UTF-8 cannot carry. `ColumnBatchBuilder.SetString` throws `ArgumentException` (*A string
   value holds an unpaired UTF-16 surrogate, which is not valid Unicode text and cannot be stored as UTF-8.*) where it wrote U+FFFD,
   and so does every SDK load, before the row is sent, whether its body goes as frames or as JSON: `FromStrings` and
   `FromDictionary` check their strings and throw that `ArgumentException` naming the column and row (or dictionary entry), and a
-  row load and an object column's cells are checked as they are read (**BL-855, next train**). Over HTTP the codes are unchanged: a JSON `"\ud800"` and a frame string cell that is not valid
+  row load and an object column's cells are checked as they are read. Over HTTP the codes are unchanged: a JSON `"\ud800"` and a frame string cell that is not valid
   UTF-8 are `400 INVALID_REQUEST`, and none of the frame's rows is applied. An **embedded** `BulkLoadAsync` of column batches now
   refuses such a string in any batch — a dictionary array you reuse across batches is checked each time — with that
   `ArgumentException`, and the job writes **none** of its rows, the batches it had already taken and sealed included, and ends: the
@@ -677,7 +637,7 @@ for await (const handle of client.bulkLoadJobs('trades', days)) console.log(hand
   ahead of it. An update, delete or other write to the table waits for every load that was in flight when it arrived — loading or
   committing — and not for loads that start after it.
 - (**Lead S21b, 0.6.0**) **A job's last body commits it.** The C# SDK puts the commit in the end frame of a job's last
-  column-batch body ([HTTP API](../reference/http-api.md#a-body-that-commits-its-job-lead-s21b-060)), so a job needs no
+  column-batch body ([HTTP API](../reference/http-api/bulk-load.md#a-body-that-commits-its-job-lead-s21b-060)), so a job needs no
   `:commit` round trip, and it begins job N+1 as soon as job N's last body is written: N's rows end on the server the moment the
   body is read, its segments are finalized and synced while N+1's rows arrive, and only N's commit point waits for the jobs before
   it. `@aouda/client` does the same (**Lead S22, 0.6.0**) where its `fetch` streams a request body (Node's); with one that
@@ -708,7 +668,7 @@ for await (const handle of client.bulkLoadJobs('trades', days)) console.log(hand
 ### Answered before the commit: `accepted` (**Lead S30, 0.6.0**)
 
 By default a job's commit answers once the job is committed. A loader that has more to send, and learns the outcome later, can ask
-to be answered sooner: with `wait: "accepted"` ([HTTP API](../reference/http-api.md#post-jobidcommit)) the commit answers once the
+to be answered sooner: with `wait: "accepted"` ([HTTP API](../reference/http-api/bulk-load.md#post-jobidcommit)) the commit answers once the
 job's rows have ended and it holds its place in its tables' commit order, and the job commits on without the caller.
 
 ```csharp
@@ -757,7 +717,7 @@ const outcome = await handle.outcome;   // { state: 'committed' | 'lost' }; a 40
 
 ### A load's durability: `strict` or `os` (**Lead S26c, 0.6.0**)
 
-A load names its own level in `:begin`'s `options.durability` ([HTTP API](../reference/http-api.md#post-begin)):
+A load names its own level in `:begin`'s `options.durability` ([HTTP API](../reference/http-api/bulk-load.md#post-begin)):
 
 | Level | Before the job is visible | After a process crash | After a power loss |
 |---|---|---|---|
@@ -819,7 +779,7 @@ In `Aouda.Client`, `BulkLoadOptions.Durability` is a `BulkLoadDurability?` (`Str
 
 ### A load's validation: `coerce` or `strict` (**Lead S27a, 0.6.0**)
 
-A load names what it checks in `:begin`'s `options.validation` ([HTTP API](../reference/http-api.md#post-begin)):
+A load names what it checks in `:begin`'s `options.validation` ([HTTP API](../reference/http-api/bulk-load.md#post-begin)):
 
 | Level | A null or absent cell in a NOT NULL column | A primary key the job holds twice, or the table already holds |
 |---|---|---|
@@ -951,7 +911,6 @@ check that has to consult one stays cheap.
 
 A load's per-segment fixed cost is what it costs on any database with a WAL: every `strict` load re-reads and BLAKE3-hashes each written segment file and appends a `BulkSegmentCommitted` frame for it, whatever the database's replication mode — a point-in-time restore replays the WAL over a backup, so a load with no frames was invisible to it. Lead `S20b` measured the frames at about 4 ms a job and about 1 % of a load. A job that writes none is an `os` load and a load into a database without a WAL (its `walPosition` is `-1`). See [Single-Node Deployment](single-node-deployment.md).
 
-For the engineering detail behind these triggers and the ingest buffer budget's own formula, see the private companion guide `docs/dev/BulkLoad-Ingest-Sizing-Guide.md` in the engine repository.
 
 **This page is about bulk load specifically — the ordinary (row-by-row) insert path has its own shape
 story.** As of P45, a table fed continuous streaming writes no longer accumulates small segments forever:
@@ -992,11 +951,10 @@ open the database to readers, and, if the server may restart in between, before 
 startup otherwise). For a table you keep loading into, stay on `auto`: it keeps the queries current as you go, and a refresh
 re-reads the whole table each time.
 
-(**MqConverge, next train**) **If writers keep committing while the refresh runs** (a live feed you do not stop for the migration), wait for the refresh's
+ **If writers keep committing while the refresh runs** (a live feed you do not stop for the migration), wait for the refresh's
 `token`, not for every query to be current at once: poll `GET …/materialized-queries?atLeast=<token>` until each query you refreshed
 says `covered: true` (or send `"await": true`). "Every query `current` in one poll" is a race a live writer can make you lose for
-ever; covered for the token, once true, stays true under commits and through a later `:refresh` of the query (**MqConverge CT1, next
-train**). A query with `currency: "rebuild"` is the exception: each commit to its source makes it covered for no token until a rebuild
+ever; covered for the token, once true, stays true under commits and through a later `:refresh` of the query. A query with `currency: "rebuild"` is the exception: each commit to its source makes it covered for no token until a rebuild
 publishes with no commit during it, so under a live feed its wait ends only once the feed pauses. A further bulk load into the same tables does make the queries
 covered for no token from its commit until its rows are in the results, so finish the loads before you wait. See
 [waiting for a refresh](materialized.md#waiting-for-a-refresh).
@@ -1033,7 +991,7 @@ time-slice rule: no segment may span two slices of its time column (the largest 
 - **Rows below the horizon are counted, not written.** A row whose time lies below the table's horizon — or is an explicit `null`, in a
   nullable time column — is left out, and the `:commit` response reports how many in `expiredRows` (omitted when 0; not in `rowsLoaded`).
   `BulkLoadJobHandle.ExpiredRows` in `Aouda.Client`, `handle.expiredRows` in `@aouda/client`. See
-  [HTTP API — `:commit`](../reference/http-api.md#post-jobidcommit).
+  [HTTP API — `:commit`](../reference/http-api/bulk-load.md#post-jobidcommit).
 
 A table without retention is loaded exactly as before.
 
@@ -1136,7 +1094,6 @@ Tests: `BulkLoadWatchdogLifecycleTests`, `BulkLoadListRouteTests` (`force-abort`
 | `Aouda:BulkLoad:MaxQueuedAppendBytes` | long | `67108864` | `>0` | Server config | Byte bound on a job's queue of decoded rows, charged to the governor (**IngestAtSpeed S10, 0.1.40**). |
 | `Aouda:BulkLoad:SessionRetentionMinutes` | int | `10` | `>=1` | Server config | Retention for terminal sessions. |
 | `Aouda:BulkLoad:IdempotencyWindowMinutes` | int | `10` | `>=1` | Server config | How long after commit an idempotency key replays its committed job, across session sweeps and restarts (**IngestAtSpeed S02, 0.1.40**). |
-| `Aouda:BulkLoad:AllowWritePermission` | bool | `false` | `true/false` | Server config | Compatibility gate for write-only principals. |
 | `Aouda:BulkLoad:ForceLogShipBulkLoad`, `…:SegmentRetention`, `…:VotingMemberCount` | — | — | — | — | Removed; a value refuses the start (`SETTING_REMOVED`). |
 | `BulkLoadOptions.RequestTimeout` — *since 0.1.22* | `TimeSpan` | `10m` | positive duration | Client | Deadline for each individual bulk-load HTTP call. Deliberately not `AoudaClientOptions.Timeout` (30 s), which is sized for point operations and cannot cover a `:commit` that seals a million rows. Governs one call, not the job. A caller-supplied `HttpClient` keeps its own `HttpClient.Timeout`, which caps this. |
 | `BulkLoadOptions.MaxAppendBytes` — *since 0.1.22* | int | `8 MiB` | `>=0` (`0` disables) | Client | Maximum serialized size of one `:append` body. A chunk closes at this bound or `AppendBatchSize` rows, whichever comes first. Raising `AppendBatchSize` alone does not send larger appends — this is the bound that governs, and it is what keeps a wide row under ASP.NET's 30 MB request-body limit (which answers with a body-less `413`). (**LoadScan, 0.5.0**) The C# client builds the next `:append` body while the previous one is in flight — still one `:append` at a time, in order — so your row source is read at most one body ahead of what the server has accepted, and two bodies may be held at once. Your source is read on a thread-pool thread, by one call at a time. A load that fails or is cancelled stops reading your rows before it returns — and waits for the row your source is producing to do so: an iterator that waits for its rows (a feed) should honour its cancellation token (`[EnumeratorCancellation]`), or a failed load returns only when the feed's next row arrives. |
@@ -1153,7 +1110,7 @@ cut body, so first send `:begin` with the job's idempotency key (it stops that r
 body again, or its frames from `nextSequence` on. The C# SDK does exactly that, a bounded number of times, and so does
 `@aouda/client` (**Lead S22, 0.6.0**: 4 attempts; until then it left a failed `:append` to the caller). Neither SDK's retry
 policy re-sends an `:append` on its own. Before Lead S21a the server applied every frame it was sent, and a replayed
-`:append` duplicated every row the first attempt landed — silently (see the [HTTP reference](../reference/http-api.md#a-jobs-frames-are-numbered-lead-s21a-060)).
+`:append` duplicated every row the first attempt landed — silently (see the [HTTP reference](../reference/http-api/bulk-load.md#a-jobs-frames-are-numbered-lead-s21a-060)).
 
 Precedence notes:
 - Begin-time options (`BulkLoadOptionsDto`) set per-job ingest behavior (no replication behavior — every load replicates with the log).
@@ -1274,7 +1231,7 @@ When to use: normalized imports where rows for multiple tables must commit toget
 
 Steps:
 1. `POST .../bulk-load:begin` with `tables: ["runs","steps","messages"]`.
-2. Send rows to `:append` with a `_table` column naming each row's table (**Lead S12, 0.6.0**: column arrays, where it was NDJSON rows each carrying `_table`; see the [HTTP reference](../reference/http-api.md#post-jobidappend)).
+2. Send rows to `:append` with a `_table` column naming each row's table (**Lead S12, 0.6.0**: column arrays, where it was NDJSON rows each carrying `_table`; see the [HTTP reference](../reference/http-api/bulk-load.md#post-jobidappend)).
 3. `POST ...:commit` with optional `waitForDeferredWork` and `mqWaitMs` (**WorkloadCore S09, 0.3.0**).
 
 Expected checks:
@@ -1357,7 +1314,7 @@ Logging__LogLevel__Aouda=Information
 | `lockHoldMs` | How long the exclusive table lock was held — the **whole session**, from `:begin`; (**Lead S19, 0.6.0**) until the job's rows ended, when the lock passes to the next job queued on the table. `lockHoldMs` far exceeding `commitMs` means the session was long, which is the recommended shape. Another writer to those tables waits for the lock and for the commit after it. |
 | `mqPublishBacklog` | Materialized-query publishes outstanding on this database once this job queued its own, **including this one**, so `1` is the normal value for a load with a query attached. A figure that climbs job over job means the loader is committing faster than its materialized queries can publish. (**WorkloadCore S10, 0.3.0**) It counts the database's pending bulk-load jobs — loads whose table's pass has not yet run, this one included. See [Materialized queries](materialized.md). |
 | `mqKeyedLive`, `mqKeyedAbsent`, `mqKeyedUnresolved`, `mqKeyedLocated` | (**BL-662 / BL-664, 0.1.39**) — appended at the end of the line. How this database's materialized-query publishes found the existing result row for each group they touched, counted since the server opened the database:<br>• `live`: found in memory by primary key.<br>• `absent`: proven not to exist anywhere, cold storage included (**BL-663**).<br>• `unresolved`: neither, so the result table was read for it.<br>• `located`: the part of `unresolved` that exists in a segment, so its row had to be read. The rest of `unresolved` is keys nothing could decide.<br>They count lookups, not distinct rows. Read them as a ratio, and as the difference between two lines: a publish runs after its own commit, so each line includes every publish that has finished so far. A growing share of undecided keys (`unresolved` minus `located`) means publishes are searching again. |
-| `rowLoopMs`, `rowWaitMs`, ~~`mqFeedMs`, `mqDrainMs`, `mqStageWaitMs`~~ | (**WorkloadCore S10, 0.3.0**) `mqFeedMs`, `mqDrainMs` and `mqStageWaitMs` are removed: a load does no materialized-query work while it streams, so there is no stage to report. (**IngestAtSpeed S01 / S13, 0.1.40**) — appended at the end of the line. Where the session's row loop spent its time. `rowLoopMs` is the loop's wall time across the **whole session**, every `:append` included, so it can exceed `commitMs`. `rowWaitMs` is the part spent waiting for your client's next row (the append channel empty): it is your loader's time, not the server's. (**MqConverge, next train**) It now counts only a real wait: a row already there is read with no clock, so the server's own per-row work (the row check, the hand-off) no longer shows up in it, and it reads lower than before on a fast client. The materialized-query work runs on a stage beside the loop (**S13**): `mqFeedMs` is the stage's per-row feed, `mqDrainMs` its spill and build-buffer work, and both overlap `rowLoopMs` rather than adding to it. `mqStageWaitMs` is how long the loop waited for that stage; a large share of `rowLoopMs − rowWaitMs` there means the materialized queries, not the table write, set the ingest rate. (`mqInlineDrainMs`, from S01, is gone: the drains are no longer inline.) |
+| `rowLoopMs`, `rowWaitMs`, ~~`mqFeedMs`, `mqDrainMs`, `mqStageWaitMs`~~ | (**WorkloadCore S10, 0.3.0**) `mqFeedMs`, `mqDrainMs` and `mqStageWaitMs` are removed: a load does no materialized-query work while it streams, so there is no stage to report. (**IngestAtSpeed S01 / S13, 0.1.40**) — appended at the end of the line. Where the session's row loop spent its time. `rowLoopMs` is the loop's wall time across the **whole session**, every `:append` included, so it can exceed `commitMs`. `rowWaitMs` is the part spent waiting for your client's next row (the append channel empty): it is your loader's time, not the server's. It now counts only a real wait: a row already there is read with no clock, so the server's own per-row work (the row check, the hand-off) no longer shows up in it, and it reads lower than before on a fast client. The materialized-query work runs on a stage beside the loop (**S13**): `mqFeedMs` is the stage's per-row feed, `mqDrainMs` its spill and build-buffer work, and both overlap `rowLoopMs` rather than adding to it. `mqStageWaitMs` is how long the loop waited for that stage; a large share of `rowLoopMs − rowWaitMs` there means the materialized queries, not the table write, set the ingest rate. (`mqInlineDrainMs`, from S01, is gone: the drains are no longer inline.) |
 | `commitWaitMs` | (**Lead S19, 0.6.0**) — appended at the end of the line. The part of `commitMs` this job's commit point waited for an earlier job on the same table to commit: commits on a table are first in, first out. `0` unless jobs were pipelined into one table. |
 | `postCommitMs`, `mqWaitMs`, `mqStatus` | (**WorkloadCore S09, 0.3.0**) — appended at the end of the line. `postCommitMs` is the time the engine spent after the load's commit point, outside the table lock: since the queries' maintenance no longer runs there, the hand-off of that maintenance. `mqWaitMs` is how long `:commit` then waited for the load's queries (the response's `mqWaitedMs`), and `mqStatus` how that ended (as in the response). BL-789's `mqPassWaitMs` and `mqPassMs` are gone with the pass that ran inside `:commit`. |
 
@@ -1441,7 +1398,7 @@ its rows are in the result. On the publish line a merged load reports `name:merg
 publish that absorbed it reports `merged=N`. `mqPublishBacklog` still counts loads whose publish has not
 completed, merged or not.
 
-⚠️ **`mqPublishBacklog` counts pending load jobs, which hold no spill.** (**MqConverge, next train**) A rebuild is a batch build, whose partition files (in the database's spill directory, **MemExact, next train**; before, `tmp/batchfold/`) are removed when it ends; the `.mqspill` files in a query's `_build_runs/` and `mqSpillOutstandingBytes` (`aouda.materialized.spill_bytes`) are gone with the in-memory build that wrote them.
+⚠️ **`mqPublishBacklog` counts pending load jobs, which hold no spill.** A rebuild is a batch build, whose partition files (in the database's spill directory, **0.20.0**; before, `tmp/batchfold/`) are removed when it ends; the `.mqspill` files in a query's `_build_runs/` and `mqSpillOutstandingBytes` (`aouda.materialized.spill_bytes`) are gone with the in-memory build that wrote them.
 
 **(P45)** Six fields are appended after the ones above — `SpillRunsCreated`, `SpillRunsMerged`,
 `SpillWriteMs`, `SpillMergeMs`, `SpillRunBytesWritten`, `SpillBytesWritten` — reporting the job's
@@ -1473,7 +1430,7 @@ Both thresholds are configurable (`Aouda:BulkLoad:JobShapeWarnSegmentThreshold`,
 | `BulkLoadMissingDiscriminator` during append | Multi-table load row missing `_table` | Give every row a `_table` value within the declared table set. |
 | `415 ROW_OBJECTS_UNSUPPORTED` on append | The body is NDJSON (`application/x-ndjson`), no longer read (**Lead S12, 0.6.0**) | Send column-batch frames, or the rows as one JSON column-array body (`application/json`); upgrade the client library. |
 | `BulkLoadCursorMismatch` from client | Client send position diverges from server durable cursor expectations | Retry from returned durable cursor and keep same idempotency key. |
-| `409 BULK_LOAD_TABLE_LOCKED` on `:append` or `:commit` (a `500` or `BULK_LOAD_INVALID_STATE` before) | Another job holds the table: `details` (JSON) names it (`activeJobId`), how long it has been idle (`holderIdleSeconds`) and, when its client seems gone, how long until the server aborts it (`sweptInSeconds`) | Nothing of your load was committed: wait `Retry-After` and run it again. If the holder's client is gone, its beginner can `:abort` it and a database administrator can force-abort it; otherwise the sweep releases the table, at most 11 minutes after its last activity by default. See [the answer](../reference/http-api.md#a-table-another-load-holds-bulk_load_table_locked). |
+| `409 BULK_LOAD_TABLE_LOCKED` on `:append` or `:commit` (a `500` or `BULK_LOAD_INVALID_STATE` before) | Another job holds the table: `details` (JSON) names it (`activeJobId`), how long it has been idle (`holderIdleSeconds`) and, when its client seems gone, how long until the server aborts it (`sweptInSeconds`) | Nothing of your load was committed: wait `Retry-After` and run it again. If the holder's client is gone, its beginner can `:abort` it and a database administrator can force-abort it; otherwise the sweep releases the table, at most 11 minutes after its last activity by default. See [the answer](../reference/http-api/bulk-load.md#a-table-another-load-holds-bulk_load_table_locked). |
 | `AlreadyTerminal` on force-abort | Job already completed/aborted/failed | Treat as no-op; inspect job history instead. |
 | `503 MEMORY_BUDGET_EXCEEDED` on a column-batch `:append` (**BL-831, 0.3.0**) | Memory is short; the frame was refused before it was decoded | Wait `Retry-After` and resume with the same idempotency key from `:begin`'s `nextSequence` (**Lead S21a, 0.6.0**); the session is still open. Both SDKs do it themselves. |
 | `503` on `:append` and a keyed `:begin` that answers a **new** job | The job's load ended for capacity after `:begin` (its memory wait ran out); the job has failed and nothing of it was committed | Wait `Retry-After`, then run the load again from its first row, as after a `:commit` refused for capacity. Both SDKs throw that `503` (`AoudaCapacityException` in .NET, an `AoudaApiError` coded `MEMORY_BUDGET_EXCEEDED` / `WAL_CAPACITY_EXCEEDED` in TypeScript) and abort the new job. |
@@ -1481,39 +1438,6 @@ Both thresholds are configurable (`Aouda:BulkLoad:JobShapeWarnSegmentThreshold`,
 | `503` on `:commit` (`MEMORY_BUDGET_EXCEEDED` / `WAL_CAPACITY_EXCEEDED`) | The commit was refused for capacity — (**BL-831, BL-928, 0.3.0**) its spill merge running out of heap included; nothing was applied | Wait `Retry-After`, then run the load again from `:begin`. A `500` that says the load committed is the opposite case: do not resend. |
 | Commit reports timed-out write concern | The replica barrier was not achieved within the **table's or database's** write-concern timeout (default 5 s) — not the `writeConcernTimeoutMs` the request names, which is not read (BL-2096) | The load is committed and its subscribers were already notified (`loaded`). Inspect replica lag, then decide retry/read policy; to wait longer, raise the table's or the database's timeout. |
 | A table's subscribers all receive `loaded` and subscribe again, and some meet `SUBSCRIBE_RATE_EXCEEDED` | Every subscription of a loaded table ends with the job, and each client takes a fresh snapshot | Retry after `retry_after_ms` (the SDKs do); load in fewer, longer jobs |
-
----
-
-## 2.15 Verification ledger
-
-| Verification scope | Command | Result | Date (UTC) | Notes |
-|---|---|---|---|---|
-| Watchdog lifecycle | `dotnet test tests/Aouda.Engine.Api.Tests --filter BulkLoadWatchdogLifecycleTests` | Not run in S2 session | 2026-05-19 | Source evidence reviewed from test file. |
-| HTTP begin/commit/list/force-abort | `dotnet test tests/Aouda.Server.Tests --filter "BulkLoadControllerBeginTests|BulkLoadControllerCommitTests|BulkLoadListRouteTests"` | Not run in S2 session | 2026-05-19 | Integration tests exist and were inspected. |
-| Replica coordinator state machine | `dotnet test tests/Aouda.Engine.Replication.Tests --filter BulkLoadReplicaCoordinatorTests` | Not run in S2 session | 2026-05-19 | Concurrency and cancellation behavior covered. |
-
----
-
-## 2.16 Test coverage matrix
-
-| Capability | Test files / suites | Current status | Coverage strength | Notes |
-|---|---|---|---|---|
-| HTTP begin validation and idempotency | `tests/Aouda.Server.Tests/BulkLoad/BulkLoadControllerBeginTests.cs` | Not run in S2 session | Strong | Covers empty tables, duplicates, idempotency, mode validation. |
-| HTTP commit semantics | `tests/Aouda.Server.Tests/BulkLoad/BulkLoadControllerCommitTests.cs` | Not run in S2 session | Strong | Covers success, duplicate commit, invalid write concern, jobId mismatch. |
-| Admin list and force-abort routes | `tests/Aouda.Server.Tests/BulkLoad/BulkLoadListRouteTests.cs` | Not run in S2 session | Strong | Covers list snapshots and terminal-state force-abort behavior. |
-| Replica state machine and fetch concurrency | `tests/Aouda.Engine.Replication.Tests/Replay/BulkLoadReplicaCoordinatorTests.cs` | Not run in S2 session | Strong | Covers staged/committed transitions, concurrency, dedup, cancellation. |
-| Watchdog lifecycle integration | `tests/Aouda.Engine.Api.Durability.Tests/BulkLoad/BulkLoadWatchdogLifecycleTests.cs` | Not run in S2 session | Medium | Verifies registration/clear/dispose paths. |
-| Client protocol orchestration and error mapping | `tests/Aouda.Client.Tests/BulkLoad/BulkLoadCoordinatorTests.cs` | Not run in S2 session | Medium | Covers the append content type, cursor mismatch, deferred polling. |
-
----
-
-## 2.17 Testing gaps and proposed tests
-
-| Gap | Why it matters | Proposed test | Priority |
-|---|---|---|---|
-| Server append-time durable cursor progression | Cursor contract is currently commit-centric in session registry | End-to-end test asserting non-zero `rowsDurablyCommitted` progression during append | High |
-| Admin .NET convenience surface | Routes exist but public client helper not evident | Client API tests for typed list/force-abort helper methods once added | Medium |
-| Restart resume adoption flow | `AdoptInFlight` not implemented | Crash/restart integration test for idempotency resume from WAL-reconstructed in-flight job | High |
 
 ---
 
@@ -1525,43 +1449,3 @@ Both thresholds are configurable (`Aouda:BulkLoad:JobShapeWarnSegmentThreshold`,
 - **TypeScript and Studio bulk-load admin surfaces are referenced by completion docs but not source-verified in this repository snapshot.**
 
 ---
-
-## 2.19 References
-
-- `docs/tasks/P20-COMPLETION.md`
-- `docs/tasks/BL-COMPLETION.md`
-- `docs/decisions/0030-bulk-load-replication.md`
-- `docs/dev/BulkLoad-Ingest-Sizing-Guide.md` (engine repo — engineering-detail companion to `2.7`'s sizing subsections)
-- `docs/tasks/BL/OutOfTheBox-Ingest-Overview.md`, `docs/tasks/BL/OutOfTheBox-Ingest-S05-Commit-Cost.md`, `docs/tasks/BL/OutOfTheBox-Ingest-S06-Fanout-Guardrails.md` (engine repo — single-node frame elision and job-shape guardrail sessions)
-- `src/Aouda.Engine.Api/AoudaEngine.BulkLoad.cs`
-- `src/Aouda.Engine.Api/BulkLoadOptions.cs`
-- `src/Aouda.Engine.Storage/BulkLoad/BulkLoadCoordinator.cs`
-- `src/Aouda.Engine.Storage/BulkLoad/BulkLoadResumeWatchdog.cs`
-- `src/Aouda.Engine.Storage/BulkLoad/BulkLoadClusterSettings.cs`
-- `src/Aouda.Engine.Wal/WalTag.cs`
-- `src/Aouda.Engine.Wal/WalPayloads.cs`
-- `src/Aouda.Engine.Replication/Replay/FrameApplier.cs`
-- `src/Aouda.Engine.Replication/Replay/BulkLoadReplicaCoordinator.cs`
-- `src/Aouda.Engine.Replication/Checkpoint/CheckpointProtocol.cs`
-- `src/Aouda.Engine.Replication/Checkpoint/CheckpointTransferServer.cs`
-- `src/Aouda.Server/Controllers/BulkLoadController.cs`
-- `src/Aouda.Server/Services/BulkLoadSessionRegistry.cs`
-- `src/Aouda.Server/Services/BulkLoadSessionSweeper.cs`
-- `src/Aouda.Client/AoudaClient.cs`
-- `src/Aouda.Client/Internal/BulkLoadCoordinator.cs`
-- `src/Aouda.Client/Exceptions/BulkLoadExceptions.cs`
-- `src/Aouda.Cli/Commands/TableBulkLoadCommand.cs`
-- `tests/Aouda.Engine.Api.Durability.Tests/BulkLoad/BulkLoadWatchdogLifecycleTests.cs`
-- `tests/Aouda.Engine.Replication.Tests/Replay/BulkLoadReplicaCoordinatorTests.cs`
-- `tests/Aouda.Server.Tests/BulkLoad/BulkLoadControllerBeginTests.cs`
-- `tests/Aouda.Server.Tests/BulkLoad/BulkLoadControllerCommitTests.cs`
-- `tests/Aouda.Server.Tests/BulkLoad/BulkLoadListRouteTests.cs`
-- `tests/Aouda.Client.Tests/BulkLoad/BulkLoadCoordinatorTests.cs`
-
----
-
-## 2.20 What is missing from this document?
-
-- This doc does not include line-by-line verification from `aouda-client-ts` or `aouda-studio`; TS/Studio claims are anchored to completion docs and should be cross-reconciled in S10 updates.
-- Runtime benchmark numbers (throughput/lag SLO values) are not present in primary sources used for S2 and are intentionally omitted here.
-- Some ADR 0030 operational endpoint suggestions are not implemented in current server code; this doc reports shipped behavior, not ADR intent-only surfaces.

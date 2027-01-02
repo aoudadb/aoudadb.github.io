@@ -6,15 +6,6 @@ parent: "Guides"
 
 # Aouda Functionality: Time-series and Clustering
 
-Document status: Approved baseline
-Primary owner: Aouda maintainers
-Last updated: 2026-10-04
-
-Coverage phases: P4, P8, P28
-Primary task folders: `docs/tasks/P4/`, `docs/tasks/P8/`, `docs/tasks/P28/`
-Primary ADRs: `docs/decisions/0014-time-series-clustering-optimization.md`, `docs/decisions/0009-partitioning-multitenancy.md`
-Related functionality docs: `docs/dev/Functionality-Overview.md`, `docs/dev/Functionality-Partitioning-And-Multitenancy.md`, `docs/dev/Functionality-Query-Execution.md`, `docs/dev/Functionality-Schema-Lifecycle.md`
-
 ## Start Here
 
 If your question is "How do I use time-series clustering now?", start with:
@@ -24,7 +15,6 @@ If your question is "How do I use time-series clustering now?", start with:
 
 If your question is "What is implemented vs missing?", jump to:
 - `2.4 Availability status`
-- `2.5 Phase coverage matrix`
 - `2.6 Capability coverage matrix`
 - `2.11 API and CLI coverage reference` (including missing API matrix)
 - `2.18 Known gaps and undone work`
@@ -66,7 +56,6 @@ cluster list is different in each.
 |---|---|
 | What happens by default for clustered time-series tables? | `2.3 Defaults and zero-config behavior` |
 | What is shipped versus proposed/reserved? | `2.4 Availability status` |
-| Which phase delivered each capability? | `2.5 Phase coverage matrix` |
 | End-to-end completeness by capability | `2.6 Capability coverage matrix` |
 | Key architecture/runtime paths | `2.8 How Aouda implements it` |
 | Full settings and defaults surface | `2.10 Configuration and settings reference` |
@@ -80,53 +69,6 @@ cluster list is different in each.
 |---|---|
 | App developer | `2.3`, `2.11`, `2.12` |
 | Platform operator | `2.10`, `2.13`, `2.14` |
-| SDK maintainer | `2.11`, `2.17`, `2.18` |
-| Engine contributor | `2.5`, `2.6`, `2.8`, `2.16` |
-
-### Source map
-
-- Task/report evidence:
-  - `docs/tasks/P4/P4-EpicG-TimeSeriesClustering-Tasks.md`
-  - `docs/tasks/P4/P4-EpicG-Task1-ClusterColumnDeclaration-Report.md`
-  - `docs/tasks/P4/P4-EpicG-Task2-PartitionFunctions-Report.md`
-  - `docs/tasks/P4/P4-EpicG-Task3-NestedDirectoryStorage-Report.md`
-  - `docs/tasks/P4/P4-EpicG-Task4a-SegmentManifestInfrastructure-Report.md`
-  - `docs/tasks/P4/P4-EpicG-Task4b-SegmentLevelClusterStatistics-Report.md`
-  - `docs/tasks/P4/P4-EpicG-Task5-SortOnSeal-Report.md`
-  - `docs/tasks/P4/P4-EpicG-BL004-MetadataCachingTiers-Report.md`
-  - `docs/tasks/P4/P4-EpicG-BL005-RetrospectivePartitioning-Report.md`
-  - `docs/tasks/P4/P4-EpicG-BL005b-EagerBlockingMigration-Report.md`
-  - `docs/tasks/P8/P8-DeclarativeSchemaManagement-Tasks.md`
-- Design references:
-  - `docs/decisions/0014-time-series-clustering-optimization.md`
-  - `docs/decisions/0009-partitioning-multitenancy.md`
-  - `docs/decisions/0019-declarative-schema-management.md`
-- Core code:
-  - `src/Aouda.Engine.Catalog/Policies.cs`
-  - `src/Aouda.Engine.Catalog/CatalogApi.cs`
-  - `src/Aouda.Engine.Storage/Partition/PartitionKeyExtractor.cs`
-  - `src/Aouda.Engine.Storage/Partition/PartitionRouter.cs`
-  - `src/Aouda.Engine.Storage/Sorting/ClusterSorter.cs`
-  - `src/Aouda.Engine.Storage/Manifest/SegmentManifest.cs`
-  - `src/Aouda.Engine.Storage/Manifest/ManifestSerializer.cs`
-  - `src/Aouda.Engine.Storage/Query/Scan/TableScan.cs`
-  - `src/Aouda.Engine.Storage/Query/Scan/RowGroupClassifier.cs` (**ColumnarRead, 0.3.0**) — `SegmentSummaryCache`, `PageSummaryCache` and `SegmentPruner` are deleted
-  - `src/Aouda.Engine.Storage/Query/SegmentDiscoveryService.cs`
-  - `src/Aouda.Engine.Storage/Compaction/KWayMergeExecutor.cs`
-  - `src/Aouda.Protocol/Schema/TableMessages.cs`
-  - `src/Aouda.Server/Controllers/TablesController.cs`
-- TypeScript client code:
-  - `../aouda-client-ts/src/types.ts`
-  - `../aouda-client-ts/src/tables.ts`
-- Test evidence:
-  - `tests/Aouda.Server.Tests/ClusterColumnIntegrationTests.cs`
-  - `tests/Aouda.Server.Tests/PartitionFunctionIntegrationTests.cs`
-  - `tests/Aouda.Engine.Catalog.Tests/PartitionFunctionTests.cs`
-  - `tests/Aouda.Engine.Catalog.Tests/ClusterColumnTests.cs`
-  - `tests/Aouda.Engine.Storage.Tests/Sorting/ClusterSorterTests.cs`
-  - `tests/Aouda.Engine.Storage.Tests/Sorting/SortOnSealIntegrationTests.cs`
-  - `tests/Aouda.Engine.Storage.Tests/Manifest/ManifestSerializerTests.cs`
-  - `tests/Aouda.Engine.Schema.Tests/Apply/SchemaApplyEngineTests.cs`
 
 ## 2.3 Defaults and zero-config behavior
 
@@ -176,16 +118,6 @@ If you create a partitioned time-series table and do not set advanced controls:
 
 - ADR examples using integer divide partition functions (`DivideBy*`) are not present in the current `PartitionFunction` enum/runtime.
 - Public HTTP/TS API does not currently expose `SortOnSeal` or `MetadataCaching`.
-
-## 2.5 Phase coverage matrix
-
-| Phase | Tasks/Reports | Delivered capability | Undone/deferred | Backlog link |
-|---|---|---|---|---|
-| P4 | Epic G tasks (G.1-G.5) + reports | Cluster declaration, partition functions, nested paths, manifests, segment stats pruning, sort-on-seal | Extended API surfacing for many advanced knobs | `docs/BACKLOG.md` (BL-004/005 completion notes) |
-| P4 follow-ups | BL-004/005/005b reports | Metadata caching tiers, retrospective partitioning framework | Some migration strategy paths remain phase-2 scoped | `docs/BACKLOG.md` BL-005 phase-2 notes |
-| P8 | Declarative schema management tasks | Schema format carries `partitionKey.function` and `clusterColumns`; apply/export/diff paths include these fields | Schema apply set no part of the partition options block at P8. Since P45 it sets `partitionStorage`, `initialBucketCount`, `promotionRowThreshold`, `promotionByteThreshold` and `pkUniqueness` — migration options are still not declarable. See [Partitioning `2.10`](partitioning.md#210-configuration-and-settings-reference-complete-surface) | `docs/tasks/P8/P8-DeclarativeSchemaManagement-Tasks.md`, `docs/tasks/P45/` |
-| P28 (S1) | `docs/tasks/P28/` | `TruncateToMinute` partition function (`PartitionFunction = 6`); minute-level time partitioning; TypeScript `partitionFunction` string union extended | None | P28-COMPLETION |
-| ColumnarRead / ColumnarRead2 | ColumnarRead S07, S14; ColumnarRead2 S04 | Removed: P4's late-arrival delta segments (G.6, BL-006/007/008) — the catalog is the only visibility authority and late rows flush like any other (S07); the old read engines — every read runs on one scan (S14); `LateArrivalPolicy` / `LateArrivalThreshold` (**BL-762, 0.3.0**) | None | — |
 
 ## 2.6 Capability coverage matrix
 
@@ -541,38 +473,6 @@ Suggested tuning sequence:
 | Rows under a table's `data/_delta/` are missing after upgrading | An older build left them there; delta segments are removed and that directory is no longer read (**ColumnarRead, 0.3.0**) | Before upgrading, check each table for a non-empty `data/_delta/`: this build does not read it |
 | TS createTable cannot set partition storage | Type surface gap | Use HTTP or .NET path for now; track parity follow-up |
 
-## 2.15 Verification ledger
-
-Last verification date (UTC): `2026-03-31`.
-
-| Verification scope | Command | Result | Date (UTC) | Notes |
-|---|---|---|---|---|
-| Server API cluster and partition function integration | `dotnet test tests/Aouda.Server.Tests --no-build --filter "FullyQualifiedName~ClusterColumnIntegrationTests|FullyQualifiedName~PartitionFunctionIntegrationTests" --verbosity minimal` | Pass (`40/40`) | 2026-03-31 | Covers create-table validation and protocol path |
-| Storage engine clustering/time-series core | `dotnet test tests/Aouda.Engine.Storage.Tests --no-build --filter "FullyQualifiedName~ClusterSorterTests|FullyQualifiedName~SortOnSealIntegrationTests|FullyQualifiedName~ManifestSerializerTests|FullyQualifiedName~RetrospectivePartitioningTests" --verbosity minimal` | Pass (2026-03-31 run, which also included since-deleted delta/routing suites) | 2026-03-31 | Covers sorter, manifests, migration |
-| Engine API partition query integration | `dotnet test tests/Aouda.Engine.Api.Tests --no-build --filter "FullyQualifiedName~PartitionKeyExtractorTests|FullyQualifiedName~TableQueryPartitionTests" --verbosity minimal` | Pass (2026-03-31 run, which also included since-deleted delta/flush-routing suites) | 2026-03-31 | Covers partition key extraction and partitioned queries |
-| Catalog persistence for cluster/function metadata | `dotnet test tests/Aouda.Engine.Catalog.Tests --no-build --filter "FullyQualifiedName~CatalogPersistenceTests|FullyQualifiedName~PartitionFunctionTests|FullyQualifiedName~ClusterColumnTests" --verbosity minimal` | Pass (`43/43`) | 2026-03-31 | Ensures persisted metadata survives read/write cycle |
-| TypeScript client table/schema surface | `npm test -- tests/tables.test.ts tests/schema/snapshots.test.ts` (in `../aouda-client-ts`) | Pass (`48/48`) | 2026-03-31 | Confirms TS table API and schema snapshots |
-
-## 2.16 Test coverage matrix
-
-| Capability | Test files / suites | Current status | Coverage strength | Notes |
-|---|---|---|---|---|
-| Cluster order declaration and validation | `ClusterColumnIntegrationTests.cs`, `ClusterColumnTests.cs` | Pass | Strong | Covers schema and API validation paths |
-| Partition function extraction/compatibility | `PartitionFunctionIntegrationTests.cs`, `PartitionFunctionTests.cs`, `PartitionKeyExtractorTests.cs` | Pass | Strong | Covers function parsing and key generation |
-| Sort-on-seal behavior | `SortOnSealIntegrationTests.cs`, `ClusterSorterTests.cs` | Pass | Strong | Includes row reordering and conditions |
-| Segment manifest serialization | `ManifestSerializerTests.cs`, `CatalogPersistenceTests.cs` | Pass | Medium/Strong | Focused on metadata correctness and compatibility |
-| Segment / row-group skipping from statistics | `ColumnarRead/ReadRuleOracle*Tests.cs`, `ColumnarRead/ReadFuzzTests.cs`, `HotSegmentClusterStatsTests.cs` (`SegmentPrunerTests.cs` is deleted (**ColumnarRead, 0.3.0**)) | Pass (existing) | Strong | Every skipping rule has an oracle case against an unpruned read |
-| Retrospective partitioning (manual route) | `RetrospectivePartitioningTests.cs` | Pass | Medium | The migration workers and `EagerBlockingMigrationTests.cs` were removed (**WorkloadCore S17, 0.3.0**) |
-| Schema apply/export handling for cluster/partition functions | `SchemaApplyEngineTests.cs`, `SchemaExporterTests.cs`, `SchemaDiffEngineTests.cs` | Pass (existing) | Medium | Confirms schema model handling boundaries |
-
-## 2.17 Testing gaps and proposed tests
-
-| Gap | Why it matters | Proposed test | Priority |
-|---|---|---|---|
-| No end-to-end HTTP contract test for advanced partition options absence | Prevents accidental assumption that sort/cache/migration knobs are public | Add server contract test asserting unknown fields are ignored/rejected as intended | High |
-| Limited explicit tests around metadata cache policy switching by table policy | Cache policy drift can impact performance and memory | Add integration test toggling `MetadataCaching` and asserting cache behavior counters | Medium |
-| Missing cross-surface parity test (.NET create with advanced options -> API readback expectations) | Users need clarity on what is and is not visible through API | Add parity test verifying advanced options behavior while API omits unsupported fields | Medium |
-
 ## 2.18 Known gaps and undone work
 
 - Public surface gaps:
@@ -586,50 +486,3 @@ Last verification date (UTC): `2026-03-31`.
   - User impact: integer bucketing options are narrower than ADR narrative examples.
 - Migration strategies removed (**WorkloadCore S17, 0.3.0**):
   - `MigrationOptions` (`Background`/`Eager`/`Blocking`) configured workers no production path started; they are gone, and an old catalog's setting is ignored.
-
-## 2.19 References
-
-- ADRs:
-  - `docs/decisions/0014-time-series-clustering-optimization.md`
-  - `docs/decisions/0009-partitioning-multitenancy.md`
-  - `docs/decisions/0019-declarative-schema-management.md`
-- Tasks/reports:
-  - `docs/tasks/P4/P4-EpicG-TimeSeriesClustering-Tasks.md`
-  - `docs/tasks/P4/P4-EpicG-Task1-ClusterColumnDeclaration-Report.md`
-  - `docs/tasks/P4/P4-EpicG-Task2-PartitionFunctions-Report.md`
-  - `docs/tasks/P4/P4-EpicG-Task3-NestedDirectoryStorage-Report.md`
-  - `docs/tasks/P4/P4-EpicG-Task4a-SegmentManifestInfrastructure-Report.md`
-  - `docs/tasks/P4/P4-EpicG-Task4b-SegmentLevelClusterStatistics-Report.md`
-  - `docs/tasks/P4/P4-EpicG-Task5-SortOnSeal-Report.md`
-  - `docs/tasks/P4/P4-EpicG-BL004-MetadataCachingTiers-Report.md`
-  - `docs/tasks/P4/P4-EpicG-BL005-RetrospectivePartitioning-Report.md`
-  - `docs/tasks/P4/P4-EpicG-BL005b-EagerBlockingMigration-Report.md`
-  - `docs/tasks/P8/P8-DeclarativeSchemaManagement-Tasks.md`
-- Backlog:
-  - `docs/BACKLOG.md` (BL-004, BL-005 status context)
-- Key code paths:
-  - `src/Aouda.Engine.Catalog/Policies.cs`
-  - `src/Aouda.Engine.Catalog/CatalogApi.cs`
-  - `src/Aouda.Engine.Storage/Partition/PartitionKeyExtractor.cs`
-  - `src/Aouda.Engine.Storage/Partition/PartitionRouter.cs`
-  - `src/Aouda.Engine.Storage/Sorting/ClusterSorter.cs`
-  - `src/Aouda.Engine.Storage/Manifest/SegmentManifest.cs`
-  - `src/Aouda.Engine.Storage/Manifest/ManifestSerializer.cs`
-  - `src/Aouda.Engine.Storage/Query/Scan/TableScan.cs`
-  - `src/Aouda.Engine.Storage/Query/Scan/RowGroupClassifier.cs` (**ColumnarRead, 0.3.0**) — `SegmentSummaryCache`, `PageSummaryCache` and `SegmentPruner` are deleted
-  - `src/Aouda.Engine.Storage/Query/SegmentDiscoveryService.cs`
-  - `src/Aouda.Engine.Storage/Compaction/KWayMergeExecutor.cs`
-  - `src/Aouda.Protocol/Schema/TableMessages.cs`
-  - `src/Aouda.Server/Controllers/TablesController.cs`
-  - `../aouda-client-ts/src/types.ts`
-  - `../aouda-client-ts/src/tables.ts`
-- Related functionality docs:
-  - `docs/dev/Functionality-Partitioning-And-Multitenancy.md`
-  - `docs/dev/Functionality-Query-Execution.md`
-  - `docs/dev/Functionality-Schema-Lifecycle.md`
-
-## 2.20 What is missing from this document? (meta completeness)
-
-- This document does not include full line-by-line pseudocode for scan and flush internals.
-- The verification ledger is targeted to this domain and does not claim full-repo green status.
-- If public API surface expands for advanced partition/cluster controls, sections `2.10` and `2.11` must be updated immediately.

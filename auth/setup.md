@@ -95,7 +95,7 @@ The code is single use, valid for 60 seconds, bound to the client and the redire
 | `AUTH_RESET_TOKEN_EXPIRED` | The latest token has expired. |
 | `AUTH_RESET_TOKEN_EXHAUSTED` | Too many attempts (default 5). At most five codes are compared, however many requests are in flight; a request that cannot reserve an attempt is answered EXHAUSTED or `409 WRITE_CONFLICT` and compared nothing, and a refused (`503`) use of a right code gives its attempt back. |
 
-An administrator sets a password with `PUT /api/auth/{authDatabase}/principals/{name}/password` (`{ "password", "forcePasswordChange"? }`), which is `204` and revokes that principal's sessions; `POST /api/auth/{authDatabase}/principals/{name}/invite` sends the reset OTP. Both serve `_serverauth` too, whose operator redeems an invite at `POST /api/auth/reset-password` (`204`, then sign in) ([Administering a principal's account](../reference/http-api.md#principal-account)).
+An administrator sets a password with `PUT /api/auth/{authDatabase}/principals/{name}/password` (`{ "password", "forcePasswordChange"? }`), which is `204` and revokes that principal's sessions; `POST /api/auth/{authDatabase}/principals/{name}/invite` sends the reset OTP. Both serve `_serverauth` too, whose operator redeems an invite at `POST /api/auth/reset-password` (`204`, then sign in) ([Administering a principal's account](../reference/http-api/access.md#principal-account)).
 
 ## MFA
 
@@ -118,13 +118,13 @@ An administrator sets a password with `PUT /api/auth/{authDatabase}/principals/{
 | `AUTH_MFA_CHALLENGE_EXPIRED` | The challenge expired. |
 | `AUTH_MFA_CHALLENGE_EXHAUSTED` | Too many attempts, counted as for the reset token above. |
 
-An administrator enrols a phone factor with `POST /api/auth/{authDatabase}/principals/{name}/mfa/enroll`, lists the factors with `GET …/principals/{name}/mfa/factors` and removes one with `DELETE …/principals/{name}/mfa/factors/{factorId}` (application auth databases; `_serverauth` is `400 AUTH_MFA_UNSUPPORTED`; enrolling or removing one's own factor this way is `400 AUTH_SELF_SERVICE_REQUIRED`: the person uses `POST /api/databases/{db}/auth/mfa/enroll` or `DELETE /api/databases/{db}/auth/mfa/factors/{id}` with an `aal2` session) ([Administering a principal's account](../reference/http-api.md#principal-account)).
+An administrator enrols a phone factor with `POST /api/auth/{authDatabase}/principals/{name}/mfa/enroll`, lists the factors with `GET …/principals/{name}/mfa/factors` and removes one with `DELETE …/principals/{name}/mfa/factors/{factorId}` (application auth databases; `_serverauth` is `400 AUTH_MFA_UNSUPPORTED`; enrolling or removing one's own factor this way is `400 AUTH_SELF_SERVICE_REQUIRED`: the person uses `POST /api/databases/{db}/auth/mfa/enroll` or `DELETE /api/databases/{db}/auth/mfa/factors/{id}` with an `aal2` session) ([Administering a principal's account](../reference/http-api/access.md#principal-account)).
 
 Delivery of the OTP is [Notifications](notifications.md).
 
 ## Token lifetime
 
-An access token lives 15 minutes and a refresh token 30 days. Refresh tokens rotate: a spent one presented again ends the whole session. Revocation of the session, the key, or the principal ends open sockets within one heartbeat. The matrix is [Revocation](credentials.md#revocation); the codes and timing are [Realtime: a revoked or expired credential](../reference/http-api.md#realtime-revoked-credential).
+An access token lives 15 minutes and a refresh token 30 days. Refresh tokens rotate: a spent one presented again ends the whole session. Revocation of the session, the key, or the principal ends open sockets within one heartbeat. The matrix is [Revocation](credentials.md#revocation); the codes and timing are [Realtime: a revoked or expired credential](../reference/http-api/websocket.md#realtime-revoked-credential).
 
 ## What this page does not do
 

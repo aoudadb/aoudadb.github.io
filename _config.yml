@@ -1,5 +1,18 @@
 title: "Aouda Docs"
-description: "Columnar database engine for .NET with a TypeScript client SDK. Embedded or server deployment. Schema-on-write. AI-native."
+# The same line as `description` in _data/positioning.yml (scripts/check-positioning.py compares them).
+description: "Aouda is a self-hosted application database: live queries, row-level access rules and enforced memory limits in one columnar engine, embedded in .NET or run as a server."
+url: "https://aoudadb.github.io"
+
+# Where a reader asks for early access: an address or a link, shown on the first screen and in llms.txt. MAINTAINER: fill this in
+# before the site is published. While it is empty, both say that the address will be published there.
+early_access_contact: ""
+
+# _plugins/llms_full.rb: pages left out of /llms-full.txt (a url, or a prefix ending in `*`). It names them with their links.
+llms_full:
+  exclude:
+    - /CHANGELOG/
+    - /reference/http-api*
+
 remote_theme: just-the-docs/just-the-docs@v0.10.2
 
 permalink: pretty
@@ -23,7 +36,7 @@ aux_links:
 aux_links_new_tab: true
 
 # Footer
-footer_content: "Aouda &mdash; columnar database engine for .NET"
+footer_content: "Aouda &mdash; the application database an AI agent can build on and run without a DBA"
 
 # Callouts
 callouts_level: quiet
@@ -61,6 +74,8 @@ exclude:
   - _setup.ps1
   - Gemfile
   - Gemfile.lock
+  - README.md
+  - scripts
   - "*.gem"
   - "*.gemspec"
   - node_modules

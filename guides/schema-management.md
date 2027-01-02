@@ -26,13 +26,15 @@ This is a thin facade package that exposes only the schema model types and resul
 
 You can get schema management working with a single JSON file and one of two CLIs: **.NET** (`dotnet aouda`) or **TypeScript** (`npx @aouda/client`).
 
+⚠️ In `@aouda/client` 0.20.0 the TypeScript CLI does not start through `npx` on Linux and macOS, and it sends no credential, so it reaches no secured server. It is being mended; until then use the .NET tool `aouda`.
+
 ### 1. Create a schema file
 
 In your project root, create `aouda.schema.json`:
 
 ```json
 {
-  "$schema": "https://aouda.io/schema/v1.json",
+  "$schema": "https://aoudadb.github.io/schemas/aouda-schema.v1.json",
   "database": "myapp",
   "tables": {
     "users": {
@@ -116,7 +118,7 @@ Config and env vars (e.g. `AOUDA_SERVER`, `AOUDA_DATABASE`) work the same way as
 
 **Column evolution (P36):** changing a column's `type`, `nullable`, `primaryKey`, `references`, `default`, `description`, rename, or reorder is now an applyable **change** (not a warning). Safe type widening (e.g. `Int32` → `Int64`) is an instant metadata flip with read-time coercion; lossy conversions validate all values first, then flip and rewrite column files in the background (`GET …/jobs`).
 
-**A rename takes the table's definitions with it.** Renaming a **column** rewrites, in the same catalog change as the new name, every definition of the table that names it — derived expressions, checks, insert transforms (`tee` / `route` conditions), an edge table's source and destination columns, a memory filter — and other tables' `references` to it. Renaming a **table** rewrites other tables' (and its own) `references` to it and every `tee` / `route` transform whose `to` is it. A crash recovery, a point-in-time restore across the rename and a replica end with the same definitions: the rewrite is a function of the catalog and the rename, not of anything logged beside it. A definition stored **outside** the catalog is not rewritten, so a rename is **refused** while one names the column or the table — `409 COLUMN_RENAME_REFERENCED` / `409 TABLE_RENAME_REFERENCED`, naming each definition, nothing changed: a materialized query (or, for a table, its result), a named query or named mutation, an access-policy statement. In a declared schema the refused rename is that change's `Failed` entry, a dry run included, so `apply` refuses the document before applying anything; drop or redefine each definition, rename, then create them again by the new name. See [the HTTP reference](../reference/http-api.md#patch-apidatabasesdbtablesnamecolumnscolumnname). Writes to the table in flight finish before a column rename takes its gate and new ones wait for it; a rename refuses, changing nothing, if a write stays open for 5 s.
+**A rename takes the table's definitions with it.** Renaming a **column** rewrites, in the same catalog change as the new name, every definition of the table that names it — derived expressions, checks, insert transforms (`tee` / `route` conditions), an edge table's source and destination columns, a memory filter — and other tables' `references` to it. Renaming a **table** rewrites other tables' (and its own) `references` to it and every `tee` / `route` transform whose `to` is it. A crash recovery, a point-in-time restore across the rename and a replica end with the same definitions: the rewrite is a function of the catalog and the rename, not of anything logged beside it. A definition stored **outside** the catalog is not rewritten, so a rename is **refused** while one names the column or the table — `409 COLUMN_RENAME_REFERENCED` / `409 TABLE_RENAME_REFERENCED`, naming each definition, nothing changed: a materialized query (or, for a table, its result), a named query or named mutation, an access-policy statement. In a declared schema the refused rename is that change's `Failed` entry, a dry run included, so `apply` refuses the document before applying anything; drop or redefine each definition, rename, then create them again by the new name. See [the HTTP reference](../reference/http-api/tables.md#patch-apidatabasesdbtablesnamecolumnscolumnname). Writes to the table in flight finish before a column rename takes its gate and new ones wait for it; a rename refuses, changing nothing, if a write stays open for 5 s.
 
 **Still warnings only:** changing table `clusterColumns` (and Vector/MdVector type changes). Those require dropping and re-creating the table (or a future migration phase).
 
@@ -150,7 +152,7 @@ An entry is a query **spec** plus its settings: the spec says what is kept, and 
 
 ```json
 {
-  "$schema": "https://aouda.io/schema/v1.json",
+  "$schema": "https://aoudadb.github.io/schemas/aouda-schema.v1.json",
   "database": "trading",
   "tables": { },
   "materializedQueries": {
@@ -207,7 +209,7 @@ Five shapes of spec are kept; the server derives which from the spec:
 
 A `group.by` term is a column, or `dateTrunc` of a column to `minute`, `hour`, `day`, `week`, `month` or `year` with an `as` name (the time bucketing); `first` / `last` take an `orderBy` of one column. A maintained
 spec has one source, no `having`, `distinct`, `orderBy`, `limit`, `offset`, `after` or `params`, and no `now()`; the generated list of what each kind accepts is in
-[the query reference](../reference/http-api.md#post-apidatabasesdbquery). All five accept `updateMode` (`async` | `sync`), **`maxCoalesceMs`** (the freshness knob, 0–60000 ms, default 0: how long an `async` query's batches may coalesce before one apply — **ColumnarMerge S10, 0.2.0**; changing it replaces the query) and `storage.storageTemperature`. A browser reads a result table through a named query it may `execute`; nothing is set on the MQ entry.
+[the query reference](../reference/http-api/databases-and-queries.md#post-apidatabasesdbquery). All five accept `updateMode` (`async` | `sync`), **`maxCoalesceMs`** (the freshness knob, 0–60000 ms, default 0: how long an `async` query's batches may coalesce before one apply — **ColumnarMerge S10, 0.2.0**; changing it replaces the query) and `storage.storageTemperature`. A browser reads a result table through a named query it may `execute`; nothing is set on the MQ entry.
 
 **`window`** (**Horizon, 0.5.0**) — `"window": { "keep": "7d" }` (plus `"column"` where it must be named) on an aggregate with a `dateTrunc` bucket of `minute`, `hour`, `day` or `week`, or on a top-`n` grouped by a time column (a windowed `pick` of one is a top-1 per group): the result keeps only its groups at or after the horizon (the server's clock minus `keep`), and a read of anything older is computed from the source, so the answer does not change. Every other declaration is refused at apply with its reason — the full list is in [Materialized queries — what is refused](materialized.md#window-refusals). `schema export` writes it, and changing it replaces the query.
 
@@ -307,7 +309,7 @@ dotnet aouda schema export --server http://localhost:5433 --database myapp --out
 npx @aouda/client schema export --server http://localhost:5433 --database myapp --output aouda.schema.json
 ```
 
-Then add `"$schema": "https://aouda.io/schema/v1.json"` at the top and set `database` to your database name. Commit this file; it becomes your desired state.
+Then add `"$schema": "https://aoudadb.github.io/schemas/aouda-schema.v1.json"` at the top and set `database` to your database name. Commit this file; it becomes your desired state.
 
 ### Step 2: Choose `InferenceMode`, and keep the file's tables `declarative`
 

@@ -6,9 +6,6 @@ parent: "Guides"
 
 # What belongs in Aouda vs a service
 
-Document status: Complete (P37)  
-Last updated: 2026-08-14
-
 This page is the published form of ADR 0040 §5. Adopting teams draw service boundaries against it. The failure mode it exists to prevent is **not** a security bug — it is absorbing domain workflow into a schema that Aouda cannot express and should not own.
 
 **Principle:** a network hop earns its existence only if it **changes the data** or **changes the trust**. Relay hops are deleted. Fan-out hops are deleted only after the engine absorbs the amplification (it has: gap, dispatch, conflation, `re_auth`). Domain hops are **split**.

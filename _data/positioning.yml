@@ -1,0 +1,238 @@
+# The story, written once. Every page that says what Aouda is, what it claims or how fast it is quotes this file:
+# index.md, llms.txt, and the pages under "Start here". Change a sentence here and nowhere else.
+#
+# Rules, enforced by scripts/check-positioning.py (in scripts/ci.sh):
+# - every claim has a `limit` and at least one `evidence` link that resolves on the built site;
+# - a number is shown only when it has a `value`, and a value needs `unit`, `scoreboard` (the id of its row in the private scoreboard; a
+#   comma separates several rows, and each is a table of /benchmarks/), `version` (the release or build it was measured on, which is the
+#   release /benchmarks/ is of), `runs` (three or more) and `alongside`: what must stand beside the value, printed wherever the value is.
+#   No page carries a headline number that is not here;
+# - a claim with `held: true` is shown on no page and in no llms.txt, and needs `held_reason`. It stays here for the day its evidence
+#   exists; check-positioning.py fails when its text is on a page;
+# - `paragraph` is the same text wherever it appears.
+#
+# In a page (Liquid):   site.data.positioning.paragraph
+#                       a claim by id: site.data.positioning.claims | where: "id", "memory-control" | first
+# A page heading for a claim uses the claim's id as its anchor: why-aouda/#memory-control.
+
+tagline: "The application database an AI agent can build on and run without a DBA"
+
+# _config.yml's `description` repeats this line (Jekyll cannot quote a data file there); the check compares them.
+description: "Aouda is a self-hosted application database: live queries, row-level access rules and enforced memory limits in one columnar engine, embedded in .NET or run as a server."
+
+paragraph: >-
+  Aouda is the application database an AI agent can build on and run without a DBA. One self-hosted engine holds an app's tables, its
+  live queries and its access rules. Results are kept current on every insert, update and delete, and pushed to subscribers. You
+  declare who may see which rows, for each table and each live result, and the server enforces it on every read and every stream. Memory
+  is declared per table, and the server holds it under one ceiling: under pressure it spills to disk or refuses with a reason. There
+  are no indexes to tune, no cache to keep in sync, and no backend to write for a browser to read safely.
+
+# What it is, for a reader who needs the category before the story.
+kind: >-
+  A columnar database engine. It runs embedded in a .NET process or as a standalone server, with .NET and TypeScript clients and an
+  HTTP API.
+
+early_access:
+  status: >-
+    Aouda is in early access. The documentation is public. The engine, the .NET packages, the `aouda` CLI and the server image are not
+    on public feeds yet and come with access. The TypeScript client is on npm.
+  # Followed by the address in _config.yml (`early_access_contact`), or by `no_contact` while that is empty.
+  ask: "To request access:"
+  no_contact: "The address for access requests will be published here."
+
+licence: "Today's builds are BSL 1.1 (engine) and MIT (clients). The 1.0 licence is announced at launch."
+
+mcp: "There is no MCP server yet. An official one ships with 1.0."
+
+claims:
+  - id: memory-control
+    area: "Memory control"
+    claim: >-
+      Memory is declared per table (a pin, a floor, a ceiling, a priority), and the server holds the whole process under one ceiling,
+      which follows a Linux container's limit. When memory is short, joins, groups, distincts and rebuilds spill to disk. Other work
+      waits, and is then refused by name: with a `Retry-After` when a retry can succeed, without one when the work can never fit.
+    limit: >-
+      A read that is already running can be refused part-way when its share of memory runs out. On 0.20.1 large queries can be refused
+      while memory is free, because reads share one small pool, and a very long insert can end the server's writes. The embedded engine
+      counts and spills, but does not refuse work to stay inside its budget, and it takes that budget from your code (2 GiB unless you
+      set it), not from the container.
+    evidence:
+      - { text: "how the budget is set and split", url: "/guides/sizing/" }
+      - { text: "what spills and what refuses", url: "/guides/sizing/#query-memory" }
+      - { text: "residency per table", url: "/guides/hot-cold/" }
+      - { text: "the measurements", url: "/benchmarks/#memory-under-pressure" }
+    numbers:
+      - id: memory-oom-kills
+        label: "of the server in the memory incident runs (containers of 4 and 8 GiB, under the incidents we gave it)"
+        # Stays empty: the others were not killed either, so in large type a zero reads as a difference that is not there. It is in the
+        # tables of /benchmarks/.
+        value:
+        unit:
+        version:
+        runs:
+        scoreboard:
+        alongside:
+
+  - id: live-results
+    area: "Live results under row security"
+    claim: >-
+      By default a materialized query is maintained on every insert, update and delete of its source. It says whether it is current,
+      and can be subscribed to like a table. You declare who may see which rows, for each table and each live result, and the server
+      enforces it on every read and every stream. A formula column keeps a value computed from other rows.
+    limit: >-
+      A result is updated just after its source's commit, not inside it, and catches up in the background after a bulk load. A
+      materialized query cannot join tables yet. A result has access rules of its own and does not inherit its source's, so write
+      them when you declare it. A named query applies the caller's row condition to its main table; a table it joins is read as the
+      query's author wrote it. A subscriber away for more than 60 seconds or 10,000 changes gets a new snapshot instead of the
+      changes it missed. On 0.20.1 an update or a delete takes much longer to show in a result than an insert does, and a PostgreSQL
+      trigger kept the same leaderboard right, fresher and with less CPU. The embedded engine trusts its process and applies no access
+      rules.
+    evidence:
+      - { text: "materialized queries", url: "/guides/materialized/" }
+      - { text: "who may read a result", url: "/guides/materialized/#232-who-may-read-a-result-its-own-statements" }
+      - { text: "what a subscription sees", url: "/guides/real-time/#who-may-subscribe-and-what-a-subscription-sees" }
+      - { text: "row conditions", url: "/auth/authorization/#row-conditions" }
+      - { text: "formulas", url: "/guides/formulas/" }
+      - { text: "the measurements", url: "/benchmarks/#live-results" }
+    numbers:
+      - id: live-push-latency
+        label: "from sending an insert to the subscriber's push, median, on one machine"
+        value: 11
+        unit: "ms"
+        version: "0.20.1"
+        runs: 3
+        scoreboard: "LR-3"
+        alongside: >-
+          An update or a delete took about a quarter of a second, and the server took fewer commits than were offered. A PostgreSQL
+          trigger kept the same leaderboard right, fresher and with less CPU. The result needs no trigger code, and that is the
+          difference; it is not the freshest, and it is not the only way to push a result.
+      - id: live-update-push-latency
+        label: "from sending an update or a delete to the subscriber's push, median, on the same machine and run"
+        value: 216
+        unit: "ms"
+        version: "0.20.1"
+        runs: 3
+        scoreboard: "LR-3"
+        alongside: >-
+          Measured in the same run as the insert above. The benchmarks page has all six ways of keeping the leaderboard, with the
+          waits of each.
+      - { id: live-convergence, label: "from a bulk refresh to every result current", value: , unit: , version: , runs: , scoreboard: , alongside: }
+
+  - id: no-tuning
+    area: "No tuning"
+    claim: >-
+      There is no index to create, no statistics to refresh and no vacuum to schedule. Memory shares and log size follow defaults
+      derived from the host, and keeping only recent rows is one declaration on the table.
+    limit: >-
+      There are no secondary indexes: a filter on a column that is neither the key nor the clustering column is a scan that skips row
+      groups by their minimum and maximum. Before 1.0 a release may change the data format, and data then moves by a dump and a load
+      where the new release reads the old one's dump (0.20 does not read 0.19's), not by an upgrade in place.
+    evidence:
+      - { text: "every derived default", url: "/guides/defaults-reference/" }
+      - { text: "how a query runs", url: "/guides/query/#how-a-query-runs" }
+      - { text: "retention", url: "/guides/retention/" }
+      - { text: "what an upgrade asks of you", url: "/guides/upgrading/" }
+    numbers: []
+
+  - id: agent-operation
+    area: "Built and operated by an agent"
+    claim: >-
+      Databases, schemas, queries and access rules are declared in files. `aouda plan` says whether a server would accept them and what
+      a running server would change, before anything is applied, and refuses a public statement that would read a row-restricted table
+      with no condition. A refusal carries a code, and an access refusal tells a signed-in caller its remedy. `whoami` and `policy explain` answer what a credential may do and why.
+    limit: >-
+      There is no MCP server yet; until one ships an agent uses the CLI, HTTP or an SDK. The plan names each role and principal that
+      changes; beyond that rule for public statements it does not judge whether a change widens access. The rule asks whether a public
+      statement has a condition, not whether the condition is right. Run without a server, the plan does not check that rule for a
+      materialized result; the server does, and refuses.
+    evidence:
+      - { text: "the loop, and what the merge gate catches and misses", url: "/ai/" }
+      - { text: "plan a declaration", url: "/guides/plan/" }
+      - { text: "the declaration file", url: "/guides/declaration/" }
+      - { text: "what the public may not be given", url: "/auth/authorization/#public-reach" }
+      - { text: "whoami and remedy", url: "/auth/whoami/" }
+      - { text: "rules for AI agents", url: "/guides/build-apps/#rules-for-ai-agents" }
+    numbers: []
+
+  - id: columnar-reads
+    area: "Columnar reads"
+    claim: >-
+      Every query runs on one columnar scan that reads only the columns it names, skips row groups by their statistics, and
+      answers some aggregates from the statistics alone. The rows an app writes are the rows its analytics read.
+    limit: >-
+      We make no claim about speed. On 0.20.1 it loads and reads back more slowly than DuckDB and ClickHouse and uses more CPU, and so
+      it did against QuestDB in the one run that gave it rows in the order of time. Asked again and again to group ten million rows, it
+      is slower than all three; the benchmarks page has the tables, with the cases where it is ahead. There is no SQL: a query is a JSON spec or an SDK builder.
+    evidence:
+      - { text: "how a query runs", url: "/guides/query/#how-a-query-runs" }
+      - { text: "what one query can do", url: "/guides/query/#what-one-query-can-do" }
+      - { text: "storage", url: "/guides/storage/" }
+      - { text: "the measurements", url: "/benchmarks/#columnar" }
+    numbers:
+      # Stays empty: a value has no place for the other systems' numbers, and a loss must stand in the same place and size as a win.
+      - { id: columnar-load-and-read, label: "load and read back, CPU time per million rows", value: , unit: , version: , runs: , scoreboard: , alongside: }
+
+  - id: queryable-cache
+    held: true
+    held_reason: >-
+      Reading and writing by key was measured against Valkey and Redis on 0.20.1 and is slow, and it is being mended. The claim is shown
+      on no page until that is measured again on the fixed build; its number slots stay empty until then.
+    area: "A queryable cache, in process"
+    claim: >-
+      In a .NET process, an embedded table can stand in for a separate cache: keyed reads and writes with no network hop, typed columns,
+      filters and aggregates, and a durability level you choose, from memory only to synced on every commit.
+    limit: >-
+      This is a claim about the embedded engine. The server's latency has not been compared with Redis or Valkey in public, and Aouda
+      does not speak their protocol. Rows leave by a retention rule on a time column; there is no expiry per key.
+    evidence:
+      - { text: "embedded mode", url: "/getting-started/#3-embedded-mode--in-process-database" }
+      - { text: "durability levels", url: "/guides/write-durability/" }
+      - { text: "keys and memory", url: "/guides/pk-indexing/" }
+    numbers:
+      - { id: cache-keyed-read, label: "embedded keyed read, median", value: , unit: , version: , runs: , scoreboard: , alongside: }
+      - { id: cache-bytes-per-key, label: "memory per key", value: , unit: , version: , runs: , scoreboard: , alongside: }
+
+# What it does not do today, for a reader deciding. The limits above are not repeated here.
+not_today:
+  - "No SQL and no Python client: .NET, TypeScript and HTTP only."
+  - "No managed cloud: you host it."
+  - "No scale-out across machines: one primary holds all of a database's data."
+  - "No transaction across tables for ordinary writes: each write commits one table. A multi-table bulk load commits together."
+  - "No full-text search."
+  - "Pre-1.0: contracts and formats can change between minor versions, without backward compatibility."
+
+# llms.txt's index, and the order of llms-full.txt. An entry whose page does not exist yet is left out of both, so a page appears here
+# when it is merged.
+pages:
+  - group: "Start here"
+    items:
+      - { title: "Why Aouda", url: "/why-aouda/", note: "each claim with its evidence and its limit" }
+      - { title: "Compare", url: "/compare/", note: "against the alternatives, and when to choose something else" }
+      - { title: "Benchmarks", url: "/benchmarks/", note: "what was measured on 0.20.1 against DuckDB, ClickHouse, QuestDB, PostgreSQL and Valkey: method, tables, losses, how to repeat it" }
+      - { title: "About", url: "/about/", note: "maturity, versions, licence, access" }
+      - { title: "Getting started", url: "/getting-started/", note: "embedded and server, first tables and queries" }
+      - { title: "Build an app", url: "/guides/build-apps/", note: "the canonical path, a capability map, rules for AI agents" }
+      - { title: "Quick start for AI agents", url: "/ai/quick-start/", note: "from nothing to a query" }
+      - { title: "Operating Aouda with an agent", url: "/ai/", note: "declare, plan, apply, check access, act on a refusal, read status" }
+  - group: "Guides"
+    items:
+      - { title: "Declaration file", url: "/guides/declaration/", note: "databases, schemas and access in one file" }
+      - { title: "Plan", url: "/guides/plan/", note: "check a declaration offline or against a server" }
+      - { title: "Schema", url: "/guides/schema/", note: "tables, types, evolution, inference" }
+      - { title: "Query", url: "/guides/query/", note: "the query spec: joins, groups, expressions, pages" }
+      - { title: "Materialized queries", url: "/guides/materialized/", note: "results kept current" }
+      - { title: "Real-time", url: "/guides/real-time/", note: "subscriptions, resume, notices" }
+      - { title: "Access", url: "/auth/", note: "principals, statements, row conditions, credentials" }
+      - { title: "Named queries", url: "/guides/named-queries/", note: "what a browser may run without a backend" }
+      - { title: "Sizing", url: "/guides/sizing/", note: "memory, CPU and log" }
+      - { title: "Durability", url: "/guides/write-durability/", note: "levels and what each survives" }
+      - { title: "Backup", url: "/guides/backup/", note: "exact and point-in-time restore" }
+      - { title: "Deployment", url: "/deployment/", note: "Docker, Linux, Windows, Kubernetes" }
+  - group: "Reference"
+    items:
+      - { title: "HTTP API", url: "/reference/http-api/", note: "every route and error code, one page for each area" }
+      - { title: "OpenAPI", url: "/reference/openapi.json", note: "the wire surface as OpenAPI 3.1: routes, parameters, statuses, body types" }
+      - { title: "CLI", url: "/reference/cli/", note: "every command" }
+      - { title: ".NET client", url: "/clients/dotnet/", note: "Aouda.Client" }
+      - { title: "TypeScript client", url: "/clients/typescript/", note: "@aouda/client" }
+      - { title: "Changelog", url: "/CHANGELOG/", note: "by version" }

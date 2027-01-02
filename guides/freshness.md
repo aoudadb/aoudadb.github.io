@@ -6,9 +6,6 @@ parent: "Guides"
 
 # Freshness and replica consistency
 
-Document status: Complete (P38 S07)
-Last updated: 2026-08-21
-
 Aouda issues **one** consistency token on every write, returns it on every read, and accepts it on every read. A node that has not applied that position does not answer — it waits, forwards, or returns a typed error. Freshness is also a **declared** property of a named query, reviewable in `aouda schema diff` (`UpdateNamedQueryFreshness`).
 
 **Wire contract:** [HTTP API — Consistency tokens](../reference/http-api.md#consistency-tokens-and-freshness). **ADR:** [0042](https://github.com/aoudadb/aouda/blob/main/docs/decisions/0042-freshness-and-replica-consistency.md).
@@ -48,7 +45,7 @@ Content-Type: application/json
 { "database": "appdb", "columns": ["id", "status"], "data": [[1], ["open"]] }
 ```
 
-(The insert body's rows are column arrays since **Lead S12, 0.6.0**; see [the write body](../reference/http-api.md#column-arrays-the-write-body).)
+(The insert body's rows are column arrays since **Lead S12, 0.6.0**; see [the write body](../reference/http-api/data-mutation.md#column-arrays-the-write-body).)
 
 ```http
 HTTP/1.1 200 OK
@@ -234,7 +231,7 @@ These are load-bearing. Do not treat replica reads as "always current" because a
 
 ### Scale-out — the default store is not enough
 
-The default in-memory store is **insufficient for a horizontally scaled application tier**. Recreating the client (new process, new pod, new tab) **loses** read-your-writes unless you inject a **shared** store (Redis, a cookie you round-trip, an Aouda table — application-owned). Aouda does **not** ship a Redis adapter. A test asserts the recreate-without-shared-store failure ([gate 13](https://github.com/aoudadb/aouda/blob/main/docs/dev/P38-Phase-Acceptance.md)).
+The default in-memory store is **insufficient for a horizontally scaled application tier**. Recreating the client (new process, new pod, new tab) **loses** read-your-writes unless you inject a **shared** store (Redis, a cookie you round-trip, an Aouda table — application-owned). Aouda does **not** ship a Redis adapter.
 
 The **application** holds the token, not the engine. For a BFF: inject one store (or put the string on a cookie/header you name). For a browser talking to the data plane: persist `get()` after writes and `observe()` on load. The SDK **never** sets `Set-Cookie`.
 

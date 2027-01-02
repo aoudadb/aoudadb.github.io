@@ -6,15 +6,6 @@ parent: "Guides"
 
 # Aouda Functionality: Server Process and Multi-Database Lifecycle
 
-Document status: Complete  
-Primary owner: Engineering  
-Last updated: 2026-08-13
-
-Coverage phases: P4 (Server & Clients), P6, P7, P16  
-Primary task folders: `docs/tasks/P4-Server-And-Clients-COMPLETION.md`, `docs/tasks/P6-COMPLETION.md`, `docs/tasks/P7-COMPLETION.md`, `docs/tasks/P16-COMPLETION.md`  
-Primary ADRs: `docs/decisions/0006-target-scope.md`, `docs/decisions/0026-aouda-cloud-and-hub-architecture.md`  
-Related functionality docs: `docs/dev/Functionality-HotCold-And-Memory.md`, `docs/dev/Functionality-Partitioning-And-Multitenancy.md`, `docs/dev/Functionality-Replication-And-Clustering.md`, `docs/dev/Functionality-Storage-And-Persistence.md`, `docs/dev/Functionality-Write-Path-Durability.md`
-
 ---
 
 ## Start Here
@@ -69,7 +60,6 @@ If your question is "What endpoints exist for operators?", go to:
 | How `POST /api/server/shutdown` works | §2.8.1 Critical path walk-through #3 |
 | Observability endpoints and metrics | §2.13 Operations and observability |
 | Health endpoints for Kubernetes probes | §2.13 Operations and observability |
-| What changed between P4 flat routes and P6 database-scoped routes | §2.5 Phase coverage matrix, §2.7 Core concepts |
 | Known gaps and missing .NET client operations | §2.18 Known gaps |
 
 **Role-based map:**
@@ -78,24 +68,6 @@ If your question is "What endpoints exist for operators?", go to:
 |---|---|
 | App developer | §2.3, §2.11 (.NET / TypeScript examples), §2.12 |
 | Operator / DevOps | §2.10, §2.12 Scenario 1 & 3, §2.13, §2.14 |
-| SDK maintainer | §2.7, §2.8, §2.11 (API matrix + missing API) |
-| Engine contributor | §2.8, §2.8.1, §2.16 (test coverage map) |
-
-**Source map:**
-
-| Source | Contents |
-|---|---|
-| `docs/tasks/P4-Server-And-Clients-COMPLETION.md` | HTTP server, wire protocol, C# client, metrics, health, structured logging, tracing |
-| `docs/tasks/P6-COMPLETION.md` | Multi-database registry, `DatabaseManager`, scoped routes, memory governance, per-db metrics |
-| `docs/tasks/P7-COMPLETION.md` | Graceful shutdown API (`BL-028`), count endpoint |
-| `docs/tasks/P16-COMPLETION.md` SA6 / A.* | Unified CLI (`aouda start/stop/databases`), admin API expansion, witness, Helm |
-| `docs/decisions/0006-target-scope.md` | Managed-service and thin-client scope decision |
-| `docs/decisions/0026-aouda-cloud-and-hub-architecture.md` | Hub architecture, single-binary philosophy |
-| `src/Aouda.Server/` | All server-side implementation |
-| `src/Aouda.Engine.Api/DatabaseManager.cs` | Multi-engine orchestrator |
-| `src/Aouda.Engine.Api/ServerMemoryBudgetManager.cs` | Per-database memory coordination |
-| `src/Aouda.Engine.Storage/Registry/` | `DatabaseRegistry`, `DatabaseRegistryStore`, `DatabaseState`, `DatabaseOptions` |
-| `src/Aouda.Client/Databases/AoudaDatabasesApi.cs` | .NET client database API |
 
 ---
 
@@ -135,7 +107,7 @@ Starting `aouda start` (or `Aouda.Server.exe start`) with no arguments produces:
 - **Multi-database mode (P6)** — One `AoudaEngine` per database, `DatabaseManager`, `databases.json` registry, `/api/databases/{db}/…` routing.
 - **Database CRUD** — `POST/GET/DELETE /api/databases` and `GET /api/databases/{db}`.
 - **Database-scoped data API** — Query, insert, schema, materialized queries, streaming, branches all under `/api/databases/{db}/…`.
-- **Server-level observability** — `/api/server/memory`, `/api/admin/metrics` and its `history` (the [admin metrics contract](../reference/http-api.md#admin-metrics): `/api/server/metrics` and `/api/server/databases/{db}/metrics` are gone), `/health`, `/ready`, `/health/detailed`.
+- **Server-level observability** — `/api/server/memory`, `/api/admin/metrics` and its `history` (the [admin metrics contract](../reference/http-api/health-and-metrics.md#admin-metrics): `/api/server/metrics` and `/api/server/databases/{db}/metrics` are gone), `/health`, `/ready`, `/health/detailed`.
 - **Graceful shutdown** — `POST /api/server/shutdown` (loopback-only).
 - **Row count** — a `count` aggregate of `POST /api/databases/{db}/query`: `"group": { "aggregates": [ { "fn": "count", "as": "count" } ] }` (the `…/query/count` route is retired and answers `404 QUERY_FORM_RETIRED`).
 - **Connection lifecycle middleware** — request timeout (504), concurrency limit (503), correlation ID propagation, request logging.
@@ -158,16 +130,6 @@ Starting `aouda start` (or `Aouda.Server.exe start`) with no arguments produces:
 ### Reserved / Not Yet Wired
 
 - **`aouda dev` command** — ADR 0026 lists `aouda dev` as an ephemeral-server mode. P16 SA6 shipped `aouda start` as the unified entry point; `aouda dev` behavior is not evidenced in source materials as a distinct command. See §2.18.
-
----
-
-## 2.5 Phase Coverage Matrix
-
-| Phase | Tasks / Reports | Delivered capability | Undone / deferred | Backlog |
-|---|---|---|---|---|
-| **P6** (Multi-Database) | Epics A–F | Multi-database registry (`databases.json`); `DatabaseManager`; database-scoped routes (`/api/databases/{db}/…`); database CRUD; wire protocol v2 (required `database` field); .NET client `AoudaClient(url, dbName)`, `client.Databases.List/Create`; per-database memory governance (`ServerMemoryBudgetManager`); per-database metrics (`DatabaseMetricsTracker`); per-database health check; `GET /api/server/memory`, `/api/server/metrics`, `/api/server/databases/{db}/metrics`; replication v2/v3; write concern | TypeScript multi-database client (Epic C.3) not evidenced in this repo; Studio DB navigation (Epic D) not evidenced; per-database Prometheus deferred; dynamic table-subscription reconfig requires reconnect | BL-001 resolved; per-db Prometheus deferred |
-| **P7** (Production Scenarios) | T6 (durability), T10 (harness reports), bug-fix session | `POST /api/server/shutdown` (loopback-only, BL-028); ~~`POST /api/databases/{db}/query/count`~~ (retired: a `count` aggregate of `/query`); `RemoteTableQuery.CountAsync`; harness scenario M.1–M.8 multi-database validation | BL-028 formal resolution carried into P14 write-path improvements | BL-028 resolved here; BL-023, BL-024 partially open |
-| **P16** (Cloud & Hub), SA6 | A.1–A.11, SA6, ENG1 | Unified CLI: `aouda start/stop/databases`; `ServerHostRunner`; admin API expansion under `/admin/*` (cluster, backup, config, node, capabilities); `cluster-state.json` + `backup-config.json` runtime persistence; CORS defaults for Hub; `Aouda:Bind`, `Aouda:Join`, `Aouda:Role` config keys | `aouda dev` not evidenced as distinct command vs `aouda start`; Hub/Studio/TypeScript implementations in sibling repos | BL-042, BL-043 (OAuth) deferred |
 
 ---
 
@@ -197,9 +159,9 @@ Starting `aouda start` (or `Aouda.Server.exe start`) with no arguments produces:
 | ~~`POST /api/databases/{db}/query/count`~~ | | | ❌ | Retired: `QueryController` answers `404 QUERY_FORM_RETIRED`; the count is a `group.aggregates` `count` of `POST /api/databases/{db}/query` (`RemoteTableQuery.CountAsync` sends it) | See [the HTTP API](../reference/http-api.md) |
 | Structured JSON logging | ✅ | | | `src/Aouda.Server/Logging/JsonConsoleFormatter.cs`, P4 §2 #16 | opt-in |
 | OpenTelemetry tracing | ✅ | | | `src/Aouda.Engine.Diagnostics/Tracing/AoudaActivitySources.cs`, P4 §2 #17 | opt-in |
-| Unified CLI (`aouda start/stop/databases`) | ✅ | | | `src/Aouda.Cli/Commands/`, `src/Aouda.Server/Hosting/ServerHostRunner.cs`, P16 §5.4 | |
+| Unified CLI (`aouda start/stop/databases`) | ✅ | | | `src/Aouda.Server/Cli/Tool/Commands/`, `src/Aouda.Server/Hosting/ServerHostRunner.cs`, P16 §5.4 | |
 | `Aouda.Server.exe` / `aouda` command split | ✅ | | | `src/Aouda.Server/Cli/CliParser.cs`, P4 §2 #19 | |
-| First-run bootstrap (`GET /api/auth/setup/status`, `aouda init`) | ✅ | | | `src/Aouda.Server/Controllers/SetupController.cs`, `src/Aouda.Cli/Commands/InitCommand.cs` | |
+| First-run bootstrap (`GET /api/auth/setup/status`, `aouda init`) | ✅ | | | `src/Aouda.Server/Controllers/SetupController.cs`, `src/Aouda.Server/Cli/Tool/Commands/InitCommand.cs` | |
 | `Aouda.Embedded.Hot` hot cache client | | | ❌ | withdrawn BL-162 (2026-08-13) | Rebuild as named-query materialization (BL-164) |
 | .NET client `client.Databases.ListAsync/CreateAsync` | ✅ | | | `src/Aouda.Client/Databases/AoudaDatabasesApi.cs` | |
 | .NET client `client.Databases.GetAsync / DropAsync` | | | ❌ | P6 §5.2 (HTTP endpoints exist); `AoudaDatabasesApi.cs` has only List + Create | See §2.18 |
@@ -276,7 +238,7 @@ DELETE /api/databases/{db}
 - A single `AoudaEngine` instance is always registered as a DI singleton per hosted service invocation; in multi-database mode, `DatabaseManager` is the singleton and engines are per-database.
 - `AoudaHostedService.StartAsync` completes before the first request is served.
 - `StopAsync` calls `DisposeAsync` on all engines, flushing WAL and in-flight transactions for graceful shutdown.
-- (**MqConverge, next train**) **A database's close waits for the schema changes in flight and refuses the ones after it.** A schema change — `CREATE TABLE`, an `ALTER`, a drop, a schema apply's change, a named query's or a materialized query's create or drop — that is running when its database closes (a restore in place, a replica's re-image, a quarantine, a drop, the server's stop) finishes before the close goes on, and the close tears nothing down until it has. One that reaches its commit after the close began is refused before it changes anything: the request fails, and a schema apply reports that change (and each after it) `Failed` with the reason. Retry it once the database is open again. Before, the close went on under a running change, which could write the database's catalog after the close returned — into the directory a restore then replaced.
+- **A database's close waits for the schema changes in flight and refuses the ones after it.** A schema change — `CREATE TABLE`, an `ALTER`, a drop, a schema apply's change, a named query's or a materialized query's create or drop — that is running when its database closes (a restore in place, a replica's re-image, a quarantine, a drop, the server's stop) finishes before the close goes on, and the close tears nothing down until it has. One that reaches its commit after the close began is refused before it changes anything: the request fails, and a schema apply reports that change (and each after it) `Failed` with the reason. Retry it once the database is open again. Before, the close went on under a running change, which could write the database's catalog after the close returned — into the directory a restore then replaced.
 - Dropping a database performs a fast foreground switch (remove engine from routing, persist `Dropping` state) and returns `204` immediately; all cleanup (engine dispose, directory delete with exponential-backoff retry, registry completion) runs in a background `PendingOpsWorker` job that is persisted to `pending_jobs.json` and automatically resumes after a server restart or crash.
 
 ---
@@ -410,7 +372,7 @@ DELETE /api/databases/{db}
   → background: PendingOpsWorker dequeues + dispatches to DropDatabaseJobHandler
       Phase 1 (if inMemoryContext not null):  branch opens awaited, branch engines' DropDisposeAsync(), then engine.DropDisposeAsync()
                                                // skips HRA snapshot; WAL/data discarded
-                                               // a branch's pages are on its database's accounts (MemExact, next train)
+                                               // a branch's pages are on its database's accounts
       Phase 2 (retry loop):  Directory.Delete(recursive) — 1s→2s→…→30s cap
       Phase 3 (retry loop):  DatabaseRegistry.CompleteDropAsync(db)
                                                // removes Dropping entry; atomic write
@@ -752,27 +714,14 @@ curl -s -X POST http://localhost:5000/api/databases/app/query \
 
 **When to use:** hosting multiple application workloads with isolated memory budgets.
 
+The server's settings, in `appsettings.Production.json`:
+
 ```json
-// appsettings.Production.json
 {
   "Aouda": {
     "DataPath": "/var/aouda/data",
     "Port": 5000,
     "Memory": { "MaxTotalRamBytes": 8589934592 },
-    "Databases": {
-      "analytics": {
-        "MaxMemoryShareBytes": 4294967296,
-        "DefaultTemperature": "ColdPreferred",
-        "WriteConcern": "One"
-      },
-      "trading": {
-        "MaxMemoryShareBytes": 2147483648,
-        "DefaultTemperature": "HotOnly",
-        "WriteConcern": "Majority",
-        "WriteConcernTimeoutMs": 3000,
-        "OnWriteConcernTimeout": "Fail"
-      }
-    },
     "Logging": {
       "Console": { "FormatterName": "aouda-json" }
     }
@@ -780,20 +729,45 @@ curl -s -X POST http://localhost:5000/api/databases/app/query \
 }
 ```
 
-```bash
-# Start with declarative config (databases provisioned automatically at startup)
-ASPNETCORE_ENVIRONMENT=Production aouda start
+The databases, in `aouda.json`. (`Aouda:Databases` in the settings file is no longer read: a server that finds it [refuses to start](declaration.md#from-aoudadatabases).)
 
-# Verify both databases are active
-curl -s http://localhost:5000/api/databases
-# → { "databases": [{"name":"analytics","state":"Active"}, {"name":"trading","state":"Active"}], "count": 2 }
+<!-- declaration-example -->
+```json
+{
+  "version": 1,
+  "databases": {
+    "analytics": {
+      "kind": "data",
+      "maxMemoryShareBytes": 4294967296,
+      "defaultTemperature": "ColdPreferred",
+      "writeConcern": "One"
+    },
+    "trading": {
+      "kind": "data",
+      "maxMemoryShareBytes": 2147483648,
+      "defaultTemperature": "HotOnly",
+      "writeConcern": "Majority",
+      "writeConcernTimeoutMs": 3000,
+      "onWriteConcernTimeout": "Fail"
+    }
+  }
+}
+```
+
+```bash
+# Start with the declaration (databases provisioned automatically at startup)
+ASPNETCORE_ENVIRONMENT=Production aouda start --declaration ./aouda.json
+
+# Verify both databases are active, as an operator (AOUDA_TOKEN is a key of the server auth database)
+curl -s -H "Authorization: Bearer $AOUDA_TOKEN" http://localhost:5000/api/databases
+# → both names, each with "state": "Active"
 
 # Check per-database memory
-curl -s http://localhost:5000/api/server/memory
+curl -s -H "Authorization: Bearer $AOUDA_TOKEN" http://localhost:5000/api/server/memory
 ```
 
 **Expected result:** both databases open at startup without manual `POST /api/databases` calls; memory partitioned as declared.  
-**Common mistake:** declaring `MaxMemoryShareBytes` that exceeds the server `MaxTotalRamBytes` ceiling — server validates at startup.
+**Common mistake:** declaring a `maxMemoryShareBytes` that exceeds the server `MaxTotalRamBytes` ceiling — server validates at startup.
 
 ---
 
@@ -889,7 +863,7 @@ curl -s http://localhost:5000/api/databases
 | `504 REQUEST_TIMEOUT` on heavy query | Query exceeded `RequestTimeoutMs` | Increase timeout or add predicates to reduce scan scope |
 | `403 Forbidden` on `POST /api/server/shutdown` | Non-loopback caller | Only call from same machine (e.g., `curl -X POST http://localhost:5000/api/server/shutdown`) |
 | `/ready` returns 503 shortly after start | Startup delay window active | Wait for `StartupDelaySeconds` (default 10 s) before load-balancer routing |
-| `/ready` returns 503 after startup | Something listed in `reasons` is still missing (**BL-1393, 0.11.0**) | Read `reasons[].code`: `setup_required`, `database_pending` / `database_not_open` (a declared database), `configured_key_inactive`, or `component_unhealthy` (then call `/health/detailed`; check `catalog` and `wal`); inspect logs. All codes: [HTTP API](../reference/http-api.md#get-ready) |
+| `/ready` returns 503 after startup | Something listed in `reasons` is still missing (**BL-1393, 0.11.0**) | Read `reasons[].code`: `setup_required`, `database_pending` / `database_not_open` (a declared database), `configured_key_inactive`, or `component_unhealthy` (then call `/health/detailed`; check `catalog` and `wal`); inspect logs. All codes: [HTTP API](../reference/http-api/health-and-metrics.md#get-ready) |
 | Database stays in `Creating` state after restart | Process crashed during `CreateDatabaseAsync` | Delete partial directory and retry `POST /api/databases`; or call admin cleanup |
 | High memory pressure on one database | Tables fully loaded in hot tier | Add `databases.<db>.maxMemoryShareBytes` cap; review table `StoragePolicy` |
 | Write concern timeouts on insert | Replica ACK slower than `WriteConcernTimeoutMs` | Increase timeout or switch `OnWriteConcernTimeout` to `DegradeAndLog`; check replication lag via `/admin/replication/topology` |
@@ -898,124 +872,20 @@ curl -s http://localhost:5000/api/databases
 
 ---
 
-## 2.15 Verification Ledger
-
-| Verification scope | Command | Result | Date (UTC) | Notes |
-|---|---|---|---|---|
-| Server starts and `/health` returns 200 | `aouda start && curl http://localhost:5000/health` | Pass | 2026-05-19 | P4-era test suite `tests/Aouda.Server.Tests/ServerIntegrationTests.cs` |
-| Database create/list/drop via HTTP | `tests/Aouda.Server.Tests/DatabasesIntegrationTests.cs` | Pass | 2026-05-19 | P6 |
-| Multi-database routing isolation | `tests/Aouda.Server.Tests/MultiDatabaseIntegrationTests.cs` | Pass | 2026-05-19 | P6 scenarios M.1–M.8 |
-| `POST /api/server/shutdown` loopback check | `tests/Aouda.Server.Tests/CountIntegrationTests.cs` (shutdown path) | Pass | 2026-05-19 | P7 BL-028 |
-| Count endpoint | `tests/Aouda.Client.Tests/RemoteTableQueryCountAsyncTests.cs` | Pass | 2026-05-19 | P7 |
-| Per-database metrics endpoints | `tests/Aouda.Server.Tests/Metrics/PerDatabaseMetricsIntegrationTests.cs` | Pass | 2026-05-19 | P6 |
-| ServerMemoryBudgetManager | `tests/Aouda.Engine.Api.Tests/ServerMemoryBudgetManagerTests.cs` | Pass | 2026-05-19 | P6 |
-| CLI `aouda start/stop/databases` | `tests/Aouda.Cli.Tests/` | Pass | 2026-05-19 | P16 SA6 |
-| Health endpoints (liveness / readiness / detailed) | `tests/Aouda.Server.Tests/Health/HealthEndpointIntegrationTests.cs` | Pass | 2026-05-19 | P4 |
-| Cluster lifecycle API (P16) | `tests/Aouda.Server.Tests/Cluster/ClusterControllerTests.cs` | Pass | 2026-05-19 | P16 |
-
----
-
-## 2.16 Test Coverage Matrix
-
-| Capability | Test files / suites | Status | Coverage strength | Notes |
-|---|---|---|---|---|
-| HTTP server lifecycle | `tests/Aouda.Server.Tests/ServerIntegrationTests.cs`, `ServerOptionsTests.cs` | Pass | Strong | P4 |
-| Database CRUD | `tests/Aouda.Server.Tests/DatabasesIntegrationTests.cs` | Pass | Strong | P6 |
-| Multi-database routing | `tests/Aouda.Server.Tests/MultiDatabaseIntegrationTests.cs` | Pass | Strong | P6 M.1–M.8 |
-| `DatabaseManager` lifecycle | `tests/Aouda.Engine.Api.Tests/DatabaseManagerTests.cs` | Pass | Strong | P6 |
-| Registry / `databases.json` | `tests/Aouda.Engine.Storage.Tests/Registry/*` | Pass | Strong | P6 |
-| Per-database memory | `tests/Aouda.Engine.Api.Tests/ServerMemoryBudgetManagerTests.cs`, `PerDatabaseBudgetIntegrationTests.cs` | Pass | Strong | P6 |
-| Per-database metrics | `tests/Aouda.Server.Tests/Metrics/PerDatabaseMetricsIntegrationTests.cs` | Pass | Medium | P6 |
-| Per-database health check | `tests/Aouda.Server.Tests/Health/DatabaseHealthCheckTests.cs` | Pass | Medium | P6 |
-| Wire protocol database field | `tests/Aouda.Server.Tests/WireProtocolDatabaseFieldTests.cs` | Pass | Strong | P6 |
-| Connection lifecycle middleware | `tests/Aouda.Server.Tests/CorrelationIdMiddlewareTests.cs`, `ConnectionLifecycleIntegrationTests.cs` | Pass | Strong | P4 |
-| Server configuration validation | `tests/Aouda.Server.Tests/AoudaServerOptionsValidatorTests.cs`, `ConfigurationIntegrationTests.cs` | Pass | Strong | P4 |
-| Graceful shutdown | `tests/Aouda.Server.Tests/CountIntegrationTests.cs` (shutdown path) | Pass | Medium | P7 BL-028 |
-| Count endpoint | `tests/Aouda.Client.Tests/RemoteTableQueryCountAsyncTests.cs` | Pass | Strong | P7 |
-| Health endpoints | `tests/Aouda.Server.Tests/Health/HealthEndpointIntegrationTests.cs`, `HealthAggregatorTests.cs` | Pass | Strong | P4 |
-| Global metrics (admin) | `tests/Aouda.Server.Tests/Metrics/MetricsIntegrationTests.cs` | Pass | Strong | P4 |
-| Structured logging | `tests/Aouda.Server.Tests/Logging/JsonConsoleFormatterTests.cs`, `JsonFormatterIntegrationTests.cs` | Pass | Strong | P4 |
-| OpenTelemetry tracing | `tests/Aouda.Server.Tests/Telemetry/TracingIntegrationTests.cs` | Pass | Medium | P4 |
-| CLI `start/stop/databases` | `tests/Aouda.Cli.Tests/` | Pass | Medium | P16 |
-| Cluster lifecycle API | `tests/Aouda.Server.Tests/Cluster/ClusterControllerTests.cs`, `ClusterManagementServiceTests.cs` | Pass | Strong | P16 |
-| Backup admin API | `tests/Aouda.Server.Tests/Backup/BackupControllerTests.cs`, `BackupManagementServiceTests.cs` | Pass | Strong | P16 |
-| `AoudaDatabasesApi` (.NET client) | Not located in test reports | Unknown | Weak | See §2.17 |
-
----
-
-## 2.17 Testing Gaps and Proposed Tests
-
-| Gap | Why it matters | Proposed test | Priority |
-|---|---|---|---|
-| `AoudaDatabasesApi` unit test suite | No test evidence found for `ListAsync` / `CreateAsync` client wrappers; correctness of `CreateDatabaseRequestDto` mapping is untested at unit level | Add `tests/Aouda.Client.Tests/AoudaDatabasesApiTests.cs` with mock transport | High |
-| `GET /api/databases/{db}` and `DELETE /api/databases/{db}` integration test | HTTP endpoints exist on server; no client wrapper; no integration test confirmed in source materials | Add `tests/Aouda.Server.Tests/DatabasesIntegrationTests.cs` assertions for get-by-name and drop | Medium |
-| Startup reconcile for the declared `databases` | Declarative provisioning on startup is described in P6 but no dedicated test confirmed | Add scenario: `aouda.json` declares two databases → server starts → both are Active without manual POST | High |
-| `Creating` state recovery after crash | Partial directory scaffold on aborted create; behavior on retry not covered | Add `DatabaseManagerTests` case: simulate crash after directory creation but before `Active` write; verify retry creates successfully | Medium |
-| Non-loopback caller rejection on shutdown | Unit test for `IsShutdownCallerLoopback` is in `CountIntegrationTests.cs` but path coverage of `RemoteIpAddress == null` fallback is unclear | Add unit test with null `RemoteIpAddress` and loopback `LocalIpAddress` | Low |
-
----
-
 ## 2.18 Known Gaps and Undone Work
 
 - **`AoudaDatabasesApi` missing `GetAsync` and `DropAsync`** — The `AoudaDatabasesApi` in `src/Aouda.Client/Databases/AoudaDatabasesApi.cs` exposes only `ListAsync` and `CreateAsync`. `GET /api/databases/{db}` and `DELETE /api/databases/{db}` are fully implemented on the server side but have no .NET client wrapper. No formal backlog ID found in source materials; treat as medium-priority follow-on.
 
-- **TypeScript multi-database client (P6 Epic C.3)** — The TypeScript `@aouda/client` multi-database wrappers are documented as delivered in P6 reports but are in the `aouda-client-ts` sibling repository and not verifiable at symbol level here. See `docs/tasks/P6-COMPLETION.md` §10.
+- **TypeScript multi-database client (P6 Epic C.3)** — The TypeScript `@aouda/client` multi-database wrappers are documented as delivered in P6 reports but are in the `aouda-client-ts` sibling repository and not verifiable at symbol level here.
 
-- **`aouda dev` as a distinct command** — ADR 0026 mentions `aouda dev` as an ephemeral development server entry point. P16 SA6 shipped `aouda start` as the unified entry point; no `aouda dev` command is evidenced in `src/Aouda.Cli/` source materials in this repository. The `dev`-like behavior (ephemeral in-memory data path) is achievable with `aouda start --data-dir /tmp/aouda-dev`. This is a documentation drift between ADR 0026 intent and shipped P16 behavior.
+- **`aouda dev` as a distinct command** — ADR 0026 mentions `aouda dev` as an ephemeral development server entry point. P16 SA6 shipped `aouda start` as the unified entry point; no `aouda dev` command is evidenced in `src/Aouda.Server/Cli/Tool/` source materials in this repository. The `dev`-like behavior (ephemeral in-memory data path) is achievable with `aouda start --data-dir /tmp/aouda-dev`. This is a documentation drift between ADR 0026 intent and shipped P16 behavior.
 
 - **Prometheus scrape format** — JSON metrics API exists; Prometheus `/metrics` endpoint is explicitly deferred (P4 §10, P6 §10). No backlog ID confirmed.
 
-- **Dynamic table-subscription reconfig** — Changing per-table replication subscriptions (`TableFilter`) requires secondary reconnect. Dynamic hot-reconfiguration is deferred. See `docs/tasks/P6-COMPLETION.md` §10.
+- **Dynamic table-subscription reconfig** — Changing per-table replication subscriptions (`TableFilter`) requires secondary reconnect. Dynamic hot-reconfiguration is deferred.
 
 - **Per-database historical metrics series** — the `database`-labelled metrics of `GET /api/admin/metrics` are point-in-time; its `history` keeps process-wide series only (`GET /api/server/databases/{db}/metrics` is gone). See P6 §10.
 
 - **`aouda dev` ephemeral mode** — See drift note above. Operators who need ephemeral dev databases use `aouda start` with a temp data path.
 
 ---
-
-## 2.19 References
-
-**ADRs:**
-- `docs/decisions/0006-target-scope.md` — Managed-service model and thin-client philosophy motivating P4 Epic B.
-- `docs/decisions/0026-aouda-cloud-and-hub-architecture.md` — Hub architecture, single-binary approach, three deployment tiers.
-- `docs/decisions/0010-cluster-membership-replication.md` — Replication protocol extended by P6 per-database streaming.
-- `docs/decisions/0011-memory-prioritization.md` — Memory budget architecture extended by P6 `ServerMemoryBudgetManager`.
-
-**Task docs (primary sources):**
-- `docs/tasks/P4-Server-And-Clients-COMPLETION.md` — HTTP server, wire protocol, C# client, monitoring, telemetry.
-- `docs/tasks/P6-COMPLETION.md` — Multi-database registry, `DatabaseManager`, scoped routes, memory governance, per-db metrics.
-- `docs/tasks/P7-COMPLETION.md` — Graceful shutdown (BL-028), count endpoint, harness multi-db scenarios.
-- `docs/tasks/P16-COMPLETION.md` — Unified CLI (SA6), admin API expansion, cluster/backup/config/node endpoints.
-
-**Code paths:**
-- `src/Aouda.Server/` — All server-side implementation; controllers, middleware, configuration, health, metrics.
-- `src/Aouda.Engine.Api/DatabaseManager.cs` — Multi-database orchestrator.
-- `src/Aouda.Engine.Api/ServerMemoryBudgetManager.cs` — Per-database memory coordination.
-- `src/Aouda.Engine.Storage/Registry/` — `DatabaseRegistry`, `DatabaseRegistryStore`, `DatabaseOptions`, `DatabaseState`.
-- `src/Aouda.Client/Databases/AoudaDatabasesApi.cs` — .NET client database API.
-- `src/Aouda.Client/AoudaClient.cs` — Top-level .NET client entry point.
-- `src/Aouda.Cli/Commands/` — `StartCommand`, `StopCommand`, `DatabasesCommandHandler`.
-- `src/Aouda.Server/Hosting/ServerHostRunner.cs` — Server lifecycle runner for CLI-hosted server.
-- `src/Aouda.Server/Controllers/ServerController.cs` — Memory, metrics, shutdown endpoints.
-- `src/Aouda.Server/Controllers/DatabasesController.cs` — Database CRUD.
-
-**Tests:**
-- `tests/Aouda.Server.Tests/` — Server integration tests (all capabilities).
-- `tests/Aouda.Engine.Api.Tests/DatabaseManagerTests.cs` — `DatabaseManager` unit tests.
-- `tests/Aouda.Engine.Storage.Tests/Registry/` — Registry / `databases.json` tests.
-- `tests/Aouda.Cli.Tests/` — CLI command tests.
-
-**Related Functionality docs:**
-- `docs/dev/Functionality-HotCold-And-Memory.md` — Memory budget internals; `MemoryBudgetManager` per-engine.
-- `docs/dev/Functionality-Partitioning-And-Multitenancy.md` — `DatabaseManager` narrative and partition details; cross-link from here.
-- `docs/dev/Functionality-Replication-And-Clustering.md` — Wire protocol v2/v3, write concern, table subscription filtering.
-- [Cloud and Hub](cloud-hub.md) — CLI, Docker, Helm chart, Hub.
-- `docs/dev/Functionality-Storage-And-Persistence.md` — On-disk layout for each database's segment files.
-
----
-
-## 2.20 What Is Missing from This Document?
-
-- **`Aouda.Server.exe` vs `aouda` CLI internals** — The exact CLI command surface of `aouda databases get` and `drop` (P16 SA6) is documented at the HTTP layer; the internal CLI command handler (`DatabasesCommandHandler`) is not confirmed at method-level in source materials. No test artifacts for these CLI sub-commands are confirmed.
-- **TypeScript multi-database API** — Not verifiable in this repository; described as delivered in P6 and P16 reports in the `aouda-client-ts` sibling repo.
-- **Admin endpoint authentication details** — The `/admin/*` routes need `manage` on `server`; the route table is in the [HTTP API](../reference/http-api.md#route-actions) rather than repeated here.

@@ -6,14 +6,6 @@ parent: "Guides"
 
 # Aouda Functionality: Partitioning and Multitenancy
 
-Document status: Approved baseline
-Primary owner: Aouda maintainers
-Last updated: 2026-10-27
-
-Coverage phases: P4, P6, P7, P12, P14, P45
-Primary task folders: `docs/tasks/P4/`, `docs/tasks/P6/`, `docs/tasks/P7/`, `docs/tasks/P12/`, `docs/tasks/P14/`, `docs/tasks/P45/`
-Related functionality docs: `docs/dev/Functionality-Overview.md`, `docs/dev/Functionality-Auth-And-Authorization.md`, `docs/dev/Functionality-Storage-And-Persistence.md`, `docs/tasks/P45/P45-PruningAndShape-Overview.md`, `docs/dev/Partitioning-Ingest-And-Pruning-Analysis.md` (both in the `aouda` engine repository)
-
 ## Start Here
 
 If your question is "Should this table be partitioned at all?" — start there, because it is the decision
@@ -27,7 +19,6 @@ If your question is "How do I use partitioning and multitenancy right now?", sta
 
 If your question is "What is implemented vs missing?", jump to:
 - `2.4 Availability status`
-- `2.5 Phase coverage matrix`
 - `2.6 Capability coverage matrix`
 - `2.11 API and CLI coverage reference` (including missing API matrix)
 - `2.18 Known gaps and undone work`
@@ -61,7 +52,6 @@ Partitioning and multitenancy exist to make a single Aouda deployment practical 
 | What defaults apply if I do nothing? | `2.3 Defaults and zero-config behavior` |
 | How do I build a per-user live feed on a partitioned table? | [`Live subscriptions on a partitioned table`](#live-subscriptions-on-a-partitioned-table) |
 | What is shipped vs planned vs reserved? | `2.4 Availability status` |
-| Which phase delivered which capability? | `2.5 Phase coverage matrix` |
 | Overall feature completeness | `2.6 Capability coverage matrix` |
 | How partitioning and multidb fit together conceptually | `2.7 Core concepts and mental model` |
 | Runtime implementation paths | `2.8 How Aouda implements it` |
@@ -76,58 +66,6 @@ Partitioning and multitenancy exist to make a single Aouda deployment practical 
 |---|---|
 | App developer | `2.3`, `2.11`, `2.12` |
 | Platform operator / DBA | `2.10`, `2.13`, `2.14`, `2.18` |
-| SDK maintainer (.NET/TS) | `2.11`, `2.16`, `2.17` |
-| Engine contributor | `2.5`, `2.6`, `2.8`, `2.19` |
-
-### Source map
-
-- Task/report evidence:
-  - `docs/tasks/P4/P4-EpicF-Task1-PartitionStorageInfrastructure-Report.md`
-  - `docs/tasks/P4/P4-EpicF-Task2-PartitionQueryEnforcement-Report.md`
-  - `docs/tasks/P4/P4-EpicF-Task3-AutoPromotionSharedPartitions-Report.md`
-  - `docs/tasks/P4/P4-EpicG-BL005-RetrospectivePartitioning-Report.md`
-  - `docs/tasks/P6/P6-EpicA-Task2-DatabaseRegistryAndMetadata-Report.md`
-  - `docs/tasks/P6/P6-EpicA-Task3-DatabaseManager-Report.md`
-  - `docs/tasks/P6/P6-EpicB-Task1-ServerStartupAndDatabaseScopedRoutes-Report.md`
-  - `docs/tasks/P6/P6-EpicB-Task3-ServerConfigurationForMultipleDatabases-Report.md`
-  - `docs/tasks/P6/P6-EpicC-Task1-WireProtocolDatabaseField-Report.md`
-  - `docs/tasks/P6/P6-EpicC-Task2-CSharpClientMultiDatabase-Report.md`
-  - `docs/tasks/P6/P6-EpicF-Task1-PerDatabaseMemoryBudgets-Report.md`
-  - `docs/tasks/P6/P6-EpicF-Task2-PerDatabaseMonitoringAndMetrics-Report.md`
-  - `docs/tasks/P7/P7-Task8-MultiDatabaseScenarios-Report.md`
-  - `docs/tasks/P12/P12-TaskG1-PLSFlagAndConfiguration-Report.md`
-  - `docs/tasks/P12/P12-TaskG2-PlsEnforcement-TokenClaimToPartitionRouting-Report.md`
-  - `docs/tasks/P12/P12-TaskG4-PlsCrossPartitionRateLimiting-Report.md` (history: the limiter it describes is gone, **BL-1227, 0.9.0**)
-  - `docs/tasks/P14/P14-TaskS4-EnhancedPLS.md`
-- Design references:
-  - `docs/decisions/0009-partitioning-multitenancy.md`
-- Core code:
-  - `src/Aouda.Engine.Catalog/Policies.cs`
-  - `src/Aouda.Engine.Catalog/CatalogModels.cs`
-  - `src/Aouda.Engine.Api/Query/PartitionEnforcer.cs`
-  - `src/Aouda.Engine.Api/Query/PartitionKeyExtractor.cs`
-  - `src/Aouda.Engine.Api/TableQuery.cs`
-  - `src/Aouda.Engine.Storage/Partition/PartitionRouter.cs`
-  - `src/Aouda.Engine.Storage/Partition/PartitionVolumeTracker.cs`
-  - `src/Aouda.Engine.Storage/Partition/PartitionPromoter.cs`
-  - `src/Aouda.Engine.Storage/Registry/DatabaseRegistry.cs`
-  - `src/Aouda.Engine.Api/DatabaseManager.cs`
-  - `src/Aouda.Server/Controllers/DatabasesController.cs`
-  - `src/Aouda.Server/Controllers/QueryController.cs`
-  - `src/Aouda.Server/Controllers/TablesController.cs`
-  - `src/Aouda.Protocol/Messages.cs`
-  - `src/Aouda.Protocol/Schema/TableMessages.cs`
-  - `src/Aouda.Server/Configuration/AoudaServerOptions.cs`
-  - `src/Aouda.Server/Configuration/DatabaseConfigSection.cs`
-- Client code:
-  - `.NET`: `src/Aouda.Client/RemoteTableQuery.cs`
-  - TypeScript: `../aouda-client-ts/src/client.ts`, `../aouda-client-ts/src/query-builder.ts`, `../aouda-client-ts/src/tables.ts`, `../aouda-client-ts/src/databases.ts`
-- Test evidence:
-  - `tests/Aouda.Engine.Api.Read.Tests/TableQueryPartitionTests.cs`
-  - `tests/Aouda.Server.Tests/PartitionEnforcementIntegrationTests.cs`
-  - `tests/Aouda.Server.Tests/NestedPartitionIntegrationTests.cs`
-  - `tests/Aouda.Server.Tests/PartitionLevelSecurityEnforcementIntegrationTests.cs`
-  - `tests/Aouda.Testing.Tests/AoudaTestServer_MultiDatabase.cs`
 
 ## 2.3 Defaults and zero-config behavior
 
@@ -337,7 +275,7 @@ disappears with the partition key, so `params: {}` on the named query is legal a
 }
 ```
 
-The statement is **in `aouda.json`** (or written through the [access routes](../reference/http-api.md#access-routes)), not in the schema
+The statement is **in `aouda.json`** (or written through the [access routes](../reference/http-api/access.md#access-routes)), not in the schema
 file: a table carries no security of its own. See [Row conditions](../auth/authorization.md#row-conditions).
 
 **A row condition does not require a partitioned table.** This is the part that surprises people: a `where` with
@@ -469,15 +407,6 @@ the reason, unless the scan was an explicit, intentional cross-partition read (s
 ### Reserved / not yet wired
 
 - No reserved option on this page.
-
-## 2.5 Phase coverage matrix
-
-| Phase | Tasks/Reports | Delivered capability | Undone/deferred | Backlog link |
-|---|---|---|---|---|
-| P4 | Epic F Task1/2/3 reports, Epic G BL005 report | Partition metadata model, storage router, query enforcement, auto-promotion, retrospective partitioning baseline | Advanced retrospective migration strategy wiring (phase-2 strategy intents) | `docs/BACKLOG.md` (retrospective follow-up context + BL-044 related helper scope) |
-| P6 | Epic A/B/C/F reports | Multi-database registry/manager/routes, database field in protocol, client multidb wiring, per-db config/memory/metrics | Further API ergonomics and parity surfaces continue in follow-up work | `docs/BACKLOG.md` |
-| P7 | `P7-Task8-MultiDatabaseScenarios-Report.md` | Scenario validation of multi-db lifecycle, isolation, WAL recovery, memory budget, route behavior | Some scenario breadth noted as partial in report (table durability override limitations) | `docs/BACKLOG.md` |
-| P45 | `docs/tasks/P45/P45-PruningAndShape-Overview.md` (sessions S01–S08) | Exact partition-key and hash-bucket segment pruning; cached segment discovery; background cold-segment coalescing so streaming-write segment shape stops decaying; declarable `initialBucketCount`/promotion thresholds/`pkUniqueness` with a cardinality-derived default; byte-sized page splitting for cheaper materialization | Bucket-count rebalancing of an existing table; partial-bucket accrual across a bulk-load `:commit` boundary | `docs/BACKLOG.md` BL-300 (manual migration route), BL-381 (deferred) |
 
 ## 2.6 Capability coverage matrix
 
@@ -1028,30 +957,6 @@ Suggested tuning sequence:
 | A named query deploys fine, then every `subscribe` fails with `PARTITION_FILTER_REQUIRED` — but a backend's key works | The table is partitioned and the definition binds no partition key (the caller's `execute` statement does not count). The backend's own call sets the waiver (`cross_partition_access` on a named subscribe), which waives the guard, so it hides the gap; the browser tier cannot send the flag | First ask whether the table clears [the partitioning rule](#should-this-table-have-a-partition-key-p45) — on a membership or roster table it usually does not, and dropping `partitionKey` removes the guard outright. Otherwise bind the key in the definition as a parameter, with an `execute` statement whose `where` pins it to the caller (a statement alone does not satisfy the guard since Query-3). See [live subscriptions on a partitioned table](#live-subscriptions-on-a-partitioned-table) |
 | An unconditional read is not in the audit log | The table is not row-scoped (no statement of the auth database restricts it), the caller's statement has a `where`, the request was refused first, or the audit write failed (best-effort; check the server log) | Read the action `unconditional_access` in the governing auth database's `_audit_log`; a conditional statement, or a table nothing restricts, writes none |
 
-## 2.15 Verification ledger
-
-Last verification date (UTC): `2026-09-10`.
-
-| Verification scope | Command | Result | Date (UTC) | Notes |
-|---|---|---|---|---|
-| Partition query enforcement behavior | N/A (test evidence referenced) | Not run in this doc pass | 2026-03-31 | Covered by `TableQueryPartitionTests` and `PartitionEnforcementIntegrationTests` |
-| Multi-database lifecycle/isolation scenarios | N/A (test evidence referenced) | Not run in this doc pass | 2026-03-31 | Covered by P7 scenario report and multi-db testing suites |
-
-## 2.16 Test coverage matrix
-
-| Capability | Test files / suites | Current status | Coverage strength | Notes |
-|---|---|---|---|---|
-| Partition key filter enforcement and the cross-partition flag | `tests/Aouda.Engine.Api.Read.Tests/TableQueryPartitionTests.cs`, `tests/Aouda.Server.Tests/PartitionEnforcementIntegrationTests.cs` | Pass (historical/phase evidence) | Strong | Covers required-filter and cross-partition execution paths |
-| Partition storage path behavior (including nested paths) | `tests/Aouda.Server.Tests/NestedPartitionIntegrationTests.cs` | Pass (historical/phase evidence) | Medium/Strong | Validates nested partition routing semantics |
-| Multi-database lifecycle and isolation scenarios | `tests/Aouda.Testing.Tests/AoudaTestServer_MultiDatabase.cs` + P7 scenario report | Pass (historical/phase evidence) | Medium/Strong | Covers create/list/drop/isolation/recovery classes of behavior |
-| Protocol serialization for database-scoped messages | `tests/Aouda.Protocol.Tests/SerializationTests.cs` | Pass (historical/phase evidence) | Medium | Verifies DTO field serialization contracts |
-
-## 2.17 Testing gaps and proposed tests
-
-| Gap | Why it matters | Proposed test | Priority |
-|---|---|---|---|
-| Retrospective migration phase-2 strategy behavior not covered end-to-end | Operators may assume Eager/Blocking are fully active | Add strategy-specific integration tests once those paths are fully wired | Medium |
-
 ## 2.18 Known gaps and undone work
 
 - Retrospective partitioning phase-2 strategy gap:
@@ -1066,82 +971,11 @@ Last verification date (UTC): `2026-09-10`.
 - Partial-bucket accrual across `:commit` is deferred (P45, `BL-381`):
   - A commit-per-batch bulk-load client still caps its largest possible segment at the batch size divided
     by the routing keys it spans, even with steady-state coalescing and spill-and-merge both in place.
-  - User impact: for that client shape, prefer fewer, longer bulk-load sessions (see [Sizing a
-    session](bulk-load.md#sizing-a-session-fewer-longer-one-commit)) over relying on this to be fixed
+  - User impact: for that client shape, prefer fewer, longer bulk-load sessions (see
+    [Sizing a session](bulk-load.md#sizing-a-session-fewer-longer-one-commit)) over relying on this to be fixed
     automatically.
 - The 64 KB page-size default is validated on one measured shape (P45):
   - The default was chosen by measuring a ten-`Int64`-column segment; a table with wide `String` columns
     will cut pages at a different row count for the same byte target.
   - User impact: the default is a reasonable starting point, not a universal optimum — it stays
     configurable for a table where measurement shows it should move.
-
-## 2.19 References
-
-- ADRs:
-  - `docs/decisions/0009-partitioning-multitenancy.md`, including its "Amendment (P45 S01 — pruning is
-    exact, and what the schema can now declare)" section — the normative source for the pruning
-    guarantees and declarable fields on this page
-- P45 — Query Pruning and Segment Shape:
-  - `docs/tasks/P45/P45-PruningAndShape-Overview.md`
-  - `docs/dev/Partitioning-Ingest-And-Pruning-Analysis.md` — the engineering analysis this phase
-    implements (internal; the material on this page is its public restatement)
-- Task docs/reports:
-  - `docs/tasks/P4/P4-EpicF-Task1-PartitionStorageInfrastructure.md`
-  - `docs/tasks/P4/P4-EpicF-Task1-PartitionStorageInfrastructure-Report.md`
-  - `docs/tasks/P4/P4-EpicF-Task2-PartitionQueryEnforcement.md`
-  - `docs/tasks/P4/P4-EpicF-Task2-PartitionQueryEnforcement-Report.md`
-  - `docs/tasks/P4/P4-EpicF-Task3-AutoPromotionSharedPartitions.md`
-  - `docs/tasks/P4/P4-EpicF-Task3-AutoPromotionSharedPartitions-Report.md`
-  - `docs/tasks/P4/P4-EpicG-BL005-RetrospectivePartitioning.md`
-  - `docs/tasks/P4/P4-EpicG-BL005-RetrospectivePartitioning-Report.md`
-  - `docs/tasks/P6/P6-MultiDatabase-Analysis-And-Tasks.md`
-  - `docs/tasks/P6/P6-EpicA-Task2-DatabaseRegistryAndMetadata-Report.md`
-  - `docs/tasks/P6/P6-EpicA-Task3-DatabaseManager-Report.md`
-  - `docs/tasks/P6/P6-EpicB-Task1-ServerStartupAndDatabaseScopedRoutes-Report.md`
-  - `docs/tasks/P6/P6-EpicB-Task3-ServerConfigurationForMultipleDatabases-Report.md`
-  - `docs/tasks/P6/P6-EpicC-Task1-WireProtocolDatabaseField-Report.md`
-  - `docs/tasks/P6/P6-EpicC-Task2-CSharpClientMultiDatabase-Report.md`
-  - `docs/tasks/P6/P6-EpicF-Task1-PerDatabaseMemoryBudgets-Report.md`
-  - `docs/tasks/P6/P6-EpicF-Task2-PerDatabaseMonitoringAndMetrics-Report.md`
-  - `docs/tasks/P7/P7-Task8-MultiDatabaseScenarios-Report.md`
-  - `docs/tasks/P12/P12-TaskG1-PLSFlagAndConfiguration-Report.md`
-  - `docs/tasks/P12/P12-TaskG2-PlsEnforcement-TokenClaimToPartitionRouting-Report.md`
-  - `docs/tasks/P12/P12-TaskG3-PlsCrossPartitionAccessControl-Report.md`
-  - `docs/tasks/P12/P12-TaskG4-PlsCrossPartitionRateLimiting-Report.md` (history: the limiter is gone, **BL-1227, 0.9.0**)
-  - `docs/tasks/P14/P14-TaskS4-EnhancedPLS.md`
-- Code:
-  - `src/Aouda.Engine.Catalog/Policies.cs`
-  - `src/Aouda.Engine.Catalog/CatalogModels.cs`
-  - `src/Aouda.Engine.Api/Query/PartitionEnforcer.cs`
-  - `src/Aouda.Engine.Api/Query/PartitionKeyExtractor.cs`
-  - `src/Aouda.Engine.Api/TableQuery.cs`
-  - `src/Aouda.Engine.Storage/Partition/PartitionRouter.cs`
-  - `src/Aouda.Engine.Storage/Partition/PartitionVolumeTracker.cs`
-  - `src/Aouda.Engine.Storage/Partition/PartitionPromoter.cs`
-  - `src/Aouda.Engine.Storage/Registry/DatabaseRegistry.cs`
-  - `src/Aouda.Engine.Api/DatabaseManager.cs`
-  - `src/Aouda.Server/Controllers/DatabasesController.cs`
-  - `src/Aouda.Server/Controllers/QueryController.cs`
-  - `src/Aouda.Server/Controllers/TablesController.cs`
-  - `src/Aouda.Protocol/Messages.cs`
-  - `src/Aouda.Protocol/Schema/TableMessages.cs`
-  - `src/Aouda.Server/Configuration/AoudaServerOptions.cs`
-  - `src/Aouda.Server/Configuration/DatabaseConfigSection.cs`
-  - `src/Aouda.Client/RemoteTableQuery.cs`
-  - `../aouda-client-ts/src/client.ts`
-  - `../aouda-client-ts/src/query-builder.ts`
-  - `../aouda-client-ts/src/tables.ts`
-  - `../aouda-client-ts/src/databases.ts`
-- Tests:
-  - `tests/Aouda.Engine.Api.Read.Tests/TableQueryPartitionTests.cs`
-  - `tests/Aouda.Server.Tests/PartitionEnforcementIntegrationTests.cs`
-  - `tests/Aouda.Server.Tests/NestedPartitionIntegrationTests.cs`
-  - `tests/Aouda.Server.Tests/PartitionLevelSecurityEnforcementIntegrationTests.cs`
-  - `tests/Aouda.Protocol.Tests/SerializationTests.cs`
-  - `tests/Aouda.Testing.Tests/AoudaTestServer_MultiDatabase.cs`
-
-## 2.20 What is missing from this document? (meta completeness)
-
-- This document is capability-complete at feature level, but it does not enumerate every DTO property for every server/client method.
-- Verification ledger is evidence-referenced rather than fresh command execution in this doc-writing pass.
-- If BL-044 is completed, sections `2.4`, `2.17`, and `2.18` should be updated in the same PR as the code changes. (BL-041 updates landed 2026-04-04.)

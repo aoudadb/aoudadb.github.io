@@ -207,6 +207,11 @@ class RemovedConceptsTests(unittest.TestCase):
         self.assertEqual(len(findings), 1)
         self.assertIn("guides/a.md:2: the same line 3 times", findings[0])
 
+    def test_a_comment_repeated_is_not_prose(self) -> None:
+        marker = '<!-- snippet: skip skip reason="the answer to the request above, shown not run" -->'
+        page = "\n".join(f"Text {n}.\n{marker}\n```json\n{{}}\n```\n" for n in range(5))
+        self.assertEqual(crc.scan_stand_ins("guides/a.md", page), [])
+
     def test_a_line_once_each_in_four_pages_is_refused_and_in_three_is_not(self) -> None:
         line = "Who may do it is decided by the statements of the caller, as everywhere else."
         pages = {f"guides/{name}.md": f"# {name}\n\n{line}\n" for name in "abcd"}

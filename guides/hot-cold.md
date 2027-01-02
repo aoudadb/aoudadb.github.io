@@ -6,15 +6,6 @@ parent: "Guides"
 
 # Aouda Functionality: Hot/Cold Storage and Memory Control
 
-Document status: Approved baseline
-Primary owner: Aouda maintainers
-Last updated: 2026-08-13
-
-Coverage phases: P3, P6, P7, P30, BL-091
-Primary task folders: `docs/tasks/P3/`, `docs/tasks/P6/`, `docs/tasks/P7/`, `docs/tasks/P30/`
-Primary ADRs: `docs/decisions/0007-hot-vs-cold-storage.md`, `docs/decisions/0011-memory-prioritization.md`, `docs/decisions/0012-memory-footprint-reduction.md`, `docs/decisions/0034-unified-in-memory-tiering.md`, `docs/decisions/0035-temperature-aware-replication-and-backup.md`
-Related functionality docs: `docs/dev/Functionality-Overview.md`, `docs/dev/Functionality-RealTime-Streaming.md`, `docs/dev/Functionality-Schema-Lifecycle.md`
-
 ## Start Here
 
 If your question is "How do I use hot/cold and memory controls now?", start with:
@@ -24,11 +15,8 @@ If your question is "How do I use hot/cold and memory controls now?", start with
 
 If your question is "What is implemented vs missing?", jump to:
 - `2.4 Availability status`
-- `2.5 Phase coverage matrix`
 - `2.6 Capability coverage matrix`
 - `2.11 API and CLI coverage reference` (including missing API matrix)
-- `2.15 Verification ledger`
-- `2.16 Test coverage matrix`
 
 ---
 
@@ -55,13 +43,11 @@ Aouda treats data temperature and memory pressure as first-class behavior rather
 |---|---|
 | What defaults apply if I do nothing? | `2.3 Defaults and zero-config behavior` |
 | What is shipped vs planned vs reserved? | `2.4 Availability status` |
-| Which phase delivered which capability? | `2.5 Phase coverage matrix` |
 | End-to-end feature completeness | `2.6 Capability coverage matrix` |
 | Runtime concepts and invariants | `2.7 Core concepts and mental model` |
 | How it is implemented in engine/server | `2.8 How Aouda implements it` |
 | Full config and where to set it | `2.10 Configuration and settings reference` |
 | API coverage and missing surfaces | `2.11 API and CLI coverage reference` |
-| Which paths are verified today | `2.15 Verification ledger`, `2.16 Test coverage matrix` |
 | What remains undone | `2.18 Known gaps and undone work` |
 
 ### Role-based map
@@ -70,56 +56,6 @@ Aouda treats data temperature and memory pressure as first-class behavior rather
 |---|---|
 | App developer | `2.11 API and CLI coverage reference`, `2.12 Scenario playbooks` |
 | Operator/SRE | `2.10 Configuration and settings reference`, `2.13 Operations and observability`, `2.14 Troubleshooting by symptom` |
-| SDK maintainer | `2.11 API and CLI coverage reference`, `2.17 Testing gaps and proposed tests`, `2.18 Known gaps and undone work` |
-| Engine contributor | `2.5 Phase coverage matrix`, `2.8 How Aouda implements it`, `2.16 Test coverage matrix`, `2.19 References` |
-
-### Source map
-
-- Task/report evidence:
-  - `docs/tasks/P3/P3-HotCold-Implementation-Tasks.md`
-  - `docs/tasks/P3/P3-Task4-HotToColdDemotion-Report.md`
-  - `docs/tasks/P3/P3-Task5-ColdToHotPromotion-Report.md`
-  - `docs/tasks/P3/P3-Task8-ManagementAndObservability-Report.md`
-  - `docs/tasks/P6/P6-EpicF-Task1-PerDatabaseMemoryBudgets-Report.md`
-  - `docs/tasks/P7/C3-ColdAwareUpdateDelete-Report.md`
-- Core code:
-  - `src/Aouda.Engine.Catalog/Policies.cs`
-  - `src/Aouda.Engine.Core/Query/MemoryFilterGrammar.cs` (BL-091-S1)
-  - `src/Aouda.Engine.Core/Query/MemoryFilterException.cs` (BL-091-S1)
-  - `src/Aouda.Engine.Core/Query/Expr.cs` (BL-091-S1 — `Expr.CollectColumnIds`)
-  - `src/Aouda.Engine.Catalog/CatalogApi.cs` (BL-091-S1 — `ValidateResidencyPolicy`)
-  - `src/Aouda.Engine.Storage/HotCold/HotColdMaintenanceWorker.cs`
-  - `src/Aouda.Engine.Storage/HotCold/FilterDrivenDemotion.cs` (BL-091-S2; ColumnarRead S14 — the scan's row-group classifier over the segment's footer statistics)
-  - `src/Aouda.Engine.Storage/HotCold/SegmentDemoter.cs` (BL-091-S2 — `DemotionReason.PolicyRowCapExceeded`)
-  - `src/Aouda.Engine.Storage/Memory/MemoryBudgetOptions.cs`
-  - `src/Aouda.Engine.Api/ServerMemoryBudgetManager.cs`
-  - `src/Aouda.Server/Controllers/TablesController.cs`
-  - `src/Aouda.Server/Controllers/ServerController.cs`
-  - `src/Aouda.Protocol/Schema/TableMessages.cs`
-- TypeScript client code (cross-repo):
-  - `../aouda-client-ts/src/client.ts`
-  - `../aouda-client-ts/src/tables.ts`
-- Test evidence:
-  - `tests/Aouda.Engine.Catalog.Tests/HotColdMetadataTests.cs`
-  - `tests/Aouda.Engine.Core.Tests/MemoryFilterGrammarTests.cs` (BL-091-S1)
-  - `tests/Aouda.Engine.Catalog.Tests/MemoryFilterPolicyValidationTests.cs` (BL-091-S1)
-  - `tests/Aouda.Engine.Storage.Tests/HotCold/FilterDrivenDemotionClassifierTests.cs` (BL-091-S2, ColumnarRead S14)
-  - `tests/Aouda.Engine.Storage.Tests/HotColdMaintenanceWorkerTests.cs` (BL-091-S2)
-  - `tests/Aouda.Engine.Storage.Tests/HotColdObservabilityTests.cs` (BL-091-S3)
-  - `tests/Aouda.Engine.Storage.Tests/HotToColdDemotionTests.cs`
-  - `tests/Aouda.Engine.Storage.Tests/ColdToHotPromotionTests.cs`
-  - `tests/Aouda.Engine.Storage.Tests/HotColdManagementTests.cs`
-  - `tests/Aouda.Engine.Api.Tests/PerDatabaseBudgetIntegrationTests.cs`
-  - `tests/Aouda.Server.Tests/TablesIntegrationTests.cs`
-  - `tests/Aouda.Server.Tests/ServerIntegrationTests.cs`
-  - `../aouda-client-ts/tests/admin.test.ts`
-  - `../aouda-client-ts/tests/tables.test.ts`
-- BL-091 task specs:
-  - `docs/tasks/BL/BL-091-Overview.md`
-  - `docs/tasks/BL/BL-091-S1-FilterGrammarAndValidation.md`
-  - `docs/tasks/BL/BL-091-S2-EngineEnforcement.md`
-  - `docs/tasks/BL/BL-091-S3-Observability.md`
-  - `docs/tasks/BL/BL-091-S4-ProtocolAndApi.md`
 
 ## 2.3 Defaults and zero-config behavior
 
@@ -161,7 +97,7 @@ If you do nothing beyond default server config:
     - `PromoteForQueryAsync` — cold → immutable columnar hot (query path)
     - `PromoteForUpdateAsync` — cold → mutable keyed tier (update/cache path), with two-phase dissolution for crash safety. Phase 2 retires the cold segment only after a flush has written the rows that promotion loaded. A promotion that lands after the flush has frozen waits for a later flush. The cold segment remains the crash copy until then. A clean shutdown lists the segment as dissolving only when the snapshot contains those rows (**BL-1198, 0.9.0**).
 - **Hot-first flush** (P30): Flush produces only an immutable hot segment (`.hot` file). Cold segments come exclusively from the demotion path. Prior to P30 this invariant was violated.
-- **Mutable keyed tier** (P30): `MutableKeyedStore` provides in-place upsert by PK. Dead-row reclamation via lazy tombstone compaction. Bounded memory at keyspace size. Serves `LatestPerKey` and cache/UPSERT workloads.
+- **Mutable keyed tier** (P30): `MutableKeyedStore` provides in-place upsert by PK. Dead-row reclamation via lazy tombstone compaction. Bounded memory at keyspace size. Serves `LatestPerKey` and one-row-a-key (upsert) workloads.
 - **Representation selector** (P30): `RepresentationSelector` routes incoming write streams by: intent hint (`Mutable` policy) → mutation rate (rolling writes/s) → segment size (below seal floor) → defaults to immutable hot.
 - **Hot segment merge** (P30): `HotSegmentMergeWorker` coalesces small immutable hot segments and compacts mutable-tier tombstones.
 - **Deleted rows** (**Horizon, 0.5.0**): a hot or cold segment with no live row is retired whole by its coalescer's next pass
@@ -210,16 +146,6 @@ From ADR intent and follow-up planning, not shipped as end-to-end behavior:
   - Reactive `MemoryBudgetManager` pressure path wired to `Hot.Ceiling`/`MemoryRowCap` (BL-124 — today only the periodic maintenance sweep enforces these).
   - Studio UI for filter-based residency controls.
 
-## 2.5 Phase coverage matrix
-
-| Phase | Tasks/Reports | Delivered capability | Undone/deferred | Backlog link |
-|---|---|---|---|---|
-| P3 | `P3-HotCold-Implementation-Tasks.md`, Task 4/5/8 reports | Temperature metadata, demotion/promotion pipelines, maintenance worker behavior, management and observability APIs | Advanced heuristics and richer productized memory-intent controls deferred | `docs/BACKLOG.md` (see BL-054 for residency filtering) |
-| P6 | `P6-EpicF-Task1-PerDatabaseMemoryBudgets-Report.md` | Per-database memory budgeting, server memory coordinator, `/api/server/memory`, health integration | Cross-database page-cache sharing and richer per-db metrics labeling deferred | `docs/BACKLOG.md` BL-001 marked complete; future enhancements tracked in later tasks |
-| P7 | `C3-ColdAwareUpdateDelete-Report.md` + correctness reports | Cold-aware mutation correctness hardened via deletion masks across query paths | Further optimization of cold mutation paths may continue separately | No new hot/cold backlog item created by C3 report |
-| P30 | `MemTiering-S1` through `MemTiering-S14`, Bug/Perf reports | Hot-first flush invariant enforced; `MemoryOnly`/`DiskBacked` end-to-end (the `memory` level and the others since Lead S26); mutable keyed tier; representation selector; hot segment merge; intent-aware promotion + two-phase dissolution; hot L2; replication Gap A; segment ship; catalog authority Gap B; backup Gap C; retention/durability hardening | Dictionary string encoding in mutable tier; cross-tier replication; mutation-rate hysteresis tuning | ADR 0034, ADR 0035 |
-| BL-091 | `docs/tasks/BL/BL-091-S1` through `BL-091-S5` (all Reports) | Filter grammar + validation (`MemoryFilterGrammar`, `MemoryFilterParseException`); segment-level enforcement in `HotColdMaintenanceWorker` (filter ordering, row-cap, per-table byte target); `MemoryFilterSegmentEvaluator`; `DemotionReason.PolicyRowCapExceeded`; `HotColdInspector` extensions (`GetSegmentResidencyExplanation`, `TablePolicyInfo` fields); `Perf` counters (`MemoryFilterDemotionsPrioritized`, `RowCapDemotions`); HTTP exposure on existing create-table + update-policy endpoints | Row/page-granularity; `LIKE`/`IN`/`IS NULL` operators; cross-table budgets; reactive pressure path (BL-124); promotion-side filter awareness (BL-125); `HotOnly`/`ColdPreferred` validation (BL-126); Studio UI | `docs/BACKLOG.md` BL-091 closed |
-
 ## 2.6 Capability coverage matrix
 
 | Capability | Implemented | Partial | Missing | Primary evidence | Notes |
@@ -229,7 +155,7 @@ From ADR intent and follow-up planning, not shipped as end-to-end behavior:
 | `memory` durability level enforcement (writes nothing) | Yes | No | No | P30 S2, `DefaultPageStoreRouter.cs`, storage tests | Fully enforced end-to-end — no `.hot`, `.col`, `.hra`, or WAL written. `MemoryOnly` before **Lead S26, 0.6.0** |
 | `strict` / `os` / `unlogged` durability enforcement | Yes | No | No | P30 S2, `DefaultPageStoreRouter.cs`, Lead S26 | Persists per representation; old bypass removed. `unlogged` writes no WAL (**Lead S26, 0.6.0**; `DiskBacked` before) |
 | Hot-first flush invariant | Yes | No | No | P30 S1, `HraCompactor.cs`, flush tests | Flush produces only immutable hot segment; cold segments come from demotion only |
-| Mutable keyed tier (`MutableKeyedStore`) | Yes | No | No | P30 S3, `MutableKeyedStore.cs` | In-place upsert by PK; O(1) point lookup; dead-row reclamation |
+| Mutable keyed tier (`MutableKeyedStore`) | Yes | No | No | P30 S3, `MutableKeyedStore.cs` | In-place upsert by PK; dead-row reclamation. A point read by the whole key is **not** constant-time on 0.20.1: it walks the write buffer |
 | Representation selector | Yes | No | No | P30 S4, `RepresentationSelector.cs` | Routes by intent → mutation rate → size |
 | Hot segment merge worker | Yes | No | No | P30 S5, `HotSegmentMergeWorker.cs` | Coalesces small hot segments; compacts tombstones |
 | Segment temperature persistence (`Hot`/`Cold`) | Yes | No | No | P3 Task reports, `Policies.cs`, `HotColdMetadataTests` | Preserved through restart semantics |
@@ -248,7 +174,7 @@ From ADR intent and follow-up planning, not shipped as end-to-end behavior:
 **Two orthogonal axes (P30 / ADR 0034):**
 
 - **Temperature axis** — controls data representation:
-  - Mutable keyed tier: in-place upsert by PK; serves cache and UPSERT workloads
+  - Mutable keyed tier: in-place upsert by PK; serves one-row-a-key workloads
   - Immutable hot tier: append-optimised columnar; serves read-heavy workloads
   - Cold tier: encoded/compressed on disk; demoted from hot
 - **Durability axis** — controls persistence (**Lead S26, 0.6.0**: one level per table, inherited from the database unless the table names its own; see [Write Path Durability](write-durability.md#durability-levels-lead-s26-060)):
@@ -261,7 +187,7 @@ From ADR intent and follow-up planning, not shipped as end-to-end behavior:
 - `StorageTemperaturePolicy`: Table-level intent for the temperature axis. Values: `Auto`, `HotOnly`, `ColdPreferred`, `Mutable` (P30).
 - `DurabilityLevel` (**Lead S26, 0.6.0**; replaces `DataDurabilityMode`): Values `Strict`, `Os`, `Unlogged`, `Memory`. A table names `Strict`, `Unlogged` or `Memory` in `TableDurabilityOptions.Level`, or inherits the database's; a change to or from `Memory` after creation is refused.
 - `SegmentTemperature`: Actual per-segment state (`Hot`, `Cold`) used by execution and maintenance.
-- `MutableKeyedStore`: In-place upsert by PK. Dead-row reclamation via tombstone compaction. Serves `LatestPerKey` and cache workloads.
+- `MutableKeyedStore`: In-place upsert by PK. Dead-row reclamation via tombstone compaction. Serves `LatestPerKey` and one-row-a-key (upsert) workloads.
 - `RepresentationSelector`: Routes incoming write streams to the appropriate tier based on intent → mutation rate → segment size.
 
 **Hot-first flush invariant (P30):**
@@ -289,7 +215,7 @@ From ADR intent and follow-up planning, not shipped as end-to-end behavior:
 
 - **`MemoryRowCap`** (`long? > 0`) — per-table cap on hot resident row count. The maintenance sweep sums `HotSegmentInfo.RowCount` per table; when the sum exceeds the cap, segments are demoted until the row count settles at or below the cap. ⚠️ **Ordering is coldest-first, not oldest-first:** segments rank by `(couldMatchFilter, lastAccessUtc, createdUtc)` — the `MemoryFilter` partition first, then **least recently read**, with age only as a tie-break. Any expectation that demotion is age-ordered is now wrong.
 
-- **`Hot.Ceiling`** (bytes or a percentage of the database budget; **MemExact, next train** — it was `targetMemoryBytes`, removed with no alias) — per-table hot-byte budget, overriding the global `AutoHotByteBudgetBytes` for that table, and the limit of the table's hot account (a flush past it seals cold). With it, `Residency.Hot` declares a `pin` (a reservation, refused `409 RESIDENCY_PIN_REFUSED` when it does not fit), a `floor` and a `priority` that order the broker's release, and the key map and key cache tiers take the same declaration: see [Residency per tier](../reference/http-api.md#residency-per-tier).
+- **`Hot.Ceiling`** (bytes or a percentage of the database budget; **0.20.0** — it was `targetMemoryBytes`, removed with no alias) — per-table hot-byte budget, overriding the global `AutoHotByteBudgetBytes` for that table, and the limit of the table's hot account (a flush past it seals cold). With it, `Residency.Hot` declares a `pin` (a reservation, refused `409 RESIDENCY_PIN_REFUSED` when it does not fit), a `floor` and a `priority` that order the broker's release, and the key map and key cache tiers take the same declaration: see [Residency per tier](../reference/http-api/tables.md#residency-per-tier).
 
 **Key behavioral rules (BL-091):**
 
@@ -310,10 +236,13 @@ From ADR intent and follow-up planning, not shipped as end-to-end behavior:
 
 ### What per-table residency actually enforces
 
-Per-table residency is a **convergence target reached by a periodic sweep**, not an instantaneous ceiling. `Hot.Ceiling`, `MemoryRowCap` and `MemoryFilter` are read by the maintenance sweep, which demotes the table's coldest segments until the table is back under target — so a burst can exceed the target between sweeps. The **process** ceiling is the hard one.
-- `HotOnly` and `ColdPreferred` tables ignore these fields in v1; the fields persist in the catalog and are validated at write time, but enforcement only applies to `Auto`-policy tables.
-- The periodic maintenance sweep is the only enforcement path. The reactive `MemoryBudgetManager` pressure path is not yet wired to per-table `Hot.Ceiling`/`MemoryRowCap` (BL-124).
-- A `MemoryFilter` parse failure at runtime (e.g. future grammar migration) is handled gracefully: the sweep falls back to `CreatedUtc`-only ordering for that table, never throws out of the sweep.
+A table's hot tier is an account of its own, and what the table declares acts on that account ([Residency per tier](../reference/http-api/tables.md#residency-per-tier)):
+
+- **`Hot.Ceiling`** is the account's **limit**: its next page past it is refused, and a hot flush seals the segment cold. On a `HotOnly` table it is instead the table's own write budget. It is also the maintenance sweep's demotion target on the hot tier.
+- **`pin`, `floor` and `priority`** are kept by the broker's release order, not by a sweep: a pin is a reservation that nothing else may take, admitted or refused when it is declared.
+- **`MemoryRowCap` and `MemoryFilter`** are read by the maintenance sweep, which demotes the table's coldest segments until the table is back under its cap, so a burst can exceed a row cap between sweeps. They apply to `Auto` tables only: `HotOnly` and `ColdPreferred` tables ignore them (the fields persist in the catalog and are validated at write time).
+- The **process** ceiling is the hard one.
+- A `MemoryFilter` that fails to parse at runtime is handled without a throw: the sweep falls back to `CreatedUtc`-only ordering for that table.
 
 **Invariants:**
 
@@ -340,7 +269,7 @@ easy to miss on a table you did not create by hand:
 
 - **`MemoryRowCap` / `MemoryFilter` are ignored on it.** Per the bullet above, their enforcement is
   `Auto`-only — so a row cap on a pinned result table validates, persists and does nothing. Its hot ceiling
-  (`residency.hot.ceiling`) is its own budget and its account's limit (**MemExact, next train**).
+  (`residency.hot.ceiling`) is its own budget and its account's limit.
 - **It is skipped for demotion, and its cold segments are re-promoted**, so the sweep cannot reclaim
   there under pressure. Its bytes also come off the ceiling the rest of the database is admitted
   against — `pinnedHotBytes` on `GET /api/server/memory` is how much.
@@ -507,7 +436,7 @@ Primary proving tests:
 3. Controller calls `engine.Catalog.CreateTableAsync` or `SetTablePolicyAsync` with the constructed `TablePolicy` (including the updated `Residency`).
 4. Inside `CatalogApi`, `ValidateResidencyPolicy(residency, columns)` runs before any snapshot mutation:
    - Parses `MemoryFilter` (if non-null) via `MemoryFilterGrammar.Parse(json, columnsByName)`. On failure, throws `MemoryFilterParseException`; the controller catches this (as `ArgumentException`, since `MemoryFilterParseException` derives from it) and returns `400 BadRequest` with `ErrorCodes.InvalidRequest` and the exception message.
-   - Validates `MemoryRowCap > 0` (zero or negative → `ArgumentOutOfRangeException` → controller catches → `400`) and (**MemExact, next train**) each tier's declaration under `residency` (`hot`, `keyMap`, `keyCache`, `writeBuffer`, `table`: its `pin`, `floor`, `ceiling` and `priority` hold together; a hot declaration on a `ColdPreferred` table is refused by name) → `400`. The hot tier's `ceiling` is what the removed per-table `TargetMemoryBytes` was.
+   - Validates `MemoryRowCap > 0` (zero or negative → `ArgumentOutOfRangeException` → controller catches → `400`) and each tier's declaration under `residency` (`hot`, `keyMap`, `keyCache`, `writeBuffer`, `table`: its `pin`, `floor`, `ceiling` and `priority` hold together; a hot declaration on a `ColdPreferred` table is refused by name) → `400`. The hot tier's `ceiling` is what the removed per-table `TargetMemoryBytes` was.
 5. On success, the policy (including the three new fields) persists through `CatalogStore` like any other `TablePolicy` field. Round-trips across restart (serialised as part of `TableEntry`).
 6. `MapToPolicyDetailResponse` includes the three new fields in `ResidencyDetailResponse` (`memoryFilter`, `memoryRowCap`, `residency.hot.ceiling`) on all policy read paths.
 
@@ -534,7 +463,7 @@ Primary proving tests:
 ## 2.10 Configuration and settings reference (complete surface)
 
 {: .note }
-**Precedence and restart:** [Server configuration](server-configuration.md). Memory limits can also be changed at runtime via `PATCH /admin/config`, which saves them: a PATCHed `memory.maxTotalRamBytes`, `memory.maxHotBytes` or `memory.maxPageCacheBytes` applies at once and again after a restart; a saved `0` cap leaves the startup configuration's value standing (the two caps used to be saved and echoed and change nothing). See [`PATCH /admin/config`](../reference/http-api.md#patch-adminconfig).
+**Precedence and restart:** [Server configuration](server-configuration.md). Memory limits can also be changed at runtime via `PATCH /admin/config`, which saves them: a PATCHed `memory.maxTotalRamBytes`, `memory.maxHotBytes` or `memory.maxPageCacheBytes` applies at once and again after a restart; a saved `0` cap leaves the startup configuration's value standing (the two caps used to be saved and echoed and change nothing). See [`PATCH /admin/config`](../reference/http-api/backup-and-cluster.md#patch-adminconfig).
 
 | Setting | Type | Default | Allowed values | Where set | Notes |
 |---|---|---|---|---|---|
@@ -547,8 +476,8 @@ Primary proving tests:
 | `UpdatePolicyRequest.storageTemperature` | string | none (required) | `Auto`, `HotOnly`, `ColdPreferred` | HTTP update-policy body | Per-table policy update |
 | `ResidencyPolicy.MemoryFilter` | string? | `null` | JSON predicate or `null` | HTTP create-table body, HTTP update-policy body, Catalog/.NET | v1 grammar: `{"and":[…]}` or `{"or":[…]}`; operators: `eq`/`ne`/`lt`/`lte`/`gt`/`gte`. Validated at write time; unsupported operators or columns rejected. On update-policy: `""` = explicit clear. Null = no filter active. Affects demotion ordering only. |
 | `ResidencyPolicy.MemoryRowCap` | long? | `null` | `> 0` or `null` | HTTP create-table body, HTTP update-policy body, Catalog/.NET | 0 or negative rejected at write time. On update-policy: `0` = explicit clear. Null = no row cap. Enforced in periodic maintenance sweep for `Auto`-policy tables. |
-| `ResidencyPolicy.Hot.Ceiling` (`residency.hot.ceiling`) | bytes or `"<n>%"` | `null` | `> 0` bytes, a percentage above 0 and at most 100, or `null` | HTTP create-table body, HTTP update-policy body, Catalog/.NET | (**MemExact, next train**; it was `targetMemoryBytes`) Anything else is rejected at write time. On update-policy: `"hot": {}` = explicit clear. Null = use global `AutoHotByteBudgetBytes`. The demotion target of the periodic maintenance sweep for `Auto` tables, a `HotOnly` table's own budget, and the limit of the table's hot account. |
-| `ResidencyPolicy.Hot.Pin` / `.Floor` / `.Priority`, and `KeyMap` / `KeyCache` (`residency.<tier>.<member>`) | see [Residency per tier](../reference/http-api.md#residency-per-tier) | `null` / `0` | as there | HTTP create-table body, HTTP update-policy body, Catalog/.NET | (**MemExact, next train**) A pin is its tier account's minimum, admitted or refused `409 RESIDENCY_PIN_REFUSED` at the declaration; a floor and a priority order the broker's release; a pin is never released. |
+| `ResidencyPolicy.Hot.Ceiling` (`residency.hot.ceiling`) | bytes or `"<n>%"` | `null` | `> 0` bytes, a percentage above 0 and at most 100, or `null` | HTTP create-table body, HTTP update-policy body, Catalog/.NET | (since 0.20.0; it was `targetMemoryBytes`) Anything else is rejected at write time. On update-policy: `"hot": {}` = explicit clear. Null = use global `AutoHotByteBudgetBytes`. The demotion target of the periodic maintenance sweep for `Auto` tables, a `HotOnly` table's own budget, and the limit of the table's hot account. |
+| `ResidencyPolicy.Hot.Pin` / `.Floor` / `.Priority`, and `KeyMap` / `KeyCache` (`residency.<tier>.<member>`) | see [Residency per tier](../reference/http-api/tables.md#residency-per-tier) | `null` / `0` | as there | HTTP create-table body, HTTP update-policy body, Catalog/.NET | A pin is its tier account's minimum, admitted or refused `409 RESIDENCY_PIN_REFUSED` at the declaration; a floor and a priority order the broker's release; a pin is never released. |
 | `MemoryBudgetOptions.TargetRamBytes` | long | `0` | `>= 0` | Embedded/.NET engine construction | `0` => 90% effective target |
 | `MemoryBudgetOptions.EnableEmergencyDemotion` | bool | `false` | `true/false` | Embedded/.NET engine construction | Not exposed via server config keys |
 | `MemoryBudgetOptions.StrictMode` | bool | `false` | `true/false` | Embedded/.NET engine construction | Not exposed via server config keys |
@@ -809,7 +738,7 @@ Expected result checks:
 
 Common mistakes:
 - Setting `memoryRowCap = 0` or a negative value — returns `400` at policy write time.
-- Expecting the caps to take effect immediately — enforcement happens on the next periodic sweep (default interval 5s).
+- Expecting `MemoryRowCap` or `MemoryFilter` to take effect immediately — the maintenance sweep applies them on its next pass (default interval 5s).
 
 ## 2.13 Operations and observability
 
@@ -878,69 +807,14 @@ Partitioned historical bulk into a `ColdPreferred` table could leave base rows i
 
 If a **pre-0.1.5** database still shows that: run `AoudaEngine.SealOrphanedDeltaSegmentsAsync` (repairs headerless pre-fix `_delta` pages and seals them into catalog hot segments) on a build that still has it, **before upgrading**. The method is removed, and rows left under `data/_delta/` are no longer read (**ColumnarRead, 0.3.0**). Do **not** change table temperature to mask it. Regression: `Bl146OrphanedDeltaPartitionFlushTests.ColdPreferred_PartitionedHistoricalBulk_BaseTableRowCountMatches`.
 
-## 2.15 Verification ledger
-
-Last verification date (UTC): `2026-03-31`.
-
-| Verification scope | Command | Result | Date (UTC) | Notes |
-|---|---|---|---|---|
-| Storage engine broad suite | `dotnet test tests/Aouda.Engine.Storage.Tests --verbosity minimal` | Pass (`2004/2004`) | 2026-03-31 | Includes hot/cold demotion, promotion, management, query-path, counters |
-| Engine API broad suite | `dotnet test tests/Aouda.Engine.Api.Tests --no-build --verbosity minimal` | Fail (`1` unrelated failure) | 2026-03-31 | Failure in `MaterializedQueryFlushIntegrationTests`, outside hot/cold scope |
-| Engine API targeted hot/cold-relevant budget suite | `dotnet test tests/Aouda.Engine.Api.Tests --no-build --filter "FullyQualifiedName~PerDatabaseBudgetIntegrationTests" --verbosity minimal` | Pass (`10/10`) | 2026-03-31 | Confirms per-db budget/server coordinator integration path |
-| Server broad suite | `dotnet test tests/Aouda.Server.Tests --verbosity minimal` | Fail (`2` unrelated failures) | 2026-03-31 | Failures in insert/auth tests, outside hot/cold policy/memory endpoint scope |
-| Server targeted policy endpoint | `dotnet test tests/Aouda.Server.Tests --no-build --filter "FullyQualifiedName~UpdatePolicy_" --verbosity minimal` | Pass (`4/4`) | 2026-03-31 | Confirms policy validation and update path |
-| Server targeted memory endpoint | `dotnet test tests/Aouda.Server.Tests --no-build --filter "FullyQualifiedName~ServerMemory_" --verbosity minimal` | Pass (`3/3`) | 2026-03-31 | Confirms `/api/server/memory` contract path |
-| TypeScript SDK policy/admin surface (cross-repo) | `npm test -- tests/admin.test.ts tests/tables.test.ts` (in `../aouda-client-ts`) | Pass (`68/68`) | 2026-03-31 | Confirms `tables.updatePolicy()` and `admin.server.memory()` client bindings |
-
-## 2.16 Test coverage matrix
-
-| Capability | Test files / suites | Current status | Coverage strength | Notes |
-|---|---|---|---|---|
-| Hot->cold demotion lifecycle | `HotToColdDemotionTests.cs` | Pass | Strong | Includes sealed checks, cold manifest rebuild, query fallback, restart semantics |
-| Cold->hot promotion lifecycle | `ColdToHotPromotionTests.cs` | Pass | Strong | Includes access-threshold promotion, idempotency, restart persistence, counters |
-| Hot-first flush output shape + IPageStore routing | `Aouda.Engine.Storage.Tests` (P30 S1) | Pass | Strong | Verifies only `.hot` produced at flush; cold output absent |
-| `memory` table writes nothing | `Aouda.Engine.Storage.Tests` (P30 S2) | Pass | Strong | No file written for a `memory` table (`MemoryOnly` before Lead S26) |
-| Mutable keyed store in-place upsert + reclaim | `Aouda.Engine.Storage.Tests` (P30 S3) | Pass | Strong | Upsert correctness + dead-row ratio trigger |
-| Representation selector routing | `Aouda.Engine.Storage.Tests` (P30 S4) | Pass | Strong | Intent/rate/size routing decisions |
-| Hot-segment merge coalescing | `Aouda.Engine.Storage.Tests` (P30 S5) | Pass | Strong | Merge worker behavior |
-| Intent-aware promotion + two-phase dissolution | `Aouda.Engine.Storage.Tests` (P30 S6/S7) | Pass | Strong | PromoteForUpdate vs PromoteForQuery; Gap B crash safety |
-| Durable retirement tombstone | `Aouda.Engine.Catalog.Tests` (P30 S11) | Pass | Strong | Orphaned-file prevention |
-| Inspector and maintenance/ops reporting | `HotColdManagementTests.cs` | Pass | Strong | Includes health checks, reports, bulk promote/demote, JSON output, counters |
-| Policy update HTTP path | `TablesIntegrationTests.cs` (`UpdatePolicy_*`) | Pass | Strong | Covers invalid enum, not found, valid update + readback |
-| Server memory endpoint contract | `ServerIntegrationTests.cs` (`ServerMemory_*`) | Pass | Medium/Strong | Covers shape/content-type + DB visibility; limited negative-path assertions |
-| Per-db budget integration | `PerDatabaseBudgetIntegrationTests.cs` | Pass | Medium/Strong | Validates coordinator snapshots and wiring with engines |
-| TS client policy/admin bindings (cross-repo) | `../aouda-client-ts/tests/tables.test.ts`, `../aouda-client-ts/tests/admin.test.ts` | Pass | Medium | Confirms endpoint invocation/shape; not a full server E2E path |
-| Filter grammar parser | `tests/Aouda.Engine.Core.Tests/MemoryFilterGrammarTests.cs` (30 tests) | Pass | Strong | AC1-AC5, AC11 from BL-091-S1: all six ops, and/or composition, unknown column, type mismatch, malformed JSON, `CollectColumnIds` |
-| Residency policy validation at catalog write | `tests/Aouda.Engine.Catalog.Tests/MemoryFilterPolicyValidationTests.cs` (17 tests) | Pass | Strong | AC6-AC9 from BL-091-S1: `SetTablePolicyAsync`/`CreateTableAsync` accept/reject; fail-closed ordering; table-id allocator not consumed on rejection |
-| `MemoryFilterSegmentEvaluator` zone-map matching (deleted with the evaluator (**ColumnarRead, 0.3.0**); `FilterDrivenDemotion` asks the scan's `RowGroupClassifier`) | `tests/Aouda.Engine.Storage.Tests/MemoryFilterSegmentEvaluatorTests.cs` (7 tests, deleted) | Historical | Strong | AC8 from BL-091-S2: outside range, overlapping, boundary, zero pages, multi-column And, unknown column, constant predicate |
-| Filter/cap enforcement in maintenance sweep | `tests/Aouda.Engine.Storage.Tests/HotColdMaintenanceWorkerTests.cs` (18 tests) | Pass | Strong | AC1-AC10 from BL-091-S2: no-op regression, `Hot.Ceiling` override, `MemoryRowCap`, dual-cap OR semantics, filter ordering, graceful degradation without `FilePageStore`, `DemotionReason` correctness |
-| Observability: `TablePolicyInfo`, `GetSegmentResidencyExplanation`, perf counters | `tests/Aouda.Engine.Storage.Tests/HotColdObservabilityTests.cs` (21 tests) | Pass | Strong | AC1-AC7 from BL-091-S3: policy info fields, explain `bool?` semantics, CSV column order, counter increments gated on `Perf.Enable` |
-| Residency fields on HTTP create/update-policy endpoints | `tests/Aouda.Server.Tests/TablesIntegrationTests.cs` (13 new tests) | Pass | Strong | AC1-AC8 from BL-091-S4: create/update round-trips, omit-preserves, explicit-clear sentinels, invalid filter/caps → 400, backward compatibility |
-
-## 2.17 Testing gaps and proposed tests
-
-| Gap | Why it matters | Proposed test | Priority |
-|---|---|---|---|
-| No explicit negative server tests for route/body DB mismatch on policy update | Critical validation path for multi-db safety should be explicit | Add `TablesIntegrationTests` case: route `db=A`, body `database=B` -> `400 InvalidRequest` | High |
-| No explicit contract test for the update-policy sentinel clear convention (`""` / `0`) across a full restart cycle | Confirms cleared fields stay cleared after process restart, not just within the same session | Add integration test: set filter/cap → clear via sentinel → restart → verify fields are absent | Medium |
-| No explicit cross-surface parity test (.NET policy set -> HTTP readback -> TS readback) | Confirms consistency across engine/server/SDK surfaces | Add integration scenario test spanning catalog update and API/SDK retrieval | Medium |
-| No dedicated stress test for promotion/demotion under simultaneous server pressure + access-triggered promotions | Complex path where regressions are likely | Add deterministic stress/integration test with bounded workload and counter assertions | Medium |
-| Verification ledger currently manual and doc-maintainer-driven | Risk of stale verification status over time | Add CI job artifact that emits latest hot/cold verification summary and link in doc | Medium |
-
 ## 2.18 Known gaps and undone work
 
-- BL-091 (closed — filter-based partial residency fully implemented):
-  - `MemoryFilter`/`MemoryRowCap`/`Hot.Ceiling` are validated, enforced, and exposed via HTTP (BL-091-S1 through S5).
-  - **Known v1 limitations filed as follow-up backlog items:**
-    - BL-123 — `ValidateResidencyPolicy` not wired into `CreateTableFromEntriesAsync`'s auth-mode overload or `CreateEdgeTableAsync` (fix is mechanical; spelled out in the card).
-    - BL-124 — `Hot.Ceiling`/`MemoryRowCap` not wired into the reactive `MemoryBudgetManager` pressure path (only periodic sweep).
-    - BL-125 — Promotion-side filter awareness deferred (v1 only affects demotion ordering; cold segments are not eagerly promoted because they match `MemoryFilter`).
-    - BL-126 — No validation/warning when `MemoryFilter`/`MemoryRowCap`/`Hot.Ceiling` are set on `HotOnly`/`ColdPreferred` tables (fields silently ignored at enforcement time in v1).
-  - **Grammar limitations that are deliberate v1 scope cuts (not bugs):**
-    - Operators not supported: `LIKE`, `IN`, `IS NULL`.
-    - Column types not supported: `Int16`, `Timestamp`, `Date`, `Vector`, `MdVector`.
-    - No nested `groups` (flat `and`/`or` lists only).
-    - No cross-table or database-wide budgets.
+- Filter-based partial residency (`MemoryFilter`, `MemoryRowCap`) is enforced and exposed over HTTP. Its grammar is deliberately small:
+  - Operators not supported: `LIKE`, `IN`, `IS NULL`.
+  - Column types not supported: `Int16`, `Timestamp`, `Date`, `Vector`, `MdVector`.
+  - No nested `groups` (flat `and`/`or` lists only).
+  - No cross-table or database-wide budgets.
+  - A promotion does not look at the filter: cold segments are not promoted because they match `MemoryFilter`.
 - ADR 0011/0012 proposed surfaces:
   - Advanced memory-intent features (e.g. `HotRetention`, `HotRowLimit`, query memory protection) remain proposed, not shipped as public behavior.
   - **Note:** `LatestPerKey` workloads are now served by the mutable keyed tier (P30). Hot encoding strategy tiers (FOR Timestamp, normalized-scale Decimal) are now shipped (P29).
@@ -952,72 +826,3 @@ Last verification date (UTC): `2026-03-31`.
   - Cross-tier distributed cache / replication-of-cache semantics (separate ADR needed).
   - Mutation-rate hysteresis tuning — first working version shipped; calibration deferred.
   - HRA streaming snapshot (BL-105) — HRA backup coverage shipped (S12); streaming snapshot deferred.
-
-## 2.19 References
-
-- ADRs:
-  - `docs/decisions/0007-hot-vs-cold-storage.md`
-  - `docs/decisions/0011-memory-prioritization.md` (proposed)
-  - `docs/decisions/0012-memory-footprint-reduction.md` (proposed)
-  - `docs/decisions/0034-unified-in-memory-tiering.md` (P30 primary ADR)
-  - `docs/decisions/0035-temperature-aware-replication-and-backup.md` (P30 replication/backup invariants)
-- Tasks/reports:
-  - `docs/tasks/P3/P3-HotCold-Implementation-Tasks.md`
-  - `docs/tasks/P3/P3-Task4-HotToColdDemotion-Report.md`
-  - `docs/tasks/P3/P3-Task5-ColdToHotPromotion-Report.md`
-  - `docs/tasks/P3/P3-Task8-ManagementAndObservability-Report.md`
-  - `docs/tasks/P6/P6-EpicF-Task1-PerDatabaseMemoryBudgets-Report.md`
-  - `docs/tasks/P7/C3-ColdAwareUpdateDelete-Report.md`
-- BL-091 task specs/reports:
-  - `docs/tasks/BL/BL-091-Overview.md`
-  - `docs/tasks/BL/BL-091-S1-FilterGrammarAndValidation.md` (Report: grammar API, exception contract, `ValidateResidencyPolicy` wiring, table-id allocator fix)
-  - `docs/tasks/BL/BL-091-S2-EngineEnforcement.md` (Report: `MemoryFilterSegmentEvaluator`, dual-condition demotion, `DemotionReason.PolicyRowCapExceeded`)
-  - `docs/tasks/BL/BL-091-S3-Observability.md` (Report: `GetSegmentResidencyExplanation`, `TablePolicyInfo` extensions, `MemoryFilterDemotionsPrioritized`/`RowCapDemotions` counters)
-  - `docs/tasks/BL/BL-091-S4-ProtocolAndApi.md` (Report: `ResidencyDetailResponse`/`CreatePolicyRequest`/`UpdatePolicyRequest` extensions, sentinel convention)
-- Backlog:
-  - `docs/BACKLOG.md` (BL-091 closed; BL-123, BL-124, BL-125, BL-126 filed as v1 follow-ups)
-- Code paths:
-  - `src/Aouda.Engine.Catalog/Policies.cs`
-  - `src/Aouda.Engine.Core/Query/MemoryFilterGrammar.cs`
-  - `src/Aouda.Engine.Core/Query/MemoryFilterException.cs`
-  - `src/Aouda.Engine.Core/Query/Expr.cs` (`Expr.CollectColumnIds`)
-  - `src/Aouda.Engine.Catalog/CatalogApi.cs` (`ValidateResidencyPolicy`)
-  - `src/Aouda.Engine.Storage/HotCold/FilterDrivenDemotion.cs` (**ColumnarRead, 0.3.0**)
-  - `src/Aouda.Engine.Storage/HotCold/SegmentDemoter.cs` (`DemotionReason.PolicyRowCapExceeded`)
-  - `src/Aouda.Engine.Storage/Memory/MemoryBudgetOptions.cs`
-  - `src/Aouda.Engine.Storage/HotCold/HotColdMaintenanceWorker.cs`
-  - `src/Aouda.Engine.Api/ServerMemoryBudgetManager.cs`
-  - `src/Aouda.Server/Controllers/TablesController.cs`
-  - `src/Aouda.Server/Controllers/ServerController.cs`
-  - `src/Aouda.Protocol/Schema/TableMessages.cs`
-  - `src/Aouda.Server/Configuration/CommandLineMappings.cs`
-  - `src/Aouda.Server/Configuration/AoudaServerOptions.cs`
-  - `../aouda-client-ts/src/client.ts`
-  - `../aouda-client-ts/src/tables.ts`
-- Tests:
-  - `tests/Aouda.Engine.Catalog.Tests/HotColdMetadataTests.cs`
-  - `tests/Aouda.Engine.Core.Tests/MemoryFilterGrammarTests.cs`
-  - `tests/Aouda.Engine.Catalog.Tests/MemoryFilterPolicyValidationTests.cs`
-  - `tests/Aouda.Engine.Storage.Tests/HotColdMaintenanceWorkerTests.cs`
-  - `tests/Aouda.Engine.Storage.Tests/HotColdObservabilityTests.cs`
-  - `tests/Aouda.Engine.Storage.Tests/HotToColdDemotionTests.cs`
-  - `tests/Aouda.Engine.Storage.Tests/ColdToHotPromotionTests.cs`
-  - `tests/Aouda.Engine.Storage.Tests/HotColdManagementTests.cs`
-  - `tests/Aouda.Engine.Api.Tests/PerDatabaseBudgetIntegrationTests.cs`
-  - `tests/Aouda.Server.Tests/TablesIntegrationTests.cs`
-  - `tests/Aouda.Server.Tests/ServerIntegrationTests.cs`
-  - `../aouda-client-ts/tests/admin.test.ts`
-  - `../aouda-client-ts/tests/tables.test.ts`
-
-## 2.20 What is missing from this document? (meta completeness)
-
-- This document includes critical path walk-throughs, but not full method-by-method pseudocode for every class in the hot/cold subsystem.
-- No claim is made that ADR 0011/0012 sample APIs are shipped; they are intentionally documented here as proposed/reserved only.
-- Filter-based partial residency (BL-091) is now documented. If any of the following ship, the noted sections must be updated:
-  - HTTP endpoint for `GetSegmentResidencyExplanation` → update §2.11 API coverage matrix, §2.12 scenario playbooks, §2.13 ops.
-  - `LIKE`/`IN`/`IS NULL` operators in `MemoryFilter` grammar → update §2.7 grammar subsection, §2.10 config reference.
-  - `Hot.Ceiling`/`MemoryRowCap` wired into the reactive pressure path (BL-124) → update §2.7 behavioral rules, §2.8.1 Walk-through E, §2.10.
-  - Enforcement on `HotOnly`/`ColdPreferred` tables (BL-126) → update §2.7, §2.14 troubleshooting.
-  - `@aouda/client` TypeScript wrapper for the new residency fields → update §2.11 TypeScript example and coverage matrix.
-- If new public endpoints for explicit promote/demote are added, §2.10 and §2.11 must be updated with new API matrix rows and scenario examples.
-

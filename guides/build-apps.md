@@ -6,9 +6,6 @@ parent: "Guides"
 
 # How to build apps effortlessly with Aouda
 
-Document status: Complete (BL-183)  
-Last updated: 2026-12-08
-
 Most databases give you a place to put rows. To turn that into an application you then build a tier: a read gateway that translates HTTP into queries, a streaming relay that fans changes out to browsers, an auth proxy, an ingest worker that tidies incoming data, a rollup job, and an endpoint whose entire job is to return a total count. None of those hops add trust or make a decision. They exist because the database could not be spoken to safely from where the user is.
 
 Aouda closes that gap. Reads and writes are **server-authored named artifacts** identified by a unique name, so a browser can execute one without being able to compose a query. A separate **data-plane listener** is a different trust boundary at the socket level, not a middleware check. **Identity and row-level authorization live in the database**, so the same predicate protects HTTP, WebSocket, and batch. The **change stream** is complete enough for a browser to hold directly — paged snapshots, an explicit gap signal, resumable, survives a token refresh. The consequence is that the tiers above stop being things you deploy and become things you **declare**, in one file, under code review.
@@ -57,23 +54,25 @@ The thing to notice is that none of these are conveniences. Each one removes a *
 
 A complete, production-*shaped* application: a schema under review, a table a browser may read, a validated write, and typed client code. Not a toy — the same five steps scale to a real product.
 
-### 1. Get a server and a database
+### 1. Install the CLI
 
+The commands and files of this walk-through were run in order, as written, against Aouda 0.20.1. You need the .NET 10 SDK and Node 22 or newer; the commands are bash. {{ site.data.positioning.early_access.status }}
+
+<!-- snippet: app bash -->
 ```bash
 dotnet tool install --global Aouda.Cli
-
-aouda start --port 5433 --data-dir ./data
-# in another terminal
-aouda databases create --name tasks
 ```
 
-### 2. Describe everything in one file
+There is no database to create by hand: the declaration in step 2 names `tasks`, and the server creates it, and its auth database, at start.
+
+### 2. Describe everything in two files
 
 `aouda.schema.json` is the only thing that creates catalog objects. Tables, constraints, derived columns, the queries a browser may run, and the writes it may perform all live here.
 
+<!-- snippet: app file path=aouda.schema.json -->
 ```json
 {
-  "$schema": "https://aouda.io/schema/v1.json",
+  "$schema": "https://aoudadb.github.io/schemas/aouda-schema.v1.json",
   "database": "tasks",
   "tables": {
     "Task": {
@@ -140,6 +139,7 @@ Three things in that file are worth naming, because each one is a service you di
 
 The fourth is in the other file. **Who may run these names, and on which rows, is in `aouda.json`**, the declaration:
 
+<!-- snippet: app file path=aouda.json -->
 <!-- declaration-example -->
 ```json
 {
@@ -162,44 +162,97 @@ The fourth is in the other file. **Who may run these names, and on which rows, i
 
 The `where` is applied by the engine on every path, so `tasks.page` did not have to take an `ownerId` argument and could not be tricked into taking someone else's. With no statement, a signed-up user can run nothing.
 
-### 3. Apply it
+### 3. Check it and start it
 
+`aouda plan` reads the declaration and the schema file and tells you what a start would refuse, before anything runs. It warns that nothing declares a first admin; for this walk-through `--dev-admin` supplies one, and it needs `ASPNETCORE_ENVIRONMENT=Development`. A real deployment declares an operator in `server.principals` instead ([Declare a server in one file](declaration.md)).
+
+<!-- snippet: app bash -->
 ```bash
-aouda schema diff  --file aouda.schema.json   # review before you change anything
-aouda schema apply --file aouda.schema.json
+aouda plan --declaration aouda.json
 ```
+
+<!-- snippet: app server ready=http://localhost:5433/ready -->
+```bash
+ASPNETCORE_ENVIRONMENT=Development aouda start --declaration aouda.json --port 5433 --data-path ./data --dev-admin
+```
+
+The server prints one line, `AOUDA-DEV-ADMIN email=… password=… key=aouda_…`, and keeps running. At this start it created the `auth` and `tasks` databases, linked them, applied `aouda.schema.json` to `tasks` and granted the signup statements. In a second terminal, in the same directory, give the CLI the server and the key:
+
+<!-- snippet: app bash -->
+```bash
+export AOUDA_SERVER=http://localhost:5433
+export AOUDA_TOKEN=<key>        # the key= value of the line above
+aouda schema diff --file aouda.schema.json --database tasks   # nothing to change yet
+```
+
+A schema that the declaration names is changed by editing the file and running `aouda reload` (exit `0` is "nothing to change", `2` "applied"):
+
+<!-- snippet: app bash -->
+```bash
+aouda reload --key-env AOUDA_TOKEN
+```
+
+`aouda schema apply` refuses a schema the declaration names (`Schema 'tasks' is declared in … change the declaration, then run aouda reload`). `aouda schema diff` is the review step for the pull request.
 
 ### 4. Generate optional Args/Row types
 
+From the schema file alone, no server needed:
+
+<!-- snippet: app bash expect=TasksPageArgs -->
 ```bash
-npx @aouda/client generate --server http://localhost:5433 --database tasks --output ./src/generated/aouda.ts
-# or, offline from the file, for .NET:
+aouda generate typescript --file aouda.schema.json --output ./generated/aouda.ts
 aouda generate csharp --file aouda.schema.json --output ./Generated/NamedQueries.cs
+grep TasksPageArgs generated/aouda.ts
 ```
+
+The file holds `TasksPageArgs`, `TasksPageRow`, `TasksSetDoneArgs` and `TasksSetDoneRow`.
 
 ### 5. Call it from the browser
 
+The browser holds no key. A user signs up once with `client.auth.signUp` and signs in afterwards with `client.auth.signIn`; the session is the credential. The script below plays both sides so that you can see the row rule work: it signs Ada up, then, as the operator (with the key), adds one task for Ada and one for somebody else.
+
+<!-- snippet: app bash -->
+```bash
+mkdir ts-app
+cd ts-app
+npm init -y
+npm pkg set type=module
+npm install @aouda/client tsx
+```
+
+Save this as `app.ts` in that directory:
+
+<!-- snippet: app file path=app.ts -->
 ```typescript
 import { createAoudaClient } from "@aouda/client";
-import { tasksPage, tasksSetDone } from "./generated/aouda";
+import type { TasksPageArgs } from "../generated/aouda";
 
-const client = createAoudaClient({
-  serverUrl: "https://data.example.com",   // the data-plane listener
-  database: "tasks",
-  // no apiKey: a browser holds no key
-});
-await client.connect();
+// In production a browser talks to the data-plane listener, e.g. https://data.example.com.
+// On one machine the admin port serves the same calls.
+const serverUrl = "http://localhost:5433";
 
-await client.auth.signIn("ada@example.com", "correct-horse");
+const ada = createAoudaClient({ serverUrl, database: "tasks" });   // no apiKey: a browser holds no key
+await ada.connect();
+const { user } = await ada.auth.signUp("ada@example.com", "correct-horse-battery");
 
-const page = await client.namedQueries.execute("tasks.page", {
-  done: false,
-  pageSize: 25,
-  pageOffset: 0,
-});
-render(page.rows, `1–${page.rows.length} of ${page.totalMatches}`);
+const operator = createAoudaClient({ serverUrl, database: "tasks", apiKey: process.env.AOUDA_TOKEN });
+await operator.connect();
+const createdAt = new Date().toISOString();
+await operator.table("Task").insert({ ownerId: user.id, title: "write the docs", done: false, createdAt });
+await operator.table("Task").insert({ ownerId: "somebody-else", title: "not yours", done: false, createdAt });
 
-await client.namedMutations.execute("tasks.setDone", { id: 42, done: true });
+const args: TasksPageArgs = { done: false, pageSize: 25, pageOffset: 0 };
+const page = await ada.namedQueries.execute("tasks.page", args);
+console.log(page.rows.map((r: any) => r.title).join(), `total=${page.totalMatches}`);   // total=1: two tasks exist, only Ada's is hers
+
+await ada.namedMutations.execute("tasks.setDone", { id: page.rows[0].id, done: true });
+const open = await ada.namedQueries.execute("tasks.page", args);
+console.log(`open=${open.totalMatches}`);   // open=0: Ada's one task is done
+```
+
+<!-- snippet: app bash expect=total=1 expect=open=0 -->
+```bash
+npx tsx app.ts
 ```
 
 **Backend services written: zero.** There is no read route, no write route, no auth route, and no count route — and the authorization rule is enforced in one place rather than in every caller. When this application grows a workflow, a third-party integration, or anything that needs to call out, *that* is when you write a service, and [the hop test](division-of-responsibility.md#the-test-when-it-is-not-obvious) will tell you.
@@ -268,7 +321,7 @@ Steps 1–4 are load-bearing: everything after them assumes the schema file exis
 
 ```json
 {
-  "$schema": "https://aouda.io/schema/v1.json",
+  "$schema": "https://aoudadb.github.io/schemas/aouda-schema.v1.json",
   "database": "appdb",
   "tables": {
     "Order": {
@@ -310,9 +363,9 @@ What each choice buys you, in the order you should think about it:
 | Durability | `durability.level` | What a write survives: `strict` (WAL forced to disk), `unlogged` (no WAL; (**Lead S26c, 0.6.0**) emptied by an open that does not follow a clean close if it was being changed) or `memory` (no files at all); omitted, the table inherits its database's level (default `strict`); `strict` may be named in a database at `os`, where that table's writes are synced to the WAL at each commit. Replaces `walEnabled` (**Lead S26, 0.6.0**). [Write path durability](write-durability.md#durability-levels-lead-s26-060) |
 | Browser visibility | A named query, and an `execute` statement in `aouda.json` | Closed by default: `anonymous` and signed-up users may run nothing until a statement says so. A table has no switch of its own |
 
-Indexes are deliberately absent: zone maps, bloom filters, and sparse primary-key indexes are maintained for you and there is no index DDL to get wrong. See [Primary key indexing and memory](pk-indexing.md) for what that costs in RAM and how to bound it.
+Indexes are deliberately absent: zone maps and, for primary-key lookups, sparse key indexes and page blooms are maintained for you, and there is no index DDL to get wrong. See [Primary key indexing and memory](pk-indexing.md) for what that costs in RAM and how to bound it.
 
-**Alternatives.** Prototyping, or you do not yet know the shape? **Schema-on-write** creates tables and columns on first insert — see [Schema lifecycle](schema.md) for inference modes, and `schema export` when you are ready to freeze what you discovered into a file. Writing a single-process .NET app or a test suite? **Embedded mode** runs the engine in-process with no server and no network at all.
+**Alternatives.** Prototyping, or you do not yet know the shape? A server creates a table on first insert only when `Aouda:Schema:InferenceMode` is `Inferred` or `Open` (it is `Off` by default; an insert into a missing table is `404 TABLE_NOT_FOUND`) — see [Schema lifecycle](schema.md) for inference modes, and `schema export` when you are ready to freeze what you discovered into a file. Writing a single-process .NET app or a test suite? **Embedded mode** runs the engine in-process with no server and no network at all.
 
 #### 2. Put the schema in git and gate it in CI
 
@@ -321,16 +374,18 @@ Indexes are deliberately absent: zone maps, bloom filters, and sparse primary-ke
 **Why here.** `select` is the whole column-exposure mechanism, so *adding a field to a named query is a security change*, and a statement in `aouda.json` is the whole row-exposure mechanism. The plain schema diff reports a changed query or mutation body (`UpdateNamedQuery`, `UpdateNamedMutation`); `aouda plan --server` reports changed roles, principals and `signup`.
 
 ```bash
-aouda schema validate --file aouda.schema.json
-aouda schema diff     --file aouda.schema.json
+aouda schema validate --file aouda.schema.json --database appdb
+aouda schema diff     --file aouda.schema.json --database appdb
 aouda plan            --declaration aouda.json --skip-secrets
 aouda policy explain  --declaration aouda.json --as-signup auth --action execute --resource appdb/query/orders.mine
-aouda schema apply    --file aouda.schema.json
+aouda reload          --key-env AOUDA_TOKEN   # on merge: a schema file that aouda.json names is applied by the server's reload
 ```
+
+A database whose schema the declaration does not name takes `aouda schema apply --file aouda.schema.json --database appdb` instead; `schema diff`, `validate` and `apply` all need the database, by `--database` or `AOUDA_DATABASE`, and the server by `--server` or `AOUDA_SERVER`.
 
 Add the review **now**, on day one. Adding it after ten named queries exist means approving ten findings at once, which means approving them without reading them. Ready-made workflows: [Schema CI/CD](schema-cicd.md).
 
-**Alternatives.** `npx @aouda/client schema diff` gives the same schema diff in a pure Node pipeline; `aouda plan` and `policy explain` are in the `aouda` tool (`dotnet tool install --global Aouda.Cli`). The access-surface diff (`schema diff --access`) was removed with the 0.14 access model (**BL-1464, 0.16.0**): a table carries no security, so a schema change cannot widen access by itself.
+**Alternatives.** A pipeline without .NET can ask the server for the same schema diff, [`POST /api/databases/{db}/schema/diff`](../reference/http-api/schema-and-branches.md#post-apidatabasesdbschemadiff), with its key; `aouda plan` and `policy explain` are in the `aouda` tool (`dotnet tool install --global Aouda.Cli`). The access-surface diff (`schema diff --access`) was removed with the 0.14 access model (**BL-1464, 0.16.0**): a table carries no security, so a schema change cannot widen access by itself.
 
 ### Phase 2 — Secure
 
@@ -611,7 +666,6 @@ Bulk load into a table carrying checks or transforms requires an **explicit inte
 **What you do.** Optionally generate Args/Row types from the schema. The identity is a string literal from `aouda.schema.json`.
 
 ```bash
-npx @aouda/client generate --server $AOUDA_URL --database appdb --output ./src/generated/aouda.ts
 aouda generate typescript --file aouda.schema.json --output ./src/generated/aouda.ts   # offline, from the file
 aouda generate csharp     --file aouda.schema.json --output ./Generated/Queries.cs
 ```
@@ -700,7 +754,7 @@ The path above is the one that removes the most work. It is not the only support
 | Streaming is off the table entirely | Poll a named query on an interval | Latency, and permits — measure against the 60/60 s quota | [Direct client access](direct-client-access.md#quotas-and-cost) |
 | No credential may ever reach the browser | **Pattern C**: your backend holds a key and calls the same named queries | The BFF stays. You keep name identity, reviewability, and bounded cost | [Pattern C](../auth/architecture.md#pattern-c--a-backend) |
 | Users must sign in with your corporate IdP | Backend authenticates against the IdP and holds a key; or use Aouda email/password + MFA | A hosted OAuth authorization server (login page, social login, consent) and token introspection are **not shipped** | [Authentication that exists](direct-client-access.md#authentication-that-exists) |
-| Pure Node/JS CI, cannot add .NET | `npx @aouda/client schema diff` on the schema; review `aouda.json` in the pull request | `aouda plan` and `policy explain` before the merge | [Schema CI/CD](schema-cicd.md) |
+| Pure Node/JS CI, cannot add .NET | [`POST /api/databases/{db}/schema/diff`](../reference/http-api/schema-and-branches.md#post-apidatabasesdbschemadiff) with a key; review `aouda.json` in the pull request | `aouda plan` and `policy explain` before the merge | [Schema CI/CD](schema-cicd.md) |
 | Your team needs SQL | A trusted service using the query builder (`client.query(...)`, `Query.From(...)`); ad-hoc queries on admin | There is **no SQL surface** | [Query execution](query.md) |
 | Regulated: the database may not be internet-reachable | Gateway pattern — but still author reads as named queries and review both files | The extra hop. You keep every reviewability property | [Division of responsibility](division-of-responsibility.md) |
 | Native mobile or desktop app, not a browser | Identical to the browser path for data — same data-plane listener, no key, same names. Sign-in: email/password in the app, or **native sign-in through the browser** — the signed-in web front issues a PKCE code, the app redeems it for its own session, MFA carried (**NativeClients, 0.4.0**). Persist the rotated refresh token (`onTokensChanged`) | Nothing | [Native apps](../clients/typescript.md#with-authentication) · [Direct client access](direct-client-access.md) |
@@ -753,7 +807,7 @@ If you are an AI agent writing an application against Aouda, this section is you
 6. [Data authorization](../auth/authorization.md) — pick a mode per table.
 7. [HTTP API](../reference/http-api.md) — the wire truth when a field name is in doubt.
 8. [Quick start for AI agents](../ai/quick-start.md) — if you need a database running in one command first.
-9. [Local CLI testing (agents)](../ai/local-cli-testing.md) — throwaway server + traps (`start -h`, data-plane allowlist, CorsOrigins, schema shape) before you burn a session on a wrong port or `POST /query`.
+9. [Local CLI testing (agents)](../ai/local-cli-testing.md) — throwaway server + traps (data-plane allowlist, CorsOrigins, schema shape) before you burn a session on a wrong port or `POST /query`.
 
 ### Hard rules
 
@@ -903,7 +957,7 @@ Before reporting the work complete:
 | Ingest throughput fell after adding transforms | Write amplification on small batches | Batch size is the tuning parameter; avoid stacking tees on a hot path |
 | `MEMORY_BUDGET_EXCEEDED` / 503 with `Retry-After` | The RSS ceiling is doing its job | [Sizing memory and WAL](sizing.md); raise the budget deliberately or demote a table. If the message says **refused by the server-level budget** (**BL-737, 0.2.0**), the database's own budget had room — raising it will not help; the message lists what holds the server's budget by category. Honour `Retry-After` either way |
 | `SCHEMA_EVOLUTION_FORBIDDEN` (409; it was `DECLARATIVE_SCHEMA_DDL_FORBIDDEN`, 400) | The table's `schemaEvolution` is `declarative` (the default of a table created without a setting, and of every table a schema file declares), and the call is HTTP DDL, or a write naming a column the table lacks — often a C# row type with a property the table does not have | Change the schema file and re-apply, or release the table: `PUT …/tables/{name}/options` with `{"schemaEvolution": "inferred"}` (`manage`). See [Schema evolution](schema.md#schema-evolution) |
-| `BULK_LOAD_SCHEMA_CHANGED` (409) | A column a bulk load pinned at `:begin` changed type or was dropped before `:commit`, or (**MemExact, MqConverge, next train**) the table's primary key changed (`details` is `table` alone; the message names both keys), or a column it pinned was made `unique`, given a `references`, a new `derived` expression or `autoIncrement`; nothing of the job is visible | Begin the load again |
+| `BULK_LOAD_SCHEMA_CHANGED` (409) | A column a bulk load pinned at `:begin` changed type or was dropped before `:commit`, or the table's primary key changed (`details` is `table` alone; the message names both keys), or a column it pinned was made `unique`, given a `references`, a new `derived` expression or `autoIncrement`; nothing of the job is visible | Begin the load again |
 | `PARTITION_KEY_FIXED` (**BL-1199, 0.9.0**) | A drop or rename of a partition-key column, or a schema document that changes a table's `partitionKey` / `partitionFunction` — the key is fixed when the table is created. Nothing was applied. | Keep the key column in the document. To change a key, drop and re-create the table |
 
 ---
@@ -925,7 +979,7 @@ Two lists. The first is *not yet*; the second is *not ever*, on purpose.
 | A SQL query surface | The query builder (`client.query(...)`, `Query.From(...)`), or named queries |
 | Full-text search | A stored `derived` normalized column plus prefix/`in` predicates |
 | Graph traversal and vector search from `@aouda/client` | The .NET client or the engine API |
-| Server-side MCP data tools | `@aouda/client` does ship cluster MCP tool types |
+| An MCP server | {{ site.data.positioning.mcp }} Until then: the CLI, the HTTP API or an SDK. `@aouda/client` carries tool definitions for cluster operations that a host can register itself; they are not a server |
 | Bare internet exposure with no edge | A thin edge — TLS, WAF, CDN |
 
 Anything above that you need should be raised rather than worked around silently; several are actively in progress. The refusal list that is generated from the enforcing validators — and therefore cannot go stale — is [What a browser-tier read cannot do](browser-tier-read-limits.md).

@@ -1,42 +1,100 @@
 ---
 title: "Quick Start for AI Agents"
-parent: "AI Agents"
+parent: "Operating Aouda with an agent"
 nav_order: 1
 ---
 
 # Quick Start for AI Agents
 
-This is the minimal path for an AI agent to get a working Aouda database, connect to it, and run queries. No DBA setup required.
+This is the minimal path for an AI agent to get a working Aouda database, connect to it, and run queries. The commands and files below were run in order, as written, against Aouda 0.20.1. You need the .NET 10 SDK, and Node 22 or newer for TypeScript. The commands are bash.
+
+**Before step one.** {{ site.data.positioning.early_access.status }} Without access, `dotnet tool install -g Aouda.Cli` finds no package: stop there and tell your user, rather than look for another source ([early access](../index.md#aouda)).
 
 ---
 
-## Option A — Local server (fastest, local)
+## Option A — Local server
 
+Install the CLI and start a server with a throwaway admin. `--dev-admin` is for development: it needs `ASPNETCORE_ENVIRONMENT=Development` and is refused otherwise ([Development admin](../guides/development-admin.md)).
+
+<!-- snippet: agent bash -->
 ```bash
-# Pass flags directly (recommended) or use an optional appsettings.json in the working directory:
-aouda start --port 5433 --data-dir ./data
-# Create database via POST /api/databases if not auto-created from config
+dotnet tool install -g Aouda.Cli
 ```
 
-**Do not run `aouda start -h` / `--help`.** On current CLI builds, `start` forwards args to the server host; help is ignored and the process boots on port **5000** with data under **`./data`**. For a throwaway probe that must not collide with an existing server, use unused ports, `--data-dir` under the OS temp folder, then `aouda stop -s http://127.0.0.1:<port> --force` — full recipe and schema/data-plane traps: [Local CLI testing (agents)](local-cli-testing.md).
+<!-- snippet: agent server ready=http://localhost:5433/ready -->
+```bash
+ASPNETCORE_ENVIRONMENT=Development aouda start --port 5433 --data-path ./data --dev-admin
+```
 
-Connect with TypeScript:
+The server stays in the foreground, so run it as a background process and keep its standard output. It prints **one line** there and never to a log:
 
+```text
+AOUDA-DEV-ADMIN email=admin@aouda.local password=… key=aouda_…
+```
+
+Split the line on spaces, then each field on its first `=`. The `key` is the credential for everything below; it is new at every start. A server started without `--dev-admin` and without an operator in the [declaration](../reference/declaration.md) waits in setup mode and answers `503 SETUP_REQUIRED` to everything but its health and setup calls.
+
+With the key in `AOUDA_TOKEN`, create the database and apply a table. A database that is not created does not exist (a new server has none), and with the default settings an insert into a missing table is `404 TABLE_NOT_FOUND`:
+
+<!-- snippet: agent bash -->
+```bash
+export AOUDA_SERVER=http://localhost:5433
+export AOUDA_TOKEN=<key>        # the key= value of the line above
+aouda databases create --name myapp
+```
+
+Save this as `aouda.schema.json`:
+
+<!-- snippet: agent file path=aouda.schema.json -->
+```json
+{
+  "tables": {
+    "events": {
+      "columns": {
+        "id":          { "type": "Int64", "primaryKey": 1 },
+        "name":        { "type": "String" },
+        "duration_ms": { "type": "Int64" }
+      }
+    }
+  }
+}
+```
+
+Apply it:
+
+<!-- snippet: agent bash expect=Applied -->
+```bash
+aouda schema apply --file aouda.schema.json --database myapp
+```
+
+To let an insert create a missing table instead, start the server with `AOUDA_SCHEMA_INFERENCE_MODE=Inferred` ([Schema evolution](../guides/schema.md#schema-evolution)). The default is a declared table, which is what a schema file under review gives you.
+
+Connect with TypeScript (an ES module; the key is the client's `apiKey`):
+
+<!-- snippet: agent bash -->
+```bash
+mkdir ts-client
+cd ts-client
+npm init -y
+npm pkg set type=module
+npm install @aouda/client tsx
+```
+
+Save this as `client.ts` in that directory:
+
+<!-- snippet: agent file path=client.ts -->
 ```typescript
 import { createAoudaClient, fx } from "@aouda/client";
 
 const client = createAoudaClient({
   serverUrl: "http://localhost:5433",
-  database: "default",
+  database: "myapp",
+  apiKey: process.env.AOUDA_TOKEN,
 });
 
 await client.connect();
 
-await client.table("events").insert({
-  id: 1,
-  name: "startup",
-  timestamp: new Date().toISOString(),
-});
+await client.table("events").insert({ id: 1, name: "startup", duration_ms: 12 });
 
 // a read is a query: client.query(table) and fx expressions; client.table(name) is the table's writes
 const result = await client.query("events")
@@ -45,23 +103,54 @@ const result = await client.query("events")
 console.log(result.rows);
 ```
 
+<!-- snippet: agent bash expect=startup -->
+```bash
+npx tsx client.ts
+cd ..
+```
+
 The query builder replaces the fluent read of `client.table(name)`; see [TypeScript client](../clients/typescript.md#4-query-builder).
 
 Connect with .NET:
 
+<!-- snippet: agent bash -->
+```bash
+dotnet new console -o client
+dotnet add client package Aouda.Client
+```
+
+Replace `client/Program.cs` with this:
+
+<!-- snippet: agent file path=client/Program.cs -->
 ```csharp
 using Aouda.Client;
+using Aouda.Client.Auth;
+using Aouda.Abstractions.Query;
+using static Aouda.Abstractions.Query.Ex;
 
-var client = new AoudaClient("http://localhost:5433", "default");
+using var client = new AoudaClient(new AoudaClientOptions
+{
+    ServerUrl = "http://localhost:5433",
+    DatabaseName = "myapp",
+    Credential = AoudaCredential.Key(Environment.GetEnvironmentVariable("AOUDA_TOKEN")!),
+});
 
 await client.GetTable("events").InsertAsync(new Dictionary<string, object?>
 {
-    ["id"] = 1,
-    ["name"] = "startup",
-    ["timestamp"] = DateTime.UtcNow
+    ["id"] = 2,
+    ["name"] = "dotnet",
+    ["duration_ms"] = 34
 });
 
-var rows = await client.GetTable("events").ToListAsync();
+var rows = (await client.QueryAsync(Query.From("events")
+    .Where(Eq(Col("name"), Literal("dotnet")))
+    .Build())).ToRows();
+Console.WriteLine(rows[0]["name"]);
+```
+
+<!-- snippet: agent bash expect=dotnet -->
+```bash
+dotnet run --project client
 ```
 
 A filtered read is a query spec: `Query.From("events").Where(Eq(Col("name"), Literal("startup"))).Build()` with
@@ -71,12 +160,23 @@ Data already held as columns inserts and bulk-loads as a `ColumnBatch` (`ColumnB
 then `InsertAsync(batch)` or `client.BulkLoadAsync(table, batches)`), without a dictionary per row (**Lead S13, 0.6.0**). See
 [.NET client](../clients/dotnet.md).
 
+`aouda start --help` lists the flags and does not start a server. For a throwaway probe that must not collide with an existing server, use unused ports, a `--data-path` under the OS temp folder and its own `--state-dir`, then `aouda stop --force`: the full recipe and the schema and data-plane traps are in [Local CLI testing (agents)](local-cli-testing.md).
+
 ---
 
 ## Option B — Embedded (in-process, zero setup)
 
-No server, no network, no auth. The database lives in your process.
+No server, no network, no auth. The database lives in your process. A row described as a type creates its table on the first insert (a dictionary insert needs the table to exist).
 
+<!-- snippet: embedded bash -->
+```bash
+dotnet new console -o embedded
+dotnet add embedded package Aouda.Embedded
+```
+
+Replace `embedded/Program.cs` with this:
+
+<!-- snippet: embedded file path=embedded/Program.cs -->
 ```csharp
 using Aouda.Abstractions;
 using Aouda.Abstractions.Query;   // Query, Ex
@@ -85,18 +185,21 @@ using static Aouda.Abstractions.Query.Ex;
 
 await using IAoudaDatabase db = await AoudaEmbedded.OpenDatabaseAsync();
 
-await db.GetTable("cache").InsertAsync(new Dictionary<string, object?>
-{
-    ["key"] = "result:abc",
-    ["value"] = "42",
-    ["created_at"] = DateTime.UtcNow
-});
+await db.GetTable<StepResult>().InsertAsync(new StepResult("parse", "42", DateTime.UtcNow));
 
 var result = await db.QueryAsync(
-    Query.From("cache")
-        .Where(Eq(Col("key"), Literal("result:abc")))
+    Query.From("StepResult")
+        .Where(Eq(Col("Step"), Literal("parse")))
         .Build());
 // result.Columns, result.Data (one array per column), result.RowCount
+Console.WriteLine($"rows={result.RowCount}");   // rows=1
+
+public sealed record StepResult(string Step, string Value, DateTime CreatedAt);
+```
+
+<!-- snippet: embedded bash expect=rows=1 -->
+```bash
+dotnet run --project embedded
 ```
 
 Use embedded mode for:
@@ -107,30 +210,9 @@ Use embedded mode for:
 
 ---
 
-## Option C — Local server with app auth (for user-facing apps)
+## Option C — App users and sign-in
 
-```bash
-aouda start --port 5433 --data-dir ./data
-# Create the operator (aouda init), then POST /api/databases with auth enabled — see auth/setup.md
-```
-
-Create does not return a key, and a browser app needs none: a user signs in, and the session is the credential. Enable `signup` with the statements a user needs first ([Signup](../auth/principals.md#signup)); a signed-up principal can do nothing until you do. A backend's key belongs to a principal: declare it, or mint a key on it (**BL-1464, 0.16.0**).
-
-```typescript
-const client = createAoudaClient({
-  serverUrl: "http://localhost:5433",
-  database: "default",
-});
-
-await client.connect();
-
-// Sign up an app user
-await client.auth.signUp("alice@example.com", "Password123!");
-
-// Sign in
-const session = await client.auth.signIn("alice@example.com", "Password123!");
-// client now makes requests in Alice's context
-```
+A browser app needs no key: a user signs in, and the session is the credential. That needs an auth database, the statements a signed-up user may use, and a schema, all declared in one file. The tested walk-through is [How to build apps effortlessly with Aouda](../guides/build-apps.md#the-10-minute-app); start there rather than from a bare server. A signed-up principal can do nothing until you grant it statements ([Signup](../auth/principals.md#signup)). A backend's key belongs to a principal: declare it, or mint a key on it (**BL-1464, 0.16.0**).
 
 ---
 
@@ -157,15 +239,13 @@ Use `error` for programmatic retry/fix logic. Use [`remedy`](../auth/whoami.md#r
 |---|---|
 | `aouda start` local server bootstrap | Available |
 | Password reset / invite email (server email provider) | Available — configure `Aouda:Auth:Email` (`console` or `sendgrid`) — see [auth/notifications.md](../auth/notifications.md) |
-| Schema-on-write (no DDL needed) | Available |
+| Schema on first insert (no DDL needed) | Available when the server's `Aouda:Schema:InferenceMode` is `Inferred` or `Open`; it is `Off` by default, and an insert into a missing table is then `404 TABLE_NOT_FOUND` |
 | Identity-insert (`identityInsert: true` on insert / bulk-load) | Available — seed reserved autoIncrement IDs without schema flip; see [Getting Started](../getting-started/index.md) |
 | Structured errors with a `remedy` | Available |
 | One access model: principals, statements, one credential; `whoami` and `policy explain` | Available |
-| MCP cluster tools in `@aouda/client` | Available |
-| Full MCP server package (`@aouda/mcp-server`) | Planned |
-| Natural-language query interface | Planned |
+| MCP | {{ site.data.positioning.mcp }} `@aouda/client` carries tool definitions for cluster operations that a host can register itself; they are not a server |
 
-For full capability details see [AI Agents](index.md).
+How to run the server from here on, from a declared change to a refusal: [Operating Aouda with an agent](index.md).
 
 ---
 
@@ -176,7 +256,8 @@ For full capability details see [AI Agents](index.md).
 - [Local CLI testing (agents)](local-cli-testing.md) — throwaway server recipe + CLI/schema/data-plane traps
 - [Full Getting Started guide](../getting-started/index.md) — embedded mode, server mode, schema, auth, identity-insert
 - [Bulk Load](../guides/bulk-load.md) — high-throughput ingest + `options.identityInsert`
-- [Auth for AI agents](index.md#212-scenario-playbooks-minimum-three) — bootstrap, acting for a user, attributes and row conditions
+- [Operating Aouda with an agent](index.md) — declare, plan, apply, check access, act on a refusal, read status
+- [Policy](../auth/authorization.md) — statements, attributes and row conditions
 - [HTTP API reference](../reference/http-api.md) — all endpoints
 - [Named queries](../guides/named-queries.md) — execute by name; a browser does not compose ad-hoc queries
 - [Direct client access](../guides/direct-client-access.md) — data-plane vs admin. A hosted OAuth login page is not shipped.
