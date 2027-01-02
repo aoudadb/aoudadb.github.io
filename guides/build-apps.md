@@ -73,7 +73,7 @@ aouda databases create --name tasks
 
 ```json
 {
-  "$schema": "https://aouda.io/schema/v1.json",
+  "$schema": "https://aoudadb.github.io/schemas/aouda-schema.v1.json",
   "database": "tasks",
   "tables": {
     "Task": {
@@ -268,7 +268,7 @@ Steps 1–4 are load-bearing: everything after them assumes the schema file exis
 
 ```json
 {
-  "$schema": "https://aouda.io/schema/v1.json",
+  "$schema": "https://aoudadb.github.io/schemas/aouda-schema.v1.json",
   "database": "appdb",
   "tables": {
     "Order": {

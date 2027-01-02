@@ -1,5 +1,5 @@
 {
-  "$schema": "https://aouda.io/schema/v1.json",
+  "$schema": "https://aoudadb.github.io/schemas/aouda-schema.v1.json",
   "database": "finance",
   "tables": {
     "quotes": {

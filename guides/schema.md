@@ -520,7 +520,7 @@ This is a full, versioned example set you can keep in git and run end-to-end.
 
 ```json
 {
-  "$schema": "https://aouda.io/schema/v1.json",
+  "$schema": "https://aoudadb.github.io/schemas/aouda-schema.v1.json",
   "database": "commerce",
   "tables": {
     "customers": {
@@ -567,7 +567,7 @@ Changes from v1:
 
 ```json
 {
-  "$schema": "https://aouda.io/schema/v1.json",
+  "$schema": "https://aoudadb.github.io/schemas/aouda-schema.v1.json",
   "database": "commerce",
   "tables": {
     "customers": {
@@ -632,7 +632,7 @@ Changes from v2:
 
 ```json
 {
-  "$schema": "https://aouda.io/schema/v1.json",
+  "$schema": "https://aoudadb.github.io/schemas/aouda-schema.v1.json",
   "database": "commerce",
   "tables": {
     "customers": {
@@ -962,7 +962,7 @@ describe the behaviour before that. A security member of the 0.14 access model i
 
 | Field | JSON key | Type | Required | Notes |
 |---|---|---|---|---|
-| `$schema` | `$schema` | `string` | No | JSON Schema URL for IDE validation. Use `"https://aouda.io/schema/v1.json"`. |
+| `$schema` | `$schema` | `string` | No | JSON Schema URL for IDE validation. Use `"https://aoudadb.github.io/schemas/aouda-schema.v1.json"`: the address that serves the schema, and what `aouda schema export` writes (**Freeze-1, next train**; 0.20.x wrote `https://aouda.io/schema/v1.json`, which served nothing, BL-2204). The server reads the member as a hint for editors: any string is accepted, it is never fetched, and a file that names the old address loads as before. |
 | `version` | `version` | `integer` | No | (**Freeze-1, next train**) The version of the document format: `1`, the only one. Absent means `1`; any other value (`0`, `2`, `"1"`, `1.5`, `null`) is refused with `SCHEMA_VERSION_UNSUPPORTED` naming the value found. `aouda schema export` and `GET …/schema/export` write it after `$schema`. A later 1.x reads every version from `1` up. |
 | `database` | `database` | `string` | Yes (for diff/apply) | Target database name. Must match the `--database` / `AOUDA_DATABASE` value. |
 | `tables` | `tables` | `object` | No | Map of table name → `TableDefinition`. Omit tables to leave them untouched. |
