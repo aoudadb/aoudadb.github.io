@@ -30,7 +30,7 @@ products, from their own documentation, is on [Compare](compare.md).
 {% include bench_table.md t=t %}
 It is a modest server CPU from 2017 in a virtual machine: compare systems **on it**, not its absolute numbers with another machine's. Each server is
 held to logical CPUs 0 to 3 and its clients to 4 to 7. DuckDB runs in the client's process, on 0 to 3, so its CPU includes the client's. A container uses the
-host's network, except where a row says that its port was published through Docker's proxy, which costs more than a keyed read does. Each section names the kernel it ran on.
+host's network, except where a row says that its port was published through Docker's proxy, which costs more than a keyed read does. {{ b.kernel_note }}
 
 {% assign t = all | where: "id", "versions" | first %}### The versions
 
@@ -47,7 +47,7 @@ two promises about an acknowledged write are the same, weaker (the other system 
 ## {{ s.title }}
 {: #{{ s.id }} }
 
-**Aouda {{ b.release }}. Level: {{ s.level }}. Measured {{ s.measured }}, on kernel {{ s.kernel }}.**
+**Aouda {{ b.release }}. Level: {{ s.level }}. Measured {{ s.measured }}, on kernel {{ s.kernel }}, not as it ships: see the runtime setting at the top.**
 
 **What was asked:** {{ s.asked }}
 

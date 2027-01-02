@@ -1446,8 +1446,9 @@ state alone passes the most one request may hold on an idle server, so the same 
 
 **On 0.20.1 the first code can be wrong for a moment after a load.** A group-by can be refused `400 STATEMENT_TOO_LARGE`, "retrying cannot
 succeed", although it could spill, and be answered a few seconds later: on 16 CPUs 8 of 12 fresh servers refused it right after a load of
-500,000 rows and none did 30 seconds after it. Treat `STATEMENT_TOO_LARGE` as final, with one exception: a query that was answered
-before on the same data, or that is refused soon after a load, is worth one more try after a few seconds. A second refusal is final.
+500,000 rows and none of 8 did 30 seconds after it. Of the 8 that refused, 6 refused the second try as well and all answered the third.
+Treat `STATEMENT_TOO_LARGE` as final, with one exception: a group-by refused soon after a load is worth asking again, a few seconds apart,
+until about 30 seconds after the load. A refusal after that is final.
 
 **The pool that large reads share.** What reads may hold at once is one pool, the transient pool `T15`: 4 % of the database's share of the
 governed budget, and at least 4 MB ([Defaults](defaults-reference.md)). A database's share is its `memoryWeight` over the sum of the weights
@@ -1455,7 +1456,7 @@ of the databases the server has open (`1` unless you set it, [Declared databases
 In the 4 GiB and 8 GiB containers we measured, with default settings, the pool was about 34 MB and 68 MB. One large query can take all of
 it. Another large query then waits for its turn, up to 30 s, and is refused `503 MEMORY_BUDGET_EXCEEDED` with a `Retry-After` while most
 of the server's memory is free: a burst of many large queries meets this first, and up to 27 of 48 clients were refused so
-([benchmarks](../benchmarks.md#memory-under-pressure)). Raising a database's `memoryWeight` raises its share and its pool in proportion,
+([benchmarks](../benchmarks.md#memory-under-pressure)). Raising a database's `memoryWeight` raises its share, and its pool with it,
 and takes the same from the other open databases' shares; with no other database open it changes nothing. That was read in the code and
 not tried against the burst.
 

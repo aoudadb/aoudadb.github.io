@@ -372,7 +372,7 @@ groups:
   - id: analytics-engines
     title: "ClickHouse, QuestDB and DuckDB"
     products: [clickhouse, questdb, duckdb]
-    intro: "Columnar engines for analytics. We measured loading and reading against all three on Aouda 0.20.1, and Aouda was behind DuckDB and ClickHouse in most of it; [the benchmarks page](/benchmarks/#columnar) has the tables, the losses among them. This page makes no other claim about speed."
+    intro: "Columnar engines for analytics. We measured loading and reading against all three on Aouda 0.20.1, and Aouda was behind DuckDB and ClickHouse in most of it, and behind QuestDB too in the one run that gave it rows in the order of time, which is what it is made for; [the benchmarks page](/benchmarks/#columnar) has the tables, the losses among them. This page makes no other claim about speed."
     rows:
       - label: "Query language"
         aouda: { text: "A JSON spec or an SDK builder. No SQL.", url: "/guides/query/#what-one-query-can-do" }
@@ -479,4 +479,4 @@ groups:
         - { product: redis, text: "data types", url: "https://redis.io/docs/latest/develop/data-types/compare-data-types/", quote: "store a sequence of entries, each with a set of field-value pairs" }
         - { product: valkey, text: "data types", url: "https://valkey.io/topics/data-types/", quote: "Sorted Sets are collections of unique strings that maintain order by each string's associated score" }
     choose_them: "you need a shared cache, sessions, rate limits or queues across services, or expiry per key."
-    choose_aouda: "a .NET process wants a typed table in its own memory that it can filter and aggregate, or the only reason you keep data in Redis or Valkey is to hold results that Aouda would keep current by itself. Not for a cache that is read by key: see the benchmarks page."
+    choose_aouda: "a .NET process wants a typed table in its own memory that it can filter and aggregate, or what you need is a query's result kept current and pushed to clients, not a value looked up by its key."

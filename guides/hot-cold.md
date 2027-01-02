@@ -187,7 +187,7 @@ From ADR intent and follow-up planning, not shipped as end-to-end behavior:
 - `StorageTemperaturePolicy`: Table-level intent for the temperature axis. Values: `Auto`, `HotOnly`, `ColdPreferred`, `Mutable` (P30).
 - `DurabilityLevel` (**Lead S26, 0.6.0**; replaces `DataDurabilityMode`): Values `Strict`, `Os`, `Unlogged`, `Memory`. A table names `Strict`, `Unlogged` or `Memory` in `TableDurabilityOptions.Level`, or inherits the database's; a change to or from `Memory` after creation is refused.
 - `SegmentTemperature`: Actual per-segment state (`Hot`, `Cold`) used by execution and maintenance.
-- `MutableKeyedStore`: In-place upsert by PK. Dead-row reclamation via tombstone compaction. Serves `LatestPerKey` and cache workloads.
+- `MutableKeyedStore`: In-place upsert by PK. Dead-row reclamation via tombstone compaction. Serves `LatestPerKey` and one-row-a-key (upsert) workloads.
 - `RepresentationSelector`: Routes incoming write streams to the appropriate tier based on intent → mutation rate → segment size.
 
 **Hot-first flush invariant (P30):**
