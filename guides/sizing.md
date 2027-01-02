@@ -264,10 +264,14 @@ sample; no read copies a page into memory the server's accounts do not see. A pa
 (a page of very long strings) is the one exception: it is read into memory of its own while it is read.
 
 **The derived vector index** (**Freeze-1, next train**) reads its pages the same way. What its build keeps besides is bounded and on no
-account: a sample of at most 32,768 vectors and 16 MiB, at most 8 MiB of centroids per partition and column (so at 4,096 dimensions a
-partition has at most 128 cells), and one cell number (4 bytes) per row of the segment it indexes; one build runs at a time in a
-database. Centroids kept between reads are at most 8 MiB per database. A `nearest` read holds the rows of its probed cells
-(8 bytes each) and one segment's index (4 bytes a row) in its query's budget while it reads.
+account: a sample of at most 32,768 vectors and 16 MiB (so at 4,096 dimensions 1,024 vectors, and at most 128 cells, one per 8 sampled
+vectors), at most 8 MiB of centroids per partition and column, and one cell number (4 bytes) per row of the segment it indexes. One build
+runs at a time in a database, as maintenance work, and its training uses at most a quarter of the cores the server schedules work on.
+What reads keep between them is on no account either, and bounded for the whole server, not per database: at most 8 MiB of centroids and
+16 MiB of per-segment index files (4 bytes an indexed row), the oldest let go first. A `nearest` read asks its query's budget for each
+index file before it reads it (twice the file's size while it is read) and holds the rows of its probed cells (8 bytes each) while it
+reads. When the budget has no room for a segment's index, that segment is read whole, as if it had no index; when the narrowed read then
+finds no room for its scan, the read is done again whole. A query the whole read would answer is not refused for its index.
 
 **The write buffer is on pages** (**MemExact, next train**): a table's buffered rows of every column are pool pages, in chunks of 4,096
 rows. A fixed-width column — the integers, floats, `Bool`, `Date`, `Timestamp`, `Guid` and both decimals — is one page per chunk (4 KiB
