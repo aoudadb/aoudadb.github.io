@@ -1,0 +1,436 @@
+# The benchmarks page, written once. benchmarks.md renders it, together with _data/benchmark_tables.yml (the tables, generated from the
+# scoreboard of the engine repository and never edited here).
+#
+# Rules, enforced by scripts/check-benchmarks.py (in scripts/ci.sh):
+# - every section names its kernel, its level, the day it was measured, and shows at least one table from benchmark_tables.yml;
+# - every section has `losses` (or says `no_loss`), directly after its tables, what it `supports` with what must stand `with` it, and what
+#   was `not_tested`;
+# - a system shown in a table has its trademark notice;
+# - nothing here names a card, a run directory, a host or a file of the private repository, or says what positioning may not say;
+# - no number of the keyed-read runs is here: `not_published` is the one sentence about them.
+#
+# A figure in the prose is a figure of the scoreboard: `python3 tools/bench/public/site_tables.py check <this repository> --prose` (engine
+# repository) finds each one there.
+
+release: "0.20.1"
+measured_on: >-
+  Aouda 0.20.1: a Release build of its release tag, run as its archives are published. Every .NET process on the test machine, Aouda's
+  and the harness's, ran with the runtime setting `DOTNET_EnableWriteXorExecute=0`, which that machine's kernel needed. It is not
+  Aouda's default, and it can shorten start-up, which matters most for the cold rows.
+
+summary:
+  - >-
+    **We do not claim that Aouda is fast.** On 0.20.1, DuckDB and ClickHouse® load and read columns faster than Aouda and with less CPU,
+    at a million rows and at a hundred million. Aouda answers a count and sum over a whole table from statistics in about 3 milliseconds,
+    and takes 1.5 to 3.9 times the others' time when rows must be grouped. [The columnar tables](#columnar)
+  - >-
+    **Memory:** in 4 and 8 GiB containers, under the incidents we gave it, the kernel never killed Aouda 0.20.1 and no answer was wrong.
+    DuckDB, PostgreSQL and Valkey® were not killed either. Aouda's server refused up to 27 of 48 clients where DuckDB and PostgreSQL
+    refused none, and one long insert ended its writes. [The memory tables](#memory-under-pressure)
+  - >-
+    **Live results:** a maintained result of Aouda 0.20.1 showed every insert, update and delete of a live leaderboard and pushed each
+    change to a subscriber, with no total wrong at the end. An update or a delete took about a quarter of a second, and a PostgreSQL
+    trigger kept the same leaderboard right, fresher and with less CPU. [The live tables](#live-results)
+  - >-
+    **Reading and writing by key is not published yet.** We measured it against Valkey and Redis®. It is slow on 0.20.1, and it is being
+    mended, so this page shows no number of it and Aouda is not offered here in place of either.
+
+method:
+  - >-
+    Every row runs on one virtual machine (below), each system held to four CPUs and its client to four others, one system at a time
+    and nothing else running. A run is made three times. Each cell is the median, with the lowest and highest run in brackets where they
+    differ. A run counts only if the machine was quiet before it and after it, it finished, the system reported the level that was asked
+    for and the pinned version, and its answers equal another system's. A run that does not count is not in a table.
+  - >-
+    A **cold** number is taken after the system was restarted and the operating system's page cache dropped. A **warm** one is not.
+    Time is the wall clock, from the moment a client sends a request. CPU is the system's own, read from the kernel, in seconds for each
+    million rows where it says so.
+  - >-
+    The levels are Aouda's guarantee levels ([write durability](/guides/write-durability/)). A comparison is judged by what an
+    acknowledged write survives: a crash of the process, and a power loss. `strict` survives both and is Aouda's default; `os` survives
+    a crash of the process only. Each system is set to the nearest it has, from its own documentation, and every driver reads the
+    setting back from the running system and refuses to run when it differs. We killed the process of each other system after 200
+    acknowledged commits at each level that promises to survive that, and every one kept all 200 (Aouda's levels have the engine's own
+    crash tests instead). **A power loss was not tested**: for it the tables rest on documentation.
+
+fairness:
+  - "**Matched guarantees, stated for every row.** Where no setting matches, the row says so and shows both systems at their defaults."
+  - "**The same machine, the same day, nothing else running, three runs.** Versions and settings are published with the numbers."
+  - "**Wins and losses both.** No row is dropped because Aouda lost it."
+  - "**Documented behaviour is cited, not asserted.** What another system does, when we did not measure it, is quoted from its own documentation, with a link and the day it was read."
+  - "**The terms of each system were read for a clause that restricts publishing benchmarks.** None was found in any system measured. That is a reading by us, not legal advice, and only the open-source builds were used."
+  - "**The page says what was not tested.** Each section ends with it."
+  - "**No claim beyond its evidence.** The sentences each section supports are written below its tables, each with what must stand beside it."
+
+kernel_note: >-
+  The test machine's kernel changed during the work. Each section names the kernel it ran on, and no table mixes two.
+
+sections:
+  - id: memory-under-pressure
+    title: "Memory under pressure"
+    claim: memory-control
+    level: "strict"
+    kernel: "7.0.0-48"
+    measured: "the night of 2026-12-31 to 2027-01-01"
+    asked: >-
+      Give a system more work than its container's memory holds, and see whether the kernel kills it and what becomes of every operation.
+    setup:
+      - "Every system ran in its own container with a memory limit of 4 or 8 GiB and no swap, at `strict`, three runs each, all of which count. A program that allocates past the limit was seen killed in the same container at both sizes, just before the runs."
+      - "Aouda: the server, and the engine embedded in a .NET process (two rows of each table). DuckDB 2.0.1 in process, PostgreSQL 17.12, and, for the last row only, Valkey 9.2.2 with `maxmemory` 3 GiB and `noeviction`."
+      - "PostgreSQL's runs were made after all the others'."
+    facts:
+      - "**In every run of every system: 0 OOM kills, 0 ended processes, 0 wrong answers, 0 failed operations, 0 acknowledged keys lost.** What differs is how much each one answered."
+    tables:
+      - id: mp-1
+        title: "MP-1: three large queries and a one-group COUNT(DISTINCT), then 48 clients at once"
+        intro: >-
+          12,000,000 rows, 10,000,000 distinct 448-character names (4.2 GiB of names alone). 52 operations a run; the median, and the three
+          runs of the burst.
+        notes:
+          - "¹ The highest memory the kernel could not reclaim, sampled twice a second, median of three runs: a shorter peak is not seen. Page cache is not in it."
+          - "The embedded engine answered all 48 because its budget is advisory: it does not refuse a query for it. It went past its 2 GiB default in this row (2.3 to 2.8 GiB)."
+          - "Both forms of Aouda refuse the one-group `COUNT(DISTINCT)` over 10,000,000 names, as documented (the server by `400 STATEMENT_TOO_LARGE`, the embedded engine by an exception). The other two answer it."
+      - id: mp-2
+        title: "MP-2: incidents only Aouda was given"
+        intro: >-
+          The limit halved for 30 s under load and put back; a bulk load beside constant refreshes; a spill with no disk allowed; a spill
+          on a 256 MiB disk. No other system is shown: these are Aouda's own features, and no fair counterpart was found.
+        notes:
+          - "The six refusals are the three large queries, twice, when there is no disk to spill to: `DISK_FULL`, as it should be. The writes beside them were answered."
+          - "The number answered is how often the clients got round in a fixed time, not a score."
+          - "The server's ceiling followed the container's limit down and up. **The embedded engine's does not**: it stays at its default of 2 GiB, which was the whole of the halved 4 GiB container. It came within 11 % of a kill."
+      - id: mp-3
+        title: "MP-3: 5,000,000 keys of 1,024 characters into 4 GiB"
+        intro: >-
+          4.8 GiB of values, 4 clients, 1,000 keys a batch; then 100,000 keys read back and compared.
+        notes:
+          - "Valkey keeps its data in memory; refusing writes at `maxmemory` under `noeviction` is what its documentation says it does ([eviction](https://valkey.io/topics/lru-cache/), read 2026-12-31)."
+          - "Nobody should read this row as \"Aouda holds more keys than memory\" without the losses below it."
+    losses:
+      - >-
+        **MP-1 is a loss for Aouda's server.** DuckDB and PostgreSQL answered everything in the same memory. The server refused up to 27 of
+        the 48 clients (`503 MEMORY_BUDGET_EXCEEDED`), after its client had retried three times by itself. In 8 GiB it did so with memory
+        to spare: in the run with 25 refusals the burst's peak was 2.8 GiB, half of its own ceiling of 5.6 GiB.
+      - >-
+        **Why it refuses with memory free** (read in the code, and it agrees with the server's logs): the queries do not share the
+        container's memory but one small pool, 4 % of the database's share of the budget. That was 68 MB in 8 GiB and about 34 MB in
+        4 GiB. One large query can hold all of it; each of the others is then left 1 MiB, less than it needs even to start spilling to
+        disk, and waits its turn for up to 30 s. It is the design as described in [the sizing guide](/guides/sizing/#query-memory), and it
+        serves this workload badly.
+      - >-
+        No time is a claim here, but the order is not close: DuckDB finished all 52 operations several times sooner than Aouda's server
+        finished the fewer it answered, and PostgreSQL sooner too.
+      - >-
+        **MP-3 is a loss for Aouda's server.** PostgreSQL took all 5,000,000 keys in the same container, gave every one of the sample back,
+        and went on writing. **In all three runs Aouda's server stopped taking writes, for good, after about 4 GB** (`503
+        WAL_CAPACITY_EXCEEDED`). This is a defect of 0.20.1, not a memory limit: the write-ahead log filled and was not pruned. Writes did
+        not come back when the load stopped. Reads went on.
+      - >-
+        **Whether a load meets it depends on its timing and on the free disk.** The log's cap is a tenth of the free disk, 4 GiB at most
+        when a database opens. With plain HTTP clients of our own, 4 or 8 at once, three loads under the 4 GiB cap were not refused (one of
+        13,000,000 keys; two that we ended once the log had been pruned); with about 20 GiB of disk free, a cap of 2 GiB, three of three
+        ended as the runs here did, after about 2 GB.
+      - >-
+        **Restarting the server then closes the database**: reads too are answered `503 DATABASE_QUARANTINED`, and the command the message
+        names is refused because the log is still full. We saw it at every restart we tried. The way out, tried under the 2 GiB cap: take
+        a full backup **before** restarting, and restore it. Every acknowledged key was there and writes worked again. After a restart no
+        backup can be taken; then more free disk opens the database, once a tenth of it is clearly more than the log (two of two). That
+        cannot help a log which filled at the 4 GiB maximum. Waiting, a flush and a checkpoint did not help. See
+        [the sizing guide](/guides/sizing/#when-writes-are-refused-and-do-not-come-back).
+      - >-
+        **The embedded engine's budget is advisory.** What is said above about not being killed holds for the server. The embedded engine
+        took more than its default budget in MP-1 and stayed at it when the container's limit fell in MP-2. In a separate test of keyed
+        updates, not published yet, the kernel killed the embedded process in 4 of 12 runs, with a budget of 3 GiB in a container of 4 GiB.
+    supports: >-
+      In 4 and 8 GiB containers, under these incidents, the kernel never killed Aouda 0.20.1, and no answer was wrong; what it did not
+      answer, it refused by name.
+    with: >-
+      DuckDB, PostgreSQL and Valkey, where they ran, were not killed either, so this is not a difference between them and Aouda. The
+      server refused up to 27 of 48 clients where DuckDB and PostgreSQL refused none, and a long insert ended its writes where
+      PostgreSQL's went on. It holds for the server, not for the embedded engine. These are defects of 0.20.1 that will be measured
+      again on the release candidate.
+    not_tested:
+      - "A container under 4 GiB, and a limit set below the memory a process already holds, where the kernel kills at once."
+      - "Data that is not synthetic."
+      - "A real disk for the 256 MiB one: it is memory-backed, so it counts against the limit."
+      - "Whether more runs would show a kill: three runs of each are a count, not a proof."
+      - "Valkey in MP-1 and MP-2, and any system but Aouda in MP-2: no fair counterpart was found, so none was run."
+
+  - id: live-results
+    title: "Live results"
+    claim: live-results
+    level: "strict"
+    kernel: "7.0.0-56"
+    measured: "2027-01-01, from 08:22 to 10:34 UTC"
+    asked: >-
+      Is a maintained result current and right after every insert, update and delete, how soon, and does a subscriber get every change?
+    setup:
+      - "Every system at `strict`, three runs of each, all of which count. Aouda's result at `currency: current`: maintained on every insert, update and delete."
+      - "Aouda 0.20.1; ClickHouse 26.12.12.6; PostgreSQL 17.12. PostgreSQL's runs were made after all the others'."
+      - "Each cell is the median, with the lowest and highest run where they differ. A second reader ran LR-2 (all six systems) and LR-3 again once, alone, on the same day, and the outcomes were the same. Half of the times lay within the range of the three runs; the others were outside it by at most 12 % at p50 and 16 % at p99, but for one: the PostgreSQL trigger's update or delete, sent to shown, p99 35 ms against 25 to 26."
+    tables:
+      - id: lr-2
+        title: "LR-2: a live leaderboard, kept in six ways"
+        intro: >-
+          Points and games of 50,000 players, from 1,000,000 scores. For two minutes one client offers 10 commits a second of 100 rows each:
+          six insert, two correct and two delete scores. One client reads the top ten, one watches the result. The table gives, in
+          milliseconds, p50 / p99 from the moment a commit is **sent** to the end of the first read that shows it. **This is the wait a
+          user feels**: it starts when they press the button. Use it to compare systems.
+        notes:
+          - "The reader waits 10 ms between two reads, so a few milliseconds of every time to *shown* are its own."
+          - "A refreshed view is right once a refresh has run, and is a second or so behind until then. That is the interval we chose."
+      - id: lr-2-sent
+        title: "LR-2, from the acknowledgement instead, and what the others cost"
+        intro: >-
+          The table above starts the clock when a commit is sent. This one starts it at the **acknowledgement**, and adds what each system
+          cost. That flatters a system that answers late: Aouda acknowledges an update or a delete after its result already shows it, and
+          that counts as 0 (40 % of the commits; its inserts alone are at 16.9 / 34 ms). ClickHouse's 0 is of the same kind: its rows can
+          be read before they are on the disk.
+        notes: []
+      - id: lr-2-settings
+        title: "LR-2: is each of the others set up as its documentation advises?"
+        intro: >-
+          Read 2027-01-01. The try-outs were made apart from the rows: one run each, alone.
+        notes: []
+      - id: lr-3
+        title: "LR-3: the same changes, pushed to two subscribers (Aouda only)"
+        intro: >-
+          Times to the message, parsed by the subscriber on the same machine, p50 / p99 in ms. From sending is the wait a user feels.
+        notes:
+          - "The last column has the same flaw as in LR-2: every update and delete counts as 0 there. Inserts alone, at the first subscriber: 5.5 / 13.8 ms."
+          - "No subscription ended. What the first subscriber held at the end equalled the scores, player for player, in 3 of 3. The server took 9.3 of the 10 commits a second, at 1.18 cores."
+          - "**The others were not measured, which is not a finding about them.** PostgreSQL can send the changes of a summary table that triggers keep: by [`NOTIFY`](https://www.postgresql.org/docs/17/sql-notify.html) from a trigger, or by [logical replication](https://www.postgresql.org/docs/17/logical-replication-publication.html), which Supabase's [Postgres Changes](https://supabase.com/docs/guides/realtime/postgres-changes) offers to clients. A materialized view [cannot be replicated](https://www.postgresql.org/docs/17/logical-replication-restrictions.html). In ClickHouse's documentation we found only `LIVE VIEW`, \"deprecated\" ([create view](https://clickhouse.com/docs/reference/statements/create/view)). All read 2027-01-01."
+      - id: lr-1
+        title: "LR-1: twelve results over 50,000,000 quotes (Aouda only)"
+        intro: >-
+          Three tables, four results each, in 8 GiB. The bulk load before it is not in the 133 s. The server also took one to four new
+          rows a second meanwhile.
+        notes:
+          - "Push is over the ten minutes after that, from the moment the client made the row, before it was sent: about 1,490 changes a run."
+      - id: tenants
+        title: "Who sees what: a test, not a measurement"
+        intro: >-
+          Two tenants subscribe to a table and to a materialized result of it, while 300 commits change both tenants' rows and move rows
+          between them, and the result is rebuilt over and over. The test reads every row, old value and key of every message.
+        notes: []
+    losses:
+      - >-
+        **LR-2 is a loss for Aouda in speed.** A PostgreSQL trigger is as right, fresher, and uses a twelfth of the CPU, and Aouda alone
+        did not keep up with the 10 commits a second. The trigger asks for hand-written code: ours has a branch for each of insert, update
+        and delete. An update or a delete on Aouda took about a quarter of a second.
+      - >-
+        **Why Aouda's updates are slow:** updating a row that was written recently, or deleting any row, walks every row the table holds
+        in memory. Each update in this row includes one recent row, by the way the instrument marks its commits. Without that row an
+        update of 100 scores took about 73 ms, with it about 234 ms, tried apart on an otherwise idle server. A single recent row costs
+        0.18 s with 1,000,000 rows in memory and 0.62 s with 4,000,000. An application that corrects what it has just written meets this.
+        Aouda's upsert, another documented way to correct a row, was not tried.
+      - >-
+        **ClickHouse's incremental view does what its documentation says**: it does not follow updates and deletes
+        ([create view](https://clickhouse.com/docs/reference/statements/create/view), read 2027-01-01), so 30,545 players were wrong at the end.
+        With cancel rows, the way its documentation describes for rows that change
+        ([CollapsingMergeTree](https://clickhouse.com/docs/engines/table-engines/mergetree-family/collapsingmergetree)), the same view is right,
+        and faster than Aouda for updates and deletes. The application must then remember each old value.
+      - >-
+        **LR-1: four of the twelve results were not compared.** The per-minute and per-hour results of the two large tables did not answer
+        the harness's comparison query within the server's 30 s. Of the eight that were, five are compared by count, minima, maxima and
+        sums. **The p99 is not a steady number**: the late rows are mostly those of the first half minute, while the server was still at
+        work, and of short stretches when it waited and used hardly any CPU (one of 26 s, in the run with 444 ms; its cause was not found).
+      - >-
+        **Aouda 0.20.0 failed the tenants test**: both tenants' subscriptions of a result were cut off by a rebuild, a defect that 0.20.1
+        fixed. Nothing of the other tenant's was sent.
+    supports: >-
+      On 0.20.1 a materialized query showed every insert, update and delete of a live leaderboard, with no total wrong at the end, and
+      pushed each change to a subscriber: an insert 11 ms after it was sent, in the median, on one machine.
+    with: >-
+      An update or a delete took about a quarter of a second, and the server took fewer commits than were offered. A PostgreSQL trigger
+      kept the same leaderboard right, fresher, with less CPU. Aouda's difference here is that the result needs no trigger code, not that
+      it is the freshest, and not that only Aouda can push a maintained result. These are defects of 0.20.1 that will be measured again on
+      the release candidate.
+    not_tested:
+      - "More than one writer; a result with few groups, where every commit touches the same rows; a network between server and subscriber; many subscribers."
+      - "The totals of ordinary players while the changes run; a PostgreSQL trigger's changes pushed to a client; a trigger under concurrent writers."
+      - "Aouda's upsert, and products built for maintained results (Materialize, RisingWave)."
+      - "The embedded engine; row security with more than two tenants, or on a named query that joins."
+      - "All twelve results of LR-1 were not verified: four were not compared."
+
+  - id: columnar
+    title: "Columnar performance, like for like"
+    claim: columnar-reads
+    level: "strict, and os for one row"
+    kernel: "7.0.0-56"
+    measured: "2027-01-01, from 22:03 UTC, to 2027-01-02, 00:23 UTC, alone on the machine"
+    asked: >-
+      May we say "columnar performance", and what may stand beside DuckDB, ClickHouse and QuestDB? What each sentence needs was written
+      down before the first number. **The answer for 0.20.1: no general word about speed.**
+    setup:
+      - "Aouda is the build of its release tag, published as its archives are; DuckDB 2.0.1, ClickHouse 26.12.12.6, QuestDB 10.4.0. 48 to 55 GiB of disk free; no blocked task, no killed process."
+      - "Every system gave the same answers in every run, warm and cold. All runs counted; none was repeated."
+      - "A second reader ran LS-1 and RD-1 again once, at `strict`: no verdict changed. ClickHouse's load of a million rows took 0.98 s that time, on the same CPU."
+      - "Aouda had 8 GiB in the first four tables (LS-2, LS-1 and FI-1) and the server's own default in RD-1, because with 8 GiB one of its five questions is always refused."
+    reading:
+      - "**Four CPUs for every system, and four more for the client of a server.** DuckDB and Aouda embedded live in the client's process: they do the client's work on the same four CPUs, and it is in their CPU. For a server the CPU is the server's alone; what its client spent is not in the table."
+      - "**Aouda's loads overlap, the others' do not, and that favours Aouda.** Its client sends the next job's rows while the last one commits, the way its guide gives for several jobs. ClickHouse and DuckDB get the next job when the last has committed, QuestDB when the last is acknowledged. ClickHouse would take two inserts at once; how much faster that is was not measured."
+      - "**\"CPU, warm\" contains the background work after the load and the reads, \"CPU, cold\" does not**, nor the restart. So at a million rows the cold number is the lower one."
+    tables:
+      - id: ls-sentences
+        title: "What each sentence needed, and what we found"
+        intro: >-
+          Written down and published before the first number.
+        notes: []
+      - id: ls-2
+        title: "LS-2: 100,000,000 trades in 1,120 commits, then three reads"
+        intro: >-
+          At `strict`. Group all rows by source and day; export every row; select the 0.1 % with the largest volume (109,373 rows). Cold: the
+          system restarted and the page cache dropped.
+        notes:
+          - "On disk, bytes a row: Aouda 14.5, DuckDB 8.0, ClickHouse 6.2, QuestDB 32 to 63. Peak memory of the process while loading, MiB: 732 to 784, 1,084 to 1,095, 813 to 886, 3,881 to 4,132."
+      - id: ls-1-strict
+        title: "LS-1: the same at 1,000,000 trades in 15 commits, at strict"
+        intro: ""
+        notes: []
+      - id: ls-1-os
+        title: "LS-1 at os"
+        intro: ""
+        notes:
+          - "On disk, bytes a row at `strict`: **Aouda 87**, DuckDB 13, ClickHouse 9, QuestDB 74 to 107. Aouda's small files are merged later; at 100 million rows it is 14.5."
+      - id: fi-1
+        title: "FI-1: the first impression (1,000,000 trades, strict)"
+        intro: >-
+          One clock, from starting the system on an empty disk to the last byte of the last answer.
+        notes:
+          - "Aouda's loads overlap here too, and its frames were made before the clock, as ClickHouse's blocks were."
+          - "Aouda's window contains one sign-in, about 0.6 s, which the others do not have as their images start."
+          - "The image publishes its port through Docker's proxy; the other images use the host's network. The process without a container is hardly faster, so this does not decide the row."
+      - id: rd-1
+        title: "RD-1: one client asks the same question again and again (10,000,000 trades and 10,000,000 searches, strict)"
+        intro: >-
+          `total`: count, sum, lowest and highest price of all trades. `by-day`: volume and count per source and day. `distinct`: how many
+          different phrases (364,927). `earliest`: the ten first phrases that are not empty. `top`: the ten most frequent. The searches are our
+          own generated data.
+        notes:
+          - "The embedded host was not compiled ahead of time, so its cold numbers contain compiling."
+          - "The row ran with the server's own default on this machine, 24 GiB. ClickHouse, with no limit set, peaked at 2.0 GiB, and DuckDB at 0.4."
+      - id: ls-settings
+        title: "How each system was set, and where that is not its vendor's advice"
+        intro: >-
+          Sources read 2027-01-01.
+        notes: []
+    losses:
+      - >-
+        **A loss to DuckDB and ClickHouse in every line of LS-1**, by 2 to 23 times, and at 100 million rows in LS-2: 2.3 to 2.4 times the
+        best system's time, and Aouda's CPU is higher too. Each read is asked once here, of a server that has just started: the first call
+        of a kind is compiled then. Asked again and again, over ten times the rows, the group-by takes the same 0.32 s (RD-1).
+      - >-
+        **Loading is slower than in DuckDB and ClickHouse.** Within Aouda's time its client turns the columns it holds into frames (its CPU
+        for that is not counted); ClickHouse's blocks were made before the clock, and DuckDB reads Parquet files from the page cache. The
+        server's own CPU is higher too.
+      - >-
+        **Against QuestDB the LS-2 row flatters us.** Our trades come ticker by ticker, as a vendor's files do, and QuestDB is made for rows
+        in the order of time. Given the same rows in that order, **once**, apart from the runs that count, it loaded them in 55 s instead of
+        123 and needed 67 s for the whole, half of Aouda's time, on 2.22 CPU-seconds per million rows instead of 2.90. Whether another order
+        helps Aouda was not tried. Against QuestDB in the order of our rows, Aouda used less CPU at both sizes, and QuestDB's total time is
+        shorter at `os` and about the same at `strict`.
+      - >-
+        **The select is the worst loss: 21 times DuckDB's and QuestDB's time, and 30 times QuestDB's when cold.** A query of Aouda's server
+        returns at most 10,000 rows, so these take eleven requests, and only an ordered query can be continued: each request scans the
+        table again and sorts. The others answer once, unordered. The whole-table export takes no filter. One documented way needs a single
+        request: a subscription, whose first answer is every matching row. It ends at 100,000 rows unless the operator raises
+        `MaxSnapshotRows`, so by default it refuses these 109,373. With the limit raised it took 0.9 s for 110,144 rows of 10 million, where
+        twelve pages took 1.5 to 1.8 s, and 3.4 s the first time (five calls each). The verdict does not hang on it: without any select at
+        all, Aouda's load and two reads still take 2.1 times DuckDB's whole time and 2.3 times its CPU.
+      - >-
+        **From an empty disk to a million rows loaded and read takes Aouda 10 s** (FI-1), three times ClickHouse and ten times DuckDB.
+        QuestDB is about a second sooner, with more CPU; it starts more slowly than Aouda and loads faster.
+      - >-
+        **Aouda stores small files in more bytes a row** at a million rows (87 against 13, 9 and 74 to 107), and merges them later.
+      - >-
+        **Behind when grouping (RD-1):** `by-day` takes 1.6 to 3.9 times the others' time, `distinct` 1.7 to 3.5, `top` 1.5 to 2.9. Where
+        `by-day`'s time goes, in one trace of the threads on 0.20.1 (the shares are approximate): about a quarter cuts each row's timestamp to
+        its day, one by one; about a quarter turns the source's name into a text object for every row, though there are three names; a
+        tenth waits for a lock while counting the memory that is held; the sum takes a tenth. Grouping by source alone, with nothing but a
+        count, takes 265 ms of the 315: there two thirds of the time goes to measuring how long each row's name is, for the memory limit.
+      - >-
+        **Behind when cold:** the first question after a restart takes 0.4 to 2.1 s, 3 to 21 times DuckDB's or ClickHouse's; embedded, 1.2
+        to 3.1 s.
+      - >-
+        **With a limit of 8 GiB, Aouda's server refuses `distinct` every time**: 40 of 40 calls, over seven minutes and after a restart, with
+        `400 STATEMENT_TOO_LARGE`; it needs 106 to 113 MB and one read may hold 97 MB. The other four questions were answered, `top` in
+        1.6 s a call, three times the row's. This is the documented limit of a one-group `COUNT(DISTINCT)` (MP-1), and the small share of
+        memory that reads may use.
+      - >-
+        **Ahead, in a narrow case:** the server answers `total` 7 times and `earliest` 4 times faster than DuckDB, both about as fast as
+        ClickHouse, and `total` 5 times faster than QuestDB. QuestDB answers `earliest` faster, in three quarters of the time. `total`
+        comes from statistics stored with each block of rows, so it is fast for the whole table, and not for a filter that the statistics
+        cannot decide. ClickHouse does the same: it reported one row read. `total` costs ClickHouse less CPU.
+    supports: >-
+      On 0.20.1, loading 100 million rows in 1,120 durable commits and reading them back took 2.4 seconds of the server's CPU per
+      million rows.
+    with: >-
+      DuckDB needed 1.0 and ClickHouse 1.7, and less time; QuestDB 2.9, and 2.2 when the rows came in the order of time. And: counting and
+      summing a whole table of 10 million rows, again and again, takes about 3 ms, because each block of rows keeps its own count and
+      sum; ClickHouse is at least as fast, on less CPU; with a group, the same table takes 0.3 s, and all three others are faster.
+      "Columnar" describes how Aouda stores rows, not how fast it is.
+    not_tested:
+      - "More than one client; joins; more data than memory."
+      - "Results kept up to date, which is what Aouda is for: see the live results."
+      - "A network; rows in the order of time, except in the one run named above; wide tables; other CPUs."
+      - "A submission to a public ranking of analytical databases: its rules and licence are not ours to meet today."
+
+not_published: >-
+  **Reading and writing by key is not published yet.** We measured it against Valkey and Redis, with the same keys, values and
+  durability. On 0.20.1 it is slow, and it is being mended; we will measure it again and publish the numbers, the losses with them.
+  Until then nothing on this site offers Aouda as a cache, or in place of either.
+
+not_tested_method:
+  - "**A power loss.** Nothing here cuts the power, so the second promise of each level is documented, not shown."
+  - "**Whether the virtual disk forces a write to the physical one.** The virtual machine cannot tell. Every system waits for the same disk."
+  - "**Other hardware.** One virtual machine, one virtual disk; no bare metal, no local NVMe, no ARM."
+  - "**More than one node**, replication, or a network between client and server: every client runs on the server's machine."
+  - "**The hosted services** of any vendor. Only open-source builds were run."
+  - "**Tuning beyond the presets.** Each system runs at its defaults apart from its CPUs, the settings of the levels and the memory settings a row names. A specialist in one of them could do better with it."
+
+reproduce:
+  intro: >-
+    Every row has a script in the engine repository, in `tools/bench/public/`, which runs it again and prints the table. The repository is
+    not public yet, so a reader without access cannot run them today; the commands are what they run. You need Linux on x86-64 with at
+    least 8 logical CPUs and 16 GB of memory, Docker with cgroup v2, the .NET SDK 10, Python 3.11 or later, about 40 GB of disk, and
+    a machine doing nothing else: the runner waits for one, and does not count a run that did not get it.
+  commands: |-
+    git checkout v0.20.1
+    python3 tools/bench/public/bench.py setup                      # packages, pinned images, Release build, one million trades
+    python3 tools/bench/public/bench.py list                       # the rows
+    python3 tools/bench/public/bench.py run LS-1 --level strict    # three runs of every system, then the table
+    python3 tools/bench/public/bench.py run LS-1 --level os
+
+    # the memory rows: a cgroup of 4 or 8 GiB, no swap
+    python3 tools/bench/public/bench.py run MP-1-4g --level strict --out mp1      # and MP-1-8g, MP-2-4g, MP-2-8g, MP-3
+
+    # the live rows
+    python3 tools/bench/public/bench.py run LR-2 --level strict
+    python3 tools/bench/public/bench.py run LR-3 --level strict
+    python3 tools/bench/public/bench.py run LR-1 --level strict
+
+    # the tenants test: against a running server, no quiet machine needed
+    ASPNETCORE_ENVIRONMENT=Development aouda start --port 5433 --data-path ./data --dev-admin   # prints AOUDA-DEV-ADMIN ... key=aouda_...
+    python3 tools/bench/public/live/tenants.py --url http://127.0.0.1:5433 --key aouda_...
+    python3 tools/bench/public/live/tenants.py --url http://127.0.0.1:5433 --key aouda_... --no-conditions   # must FAIL
+  after: >-
+    The runner keeps every record, log and check, and a run that does not count is listed with its reason. Each system's version and
+    image digest are pinned in the harness, and the tables above show them.
+
+notices:
+  - system: ClickHouse
+    text: "ClickHouse is a registered trademark of ClickHouse, Inc. https://clickhouse.com/"
+  - system: QuestDB
+    text: "QuestDB is named to say what was measured; nothing here suggests that its makers endorse this page."
+  - system: DuckDB
+    text: "DuckDB is a trademark of the DuckDB Foundation."
+  - system: PostgreSQL
+    text: "Postgres and PostgreSQL are trademarks or registered trademarks of the PostgreSQL Community Association of Canada."
+  - system: Valkey
+    text: "Valkey is a trademark of LF Projects, LLC."
+  - system: Redis
+    text: "Redis is a registered trademark of Redis Ltd. Any rights therein are reserved to Redis Ltd."
+general_notice: >-
+  Other product names are the marks of their owners. They are used here only to say which system was measured, and no one named here has
+  reviewed or endorsed these results.
