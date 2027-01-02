@@ -140,7 +140,12 @@ def extract(text: str, page: str) -> tuple[list[Snippet], list[str]]:
     while i < len(lines):
         m = _MARK.match(_plain(lines[i]))
         if not m:
+            fm = _FENCE.match(lines[i].rstrip())
             i += 1
+            if fm:   # a fence no marker precedes: what is in it is shown, not a marker (this README shows the syntax in one)
+                while i < len(lines) and _strip_prefix(lines[i], fm.group("pre")).rstrip() != fm.group("ticks"):
+                    i += 1
+                i += 1
             continue
         mark_line = i + 1
         try:

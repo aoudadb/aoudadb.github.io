@@ -97,6 +97,11 @@ class ExtractTests(unittest.TestCase):
         _, problems = cs.extract("<!-- snippet: f bash -->\n```bash\necho 1\n", "p.md")
         self.assertIn("never closes", problems[0])
 
+    def test_a_marker_shown_inside_an_unmarked_fence_is_not_a_marker(self):
+        text = "The syntax:\n\n```text\n<!-- snippet: <flow> file path=<file> run=\"<cmd>\" -->\n```\n\n<!-- snippet: f bash -->\n```bash\necho hi\n```\n"
+        snips, problems = cs.extract(text, "p.md")
+        self.assertEqual((problems, [s.body for s in snips]), ([], ["echo hi\n"]))
+
     def test_prose_that_mentions_snippet_is_not_a_marker(self):
         snips, problems = cs.extract("Write `<!-- snippet: f bash -->` before a fence.\n", "p.md")
         self.assertEqual((snips, problems), ([], []))

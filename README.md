@@ -102,7 +102,19 @@ of a feed (`Aouda.Cli`, `Aouda.Client`, `Aouda.Embedded`, and `@aouda/client` fr
 <!-- snippet: <flow> server ready=http://localhost:5433/ready -->   the start command: run in the background, its AOUDA-DEV-ADMIN line read
 <!-- snippet: <flow> bash [expect=<text> ...] [timeout=<s>] -->      a command block: set -euo pipefail, exports and `cd` carry on, `<key>` is the printed key
 <!-- snippet: <flow> file path=<file> -->                            a file the reader copies: the block is written to <file>, which the paragraph above must name
+<!-- snippet: <flow> file path=<file> run="<cmd>" [expect=<text> | fails=<text>] [append=yes] [into=<scaffold>] -->
+                                                                    the file is written, then `<cmd>` runs: green on exit 0 with `expect`, or (`fails`) only when it fails printing that text.
+                                                                    `append` adds to the file. `into` puts the block at the `// @@BLOCK@@` line of scripts/snippet-scaffolds/<scaffold>,
+                                                                    its `using` / `import` lines moved up: a fragment the page shows without the `db` or `client` it uses
+<!-- snippet: <flow> skip reason="why this block is not run" -->      a block that is not run, with its reason (three words at least), printed by --list
+<!-- snippet: <flow> harness run="<cmd>" -->                         no fence: a command the page does not show (create a project), scaffolding and never a claim
+<!-- snippet: <flow> server ready=<health url> setup=yes -->          a server started without --dev-admin (setup mode): ready when the URL answers 200, no key is read
 ```
+
+**In `getting-started/index.md` and `getting-started/testing.md` every code block has a marker** (`COVERED_PAGES` in the checker): a new
+example is run, or says why it is not, and a block with no marker is red. A `skip` is for what cannot run here (the private Docker image, a
+service on a production host, Windows, a server's answer shown beside the request that gets it, `Aouda.Testing`, which cannot be installed on
+0.20.1). `--flow <name>` runs one flow, to iterate on it.
 
 A flow is the blocks of one page that share a name; flows share nothing (each has its own `HOME`, so no tool or package of the machine
 leaks in). **A page you change that a marker covers is run before it is merged**: edit the block, not a copy of it, and give a run block an

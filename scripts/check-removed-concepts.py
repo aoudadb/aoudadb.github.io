@@ -259,7 +259,7 @@ def scan_text(path: str, text: str, vocabulary: bool) -> list[str]:
 
 
 def _prose_lines(text: str) -> list[tuple[int, str]]:
-    """(number, line) outside code fences and tables (a header or a field's row may repeat)."""
+    """(number, line) outside code fences, tables and comments (a header or a field's row may repeat)."""
     lines: list[tuple[int, str]] = []
     fence = ""
     for number, line in enumerate(text.split("\n"), start=1):
@@ -272,6 +272,8 @@ def _prose_lines(text: str) -> list[tuple[int, str]]:
         if opened:
             fence = opened.group(1)
             continue
+        if bare.startswith("<!--") and bare.rstrip().endswith("-->"):
+            continue   # a comment is not prose: a marker of the snippet check repeats by design, and nobody reads it
         if not bare.startswith("|"):
             lines.append((number, line.strip()))
     return lines
