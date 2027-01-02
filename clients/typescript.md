@@ -2463,6 +2463,17 @@ npx @aouda/client generate --server http://localhost:5000 --database mydb --outp
 
 Generates TypeScript interfaces from Aouda table schemas.
 
+**Against a server that requires a credential** (**Freeze-1, next train**): set `AOUDA_TOKEN` to an Aouda key (`aouda_…`) or a session
+token, as the `aouda` command reads it; `generate` and every `schema` command send it as `Authorization: Bearer`.
+`-t` / `--token <credential>` gives it on the command line and overrides `AOUDA_TOKEN`, with a warning on standard error that the
+shell's history and the process list keep it: prefer the environment variable. A key the client refuses (a wrong shape or checksum, or
+the retired format) is refused before any request, naming the reason and never the value. Before this train the CLI sent no
+credential, so `generate` and `schema` worked against no server that required one (BL-2203).
+
+**The command.** Installed in a project, the program is **`aouda-client`** (`npx aouda-client generate …`); `npx @aouda/client …` runs
+it without an install. It starts on Linux and macOS as it did on Windows: before this train `npx @aouda/client` failed there with
+`var: not found`, because the bundle had no `#!/usr/bin/env node` line (BL-2202).
+
 An `Int64` / `UInt64` column is `number | bigint` in a generated row and in a generated argument: the client
 reads a value past 2^53 − 1 as its exact `bigint` and writes a `bigint` argument exactly, so a row's key passes back as an argument. The
 file's old header warning ("Int64/UInt64 values exceeding 2^53 may lose precision") is gone. Code that read such a cell as a `number`

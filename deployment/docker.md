@@ -23,6 +23,12 @@ You need a token with `read:packages` on the `aoudadb` organisation.
 
 > **If you have seen `image: aouda/server` or `aouda/studio` in older documentation, those images do not exist.** They were never published under those names, and any compose file or chart still naming them will fail to pull. Studio's image is **`ghcr.io/aoudadb/aouda-studio`**, private in the same way: the repository's `docker-compose.yml` starts it beside the server, so log in to `ghcr.io` before `docker compose up`, or start only the server with `docker compose up aouda`.
 
+(**Freeze-1, next train**) The image carries the server's licence and the third-party notices as `/app/LICENSE` and
+`/app/THIRD-PARTY-NOTICES.txt`, in both platforms: `docker run --rm --entrypoint cat ghcr.io/aoudadb/aouda-server:<version> /app/THIRD-PARTY-NOTICES.txt`.
+They cover the server and the packages it is published with. The base image's own components keep theirs where the base image puts
+them: the .NET runtime's in `/usr/share/dotnet/LICENSE.txt` and `/usr/share/dotnet/ThirdPartyNotices.txt`, and the licence of each
+Alpine package in the image's package database (`/lib/apk/db/installed`).
+
 **Platforms**. The server image is one manifest for **`linux/amd64` and `linux/arm64`**, so the same `docker pull` works on an Arm host (a Graviton instance, an Ampere VM, an Apple-silicon Linux VM); earlier images are `linux/amd64` only. Linux is the supported platform ([Deployment](index.md#supported-platform)). The Studio image is `linux/amd64` only.
 
 ---

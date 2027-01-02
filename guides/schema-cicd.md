@@ -34,7 +34,7 @@ You can implement this with **.NET** (`dotnet aouda`) or **TypeScript** (`npx @a
 
 3. **CLI available in CI**  
    - **.NET**: Install `Aouda.Cli` as a .NET tool or use a step that runs `dotnet tool install Aouda.Cli` then `dotnet aouda`.
-   - **TypeScript**: Use `npx @aouda/client` (Node.js job); no global install needed.
+   - **TypeScript**: Use `npx @aouda/client` (Node.js job); no global install needed. Against a server that requires a key, export it as `AOUDA_TOKEN` from a secret, as for `aouda` (**Freeze-1, next train**: before it, the TypeScript CLI sent no credential).
 
 ---
 
