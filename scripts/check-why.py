@@ -10,7 +10,7 @@ The sources (always; why-aouda.md and _data/why.yml):
 - every claim that is not held and has a section on the benchmarks page (`claim` of benchmarks.yml) is in `measured`, and no held one is.
 
 The built page (with --site):
-- "who should not choose" stands before every claim, and has every case of compare.yml's `choose_something_else`;
+- "who should not choose" stands before every claim, links the losses of every measured section, and has every case of compare.yml's `choose_something_else`;
 - each claim that is not held has its section, in the file's order, with the claim, the limit and every evidence link; a held one is nowhere;
 - in the section of a measured claim: what it supports, what must stand with it, every cell of every excerpt and the note under it;
 - every cell of the comparison that why.yml names, with its link.
@@ -138,6 +138,8 @@ def check_page(page_html: str, why: dict, data: dict) -> list[str]:
             out.append("why-aouda: a claim stands before who should not choose Aouda")
         out += [f"why-aouda: who should not choose Aouda leaves out \"{e['when']}\"" for e in data["compare"]["choose_something_else"]
                 if visible(e["when"]) not in text[NOT_FOR_YOU] or visible(e["why"]) not in text[NOT_FOR_YOU]]
+        out += [f"why-aouda: who should not choose Aouda does not link the losses of {m['section']}" for m in why["measured"]
+                if not re.search(rf'href="[^"]*#{re.escape(m["section"])}-losses"', raw[NOT_FOR_YOU])]
     for claim in data["positioning"]["claims"]:
         if claim.get("held") and (visible(claim["claim"]) in whole or visible(claim["limit"]) in whole or claim["id"] in bounds):
             out.append(f"why-aouda: claim {claim['id']} is held and is on the page")

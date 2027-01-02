@@ -161,8 +161,8 @@ claims:
       answers some aggregates from the statistics alone. The rows an app writes are the rows its analytics read.
     limit: >-
       We make no claim about speed. On 0.20.1 it loads and reads back more slowly than DuckDB and ClickHouse and uses more CPU, and so
-      it did against QuestDB in the one run that gave it rows in the order of time. Asked again and again to group ten million rows, it is slower than all three; the benchmarks page
-      has the tables, with the cases where it is ahead. There is no SQL: a query is a JSON spec or an SDK builder.
+      it did against QuestDB in the one run that gave it rows in the order of time. Asked again and again to group ten million rows, it
+      is slower than all three; the benchmarks page has the tables, with the cases where it is ahead. There is no SQL: a query is a JSON spec or an SDK builder.
     evidence:
       - { text: "how a query runs", url: "/guides/query/#how-a-query-runs" }
       - { text: "what one query can do", url: "/guides/query/#what-one-query-can-do" }

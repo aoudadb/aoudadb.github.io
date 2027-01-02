@@ -20,7 +20,12 @@ wide tables scroll sideways.
 **Because of what we measured on {{ b.release }}:**
 
 - **You need fast analytics.** Aouda takes longer, and more CPU, than DuckDB and ClickHouse to load data and read it back, and it did so against
-  QuestDB in the one run that gave QuestDB its rows in the order of time. In repeated questions that group rows, all three are faster. [The losses](benchmarks.md#columnar-losses)
+  QuestDB in the one run that gave QuestDB its rows in the order of time. In repeated questions that group rows, all three are faster. The first
+  question after a restart takes much longer than in DuckDB or ClickHouse. [The losses](benchmarks.md#columnar-losses)
+- **You count the distinct values of a large column, or read many rows out by a filter.** A count of distinct values over a whole table is
+  refused when the values do not fit in the memory that one read may hold; DuckDB and PostgreSQL answered the one that Aouda refused
+  ([the losses](benchmarks.md#memory-under-pressure-losses)). A filtered read of many rows comes a page at a time, and each page scans the table
+  again, where the others answer once ([the losses](benchmarks.md#columnar-losses)).
 - **You look values up by their key, and the wait matters.** Reading and writing by key is slow. We publish no number of it yet.
   [What we say about it](benchmarks.md#keyed)
 - **You insert gigabytes without a pause.** A long, steady insert can end a database's writes for good, and a restart then closes the
@@ -30,7 +35,7 @@ wide tables scroll sideways.
 - **A correction must be on the screen at once.** An update or a delete takes much longer to show in a live result than an insert does. A
   PostgreSQL trigger kept the same leaderboard right, fresher and with less CPU. [The losses](benchmarks.md#live-results-losses)
 - **You want the engine inside your process to keep to a memory limit.** In process the budget is advisory, and in one of our tests the
-  kernel killed the process in several runs. The ceiling described below is the server's. [Sizing](guides/sizing.md#query-memory)
+  kernel killed the process in several runs. The ceiling described below is the server's. [The losses](benchmarks.md#memory-under-pressure-losses) · [sizing](guides/sizing.md#query-memory)
 
 **Because of what it does not do:**
 
@@ -46,9 +51,11 @@ browser or a service reads under row rules, on a server that you host.
 ## What is different: the parts are one engine
 {: #different }
 
-Much of what is below exists in other products, and some of it is better there. The difference is that in Aouda's server it is one engine: the
-rules, the stored results, the live changes and the memory ceiling all apply to the same tables. Where two products are joined, the code
-that keeps one in step with the other, and carries the access rules across, is yours to write and to get right.
+Much of what is below exists in other products, and some of it is better there. The difference is that in Aouda's server it is one engine:
+it keeps the stored results in step with their tables, checks the row rules on both and on their live changes, and does it under one
+memory ceiling. Where two products are joined, the code that keeps one in step with the other is yours to write and to get right.
+The row rules are yours to write in Aouda too, and twice: a stored result has rules of its own, and
+[does not take over those of its table](guides/materialized.md#232-who-may-read-a-result-its-own-statements).
 
 | In one server | The nearest elsewhere, from its own documentation |
 |---|---|
@@ -63,16 +70,19 @@ itself, refuse a public statement with no condition when it reaches a table that
 
 **What this does not show.**
 
-- **That one engine is better than two products.** Two that you already trust, joined with care, can do the same, and the measurements
-  below have a trigger in PostgreSQL that did it faster. If the code between your products is small, this difference is worth little to you.
+- **That you need a new engine for it.** PostgreSQL alone does much of it: a summary table that triggers keep is a table like any other, so
+  [row policies](compare.md#postgres-and-redis) can protect it, and [Supabase](compare.md#supabase) documents how to send its changes. In our
+  measurement such a trigger was fresher than Aouda, with less CPU. What is yours there is the trigger code. If that code is small, or if two
+  products that you already trust are joined with care, this difference is worth little to you.
 - **That the parts are the best of their kind.** Materialize and RisingWave keep joins current, which Aouda cannot. DuckDB and PostgreSQL
   answered every client in the memory test, which Aouda's server did not.
 - **That it holds in process.** The embedded engine applies no row rules and does not hold its process under a ceiling.
 
 {% assign c = p.claims | where: "id", "memory-control" | first %}{% include why_claim.md c=c %}
 
-**How it works.** Work asks for memory before it starts. A join, a group or a distinct that does not fit
-[writes to disk and still answers](guides/sizing.md#query-memory). Other work waits its turn and is then refused with a code. The server re-reads its
+**How it works.** Work asks for memory before it starts. A join, a group or a distinct that outgrows its share
+[writes to disk and goes on](guides/sizing.md#query-memory). What cannot be written out is refused with a code: a count of distinct values in one
+group, for example, or a sorted page that is too large. Work that finds no room waits its turn, and is refused when the wait ends. The server re-reads its
 container's limit while it runs and [resizes itself](guides/sizing.md#the-budget-follows-the-cgroup), and `GET /api/server/memory/accounts` lists who holds memory and who is
 waiting for it.
 
@@ -99,9 +109,9 @@ gets, while rows move between the tenants and the result is rebuilt: nothing of 
 |---|---|
 | Choose, create and rebuild indexes | There is no index to create. Statistics and key structures are written with the data. The price is that a filter off the key is a scan: [how a query runs](guides/query.md#how-a-query-runs) |
 | Refresh the planner's statistics | Each block of rows carries its own, written when the block is: [how a query runs](guides/query.md#how-a-query-runs) |
-| Vacuum after deletes, merge small files | Done in the background, by the server: [deleted rows and merges](guides/storage.md#deleted-rows-and-retired-segments-horizon-050) |
+| Vacuum after deletes, merge small files | Done in the background, by the server. Deleted rows leave the disk once about a quarter of their segment is deleted: [deleted rows and merges](guides/storage.md#deleted-rows-and-retired-segments-horizon-050) |
 | Refresh a stored result on a schedule | By default it is maintained on each change: [materialized queries](guides/materialized.md) |
-| Divide memory between buffers | Derived from the host or the container, each share with its formula: [defaults](guides/defaults-reference.md#memory-maxtotalrambytes-and-what-it-splits-into) |
+| Divide memory between buffers | Derived from the host or the container, each share with its formula: [defaults](guides/defaults-reference.md#memory-maxtotalrambytes-and-what-it-splits-into). On {{ b.release }} the share for reads is too small for many large queries at once |
 | Size the write-ahead log | Derived from the free disk: [the log's ladder](guides/defaults-reference.md#wal-size-ladder). On {{ b.release }} a long, steady insert can still fill it |
 | Delete old rows with a job | One `retention` declaration on a table, when its first cluster column is a time: [retention](guides/retention.md) |
 

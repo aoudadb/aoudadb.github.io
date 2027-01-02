@@ -33,7 +33,7 @@ WHY = {
 }
 SOURCE = "---\ntitle: Why\nnav_order: 0.4\n---\n# Why {{ b.release }}\n\nRead [the losses](benchmarks.md#mp-1) and `503 X`.\n"
 PAGE = """<h1>Why</h1>
-<h2 id="not-for-you">Who should not</h2><table><tr><td>You need SQL</td><td>There is none.</td></tr></table>
+<h2 id="not-for-you">Who should not</h2><p>It refuses. <a href="/benchmarks/#pressure-losses">Losses</a></p><table><tr><td>You need SQL</td><td>There is none.</td></tr></table>
 <h2 id="different">Different</h2><p>A limit. <a href="https://duckdb.org/x">Source</a></p>
 <h2 id="memory">Memory</h2><p>One ceiling.</p><p>Not killed.</p><p>Nor were the <strong>others</strong>.</p>
 <table><tr><th>System</th><th>Answered</th></tr><tr><td>Aouda</td><td><strong>27</strong> of 52</td></tr><tr><td>DuckDB</td><td>52 of 52</td></tr></table><p>It refuses.</p>
@@ -115,6 +115,8 @@ class PageTests(unittest.TestCase):
         self.assertEqual(["why-aouda: a claim stands before who should not choose Aouda"], built(PAGE[:start] + PAGE[end:] + PAGE[start:end]))
         self.assertEqual(["why-aouda: no section on who should not choose Aouda"], built(PAGE[:start] + PAGE[end:]))
         self.assertEqual(['why-aouda: who should not choose Aouda leaves out "You need SQL"'], built(without("There is none.")))
+        self.assertEqual(["why-aouda: who should not choose Aouda does not link the losses of pressure"],
+                         built(without('<p>It refuses. <a href="/benchmarks/#pressure-losses">Losses</a></p>')))
 
     def test_a_statement_about_another_product_without_its_source_is_reported(self):
         self.assertEqual(["why-aouda: the cell Memory / duckdb is not there with its source"], built(without('<a href="https://duckdb.org/x">Source</a>')))
