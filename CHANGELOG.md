@@ -13,6 +13,9 @@ Public, user-facing release notes. Engine phase status lives in the server
 
 ## Unreleased
 
+- **A [Why Aouda](why-aouda.md) page.** It says what Aouda is for, who should not choose it today and why, what is different about it and under which conditions, and then each claim with its evidence, its measurements and its limit.
+- **The first page no longer shows a number about memory in large type,** because the other systems did as well. On a phone, wide tables keep their first column.
+- **Corrected:** the engine example in [Getting started](getting-started/index.md) did not compile. The sentence about slower grouping now says which question it is about. RisingWave's documented way to rules for each row is described as they describe it.
 - **A [Benchmarks](benchmarks.md) page.** What was measured about Aouda 0.20.1 beside DuckDB, ClickHouse, QuestDB, PostgreSQL and Valkey: memory under pressure, live results, and columnar loading and reading. It gives the method, every system's version, durability level and settings, the losses in the same tables as the wins, what was not tested, and how to repeat it. Reading and writing by key is not published yet.
 - **The first page and `llms.txt` say more exactly what access rules cover:** you declare who may see which rows, for each table and each live result, and the server enforces it on every read and every stream. Each number in `llms.txt` is printed with what must stand beside it.
 - **The [comparison](compare.md)** links the benchmarks and names `pg_ivm` beside materialized views and triggers.
