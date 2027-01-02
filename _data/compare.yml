@@ -38,8 +38,8 @@ products:
     sources: ["https://docs.convex.dev/"]
   spacetimedb:
     name: SpacetimeDB
-    version: "documentation 2.0"
-    sources: ["https://spacetimedb.com/docs/"]
+    version: "documentation 2.0, source of release 2.19.0; being renamed Spacetime"
+    sources: ["https://spacetimedb.com/docs/", "https://raw.githubusercontent.com/clockworklabs/SpacetimeDB/"]
   neon:
     name: Neon Realtime
     version: "hosted beta"
@@ -293,7 +293,7 @@ groups:
   - id: neon-realtime-and-zero
     title: "Neon Realtime and Zero"
     products: [neon, zero]
-    intro: "Live queries over PostgreSQL. Both keep richer queries live than Aouda does, over a database that you may already have."
+    intro: "Live queries over PostgreSQL. Both keep richer queries live than Aouda does. Zero works beside a PostgreSQL that you already have; Neon Realtime works only on Neon's hosted one."
     rows:
       - label: "What can be live"
         claim: live-results
@@ -313,7 +313,7 @@ groups:
           neon: { text: "A TypeScript SDK. The protocol under it is not to be used directly yet.", url: "https://neon.com/docs/realtime/how-it-works", quote: "The TypeScript SDK allows you to use the Live SQL API", also: [{ url: "https://neon.com/docs/realtime/how-it-works", quote: "don't develop directly against it yet" }] }
           zero: { text: "TypeScript only. Reads answer from a local copy first.", url: "https://zero.rocicorp.dev/docs/when-to-use", quote: "only supports TypeScript clients", also: [{ url: "https://zero.rocicorp.dev/docs/queries", quote: "Any matching data is returned immediately and the user sees instant results" }] }
       - label: "What you run"
-        aouda: { text: "One server. A browser may read it without a backend of yours.", url: "/guides/direct-client-access/" }
+        aouda: { text: "One server, and a TLS proxy in front of it when browsers reach it over the internet. They may read it without a backend of yours.", url: "/guides/direct-client-access/#topology-a-thin-edge" }
         cells:
           neon: { text: "Your backend, which seals the queries. The database and the live queries are their hosted service, in four regions.", url: "https://neon.com/blog/neon-now-has-realtime", quote: "Available in us-east-1, us-east-2, eu-central-1, and ap-southeast-1", also: [{ url: "https://neon.com/docs/realtime/overview", quote: "Realtime is available only on Neon for now" }] }
           zero: { text: "PostgreSQL, their server beside it, and an API server of yours; or their cloud for their part.", url: "https://zero.rocicorp.dev/docs/self-host", quote: "deploy zero-cache, a Postgres database, your frontend, and an API server for your queries and mutators", also: [{ url: "https://zero.rocicorp.dev/docs/cloud-zero", quote: "fully managed by the Zero team" }] }
@@ -335,7 +335,7 @@ groups:
 
   - id: firebase-convex-and-spacetimedb
     title: "Firebase, Convex and SpacetimeDB"
-    products: [firestore, convex, spacetimedb]
+    products: [spacetimedb, firestore, convex]
     intro: "Backends built around live queries. The Firebase column is about Cloud Firestore. Of all the products on this page, SpacetimeDB is the nearest to Aouda: live views that can differ for each caller, and a memory limit with a named error on its cloud. [Why Aouda](/why-aouda/#different) says what is different."
     rows:
       - label: "Who may read"
@@ -358,7 +358,7 @@ groups:
         cells:
           firestore: { text: "Count, sum and average exist, but not in a listener.", url: "https://firebase.google.com/docs/firestore/query-data/aggregation-queries", quote: "You can't use aggregation queries with real-time listeners and offline queries" }
           convex: { text: "Written in JavaScript inside the query, within a limit on the documents one function may scan; or kept by their Aggregate component, which every write to the table must update.", url: "https://docs.convex.dev/database/reading-data/", quote: "there is no specific query language for complex logic like a join, an aggregation, or a group by", also: [{ url: "https://docs.convex.dev/production/state/limits", quote: "Documents scanned 32,000" }, { url: "https://docs.convex.dev/recipes/what-to-use-when", quote: "stay correct unless every write to the source table updates it too" }] }
-          spacetimedb: { text: "A view computes totals in your code, from rows that it finds through an index, and runs again whole when one of those rows changes. The number of rows in a table is kept for you.", url: "https://spacetimedb.com/docs/functions/views", quote: "SpacetimeDB must re-execute the entire view function", also: [{ url: "https://spacetimedb.com/docs/functions/views", quote: "count() is a constant-time metadata lookup" }] }
+          spacetimedb: { text: "A view computes totals in your code, from rows that it finds through an index, and runs again whole when one of those rows changes. For a whole table they advise a view that returns a query, which is updated in place; we found filters and matches for such queries, and no totals. The number of rows in a table is kept for you.", url: "https://spacetimedb.com/docs/functions/views", quote: "SpacetimeDB must re-execute the entire view function", also: [{ url: "https://spacetimedb.com/docs/functions/views", quote: "If you need to aggregate or sort entire tables, consider returning a Query from your view instead" }, { url: "https://spacetimedb.com/docs/functions/views", quote: "These views can be updated incrementally" }, { url: "https://spacetimedb.com/docs/functions/views", quote: "The module-side query builder is designed for view logic that is mostly filters and joins" }, { url: "https://spacetimedb.com/docs/functions/views", quote: "count() is a constant-time metadata lookup" }] }
       - label: "Transactions"
         aouda: { text: "One table per write.", url: "/guides/bulk-mutations/#7-batch-mutation" }
         cells:
@@ -371,16 +371,16 @@ groups:
         cells:
           firestore: { text: "Basic ones are automatic; other queries need theirs created. In the Enterprise edition indexes are optional.", url: "https://firebase.google.com/docs/firestore/query-data/indexing", quote: "The indexes required for the most basic queries are automatically created for you", also: [{ url: "https://firebase.google.com/docs/firestore/enterprise/pipelines-overview", quote: "indexes are optional and are not automatically created for single fields" }] }
           convex: { text: "Declared in the schema.", url: "https://docs.convex.dev/database/reading-data/indexes/", quote: "Indexes are defined as part of your Convex schema" }
-          spacetimedb: { text: "Declared on the table. A view's code can only find rows through one.", url: "https://spacetimedb.com/docs/functions/views", quote: "views can only access table data through indexed lookups" }
+          spacetimedb: { text: "Declared on the table. A view's code can only find rows through one; a view that returns a query may scan a table.", url: "https://spacetimedb.com/docs/functions/views", quote: "views can only access table data through indexed lookups", also: [{ url: "https://spacetimedb.com/docs/functions/views", quote: "they support incremental evaluation even when scanning full tables" }] }
       - label: "When memory is short"
         claim: memory-control
         aouda: { text: "The server spills a query or a rebuild to disk, or refuses it with a code, under one ceiling for its process.", url: "/guides/sizing/#query-memory" }
         cells:
           firestore: { text: "Google runs the servers. In the Enterprise edition a query has a memory limit of 128 MiB.", url: "https://firebase.google.com/docs/firestore/enterprise/quotas-native-mode", quote: "The memory limit for a query 128 MiB" }
           convex: { text: "One query or mutation may read 16 MiB and scan 32,000 documents.", url: "https://docs.convex.dev/production/state/limits", quote: "Documents scanned 32,000", also: [{ url: "https://docs.convex.dev/production/state/limits", quote: "Data read 16 MiB" }] }
-          spacetimedb: { text: "On their cloud, a database has a limit for the data it holds in memory. Colder data moves to disk from the tables that you allow it for; by default a table stays in memory whole. If that makes too little room, the operation fails with a named error and the database goes on. We found no such limit for a server that you host.", url: "https://spacetimedb.com/docs/resources/limits", quote: "the operation fails with Database resident memory budget exceeded", also: [{ url: "https://spacetimedb.com/docs/resources/limits", quote: "These limits apply on Maincloud" }, { url: "https://spacetimedb.com/docs/cli-reference/standalone-config", quote: "can be configured in {data-dir}/config.toml" }] }
+          spacetimedb: { text: "On their cloud, a database has a limit for the data it holds in memory. Colder data moves to disk from the tables that you allow it for; by default a table stays in memory whole. If that makes too little room, the operation fails with a named error and the database goes on. A server that you host has no such limit yet, by the source of release 2.19.0.", url: "https://spacetimedb.com/docs/resources/limits", quote: "the operation fails with Database resident memory budget exceeded", also: [{ url: "https://spacetimedb.com/docs/resources/limits", quote: "These limits apply on Maincloud" }, { url: "https://raw.githubusercontent.com/clockworklabs/SpacetimeDB/v2.19.0/crates/standalone/src/lib.rs", quote: "Standalone still uses an unlimited memory budget." }] }
       - label: "Where it runs"
-        aouda: { text: "On your machine, or embedded in a .NET process. The engine is BSL 1.1 today.", url: "/getting-started/" }
+        aouda: { text: "On your machine, or embedded in a .NET process. The engine is BSL 1.1 today, and [that licence](/about/#licence) has restrictions of its own.", url: "/getting-started/" }
         cells:
           firestore: { text: "In Google's cloud. The local emulators are for development only.", url: "https://firebase.google.com/docs/emulator-suite", quote: "Do not attempt to use these emulators as" }
           convex: { text: "In their cloud, or self-hosted.", url: "https://docs.convex.dev/self-hosting", quote: "you can run the Convex backend on your own servers" }

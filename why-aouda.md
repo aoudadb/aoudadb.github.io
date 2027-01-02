@@ -72,15 +72,16 @@ We read the documentation of the {{ cmp.products | size }} products on the [comp
 inserts, and a memory limit that moves data to disk or refuses by name. Two things differ:
 {: #nearest }
 
-- **The rule is code.** What a caller may see of a view is decided by the function that you write for it, which finds its rows through an index and may
-  not scan a table. Row rules can be declared too, in SQL, for the queries and subscriptions on a public table. Its documentation calls them
-  experimental and advises views instead.
-- **The memory limit is their cloud's.** It is documented for each database there, and covers the data that the database holds in memory. We found none for a
-  server that you host.
+- **The rule is code.** What a caller may see of a view is decided by the function that you write for it. A function that reads the rows itself finds
+  them through an index, and runs again whole when one of them changes. A function that returns a query may scan a table and is updated in place, but we
+  found filters and matches for such queries, and no totals. Row rules can be declared too, in SQL, for the queries and subscriptions on a public
+  table. Its documentation calls them experimental and advises views instead.
+- **The memory limit is their cloud's.** It is documented for each database there, and covers the data that the database holds in memory. For a server
+  that you host, the source code of the release that we read says that the memory budget is still unlimited.
 
 If neither matters to you, SpacetimeDB has all four parts. It also has what Aouda does not: a write that changes several tables together, and a live
-view that reads several. None of the other products describes all four, in code or as rules. That is a reading, not a test of them, and a product can
-do more than its pages say.
+view that reads several. We found none among the other products that describes all four, even when a rule may be code. That
+is a reading, not a test of them, and a product can do more than its pages say.
 
 Aouda's own parts have conditions too. A stored result reads one table, and after a bulk load it catches up in the background. A rule on a
 result can only use a column that the result has: totals for each tenant can be divided between the tenants, one total of them all cannot. A
