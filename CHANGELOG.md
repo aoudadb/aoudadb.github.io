@@ -13,6 +13,7 @@ Public, user-facing release notes. Engine phase status lives in the server
 
 ## Unreleased
 
+- **The comparison page names the products nearest to Aouda.** [Compare](compare.md) now covers SpacetimeDB, Neon Realtime and Zero as well, each statement with its source and the day it was read. [Why Aouda](why-aouda.md) says that SpacetimeDB is the nearest, what differs, and what it does that Aouda does not.
 - **When to stop retrying a refused write.** [Operating Aouda with an agent](ai/index.md), [Sizing](guides/sizing.md) and the error reference now say that on 0.20.1 `WAL_CAPACITY_EXCEEDED` can be permanent although it carries `Retry-After`, that the server must then not be restarted, and what to do instead.
 - **A [Why Aouda](why-aouda.md) page.** It says what Aouda is for, who should not choose it today and why, what is different about it and under which conditions, and then each claim with its evidence, its measurements and its limit.
 - **The first page no longer shows a number about memory in large type,** because the other systems did as well. On a phone, wide tables keep their first column.
