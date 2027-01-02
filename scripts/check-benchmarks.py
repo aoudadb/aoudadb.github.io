@@ -152,8 +152,9 @@ def check_data(data: dict, tables: dict, slots: list[dict] | None = None) -> lis
     for slot in slots or []:
         if _empty(slot.get("value")):
             continue
-        if slot.get("scoreboard") not in rows_shown:
-            out.append(f"positioning number {slot.get('id')}: row {slot.get('scoreboard')} is not a table of the benchmarks page")
+        for row in [r.strip() for r in str(slot.get("scoreboard")).split(",")]:
+            if row not in rows_shown:
+                out.append(f"positioning number {slot.get('id')}: row {row} is not a table of the benchmarks page")
         if str(slot.get("version")) != str(data.get("release")):
             out.append(f"positioning number {slot.get('id')}: measured on {slot.get('version')}, the page is of {data.get('release')}")
     return out

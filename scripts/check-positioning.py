@@ -6,7 +6,8 @@
 The file (always):
 - a paragraph, a tagline and a description; _config.yml's description is the file's and its footer carries the tagline;
 - every claim has an id, an area, a claim, a limit and at least one evidence link;
-- a number with a value has its unit, its scoreboard row, the version it was measured on and three runs or more;
+- a number with a value has its unit, its scoreboard row, the version it was measured on, three runs or more and what must stand
+  `alongside` it; a claim that is `held` says why, and is on no page;
 - nothing in it is on the list of what must not be said, or names a private path or host.
 
 The built site (with --site, the directory `jekyll build` wrote):
@@ -109,10 +110,14 @@ def check_data(data: dict, config: dict) -> list[str]:
                 out.append(f"claim {name}: no `{key}`")
         if not claim.get("evidence"):
             out.append(f"claim {name}: no evidence")
+        if claim.get("held") is not None and claim["held"] is not True:
+            out.append(f"claim {name}: `held` is true or absent")
+        if claim.get("held") and _empty(claim.get("held_reason")):
+            out.append(f"claim {name}: held, with no `held_reason`")
         for number in claim.get("numbers") or []:
             if _empty(number.get("value")):
                 continue
-            for key in ("unit", "scoreboard", "version"):
+            for key in ("unit", "scoreboard", "version", "alongside"):
                 if _empty(number.get(key)):
                     out.append(f"number {number.get('id')}: a value with no `{key}`")
             runs = number.get("runs")
@@ -139,6 +144,11 @@ def resolve(site: str, ids: dict, url: str) -> str | None:
     return None if not fragment or fragment in ids[path] else f"no #{fragment} on {path}"
 
 
+def shown_claims(data: dict) -> list[dict]:
+    """The claims a page shows: those that are not held."""
+    return [c for c in data["claims"] if not c.get("held")]
+
+
 def check_site(data: dict, config: dict, site: str) -> list[str]:
     """What is wrong with the pages built from the file."""
     out, texts = [], {}
@@ -160,9 +170,16 @@ def check_site(data: dict, config: dict, site: str) -> list[str]:
                   ("the early-access status", data["early_access"]["status"])]
         wanted += [(f"what it does not do today ({line[:30]}...)", line) for line in data["not_today"]]
         wanted += [("`mcp`", data["mcp"])] if name == "llms.txt" else []
-        for claim in data["claims"]:
+        for claim in shown_claims(data):
             wanted += [(f"claim {claim['id']}", claim["claim"]), (f"claim {claim['id']}'s limit", claim["limit"])]
+            for n in claim.get("numbers") or []:
+                if not _empty(n.get("value")):
+                    wanted += [(f"number {n['id']}'s value and what stands alongside it",
+                                f"{n['value']} {n['unit']} {n['label']} ({n['version']}). {n['alongside']}")]
         out += [f"{name}: {what} is not positioning.yml's" for what, sentence in wanted if plain(sentence) not in text]
+        for claim in data["claims"]:
+            if claim.get("held") and (plain(claim["claim"]) in text or plain(claim["limit"]) in text):
+                out.append(f"{name}: claim {claim['id']} is held and its text is on the page")
         out += forbidden(name, text)
 
     described = re.search(r'<meta name="description" content="([^"]*)"', texts["index.html"])

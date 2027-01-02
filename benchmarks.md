@@ -27,10 +27,7 @@ products, from their own documentation, is on [Compare](compare.md).
 {% endfor %}
 {% assign t = all | where: "id", "machine" | first %}### The machine
 
-| {% for h in t.header %}{{ h }} | {% endfor %}
-|{% for h in t.header %}---|{% endfor %}
-{% for r in t.rows %}| {% for c in r %}{{ c }} | {% endfor %}
-{% endfor %}
+{% include bench_table.md t=t %}
 It is a modest server CPU from 2017 in a virtual machine: compare systems **on it**, not its absolute numbers with another machine's. Each server is
 held to logical CPUs 0 to 3 and its clients to 4 to 7. DuckDB runs in the client's process, on 0 to 3, so its CPU includes the client's. Containers use
 the host's network: Docker's published ports go through a proxy that costs more than a keyed read does. Each section names the kernel it ran on.
@@ -40,19 +37,13 @@ the host's network: Docker's published ports go through a proxy that costs more 
 The latest stable release of each on the day the method was written, held fixed. PostgreSQL is the exception: 17, the series the two-product
 stack runs, although 19 is out.
 
-| {% for h in t.header %}{{ h }} | {% endfor %}
-|{% for h in t.header %}---|{% endfor %}
-{% for r in t.rows %}| {% for c in r %}{{ c }} | {% endfor %}
-{% endfor %}
+{% include bench_table.md t=t %}
 {% assign t = all | where: "id", "presets" | first %}### The guarantees, side by side
 
 What each system was set to for a level of Aouda's. A `*` marks the level a system runs at when nobody sets anything. **Match** says whether the
 two promises about an acknowledged write are the same, weaker (the other system promises less, so the comparison favours it) or stronger.
 
-| {% for h in t.header %}{{ h }} | {% endfor %}
-|{% for h in t.header %}---|{% endfor %}
-{% for r in t.rows %}| {% for c in r %}{{ c }} | {% endfor %}
-{% endfor %}
+{% include bench_table.md t=t %}
 {% for s in b.sections %}
 ## {{ s.title }}
 {: #{{ s.id }} }
@@ -74,10 +65,7 @@ How to read the tables:
 
 {% if tb.intro != "" %}{{ tb.intro }}
 
-{% endif %}| {% for h in t.header %}{{ h }} | {% endfor %}
-|{% for h in t.header %}---|{% endfor %}
-{% for r in t.rows %}| {% for c in r %}{{ c }} | {% endfor %}
-{% endfor %}
+{% endif %}{% include bench_table.md t=t %}
 {% for n in tb.notes %}- {{ n }}
 {% endfor %}{% endfor %}
 ### Where Aouda loses, or the numbers need a caution

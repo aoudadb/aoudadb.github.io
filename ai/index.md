@@ -313,7 +313,7 @@ agent that applies every `grant` it is offered has no access rules left, so prop
 | `404` for a named query that exists, on the data plane | the caller may not run it. The server does not say which | check with `policy explain` |
 | `409 DECLARED_IN_CONFIGURATION` | the object belongs to the declaration | change the file, then `aouda reload` |
 | `503 MEMORY_BUDGET_EXCEEDED` or `WAL_CAPACITY_EXCEEDED`, with `Retry-After` | the server is short of memory or log now | wait that many seconds, then send it again |
-| `400 STATEMENT_TOO_LARGE`, no `Retry-After` | this statement cannot fit even on an idle server | do not retry: narrow the `where`, lower the `limit`, or split the write |
+| `400 STATEMENT_TOO_LARGE`, no `Retry-After` | this statement cannot fit even on an idle server | do not retry: narrow the `where`, lower the `limit`, or split the write. **On 0.20.1 one exception:** a group-by refused this way shortly after a load can be answered a few seconds later; try once more, and treat a second refusal as final ([why](../guides/sizing.md#query-memory)) |
 | `503 BATCH_PARTIALLY_APPLIED` or `500 WRITE_APPLIED_RESPONSE_FAILED`, no `Retry-After` | the write, or its first part, **was applied** | do not send it again as it is: `details` of the first counts the operations applied, so send the rest; after the second, read the data |
 | `429 IDENTITY_QUOTA_EXCEEDED`, with `Retry-After` | one identity sent too many requests | wait, then batch |
 | `503 SERVER_STARTING`, with `Retry-After` | the databases are still opening | wait for `GET /ready` |

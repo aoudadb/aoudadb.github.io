@@ -16,9 +16,9 @@ search_exclude: true
 - Not today: {{ p.not_today | join: " " }}
 
 ## Claims, evidence and limits
-{% for c in p.claims %}
-- {{ c.area }}: {{ c.claim }}{% for n in c.numbers %}{% if n.value %} {{ n.value }} {{ n.unit }} {{ n.label }} ({{ n.version }}).{% endif %}{% endfor %} Limit: {{ c.limit }} Evidence: {% for e in c.evidence %}[{{ e.text }}]({{ e.url | absolute_url }}){% unless forloop.last %}, {% endunless %}{% endfor %}.
-{%- endfor %}
+{% for c in p.claims %}{% unless c.held %}
+- {{ c.area }}: {{ c.claim }}{% for n in c.numbers %}{% if n.value %} {{ n.value }} {{ n.unit }} {{ n.label }} ({{ n.version }}). {{ n.alongside }}{% endif %}{% endfor %} Limit: {{ c.limit }} Evidence: {% for e in c.evidence %}[{{ e.text }}]({{ e.url | absolute_url }}){% unless forloop.last %}, {% endunless %}{% endfor %}.
+{%- endunless %}{% endfor %}
 {% for g in p.pages %}
 ## {{ g.group }}
 {% for i in g.items %}{% assign page_exists = site.pages | where: "url", i.url | first %}{% unless page_exists %}{% assign page_exists = site.static_files | where: "path", i.url | first %}{% endunless %}{% if page_exists %}
