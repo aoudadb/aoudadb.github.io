@@ -162,7 +162,7 @@ Out of scope for this functionality:
 | L3 startup preload | Yes | No | No | `AoudaEngine.PreloadPrimaryKeyIndexes` | Strict tables only. |
 | Latent duplicate counter for phase-1 gate | Yes | No | No | `_pkLatentDuplicates`, `HandleDuplicate`, playbook | Exposed in diagnostics. |
 | Zone maps on every PK column, and the leading value checked against every page's bloom (**BL-663, 0.1.39**) | Yes | No | No | `AoudaEngine.KeyProbe.cs` | Sealed-segment lookups exclude a segment when **any** key column is outside that column's min/max, not only the first. So a table clustered on time prunes old segments by time. A leading value that no page's bloom contains excludes the whole segment for all keys with that value. |
-| Key reads use the PK structures (**BL-647, 0.1.39**) | Yes | Partial | No | `TableQuery.KeyNarrowing.cs` | A query whose filter is a full-key equality, or an `OR` of them (≤ 256), reads only the buffered rows the L2 index locates and only segments that can hold a key. Applies to row and columnar reads on `Strict` and `Recent` tables that are not partitioned, and to aggregates, `DISTINCT` and `GROUP BY` (**BL-666, 0.3.0**). Not yet applied to streaming, joins, or updates and deletes that match several keys. |
+| Key reads use the PK structures (**BL-647, 0.1.39**) | Yes | Partial | No | `TableQuery.KeyNarrowing.cs` | A query whose filter is a full-key equality, or an `OR` of them (≤ 256), reads only the buffered rows the L2 index locates and only segments that can hold a key. Applies to row and columnar reads on `Strict` and `Recent` tables that are not partitioned, and to aggregates, `DISTINCT` and `GROUP BY` (**BL-666, 0.3.0**). (**Freeze-1, next train**) Through the query spec too — `POST /query`, the embedded API, a named query, a subscription's snapshot — and to each side of a join whose table the join names once; from 0.19.0 to 0.20.1 those reads narrowed the segments only and walked the whole write buffer (BL-2218). Not yet applied to streaming, a table a join names twice, or updates and deletes that match several keys. |
 | Open-path preload to avoid first-write rebuild | Yes | No | No | P17 completion, `PreloadPrimaryKeyIndexes` | Extended by P18 with L1/L3 load. |
 | User-level automated duplicate remediation | No | No | Yes | Playbook only | Operator-driven process. |
 
@@ -243,6 +243,11 @@ High-level runtime flow:
 Reads (**BL-647, 0.1.39**). When a query's filter pins full primary keys, the query engine
 narrows its inputs before scanning:
 - The unflushed buffer contributes only the rows L2 locates for those keys, instead of being walked.
+  (**Freeze-1, next train**) This holds for every read through the query spec (`POST /query`, the
+  embedded API, a named query, a subscription's snapshot, a join side whose table the join names
+  once). From 0.19.0 to 0.20.1 such a read narrowed the segments only, and a read of one key walked
+  every buffered row: 12 ms with 100,000 rows in the buffer, 62 ms with 1,000,000 (BL-2218). A join
+  that names one table twice reads the whole buffer, since its two sides share one view.
 - Every segment proven to hold none of the keys is skipped. The proof uses L2 hot partitions, zone
   maps on each key column, page blooms and L3. Only a `Strict` table writes the leading-key page
   bloom (**ColumnarRead, 0.3.0**: now also for a segment of fewer than 13 rows).
@@ -253,6 +258,14 @@ narrows its inputs before scanning:
 The scan then runs as before, and the full filter is still evaluated on every row it reads. Results
 are therefore identical to an unnarrowed read; only the work changes. A segment that cannot be ruled
 out is always read.
+
+Writes (**Freeze-1, next train**). An update of a row still in the buffer, and any delete, look for
+the other copies of the old rows' keys in the hot segments, so that none stays live beside the new
+row or after the delete. That search now passes over every hot segment proven to hold none of the
+keys: its L2 partition is complete and holds none of them, or its key zone maps exclude them all
+(the first proof for up to 1,024 keys). Until then it read every row of every hot segment: 176 ms an
+update with 1,000,000 rows in memory, 621 ms with 4,000,000 (BL-2215). A segment that may hold a key
+is still read whole.
 
 ⚠️ **Fixed (**ColumnarRead S17, 0.3.0**): a keyed read could come back empty for a key updated
 while it ran.** The proof treated a key whose row in a segment had been deleted *after* the read fixed
