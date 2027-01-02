@@ -2435,6 +2435,8 @@ console.log('ColumnsAltered:', result.result.summary);
 
 ### Type Generation CLI
 
+⚠️ In `@aouda/client` 0.20.0 this CLI does not start through `npx` on Linux and macOS, and it sends no credential, so it reaches no secured server. It is being mended; until then use the .NET tool `aouda`, or `GET /api/databases/{db}/schema/typescript` for the types.
+
 ```bash
 npx @aouda/client generate --server http://localhost:5000 --database mydb --output ./types
 ```

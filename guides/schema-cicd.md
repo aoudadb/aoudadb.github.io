@@ -34,7 +34,7 @@ You can implement this with **.NET** (`dotnet aouda`) or **TypeScript** (`npx @a
 
 3. **CLI available in CI**  
    - **.NET**: Install `Aouda.Cli` as a .NET tool or use a step that runs `dotnet tool install Aouda.Cli` then `dotnet aouda`.
-   - **TypeScript**: Use `npx @aouda/client` (Node.js job); no global install needed.
+   - **TypeScript**: Use `npx @aouda/client` (Node.js job); no global install needed. ⚠️ In `@aouda/client` 0.20.0 it does not start through `npx` on Linux and macOS, and it sends no credential, so it reaches no secured server. It is being mended; until then use the .NET tool `aouda`.
 
 ---
 

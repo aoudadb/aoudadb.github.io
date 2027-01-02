@@ -681,7 +681,7 @@ the source answers it.
 | HTTP `POST .../materialized-queries/{name}:refresh` | Yes | No | No | P31 S2, `MaterializedQueriesController` | `?await=true` waits; `?await=false` fire-and-forget |
 | C# client `MaterializedQueries.RefreshAsync` | Yes | No | No | P31 S2, `src/Aouda.Client/MaterializedQueriesApi.cs` | `awaitCompletion` parameter |
 | TypeScript `materializedQueries.refresh(name, {await})` | Yes | No | No | P31 S2, `aouda-client-ts/src/materialized.ts` | — |
-| CLI `aouda mq refresh <name> [--await]` | Yes | No | No | P31 S2, `src/Aouda.Cli/Commands/MqCommand.cs` | Also `--skip-mq-refresh` on `aouda table bulk-load` |
+| CLI `aouda mq refresh <name> [--await]` | Yes | No | No | P31 S2, `src/Aouda.Server/Cli/Tool/Commands/MqCommand.cs` | Also `--skip-mq-refresh` on `aouda table bulk-load` |
 
 ## 2.7 Core concepts and mental model
 

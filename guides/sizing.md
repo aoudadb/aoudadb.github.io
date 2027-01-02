@@ -672,7 +672,7 @@ enforcement needs either a container memory limit or `Aouda:Memory:MaxTotalRamBy
 boot's sample — `min(0.40 × total, 0.70 × available)` — **every boot logs one warning** saying so and naming both remedies,
 and nothing is remembered across boots: a restart while a neighbour is busy can derive a smaller budget. That is the honest
 consequence of running without a grant, and the warning is there so it is not a hidden one. An over-committed host stays a
-refusal inside Aouda rather than a kernel OOM kill. `Advisory` enforcement (embedded, `aouda dev`) does not hold the process under
+refusal inside Aouda rather than a kernel OOM kill. `Advisory` enforcement (embedded) does not hold the process under
 the budget and does not warn; what cannot be held or spilled is still refused ([a query's memory](#query-memory)).
 
 (**BL-784, 0.3.0**) **A runtime shrink checks the live heap first.** A shrink is refused when its heap limit would put

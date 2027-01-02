@@ -270,8 +270,8 @@ Key anchors:
   - `src/Aouda.Server/Controllers/TablesController.cs`
 - Client and CLI:
   - `src/Aouda.Client/SchemaOperations.cs`
-  - `src/Aouda.Cli/Program.cs`
-  - `src/Aouda.Cli/Commands/SchemaCommandHandler.cs`
+  - `src/Aouda.Server/Cli/Tool/Program.cs`
+  - `src/Aouda.Server/Cli/Tool/Commands/SchemaCommandHandler.cs`
 - Branching:
   - `src/Aouda.Server/Controllers/BranchController.cs`
   - `src/Aouda.Engine.Schema/Branching/BranchManager.cs`

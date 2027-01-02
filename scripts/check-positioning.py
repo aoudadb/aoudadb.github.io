@@ -47,6 +47,15 @@ FORBIDDEN = [
     (r"docs/(tasks|research|perf|review|analysis)\b|\bd03-|~/scratch", "private"),
 ]
 
+# The pages a newcomer reads after the first one. They are written by hand, so they can offer what the facts file holds back.
+FIRST_READ = ("getting-started/index.html", "ai/quick-start.html", "ai/quick-start/index.html", "ai/index.html", "guides/build-apps/index.html")
+# Aouda offered as a cache, or with a latency: not while the file's cache claim is held.
+CACHE_OFFER = [
+    r"\b(production|internal) caches?\b|\bcache database\b|\bis this a cache\b|\bworkloads?[^.]{0,40}\bcaching\b|\bcaching\b[^.]{0,40}\bworkloads?\b",
+    r"\bCacheEntry\b|\"name\": \"cache\"|--name cache\b",
+    r"\bsub-?millisecond\b",
+]
+
 
 def _load(name: str, file: str):
     spec = importlib.util.spec_from_file_location(name, os.path.join(HERE, file))
@@ -181,6 +190,17 @@ def check_site(data: dict, config: dict, site: str) -> list[str]:
             if claim.get("held") and (plain(claim["claim"]) in text or plain(claim["limit"]) in text):
                 out.append(f"{name}: claim {claim['id']} is held and its text is on the page")
         out += forbidden(name, text)
+
+    held_cache = any(c.get("held") and "cache" in c["id"] for c in data["claims"])
+    for name in FIRST_READ:
+        path = os.path.join(site, name)
+        if not os.path.isfile(path):
+            continue
+        with open(path, encoding="utf-8") as f:
+            text = plain(f.read())
+        out += [p for p in forbidden(name, text) if "removed in" not in p]   # a guide may say that something was removed
+        for pattern in CACHE_OFFER if held_cache else []:
+            out += [f"{name}: says \"{m.group(0)}\" (the cache claim is held)" for m in re.finditer(pattern, text, re.IGNORECASE)]
 
     described = re.search(r'<meta name="description" content="([^"]*)"', texts["index.html"])
     if not described or plain(described.group(1)) != plain(data["tagline"]):

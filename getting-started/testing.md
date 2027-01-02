@@ -82,6 +82,9 @@ await using var aouda = await AoudaTestServer.StartAsync(new AoudaTestServerOpti
 
 ## 2. Installation
 
+> ⚠️ **On 0.20.1 the package cannot be installed**: restoring a project that references it fails with `NU1212`. It is being mended. Until then, test
+> against `Aouda.Embedded` (no access rules), or a server started with [`aouda start --dev-admin`](../ai/local-cli-testing.md).
+
 Add the `Aouda.Testing` package to your test project:
 
 ```xml
@@ -112,10 +115,17 @@ await using var aouda = await AoudaTestServer.StartAsync();
 var health = await aouda.HttpClient.GetAsync("/health");
 health.EnsureSuccessStatusCode();
 
-// Insert and query data via HTTP
-using var insertResponse = await aouda.HttpClient.PostAsJsonAsync(
-    "/api/databases/default/tables/orders/rows",
-    new { rows = new[] { new { id = 1, total = 99.99 } } });
+// Create a table, and insert a row: the body holds one array per column
+using var created = await aouda.HttpClient.PostAsJsonAsync("/api/databases/default/tables", new
+{
+    database = "default", name = "orders",
+    columns = new object[] { new { name = "id", type = "Int64", primaryKeyOrder = 1 }, new { name = "total", type = "Double" } }
+});
+using var insertResponse = await aouda.HttpClient.PostAsJsonAsync("/api/databases/default/tables/orders/rows", new
+{
+    database = "default", table = "orders",
+    columns = new[] { "id", "total" }, data = new object[] { new[] { 1 }, new[] { 99.99 } }
+});
 Assert.True(insertResponse.IsSuccessStatusCode);
 ```
 
@@ -135,9 +145,9 @@ await using var aouda = await AoudaTestServer.StartAsync(new AoudaTestServerOpti
     Databases = [new TestDatabase("myapp")]
 });
 
-// Use HttpClient directly for a no-auth database
-using var response = await aouda.HttpClient.GetAsync(
-    "/api/databases/myapp/tables/orders/query");
+// HttpClient sends the operator's key when the server asks for one
+using var response = await aouda.HttpClient.PostAsJsonAsync(
+    "/api/databases/myapp/query", new { database = "myapp", from = new { table = "orders" }, limit = 10 });
 ```
 
 ---
@@ -246,7 +256,8 @@ HttpClient aliceClient = await aouda.CreateUserHttpClientAsync(
     "myapp", "alice@test.com", "Pass123!");
 
 // All requests from aliceClient carry Alice's JWT
-var response = await aliceClient.GetAsync("/api/databases/myapp/tables/orders/query");
+var response = await aliceClient.PostAsJsonAsync(
+    "/api/databases/myapp/query", new { database = "myapp", from = new { table = "orders" }, limit = 10 });
 ```
 
 ### Why These Helpers Use the Engine Directly
@@ -541,7 +552,7 @@ var products = aouda.CreateClient("products");
 
 // Analytics is governed by the server auth database: HttpClient reaches it as the operator
 var analyticsResponse = await aouda.HttpClient.PostAsJsonAsync(
-    "/api/databases/analytics/query", new { database = "analytics", table = "events", limit = 10 });
+    "/api/databases/analytics/query", new { database = "analytics", from = new { table = "events" }, limit = 10 });
 ```
 
 ### Shared Auth Database Across Multiple Databases
@@ -599,8 +610,8 @@ try
     }))
     {
         await aouda.HttpClient.PostAsJsonAsync(
-            "/api/databases/myapp/tables/settings/rows",
-            new { rows = new[] { new { key = "version", value = "1" } } });
+            "/api/databases/myapp/tables/settings/rows",      // a table created as in section 3
+            new { database = "myapp", table = "settings", columns = new[] { "key", "value" }, data = new[] { new[] { "version" }, new[] { "1" } } });
     }
 
     // Second session — verify data survived
@@ -610,8 +621,8 @@ try
         Databases = [new TestDatabase("myapp")]
     }))
     {
-        var response = await aouda.HttpClient.GetAsync(
-            "/api/databases/myapp/tables/settings/query");
+        var response = await aouda.HttpClient.PostAsJsonAsync(
+            "/api/databases/myapp/query", new { database = "myapp", from = new { table = "settings" }, limit = 10 });
         Assert.True(response.IsSuccessStatusCode);
     }
 }

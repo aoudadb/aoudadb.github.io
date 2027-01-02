@@ -159,9 +159,9 @@ Starting `aouda start` (or `Aouda.Server.exe start`) with no arguments produces:
 | ~~`POST /api/databases/{db}/query/count`~~ | | | ❌ | Retired: `QueryController` answers `404 QUERY_FORM_RETIRED`; the count is a `group.aggregates` `count` of `POST /api/databases/{db}/query` (`RemoteTableQuery.CountAsync` sends it) | See [the HTTP API](../reference/http-api.md) |
 | Structured JSON logging | ✅ | | | `src/Aouda.Server/Logging/JsonConsoleFormatter.cs`, P4 §2 #16 | opt-in |
 | OpenTelemetry tracing | ✅ | | | `src/Aouda.Engine.Diagnostics/Tracing/AoudaActivitySources.cs`, P4 §2 #17 | opt-in |
-| Unified CLI (`aouda start/stop/databases`) | ✅ | | | `src/Aouda.Cli/Commands/`, `src/Aouda.Server/Hosting/ServerHostRunner.cs`, P16 §5.4 | |
+| Unified CLI (`aouda start/stop/databases`) | ✅ | | | `src/Aouda.Server/Cli/Tool/Commands/`, `src/Aouda.Server/Hosting/ServerHostRunner.cs`, P16 §5.4 | |
 | `Aouda.Server.exe` / `aouda` command split | ✅ | | | `src/Aouda.Server/Cli/CliParser.cs`, P4 §2 #19 | |
-| First-run bootstrap (`GET /api/auth/setup/status`, `aouda init`) | ✅ | | | `src/Aouda.Server/Controllers/SetupController.cs`, `src/Aouda.Cli/Commands/InitCommand.cs` | |
+| First-run bootstrap (`GET /api/auth/setup/status`, `aouda init`) | ✅ | | | `src/Aouda.Server/Controllers/SetupController.cs`, `src/Aouda.Server/Cli/Tool/Commands/InitCommand.cs` | |
 | `Aouda.Embedded.Hot` hot cache client | | | ❌ | withdrawn BL-162 (2026-08-13) | Rebuild as named-query materialization (BL-164) |
 | .NET client `client.Databases.ListAsync/CreateAsync` | ✅ | | | `src/Aouda.Client/Databases/AoudaDatabasesApi.cs` | |
 | .NET client `client.Databases.GetAsync / DropAsync` | | | ❌ | P6 §5.2 (HTTP endpoints exist); `AoudaDatabasesApi.cs` has only List + Create | See §2.18 |
@@ -866,7 +866,7 @@ curl -s http://localhost:5000/api/databases
 
 - **TypeScript multi-database client (P6 Epic C.3)** — The TypeScript `@aouda/client` multi-database wrappers are documented as delivered in P6 reports but are in the `aouda-client-ts` sibling repository and not verifiable at symbol level here.
 
-- **`aouda dev` as a distinct command** — ADR 0026 mentions `aouda dev` as an ephemeral development server entry point. P16 SA6 shipped `aouda start` as the unified entry point; no `aouda dev` command is evidenced in `src/Aouda.Cli/` source materials in this repository. The `dev`-like behavior (ephemeral in-memory data path) is achievable with `aouda start --data-dir /tmp/aouda-dev`. This is a documentation drift between ADR 0026 intent and shipped P16 behavior.
+- **`aouda dev` as a distinct command** — ADR 0026 mentions `aouda dev` as an ephemeral development server entry point. P16 SA6 shipped `aouda start` as the unified entry point; no `aouda dev` command is evidenced in `src/Aouda.Server/Cli/Tool/` source materials in this repository. The `dev`-like behavior (ephemeral in-memory data path) is achievable with `aouda start --data-dir /tmp/aouda-dev`. This is a documentation drift between ADR 0026 intent and shipped P16 behavior.
 
 - **Prometheus scrape format** — JSON metrics API exists; Prometheus `/metrics` endpoint is explicitly deferred (P4 §10, P6 §10). No backlog ID confirmed.
 

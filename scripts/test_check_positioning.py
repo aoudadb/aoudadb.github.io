@@ -160,6 +160,20 @@ class SiteTests(unittest.TestCase):
         self.write("index.html", INDEX + "<p>Zero maintenance</p>")
         self.assertEqual(1, len(self.check()))
 
+    def test_a_guide_that_offers_a_held_cache_is_reported(self):
+        held = copy.deepcopy(DATA)
+        held["claims"].append({"id": "queryable-cache", "area": "C", "held": True, "held_reason": "r", "claim": "As a cache it is.", "limit": "No expiry.", "evidence": [], "numbers": []})
+        for said in ("Production cache (low sensitivity)", "Is this a cache or a database?", "analytical queries, caching, and time-series workloads",
+                     "new <span>CacheEntry</span>(1)", "-d '{ \"name\": \"cache\" }'", "sub-millisecond latency"):
+            self.write("getting-started/index.html", f"<p>{said}</p>")
+            self.write("llms-full.txt", FULL.replace("\nLeft out", f"- [G]({BASE}/getting-started/) (1 KB)\n\nLeft out") + f"\n===== {BASE}/getting-started/ =====\n\ng\n")
+            self.assertEqual(1, len(self.check(held)), said)
+            self.assertEqual([], self.check(), said)
+        self.write("getting-started/index.html", "<p>The page cache keeps pages. An endpoint's answer may be cached. A cache of the keys.</p>")
+        self.assertEqual([], self.check(held))
+        self.write("getting-started/index.html", "<p>The fastest way</p>")
+        self.assertEqual(1, len(self.check()))
+
     def test_an_evidence_link_with_no_such_anchor_is_reported(self):
         self.write("guides/sizing/index.html", '<h2 id="floor">c</h2>')
         self.assertEqual(["claim memory: evidence /guides/sizing/#ceiling: no #ceiling on /guides/sizing/",

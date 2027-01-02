@@ -451,7 +451,7 @@ Email and SMS console providers are independent — you can enable one or both:
 
 `InviteUrl` and `PasswordResetUrl` work the same as with SendGrid — the console log includes the full deep link when configured.
 
-Works with all server startup paths: `aouda start`, Docker, `aouda dev server`, and embedded ASP.NET hosts that call `AddAoudaServer(configuration)`.
+Works with all server startup paths: `aouda start`, Docker, and embedded ASP.NET hosts that call `AddAoudaServer(configuration)`.
 
 ### 6.3 Log output format
 

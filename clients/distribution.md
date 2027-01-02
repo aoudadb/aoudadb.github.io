@@ -61,10 +61,9 @@ If you do nothing except install artifacts:
 
 - `Aouda.Embedded` defaults to ephemeral temp-path operation when `DataPath` is not set.
 - `aouda start` is the shipped CLI server entry point (`aouda dev` was planned but is not exposed in the current CLI; use `aouda start` with `--port` and `--data-dir`). Typical local defaults when using appsettings:
-  - `--port 5000`
-  - `--database default`
-  - ephemeral data path (temp folder, deleted on shutdown)
-  - `--auth` disabled
+  - port 5000
+  - data in `./data`, kept across restarts
+  - setup mode until the server has an operator: every call but health and setup is `503 SETUP_REQUIRED`; `--dev-admin` prints a development key instead
 - `Aouda.Testing` defaults to MIT-licensed in-process test-server packaging.
 - TypeScript client package defaults to MIT license and Node `>=22` engine requirement (**NativeClients, 0.4.0**; 0.3.0: `>=20`).
 
@@ -94,8 +93,7 @@ If you do nothing except install artifacts:
   - npm package: `@aouda/client`.
 - Runtime distribution entry points are implemented:
   - Embedded open/create via `AoudaEmbedded`.
-  - `aouda dev` command with port/data/database/auth options.
-  - Dev server host in `Aouda.Server.DevServer`.
+  - The server and the CLI in one tool: `aouda start`.
 
 ### Planned / proposed
 
@@ -124,11 +122,11 @@ Implementation drift note:
 | NuGet package distribution for embedded/server clients | Yes | No | No | csproj `PackageId` + README docs + task reports | Pre-release versioning, packaging operationally present |
 | dotnet global tool distribution (`aouda`) | Yes | No | No | `Aouda.Server.csproj` | `PackAsTool=true`, `ToolCommandName=aouda` |
 | npm distribution for TypeScript client | Yes | No | No | `aouda-client-ts/package.json` | Build outputs mapped through `dist` exports |
-| `aouda dev` runtime distribution entry point | Yes | No | No | `Program.cs`, `DevCommand.cs`, `DevServerHost.cs`, CLI tests | Provides local server for polyglot use |
+| `aouda start` runtime entry point | Yes | No | No | `StartCommand.cs`, CLI tests | The server, for clients in any language |
 | Embedded zero-setup open/create distribution path | Yes | No | No | `AoudaEmbedded.cs`, embedded tests | Supports ephemeral + persistent open patterns |
 | Unified auto mode (`CreateClient`, `AoudaMode`, auto-start dev server) | No | No | Yes | Symbol absence in `src/Aouda.Embedded` | Docs/reports reference exists, code path not present now |
 | Clean client package without engine DLL payload | No | Yes | No | `Aouda.Abstractions.csproj` embeds engine DLLs + BL-032 | Shipped but intentionally marked for follow-up |
-| Container image distribution | No | No | Yes | No Dockerfile/image flow in repo | Planned/possible future route, not shipped |
+| Container image distribution | Yes | No | No | `Dockerfile`, `ghcr.io/aoudadb/aouda-server` | Private, like the other artifacts ([Docker](../deployment/docker.md)) |
 
 ## 2.7 Core concepts and mental model
 
@@ -140,7 +138,7 @@ Implementation drift note:
   - **MIT** for client/tooling adoption surfaces.
 - Distribution layer:
   - **Build artifact metadata** in project/package manifests.
-  - **Runtime bootstrap surfaces** (embedded open/create, `aouda dev`, SDK constructors).
+  - **Runtime bootstrap surfaces** (embedded open/create, `aouda start`, SDK constructors).
 - Packaging contract:
   - Metadata fields (`PackageId`, `Version`, `PackageLicense*`, readme, tool command).
   - Included files (`README`, license files, DLL payloads).
@@ -148,7 +146,7 @@ Implementation drift note:
 
 Invariants:
 - Licensing intent must map to actual package metadata, not only ADR prose.
-- Runtime entry points (`AoudaEmbedded`, `aouda dev`, SDK constructors) are part of distribution quality.
+- Runtime entry points (`AoudaEmbedded`, `aouda start`, SDK constructors) are part of distribution quality.
 - Code/test evidence overrides stale or aspirational status claims in planning/report docs.
 
 ## 2.8 How Aouda implements it
@@ -171,9 +169,8 @@ Key implementation anchors:
   - `src/Aouda.Testing/Aouda.Testing.csproj`
   - `aouda-client-ts/package.json`
 - Runtime entry points:
-  - `src/Aouda.Cli/Program.cs`
-  - `src/Aouda.Cli/Commands/DevCommand.cs`
-  - `src/Aouda.Server/DevServer/DevServerHost.cs`
+  - `src/Aouda.Server/Cli/Tool/Program.cs`
+  - `src/Aouda.Server/Cli/Tool/Commands/StartCommand.cs`
   - `src/Aouda.Embedded/AoudaEmbedded.cs`
   - `src/Aouda.Embedded/Configuration/AoudaOptionsEnvOverlay.cs`
 
@@ -193,25 +190,6 @@ Primary anchors:
 
 Primary proving tests/evidence:
 - P11 C1 report verification commands.
-
-### Walk-through B: `aouda dev` command to active HTTP server
-
-1. CLI parses `dev` subcommand and options (`--port`, `--data`, `--database`, `--auth`) in `Program.cs`.
-2. CLI constructs `DevServerOptions` and dispatches to `DevCommand.RunAsync`.
-3. `DevCommand` forwards to `DevServerHost.RunAsync`.
-4. `DevServerHost` builds ASP.NET app, registers Aouda server services, applies dev overrides:
-   - temp or persistent path
-   - DB creation seed
-   - CORS allow-all
-5. App starts, optional auth bootstrap runs, startup banner prints, then waits for shutdown.
-
-Primary anchors:
-- `src/Aouda.Cli/Program.cs`
-- `src/Aouda.Cli/Commands/DevCommand.cs`
-- `src/Aouda.Server/DevServer/DevServerHost.cs`
-
-Primary proving tests:
-- `tests/Aouda.Cli.Tests/DevServerIntegrationTests.cs`
 
 ### Walk-through C: Embedded open with env overlay
 
@@ -250,7 +228,7 @@ Primary proving tests:
 | Capability question | Typical systems | Aouda approach | User impact |
 |---|---|---|---|
 | Can core engine be protected while clients stay frictionless? | Often all-MIT or fully proprietary split | BSL-oriented engine/server + MIT clients/tooling strategy | Better balance of adoption and commercial protection |
-| Is local server bootstrap a first-class developer path? | Often requires docker-compose or full deployment stack | `aouda dev` as packaged dotnet tool path | Faster local onboarding and AI-agent ergonomics |
+| Is local server bootstrap a first-class developer path? | Often requires docker-compose or full deployment stack | `aouda start --dev-admin`, from a packaged dotnet tool | Faster local onboarding and AI-agent ergonomics |
 | Is embedded + server + client distribution documented together? | Usually fragmented by repo/package | Single domain doc spanning runtime + legal + artifact matrices | Less confusion during architecture and compliance review |
 | Can test-server tooling be consumed as package, not ad-hoc scripts? | Often internal-only test host setup | `Aouda.Testing` package with framework adapters | Better CI ergonomics for consumer app teams |
 | Are known packaging debts explicitly tracked? | Frequently hidden until migration pain | BL-032 linked; BL-033 closed (embedded re-open persistence) | Safer planning for dependency footprint and persistence expectations |
@@ -282,14 +260,14 @@ Configuration precedence and operational notes:
 - Embedded open precedence:
   - Explicit `AoudaEmbeddedOptions` argument wins.
   - No-args open applies environment overlay (`AOUDA_*`).
-- CLI dev precedence:
+- CLI precedence:
   - Command-line options define runtime for each invocation.
 - Packaging metadata precedence:
   - `.csproj` values are baseline.
   - CI/release command-line pack properties can override version and related fields.
 - Dynamic vs restart-required:
   - Package metadata is build-time only.
-  - `aouda dev` runtime options are process-start scoped (restart to change).
+  - `aouda start` options are process-start scoped (restart to change).
 - Deprecated/reserved:
   - Legacy "single package hides all engine internals from clients" is not yet true for Abstractions; BL-032 tracks cleanup.
 
@@ -362,7 +340,7 @@ aouda start --data-dir "./data"
 GET /health
 ```
 
-Expected result: dev server prints banner and health endpoint returns `200`.
+Expected result: the server starts and its health endpoint returns `200`.
 
 Common mistake: assuming schema commands can run without server/database context.
 
@@ -374,7 +352,7 @@ Common mistake: assuming schema commands can run without server/database context
 | Install remote .NET client | NuGet (`Aouda.Client`) + `AoudaClient` | N/A | N/A | Implemented | Depends on server URL availability |
 | Install TS client package | N/A | npm `@aouda/client` + `createAoudaClient` | N/A | Implemented | Node 22+, browsers, React Native (**NativeClients, 0.4.0**; 0.3.0: Node 20+) |
 | Start local server | `aouda` tool command path from .NET ecosystem | via process execution | Server HTTP endpoints | Implemented | `aouda start` |
-| In-process test server package | `Aouda.Testing` (`AoudaTestServer`) | N/A | Test-hosted HTTP | Implemented | MIT tool package |
+| In-process test server package | `Aouda.Testing` (`AoudaTestServer`) | N/A | Test-hosted HTTP | Implemented | MIT tool package; on 0.20.1 it cannot be installed yet ([Testing](../getting-started/testing.md#2-installation)) |
 | Unified auto client mode selection | No stable public API in current snapshot | N/A | N/A | Missing | Reports mention prior work, symbols absent now |
 
 ### B) Missing API matrix
@@ -422,16 +400,15 @@ Expected result checks:
 ### Scenario 3: Auth-enabled local dev bootstrap for app workflows
 
 When to use:
-- You need development-time app-auth keys from startup.
+- You need application auth in development.
 
 Steps:
-1. Run: `aouda start`; create auth-enabled database via API (see auth/setup.md)
-2. Capture printed key guidance from startup output.
-3. Use keys in client auth options or HTTP headers.
+1. Run `aouda start --dev-admin` with `ASPNETCORE_ENVIRONMENT=Development`, and take the key from the line it prints.
+2. Create the auth database and the database it governs ([Authentication setup](../getting-started/auth.md)).
+3. Give the app's service a principal and a key; its users sign in.
 4. Execute signup/signin or protected route checks.
 
 Expected result checks:
-- Auth summary appears in console.
 - OIDC/auth routes for database are reachable.
 - Client operations succeed with proper auth credentials.
 
@@ -441,7 +418,7 @@ When to use:
 - You need in-process Aouda server lifecycle inside test runner.
 
 Steps:
-1. Add package: `Aouda.Testing`.
+1. Add package: `Aouda.Testing` (not installable on 0.20.1: [Testing](../getting-started/testing.md#2-installation)).
 2. Start `AoudaTestServer` in test fixture.
 3. Create SDK clients from fixture and execute integration assertions.
 4. Dispose fixture and verify temp data cleanup.
@@ -458,18 +435,17 @@ What to monitor first:
 - Artifact integrity:
   - Pack success, manifest correctness, dependency graph shape.
 - Runtime bootstrap health:
-  - `aouda dev` startup success and health endpoint response.
+  - `aouda start` startup success and health endpoint response.
 - License metadata consistency:
   - package metadata matches intended license posture.
 
 Recovery and restart expectations:
 
-- CLI dev ephemeral mode uses temp path and should clean up on stop.
-- Persistent dev mode retains data path across restarts.
+- A server keeps its data path across restarts.
 - Package build failures are deterministic and usually metadata/path related.
 
 Suggested tuning sequence:
-1. Validate runtime entry (`aouda dev`, embedded open).
+1. Validate runtime entry (`aouda start`, embedded open).
 2. Validate package metadata and payload.
 3. Validate consumer install and minimal query path.
 4. Then optimize package footprint and publish automation.
@@ -511,4 +487,3 @@ _Updated 2026-04-08 after P14/P16 completion._
   - User impact: users must choose explicit embedded or server client constructors.
 - Cloud billing/payment integration: deferred until commercial offering launches.
 - Windows installer / MSI packaging: Docker is the primary distribution mechanism.
-- `aouda backup create/list/restore` CLI subcommands: backup APIs exist but CLI wrappers not yet built.

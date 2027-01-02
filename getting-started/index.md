@@ -14,7 +14,7 @@ This is the comprehensive guide to using Aouda. It covers both deployment models
 
 ## Quick Start
 
-The fastest ways to get Aouda running:
+The quickest ways to get Aouda running:
 
 ### 1. CLI — instant, no Docker needed
 
@@ -22,25 +22,30 @@ The fastest ways to get Aouda running:
 # Install once
 dotnet tool install -g Aouda.Cli
 
-# Start server (no databases auto-created)
-# --data-dir: root directory for catalog, WAL, and database files (default if omitted: ./data relative to cwd)
-aouda start --port 5433 --data-dir ./aouda-data
+# Start a development server with a throwaway admin (no databases auto-created)
+# --data-path: root directory for catalog, WAL, and database files (default if omitted: ./data relative to cwd)
+ASPNETCORE_ENVIRONMENT=Development aouda start --port 5433 --data-path ./aouda-data --dev-admin
 ```
+
+`--dev-admin` prints one line, `AOUDA-DEV-ADMIN email=… password=… key=aouda_…`. The key is new at every start, and the flag is refused outside Development ([Development admin](../guides/development-admin.md)).
 
 `aouda start --help` lists the flags and starts nothing. AI agents that need a disposable probe: [Local CLI testing (agents)](../ai/local-cli-testing.md).
 
-Set `--data-dir` (or `-d` / `--data-path`, same setting) to a stable path so data survives restarts, matches production layout, and is easy to back up. Server starts at `http://localhost:5433`. Create databases explicitly through API or `aouda databases create`.
+Set `--data-path` to a stable path so data survives restarts, matches production layout, and is easy to back up. Server starts at `http://localhost:5433`. Create databases explicitly through API or `aouda databases create`.
+
+In a second terminal, give the CLI the server and the key, and create your first database:
 
 ```bash
-# Create your first database explicitly
+export AOUDA_SERVER=http://localhost:5433
+export AOUDA_TOKEN=<the key= value>
 aouda databases create --name myapp
 ```
 
-For a secured server, initialize the server admin after the server is running:
+A server you keep has an admin of its own. Start it without `--dev-admin`: until its first admin exists it is in setup mode, and answers `503 SETUP_REQUIRED` to everything but its health and setup calls. Then create the admin:
 
 ```bash
 printf '%s' "ChangeMeNow!" | aouda init \
-  --admin-email admin@derive.local \
+  --admin-email admin@example.com \
   --admin-password-stdin \
   --server http://localhost:5433 \
   --json
@@ -50,7 +55,7 @@ On Windows, `printf` is not a command in PowerShell or `cmd`. Pipe the password 
 
 ```powershell
 $env:ADMIN_PASSWORD | aouda init `
-  --admin-email admin@derive.local `
+  --admin-email admin@example.com `
   --admin-password-stdin `
   --server http://localhost:5433 `
   --json
@@ -77,7 +82,7 @@ Create whatever databases your application needs as explicit follow-up steps:
 aouda databases create --name auth --kind auth --server http://localhost:5433 --token <admin-token>
 aouda databases create --name user --auth-enabled --auth-database auth --server http://localhost:5433 --token <admin-token>
 aouda databases create --name analytics --server http://localhost:5433 --token <admin-token>
-aouda databases create --name cache --server http://localhost:5433 --token <admin-token>
+aouda databases create --name scratch --server http://localhost:5433 --token <admin-token>
 ```
 
 **Creating a database makes no key** (**BL-1464, 0.16.0**). A key belongs to a principal, and is shown once, in the answer that mints it: the
@@ -179,12 +184,12 @@ For the embedded / in-process path (no server): [Section 3](#3-embedded-mode--in
 
 ## 1. What is Aouda?
 
-Aouda is a **columnar database engine** for .NET with fine-grained control over what lives in memory. It stores data in column-oriented structures optimized for analytical queries, caching, and time-series workloads. You decide what stays in memory — from keeping everything in-memory for sub-millisecond latency, to storing terabytes on disk with only active partitions loaded, to any mix in between. Persistence uses a write-ahead log (WAL) to disk.
+Aouda is a **columnar database engine**. It runs embedded in a .NET process or as a standalone server, with .NET and TypeScript clients and an HTTP API. You declare for each table what should stay in memory; the rest is on disk and is read when a query needs it. Persistence uses a write-ahead log (WAL) to disk. What it is for, and who should not choose it: [Why Aouda](../why-aouda.md).
 
 Key characteristics:
 
-- **Columnar storage** — Data is stored column-by-column, not row-by-row. This makes analytical queries (filtering, aggregation, projection) significantly faster because the engine only reads the columns needed.
-- **Configurable memory residency** — You control what stays in memory. Hot data can live in uncompressed arrays (`int[]`, `double[]`, `string[]`) for sub-millisecond access. Cold data is encoded per 2,048-row vector — frame-of-reference and delta bit-packing, run-length, ALP for doubles, sorted dictionaries for strings (**ColumnarRead, 0.3.0**) and can remain on disk, loaded on demand. For large datasets like time-series or logs, only a small working set needs to be in memory.
+- **Columnar storage** — Data is stored column-by-column, not row-by-row. A query reads only the columns it names. What that gives, and where other engines are ahead, is measured on the [Benchmarks](../benchmarks.md) page.
+- **Configurable memory residency** — You control what stays in memory. Hot data can live in uncompressed arrays (`int[]`, `double[]`, `string[]`). Cold data is encoded per 2,048-row vector — frame-of-reference and delta bit-packing, run-length, ALP for doubles, sorted dictionaries for strings (**ColumnarRead, 0.3.0**) and can remain on disk, loaded on demand. For large datasets like time-series or logs, only a small working set needs to be in memory.
 - **Schema on first insert, when you turn it on** — In embedded mode (`AutoCreateSchema`, on by default) the first typed insert (a C# class) into a missing table creates it. A server does so only when `Aouda:Schema:InferenceMode` is `Inferred` or `Open`; it is `Off` by default, and an insert into a missing table is then `404 TABLE_NOT_FOUND`. Explicit schemas are always supported.
 - **Zero index management** — The engine maintains zone maps on every column's pages and, for primary-key lookups, sparse key indexes and page blooms. There is no index DDL: you never create, tune, or rebuild an index.
 - **Dual deployment** — Run it embedded in your process (like SQLite) or as a standalone server (like PostgreSQL).
@@ -256,7 +261,7 @@ Aouda runs as a **standalone HTTP server** built on ASP.NET Core. Clients connec
 - You want centralized database management with monitoring (Aouda Studio)
 - Production deployments with access control
 
-**Server authentication is available and recommended** for production. It controls which clients can connect and what they're allowed to do. See [Section 8](#8-server-authentication--securing-database-access).
+**Every request to a server needs a credential**, in development too: a key or a session of a principal, whose statements say what it may do. See [Section 8](#8-server-authentication--securing-database-access).
 
 ### Choosing Between Modes
 
@@ -265,11 +270,11 @@ Aouda runs as a **standalone HTTP server** built on ASP.NET Core. Clients connec
 | Network required | No | Yes |
 | Multiple clients | No (single process) | Yes |
 | Languages | .NET only | .NET, TypeScript, HTTP |
-| Authentication | Not needed | Available |
-| Replication | Yes | [Replication and failover](../guides/replication.md) |
+| Authentication | Not needed | Always on |
+| Replication | No | [Replication and failover](../guides/replication.md) |
 | Aouda Studio | No | Yes |
 | Setup complexity | Zero | Minimal |
-| Performance | Fastest (no serialization) | Fast (HTTP overhead) |
+| Between your code and the engine | A method call | HTTP and serialization |
 | Use case | In-process, tests, tools | Multi-user, production |
 
 ---
@@ -295,28 +300,26 @@ using static Aouda.Abstractions.Query.Ex;       // Col, Literal, Eq, Gte, And, �
 // Open an ephemeral database — data goes to a temp directory and is cleaned up on dispose
 await using IAoudaDatabase db = await AoudaEmbedded.OpenDatabaseAsync();
 
-// Insert data — an embedded database creates the table "orders" on first insert (AutoCreateSchema is on)
-await db.GetTable("orders").InsertAsync(new Dictionary<string, object?>
-{
-    ["id"] = 1,
-    ["customer"] = "Acme Corp",
-    ["total"] = 249.99,
-    ["created_at"] = DateTime.UtcNow
-});
+// Insert data — the first insert of a typed row creates its table, "Order"
+await db.GetTable<Order>().InsertAsync(new Order(1, "Acme Corp", 249.99, DateTime.UtcNow));
 
 // Query data: a read is a query spec
-var page = await db.QueryAsync(Query.From("orders")
-    .Where(Gte(Col("total"), Literal(100)))
-    .Select(Col("id"), Col("customer"), Col("total"))
+var page = await db.QueryAsync(Query.From("Order")
+    .Where(Gte(Col("Total"), Literal(100)))
+    .Select(Col("Id"), Col("Customer"), Col("Total"))
     .Limit(10)
     .Build());
 // page.Columns, page.Types, page.Data (one array per column), page.RowCount
 
 // The table handle reads a whole table, or its first rows with a Limit
-var first10 = await db.GetTable("orders").Select("id", "customer", "total").Limit(10).ToListAsync();
+var first10 = await db.GetTable("Order").Select("Id", "Customer", "Total").Limit(10).ToListAsync();
 
 // When db is disposed, the temp directory is deleted
+
+public sealed record Order(long Id, string Customer, double Total, DateTime CreatedAt);
 ```
+
+An insert of a dictionary does not create a table: into a missing one it throws `KeyNotFoundException`. Create the table from a type, or with `db.Schema.CreateTableAsync`.
 
 **A filter means the same rows embedded and remote**. `Aouda.Embedded` and `Aouda.Client` share one builder and one spec: the
 embedded database reads it with the server's own rules. A literal takes the type of its context (`100` on a `Double` column is `100.0`, an ISO text on
@@ -338,19 +341,16 @@ await using IAoudaDatabase db = await AoudaEmbedded.OpenDatabaseAsync(
         Durability = "strict",       // WAL written through before a write is visible (default: "strict")
     });
 
-await db.GetTable("users").InsertAsync(new Dictionary<string, object?>
-{
-    ["id"] = 1,
-    ["name"] = "Alice",
-    ["email"] = "alice@example.com"
-});
+await db.GetTable<User>().InsertAsync(new User(1, "Alice", "alice@example.com"));
 
 // Dispose and re-open — data is still there
+
+public sealed record User(long Id, string Name, string Email);
 ```
 
 ### Typed POCO Usage
 
-Instead of dictionaries, you can use C# classes. Aouda infers the schema from the type:
+A row can be a C# class or a record. Aouda infers the table's columns from the type:
 
 ```csharp
 using Aouda.Abstractions.Attributes;
@@ -527,7 +527,7 @@ Declare the key as above. On 0.20.1 a table that the embedded engine creates fro
 property, and an upsert into a table without a key inserts a second row and gives no error. An upsert also keeps the table's rows in
 memory, so use it for a bounded set of keys ([what it costs](../guides/named-queries.md)).
 
-**Integration tests that need Application Auth** (OIDC discovery, JWT validation, real signup/signin against the HTTP API) cannot use embedded mode alone, because Application Auth requires the Aouda HTTP server. For those tests, use the **`Aouda.Testing`** package to start an in-process server from `dotnet test` — see [Getting-Started-Testing.md](testing.md).
+**Integration tests that need Application Auth** (OIDC discovery, JWT validation, real signup/signin against the HTTP API) cannot use embedded mode alone, because Application Auth requires the Aouda HTTP server. The **`Aouda.Testing`** package starts an in-process server from `dotnet test`; on 0.20.1 it cannot be installed yet ([Testing](testing.md#2-installation) says what to use until it can).
 
 ---
 
@@ -539,14 +539,16 @@ memory, so use it for a bounded set of keys ([what it costs](../guides/named-que
 
 ```bash
 dotnet tool install -g Aouda.Cli
-aouda start --port 5433 --data-dir ./data
+ASPNETCORE_ENVIRONMENT=Development aouda start --port 5433 --data-path ./data --dev-admin
 ```
 
-This starts the server at `http://localhost:5433`. Databases are created explicitly after startup.
+This starts the server at `http://localhost:5433` and prints a throwaway admin's key. Databases are created explicitly after startup.
 
 Then create one or more databases via CLI or API (see [Creating Databases via API](#creating-databases-via-api)).
 
 ```bash
+export AOUDA_SERVER=http://localhost:5433
+export AOUDA_TOKEN=<the key= value>
 aouda databases create --name myapp
 ```
 
@@ -554,25 +556,25 @@ The `aouda` tool is the recommended local/developer command surface. It can star
 
 #### Common Server Startup Patterns
 
-**1. No Auth — prototyping and testing**
+**1. Development admin — prototyping and testing**
 
 ```bash
-aouda start --port 5433
+ASPNETCORE_ENVIRONMENT=Development aouda start --port 5433 --dev-admin
 ```
 
-No authentication is configured. All endpoints are open. Best for rapid prototyping and learning Aouda.
+The server prints a throwaway admin's key, and every request carries it. There is no mode without authentication: a server started with no admin and nothing declared answers `503 SETUP_REQUIRED` until it has one. See [Development admin](../guides/development-admin.md).
 
 **2. With Application Auth — building user-facing apps**
 
 ```bash
-aouda start --port 5433 --data-dir ./data
+aouda start --port 5433 --data-path ./data
 ```
 
-Then create an auth database and link your app database explicitly (see [Authentication Setup](auth.md)). For password reset and invite emails, configure an email provider on the server — `console` for local testing or SendGrid for production ([Email, SMS & Notifications](../auth/notifications.md)).
+Then create the first server admin (`aouda init`) and an auth database, and link your app database explicitly (see [Authentication Setup](auth.md)). For password reset and invite emails, configure an email provider on the server — `console` for local testing or SendGrid for production ([Email, SMS & Notifications](../auth/notifications.md)).
 
-**3. Server Auth only — securing multi-database access**
+**3. Server principals only — several services, no app users**
 
-For development environments that mirror production server auth (without app auth), bootstrap an admin and use server API keys. See [Section 8: Server Authentication](#8-server-authentication--securing-database-access).
+For development that mirrors production without application auth, create an admin and give each service a key of its own. See [Section 8: Server Authentication](#8-server-authentication--securing-database-access).
 
 > **Tip for AI Agents**: Use explicit startup + API flows (`aouda start`, `POST /api/databases`, auth setup endpoints). For managed or production instances, prefer the HTTP admin API over shelling out to the server executable. {{ site.data.positioning.mcp }}
 
@@ -715,13 +717,19 @@ dotnet add package Aouda.Client
 
 ```csharp
 using Aouda.Client;
+using Aouda.Client.Auth;
 using Aouda.Abstractions.Query;                 // Query, Agg, Source
 using static Aouda.Abstractions.Query.Ex;       // Col, Literal, Eq, Lt, …
 
-// Connect to the server and target a specific database
-var client = new AoudaClient("http://localhost:5433", "myapp");
+// Connect to the server and target a specific database, with a key
+var client = new AoudaClient(new AoudaClientOptions
+{
+    ServerUrl = "http://localhost:5433",
+    DatabaseName = "myapp",
+    Credential = AoudaCredential.Key(Environment.GetEnvironmentVariable("AOUDA_TOKEN")!),
+});
 
-// Insert data — the table must exist (create it with `aouda schema apply`), or set AutoCreateSchema = true on the client
+// Insert data — the table must exist: create it with `aouda schema apply`
 await client.GetTable("products").InsertAsync(new Dictionary<string, object?>
 {
     ["id"] = 1,
@@ -774,8 +782,9 @@ var client = new AoudaClient(new AoudaClientOptions
 {
     ServerUrl = "http://localhost:5433",
     DatabaseName = "myapp",
+    Credential = AoudaCredential.Key(key),
     Timeout = TimeSpan.FromSeconds(30),
-    AutoCreateSchema = true,       // Tables created on first insert
+    AutoCreateSchema = true,       // The first typed insert creates a missing table
     TreatMissingAsEmpty = true,    // Missing tables = empty, not error
     RetryPolicy = RetryPolicy.Default,
     CircuitBreakerPolicy = CircuitBreakerPolicy.Disabled,
@@ -810,6 +819,7 @@ import { createAoudaClient, fx } from "@aouda/client";
 const client = createAoudaClient({
   serverUrl: "http://localhost:5433",
   database: "myapp",
+  apiKey: process.env.AOUDA_TOKEN,
 });
 
 await client.connect();
@@ -841,11 +851,14 @@ console.log(results.rows);
 
 #### Typed TypeScript Client
 
-Generate TypeScript types from your database schema for type-safe queries:
+Describe the rows as types for type-safe queries. The server writes them from its schema:
 
 ```bash
-npx @aouda/client generate --server http://localhost:5433 --output ./types/schema.ts
+curl -s http://localhost:5433/api/databases/myapp/schema/typescript \
+  -H "Authorization: Bearer $AOUDA_TOKEN" > schema.ts
 ```
+
+or you write them:
 
 ```typescript
 import { createAoudaClient, SchemaLike } from "@aouda/client";
@@ -866,6 +879,7 @@ interface AppSchema extends SchemaLike {
 const client = createAoudaClient<AppSchema>({
   serverUrl: "http://localhost:5433",
   database: "myapp",
+  apiKey: process.env.AOUDA_TOKEN,
 });
 
 // client.query("products") returns QueryBuilder<Product> — fully typed
@@ -884,9 +898,10 @@ const schema = await client.tables.get("products");
 
 // Create table explicitly
 await client.tables.createTable({
+  database: "myapp",
   name: "orders",
   columns: [
-    { name: "id", type: "Int64", isPrimaryKey: true },
+    { name: "id", type: "Int64", primaryKeyOrder: 1 },
     { name: "product_id", type: "Int64" },
     { name: "quantity", type: "Int32" },
     { name: "total", type: "Decimal", precision: 18, scale: 2 },
@@ -919,7 +934,7 @@ These patterns work in both embedded and server modes. The API is the same — `
 ### Insert
 
 ```csharp
-// Dictionary insert
+// Dictionary insert: the table exists already
 await db.GetTable("orders").InsertAsync(new Dictionary<string, object?>
 {
     ["id"] = 1,
@@ -1013,19 +1028,20 @@ var client = new AoudaClient(new AoudaClientOptions
 });
 ```
 
-**Schema mismatch on insert:** Inserting a value of the wrong type (e.g., a string into an `Int64` column) returns a structured error with an HTTP 400 status and a `suggestion` field explaining what the engine expected:
+**Schema mismatch on insert:** Inserting a value of the wrong type (e.g., a string into an `Int64` column) is refused with HTTP 400, and the message names the row, the column and its type:
 
 ```json
 {
-  "error": "TYPE_MISMATCH",
-  "message": "Column 'id' expects Int64 but received String 'abc'",
-  "suggestion": "Cast the value to Int64 or check the schema with GET /api/databases/myapp/tables/orders"
+  "error": "Row 0: primary-key column 'id' (Int64) cannot accept this value. Cannot convert 'abc' to Int64. (Parameter 'value') (Parameter 'rows')",
+  "code": "INVALID_REQUEST",
+  "details": null,
+  "requestId": null
 }
 ```
 
-**Insert without AutoCreateSchema (server mode):** If `AutoCreateSchema` is `false` (the default in `AoudaClientOptions`) and the table does not exist, inserting throws `AoudaNotFoundException`. Either create the table explicitly first, or set `AutoCreateSchema = true`.
+**Insert without AutoCreateSchema (server mode):** If `AutoCreateSchema` is `false` (the default in `AoudaClientOptions`) and the table does not exist, inserting throws `AoudaNotFoundException`. Create the table first, or set `AutoCreateSchema = true` and insert a typed row: a dictionary insert creates no table.
 
-**Missing auth token:** If server auth is enabled and no token is provided, the server returns HTTP 401 with `AUTH_CREDENTIAL_MISSING`. See [Section 8](#8-server-authentication--securing-database-access) for the full error code table.
+**Missing credential:** A request with no key and no session is HTTP 401 with `AUTH_CREDENTIAL_MISSING`. See [Section 8](#8-server-authentication--securing-database-access) for the full error code table.
 
 ### Between, In and Null (Embedded and Server)
 
@@ -1210,21 +1226,7 @@ In TypeScript the same query is `client.query("orders").groupBy(fx.col("customer
 
 ### Schema-on-Write (Automatic)
 
-When `AutoCreateSchema` is enabled (default in embedded mode), inserting into a non-existent table creates it. Column types are inferred from the values:
-
-```csharp
-// First insert creates the table with inferred schema
-await db.GetTable("events").InsertAsync(new Dictionary<string, object?>
-{
-    ["id"] = 1L,                           // → Int64
-    ["name"] = "page_view",                // → String
-    ["timestamp"] = DateTime.UtcNow,       // → Timestamp
-    ["duration_ms"] = 123.45,              // → Double
-    ["is_bot"] = false                     // → Boolean
-});
-```
-
-When using typed POCOs, schema is inferred from the class properties. **Auto-increment must be declared explicitly** using `[AutoIncrement]` — plain integer properties are not auto-assigned by the server:
+When `AutoCreateSchema` is enabled (the default in embedded mode), the first insert of a **typed row** into a missing table creates it, with the columns of the class. A dictionary insert does not create a table, whatever the option says. **Auto-increment must be declared explicitly** using `[AutoIncrement]` — plain integer properties are not auto-assigned by the server:
 
 ```csharp
 using Aouda.Abstractions.Attributes;
@@ -1239,8 +1241,8 @@ public class Event
     public bool IsBot { get; set; }
 }
 
-await db.GetTable<Event>().InsertAsync(new Event { ... });
-// Table "Event" created; Id is populated by the server after insert
+await db.GetTable<Event>().InsertAsync(new Event { Name = "page_view", Timestamp = DateTime.UtcNow });
+// Table "Event" created; the engine assigns Id
 ```
 
 > **Why explicit attributes?**
@@ -1441,20 +1443,27 @@ Aouda supports a declarative schema file that serves as the source of truth. Def
 {
   "tables": {
     "orders": {
-      "columns": [
-        { "name": "order_id", "type": "Int64", "isPrimaryKey": true, "autoIncrement": true },
-        { "name": "tenant_id", "type": "String", "isPartitionKey": true },
-        { "name": "amount", "type": "Decimal", "precision": 18, "scale": 2 },
-        { "name": "created_at", "type": "Timestamp" }
-      ]
+      "partitionKey": [{ "column": "tenant_id" }],
+      "columns": {
+        "order_id": { "type": "Int64", "primaryKey": 1, "autoIncrement": true },
+        "tenant_id": { "type": "String" },
+        "amount": { "type": "Decimal", "precision": 18, "scale": 2 },
+        "created_at": { "type": "Timestamp" }
+      }
     }
   }
 }
 ```
 
+```bash
+aouda schema apply --file aouda.schema.json --database myapp
+```
+
+See [Schema management](../guides/schema-management.md).
+
 ### Adding Columns
 
-Adding a column to an existing table does not backfill existing rows. Existing rows return the column's default value (null or type default) at query time:
+Adding a column to an existing table does not backfill existing rows. Existing rows return the column's default value (null or type default) at query time. A table that a schema file declares is changed in the file: this call is then `409 SCHEMA_EVOLUTION_FORBIDDEN` ([Schema evolution](../guides/schema.md#schema-evolution)).
 
 ```typescript
 await client.tables.addColumn("orders", {
@@ -1467,7 +1476,7 @@ await client.tables.addColumn("orders", {
 
 ## 7. Choosing Your Auth Configuration
 
-Aouda is flexible — it supports everything from zero-auth development to full production security with server auth and application auth. This section helps you choose the right configuration for your use case.
+An embedded database has no authentication. A server always has it: what you choose is who holds a credential (you, your services, your application's users). This section helps you choose.
 
 ### The Auth Decision Flowchart
 
@@ -1476,8 +1485,8 @@ Is the database embedded in your process?
   YES → No auth needed. Your code is the only accessor.
 
 Is this for local development or prototyping?
-  YES → Use `aouda start --port 5433` (no auth)
-        Then create databases explicitly via API/CLI
+  YES → Use `aouda start --port 5433 --dev-admin` (Development only)
+        It prints a key. Create databases with it via API/CLI
 
 Do end users of YOUR APPLICATION need accounts?
   (signup, signin, user profiles, per-user data isolation)
@@ -1486,29 +1495,28 @@ Do end users of YOUR APPLICATION need accounts?
 
 Do you need to control which SERVICES/DEVELOPERS access the server?
   (database-scoped permissions, CI/CD service accounts)
-  YES → Enable Server Authentication
+  YES → Give each one a principal and a key of its own
         See: Section 8 below
 
-Is this a cache or low-sensitivity internal database?
-  YES → Consider running without auth (network security only)
+Is this an internal database that only operators and services use?
+  YES → It needs no auth database: the server's principals govern it
         See: Section 9 below
 ```
 
 ### Deployment Scenarios at a Glance
 
-| Scenario | Server Auth | App Auth | Setup |
-|----------|:-----------:|:--------:|-------|
-| **Embedded** (in-process, tests, tools) | — | — | `AoudaEmbedded.OpenDatabaseAsync()` |
-| **Server (prototyping, no auth)** | — | — | `aouda start --port 5433` |
-| **Server with app auth** (testing auth flows) | — | Yes | `aouda start --port 5433` + create/link auth DB |
-| **Production cache** (low sensitivity) | Optional | — | Create DB without `auth.enabled` |
-| **Production with server auth** (internal services) | Yes | — | Bootstrap admin, create API keys |
-| **Production full-stack** (user-facing app) | Yes | Yes | Bootstrap admin + create DB with `auth.enabled` |
-| **AI agent** (zero-friction) | — | Optional | `aouda start` + create DB via API |
+| Scenario | Who holds a credential | App Auth | Setup |
+|----------|-----------|:--------:|-------|
+| **Embedded** (in-process, tests, tools) | Nobody: your process owns it | — | `AoudaEmbedded.OpenDatabaseAsync()` |
+| **Prototyping on a server** | The development admin | — | `aouda start --port 5433 --dev-admin` |
+| **Testing auth flows** | The development admin, and test users | Yes | The same, then create and link an auth database |
+| **Production, internal services** | An operator, and a principal for each service | — | Declare or create the operator, then the services' keys |
+| **Production, user-facing app** | An operator, and the app's users | Yes | Declare or create the operator, then a database with `auth.enabled` |
+| **AI agent** | The development admin's key | Optional | `aouda start --dev-admin`, then the CLI or the API |
 
 ### Aouda's Two Auth Systems
 
-Aouda has **two independent auth systems** that serve different purposes:
+Aouda keeps two kinds of principal apart: the server's own, and your application's:
 
 | | Server Authentication | Application Auth Service |
 |---|---|---|
@@ -1517,9 +1525,9 @@ Aouda has **two independent auth systems** that serve different purposes:
 | **Users** | DBAs, developers, CI/CD, backend services | Your app's customers and employees |
 | **Routes** | `/api/auth/...` | `/api/databases/{db}/auth/...` |
 | **Database** | `_serverauth` | `_auth` (or custom) |
-| **Use independently?** | Yes | Yes |
+| **When** | Always | When your app has users |
 
-They can be used independently, together, or not at all. A database can have server auth only, app auth only, both, or neither.
+A database linked to an auth database is governed by that one; every other database is governed by `_serverauth`.
 
 For complete Application Auth documentation, see [Getting-Started-Auth.md](auth.md).
 
@@ -1543,20 +1551,14 @@ Aouda Server Instance
 │
 ├── Database: "myapp"      ← a statement's resource names it: myapp/table/*
 ├── Database: "analytics"  ← another statement
-└── Database: "cache"      ← governed by _serverauth too (linked to no auth database)
+└── Database: "scratch"    ← governed by _serverauth too (linked to no auth database)
 ```
 
 A principal whose statements name "myapp" **cannot** access "analytics" unless a statement names that too. Its credential is an `aouda_` key or a session, and never widens what the statements say.
 
-### When Do You Need Server Authentication?
+### When Do You Need It?
 
-| Scenario | Server Auth Needed? |
-|----------|-------------------|
-| **Embedded mode** (in-process database) | **No** — your process owns the database |
-| **Local development server** (single developer) | **Optional** — convenient to skip during development |
-| **Server with multiple users/services** | **Yes** — control who can access what |
-| **Production deployment** | **Yes** — always secure production servers |
-| **Cache database** (low-sensitivity data) | **Optional** — you can create databases without auth |
+An embedded database has none: your process owns it. A server always has it, and it cannot be turned off. For local development, `--dev-admin` prints a key so that there is nothing to set up.
 
 ### How Server Authentication Works
 
@@ -1882,14 +1884,14 @@ The list, including `remedy`, is [whoami and remedy](../auth/whoami.md). `AUTH_T
 
 ## 9. Databases Without an Auth Database
 
-A database may be linked to no auth database: a cache, a scratch database, low-sensitivity data. It is not an open database. **`_serverauth`
+A database may be linked to no auth database: market data, a scratch database, data only your services read. It is not an open database. **`_serverauth`
 governs it** (**BL-1464, 0.16.0**):
 
 ```bash
 curl -X POST http://localhost:5433/api/databases \
   -H "Authorization: Bearer $AOUDA_SERVER_KEY" \
   -H "Content-Type: application/json" \
-  -d '{ "name": "cache" }'
+  -d '{ "name": "scratch" }'
 ```
 
 ```csharp
@@ -1899,8 +1901,8 @@ using Aouda.Client.Auth;
 var client = new AoudaClient(new AoudaClientOptions
 {
     ServerUrl = "http://localhost:5433",
-    DatabaseName = "cache",
-    Credential = AoudaCredential.Key(key), // a _serverauth principal with statements on cache
+    DatabaseName = "scratch",
+    Credential = AoudaCredential.Key(key), // a _serverauth principal with statements on scratch
 });
 
 await client.GetTable("fx_quotes").InsertAsync(new Dictionary<string, object?>
@@ -1914,20 +1916,20 @@ await client.GetTable("fx_quotes").InsertAsync(new Dictionary<string, object?>
 ```typescript
 const client = createAoudaClient({
   serverUrl: "http://localhost:5433",
-  database: "cache",
-  apiKey: key, // a _serverauth principal with statements on cache
+  database: "scratch",
+  apiKey: key, // a _serverauth principal with statements on scratch
 });
 ```
 
 **Who may reach it.** A `_serverauth` principal whose statements name it, on the admin listener: reads and writes by `read` / `write` / `delete`
-on `cache/table/<table>`, DDL and quarantine by `manage`. No credential is `401 AUTH_CREDENTIAL_MISSING` there. On the **data-plane** listener a
+on `scratch/table/<table>`, DDL and quarantine by `manage`. No credential is `401 AUTH_CREDENTIAL_MISSING` there. On the **data-plane** listener a
 request with no credential is `_serverauth/anonymous`, which holds nothing until a statement is given to it. A principal of an application's
 auth database gets `403 AUTH_WRONG_AUTH_DATABASE`. In 0.15 and earlier such a database was open before setup, and stayed open on the
 data-plane listener.
 
 **When it fits:**
 - Local development and prototyping (`aouda start --dev-admin` prints a key that reaches every database)
-- Internal caches (volatile, low-sensitivity data) used by a few services
+- Internal data used by a few services
 - Data only operators and their jobs read
 
 **When to link an auth database:**
@@ -1945,19 +1947,22 @@ A single Aouda server can host many databases. Each database is independent — 
 ```bash
 # Create databases for different purposes
 curl -X POST http://localhost:5433/api/databases \
+  -H "Authorization: Bearer $AOUDA_SERVER_KEY" \
   -H "Content-Type: application/json" \
   -d '{ "name": "app_production", "durability": "strict" }'
 
 curl -X POST http://localhost:5433/api/databases \
+  -H "Authorization: Bearer $AOUDA_SERVER_KEY" \
   -H "Content-Type: application/json" \
   -d '{ "name": "app_staging", "durability": "strict" }'
 
 curl -X POST http://localhost:5433/api/databases \
+  -H "Authorization: Bearer $AOUDA_SERVER_KEY" \
   -H "Content-Type: application/json" \
-  -d '{ "name": "cache", "durability": "unlogged" }'
+  -d '{ "name": "scratch", "durability": "unlogged" }'
 
 # List all databases
-curl http://localhost:5433/api/databases
+curl -H "Authorization: Bearer $AOUDA_SERVER_KEY" http://localhost:5433/api/databases
 ```
 
 Or declare them in an optional `appsettings.json` for local dev (API-created databases are the usual path in production):
@@ -1969,7 +1974,7 @@ Or declare them in an optional `appsettings.json` for local dev (API-created dat
     "Databases": {
       "production": { "Durability": "strict" },
       "staging": { "Durability": "strict" },
-      "cache": { "Durability": "unlogged" }
+      "scratch": { "Durability": "unlogged" }
     }
   }
 }
@@ -1988,7 +1993,7 @@ Databases are stored in separate directories under the data path:
 │   │   └── wal/
 │   ├── staging/
 │   │   └── ...
-│   └── cache/
+│   └── scratch/
 │       └── ...
 ├── _serverauth/
 │   └── ...
@@ -2002,23 +2007,26 @@ Databases are stored in separate directories under the data path:
 
 ### Temperature Policies
 
-Each table can have a different storage temperature policy:
+Each table can have a different storage temperature policy. It is part of the table's `policy` in `aouda.schema.json`:
 
-```csharp
-// Keep everything in raw memory — fastest queries
-new TableOptions { StorageTemperaturePolicy = StorageTemperaturePolicy.HotOnly }
-
-// Compress as soon as possible — minimum memory
-new TableOptions { StorageTemperaturePolicy = StorageTemperaturePolicy.ColdPreferred }
-
-// Let the engine decide based on age and memory pressure
-new TableOptions
+```json
 {
-    StorageTemperaturePolicy = StorageTemperaturePolicy.Auto,
-    TimeColumn = "timestamp",
-    HotRetention = TimeSpan.FromHours(24)  // Keep last 24h hot
+  "tables": {
+    "orders": {
+      "columns": { "id": { "type": "Int64", "primaryKey": 1 } },
+      "policy": { "storageTemperature": "Auto" }
+    }
+  }
 }
 ```
+
+| `storageTemperature` | What it asks for |
+|---|---|
+| `Auto` (the default) | New data starts hot; maintenance promotes and demotes it |
+| `HotOnly` | Every flushed segment stays in memory |
+| `ColdPreferred` | Sealed segments are compressed eagerly |
+
+There is no time-based setting here: to keep only recent rows, declare [retention](../guides/retention.md), which deletes the others.
 
 ### Memory Budget
 
@@ -2040,12 +2048,17 @@ When `MaxHotBytes` and `MaxPageCacheBytes` are 0, the engine derives them from t
 
 ### Per-Table Memory
 
-```csharp
-new TableOptions
+A limit on the memory a table's hot data may take, 1 GiB here. The body of `PUT /api/databases/myapp/tables/orders/policy`:
+
+```json
 {
-    HotByteBudget = 1073741824,  // 1 GB max hot memory for this table
+  "database": "myapp",
+  "storageTemperature": "Auto",
+  "residency": { "hot": { "ceiling": 1073741824 } }
 }
 ```
+
+See [Hot and cold](../guides/hot-cold.md) and [Residency per tier](../reference/http-api/tables.md#residency-per-tier).
 
 ---
 
@@ -2092,7 +2105,7 @@ await client.branches.delete("feature-x");
 - **[.NET Client](../clients/dotnet.md)** — `Aouda.Client`: connecting, queries, inserts, column batches, bulk load, retries and errors.
 - **[Testing with Aouda.Testing](testing.md)** — In-process integration tests, including Application Auth, xUnit/NUnit/MSTest fixtures, and CI-friendly `dotnet test` workflows.
 - **[HTTP API](../reference/http-api.md)** — Wire contract, including authentication headers and error codes.
-- **[Aouda Studio](https://github.com/aouda/aouda-studio)** — Web management console.
+- **[Aouda Studio](../guides/studio.md)** — Web management console.
 
 ---
 
