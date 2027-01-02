@@ -59,6 +59,7 @@ If none of that rules it out, read on.
 Much of what is below exists in other products, and some of it is better there. The difference is that in Aouda's server it is one engine:
 it keeps the stored results in step with their tables, checks the row rules on both and on their live changes, and does it under one
 memory ceiling. Where two products are joined, the code that keeps one in step with the other is yours to write and to get right.
+One product that we read, SpacetimeDB, is also a single engine of this kind; what differs from it stands [under the table](#nearest).
 The row rules are yours to write in Aouda too, and twice: a stored result has rules of its own, and
 [does not take over those of its table](guides/materialized.md#232-who-may-read-a-result-its-own-statements).
 
@@ -66,8 +67,19 @@ The row rules are yours to write in Aouda too, and twice: a stored result has ru
 |---|---|
 {% for x in w.combination %}| **{{ x.part }}** ([here](#{{ x.claim }})) | {% for n in x.nearest %}{% assign g = cmp.groups | where: "id", n.group | first %}{% assign r = g.rows | where: "label", n.row | first %}{% assign cell = r.cells[n.product] %}**{{ cmp.products[n.product].name }}:** {{ cell.text }} {% if cell.not_found %}Not found: {{ cell.not_found }}. [Searched]({{ cell.url }}){% else %}[Source]({{ cell.url }}){% endif %}{% unless forloop.last %}<br>{% endunless %}{% endfor %} |
 {% endfor %}
-We read the documentation of the {{ cmp.products | size }} products on the [comparison page](compare.md) on {{ cmp.read }}, and **found none that describes all four
-parts in one product**. That is a reading, not a test of them, and a product can do more than its pages say.
+We read the documentation of the {{ cmp.products | size }} products on the [comparison page](compare.md) on {{ cmp.read }}. **The nearest is
+[SpacetimeDB](compare.md#firebase-convex-and-spacetimedb).** It describes live views that follow every change, other rows for each caller, deletes sent like
+inserts, and a memory limit that moves data to disk or refuses by name. Two things differ:
+{: #nearest }
+
+- **The rule is code.** What a caller may see of a view is decided by the function that you write for it. The row rules that one declares there are for
+  tables, and its documentation calls them experimental.
+- **The memory limit is their cloud's.** It is documented for each database there, and covers the data that the database holds in memory. We found none for a
+  server that you host.
+
+If neither matters to you, SpacetimeDB has all four parts. It also has what Aouda does not: a write that changes several tables together, and a live
+view that reads several. None of the other products describes all four, in code or as rules. That is a reading, not a test of them, and a product can
+do more than its pages say.
 
 Aouda's own parts have conditions too. A stored result reads one table, and after a bulk load it catches up in the background. A rule on a
 result can only use a column that the result has: totals for each tenant can be divided between the tenants, one total of them all cannot. A

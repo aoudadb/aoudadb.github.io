@@ -9,23 +9,27 @@ combination:
   - part: "A stored result that follows every insert, update and delete of its table"
     claim: live-results
     nearest:
+      - { group: firebase-convex-and-spacetimedb, row: "Live totals", product: spacetimedb }
       - { group: materialize-and-risingwave, row: "What can be kept current", product: materialize }
       - { group: materialize-and-risingwave, row: "What can be kept current", product: risingwave }
       - { group: analytics-engines, row: "A stored result after an update or a delete", product: clickhouse }
   - part: "Row rules that the database applies to that stored result"
     claim: live-results
     nearest:
+      - { group: firebase-convex-and-spacetimedb, row: "Who may read", product: spacetimedb }
       - { group: supabase, row: "Stored results", product: supabase }
       - { group: materialize-and-risingwave, row: "Who may read which row", product: risingwave }
       - { group: materialize-and-risingwave, row: "Who may read which row", product: materialize }
   - part: "The same kind of rules on the live changes, deletes included"
     claim: live-results
     nearest:
+      - { group: firebase-convex-and-spacetimedb, row: "Live queries", product: spacetimedb }
       - { group: supabase, row: "Live changes under those rules", product: supabase }
-      - { group: firebase-and-convex, row: "Who may read", product: convex }
+      - { group: firebase-convex-and-spacetimedb, row: "Who may read", product: convex }
   - part: "One memory ceiling for the server, under which work spills to disk or is refused by name"
     claim: memory-control
     nearest:
+      - { group: firebase-convex-and-spacetimedb, row: "When memory is short", product: spacetimedb }
       - { group: analytics-engines, row: "Memory limits", product: duckdb }
       - { group: analytics-engines, row: "Memory limits", product: clickhouse }
       - { group: postgres-and-redis, row: "When memory is short", product: postgresql }

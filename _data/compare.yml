@@ -36,6 +36,18 @@ products:
     name: Convex
     version: "hosted service and self-hosted"
     sources: ["https://docs.convex.dev/"]
+  spacetimedb:
+    name: SpacetimeDB
+    version: "documentation 2.0"
+    sources: ["https://spacetimedb.com/docs/"]
+  neon:
+    name: Neon Realtime
+    version: "hosted beta"
+    sources: ["https://neon.com/"]
+  zero:
+    name: Zero
+    version: "1.14"
+    sources: ["https://zero.rocicorp.dev/docs/"]
   materialize:
     name: Materialize
     version: "current documentation"
@@ -137,6 +149,10 @@ choose_something_else:
         text: "each mutation is a serializable transaction"
         url: https://docs.convex.dev/database/advanced/occ
         quote: "provides true serializability"
+      - product: spacetimedb
+        text: "each reducer, a function that writes, is one transaction"
+        url: https://spacetimedb.com/docs/databases/transactions-atomicity
+        quote: "each reducer invocation is a transaction"
   - id: live-joins
     when: "The live result has to join tables"
     why: "A maintained result in Aouda reads one table. A query can join; a result that is kept current cannot."
@@ -150,6 +166,14 @@ choose_something_else:
         text: "maintains joins over streams and tables"
         url: https://docs.risingwave.com/processing/sql/joins
         quote: "RisingWave supports these regular join types"
+      - product: neon
+        text: "keeps a PostgreSQL query live, joins included (beta, hosted)"
+        url: https://neon.com/blog/neon-now-has-realtime
+        quote: "any deterministic query against that database can be live, joins and aggregates included"
+      - product: spacetimedb
+        text: "keeps a view live that your code computes from several tables"
+        url: https://spacetimedb.com/docs/functions/views
+        quote: "joining multiple tables before sending results to clients"
   - id: offline
     when: "A phone or browser must keep working offline"
     why: "Aouda's clients talk to a server. They have no offline store: a new read or a write needs the connection."
@@ -222,7 +246,7 @@ groups:
   - id: supabase
     title: "Supabase"
     products: [supabase]
-    intro: "The nearest in purpose: a database a browser can read under row rules, with realtime and authentication."
+    intro: "Close in purpose: a database a browser can read under row rules, with realtime and authentication."
     rows:
       - label: "Row rules"
         claim: live-results
@@ -266,10 +290,53 @@ groups:
     choose_them: "you want Postgres, or a platform that someone else runs."
     choose_aouda: "you host it yourself, the screens are live totals and lists over changing tables, and you would rather not refresh those totals, or write the triggers that send the changes."
 
-  - id: firebase-and-convex
-    title: "Firebase and Convex"
-    products: [firestore, convex]
-    intro: "Backends built around live queries. The Firebase column is about Cloud Firestore."
+  - id: neon-realtime-and-zero
+    title: "Neon Realtime and Zero"
+    products: [neon, zero]
+    intro: "Live queries over PostgreSQL. Both keep richer queries live than Aouda does, over a database that you may already have."
+    rows:
+      - label: "What can be live"
+        claim: live-results
+        aouda: { text: "One table, or one maintained result: filters, aggregates, a pick per key and top-N, over one table.", url: "/guides/materialized/" }
+        cells:
+          neon: { text: "Any SQL query that only reads and is deterministic: joins, aggregates, groups and window functions included.", url: "https://neon.com/blog/neon-now-has-realtime", quote: "You can use joins, aggregates, group by, distinct, window functions, subqueries" }
+          zero: { text: "Queries in its own language: filters, related tables, and counts, sums and groups that the server computes and keeps up to date.", url: "https://zero.rocicorp.dev/docs/zql", quote: "Zero computes aggregates on the server and syncs only the result", also: [{ url: "https://zero.rocicorp.dev/docs/zql", quote: "The value stays up to date as rows change" }, { url: "https://zero.rocicorp.dev/docs/zql", quote: "groupBy() computes an aggregate for each group of rows" }] }
+      - label: "Who may read which row"
+        claim: live-results
+        aouda: { text: "A condition declared for the table or the result, and applied by the server.", url: "/auth/authorization/#row-conditions" }
+        cells:
+          neon: { text: "Your backend puts the rule in the query and seals it, so that the client cannot change it. A table with row-level security is refused for now; they aim to support it before the beta ends.", url: "https://neon.com/docs/realtime/guides/queries", quote: "A live query on a table with RLS is rejected", also: [{ url: "https://neon.com/docs/realtime/guides/queries", quote: "The client can subscribe to a sealed query, but it can't read or change it" }, { url: "https://neon.com/docs/realtime/guides/queries", quote: "seals a query that only matches the rows that the user is allowed to see" }, { url: "https://neon.com/docs/realtime/guides/queries", quote: "we aim to implement support before GA" }] }
+          zero: { text: "Your server adds the filters to each query. They have no permission system in the database's sense, and say that they need none.", url: "https://zero.rocicorp.dev/docs/auth", quote: "Zero does not have (or need) a first-class permission system like RLS", also: [{ url: "https://zero.rocicorp.dev/docs/auth", quote: "Read permissions in Zero are filter-based" }] }
+      - label: "Clients"
+        aouda: { text: ".NET and TypeScript, and an HTTP and WebSocket API.", url: "/clients/" }
+        cells:
+          neon: { text: "A TypeScript SDK. The protocol under it is not to be used directly yet.", url: "https://neon.com/docs/realtime/how-it-works", quote: "The TypeScript SDK allows you to use the Live SQL API", also: [{ url: "https://neon.com/docs/realtime/how-it-works", quote: "don't develop directly against it yet" }] }
+          zero: { text: "TypeScript only. Reads answer from a local copy first.", url: "https://zero.rocicorp.dev/docs/when-to-use", quote: "only supports TypeScript clients", also: [{ url: "https://zero.rocicorp.dev/docs/queries", quote: "Any matching data is returned immediately and the user sees instant results" }] }
+      - label: "What you run"
+        aouda: { text: "One server. A browser may read it without a backend of yours.", url: "/guides/direct-client-access/" }
+        cells:
+          neon: { text: "Your backend, which seals the queries. The database and the live queries are their hosted service, in four regions.", url: "https://neon.com/blog/neon-now-has-realtime", quote: "Available in us-east-1, us-east-2, eu-central-1, and ap-southeast-1", also: [{ url: "https://neon.com/docs/realtime/overview", quote: "Realtime is available only on Neon for now" }] }
+          zero: { text: "PostgreSQL, their server beside it, and an API server of yours; or their cloud for their part.", url: "https://zero.rocicorp.dev/docs/self-host", quote: "deploy zero-cache, a Postgres database, your frontend, and an API server for your queries and mutators", also: [{ url: "https://zero.rocicorp.dev/docs/cloud-zero", quote: "fully managed by the Zero team" }] }
+      - label: "How settled it is"
+        aouda: { text: "Before 1.0, in early access.", url: "/about/" }
+        cells:
+          neon: { text: "In public beta.", url: "https://neon.com/blog/neon-now-has-realtime", quote: "Neon Realtime is live in public beta" }
+          zero: { text: "Generally available since March 2026. Apache 2.0.", url: "https://zero.rocicorp.dev/docs/status", quote: "As of March 2026, Zero is generally available", also: [{ url: "https://zero.rocicorp.dev/docs/open-source", quote: "the Zero client and server are Apache-2 licensed" }] }
+    better:
+      text: "Both work with PostgreSQL, so you keep its SQL and its transactions for your writes. Both keep queries live that read several tables, and show a user's own write on the screen before the server has confirmed it."
+      sources:
+        - { product: neon, text: "joins in a live query", url: "https://neon.com/blog/neon-now-has-realtime", quote: "You can use joins, aggregates, group by, distinct, window functions, subqueries" }
+        - { product: neon, text: "writes on the screen", url: "https://neon.com/blog/neon-now-has-realtime", quote: "Writes show on screen immediately and are confirmed when the database commits them" }
+        - { product: zero, text: "writes on the screen", url: "https://zero.rocicorp.dev/docs/mutators", quote: "Any changes are immediately applied to open queries and the user sees the changes" }
+        - { product: zero, text: "related tables", url: "https://zero.rocicorp.dev/docs/zql", quote: "Aggregates also work on relationships" }
+        - { product: zero, text: "an existing PostgreSQL", url: "https://zero.rocicorp.dev/docs/when-to-use", quote: "Zero works with PostgreSQL, and uses your existing schema" }
+    choose_them: "the data is in PostgreSQL or should be, the application is in TypeScript, and your backend is the right place for the access rules."
+    choose_aouda: "you would rather declare the rules than write them into each query, you host everything yourself, and one table for each live result is enough."
+
+  - id: firebase-convex-and-spacetimedb
+    title: "Firebase, Convex and SpacetimeDB"
+    products: [firestore, convex, spacetimedb]
+    intro: "Backends built around live queries. The Firebase column is about Cloud Firestore. Of all the products on this page, SpacetimeDB is the nearest to Aouda: live views that can differ for each caller, and a memory limit with a named error on its cloud. [Why Aouda](/why-aouda/#different) says what is different."
     rows:
       - label: "Who may read"
         claim: live-results
@@ -277,43 +344,60 @@ groups:
         cells:
           firestore: { text: "Security rules allow or refuse a whole query. They do not filter it.", url: "https://firebase.google.com/docs/firestore/security/rules-query", quote: "security rules are not filters" }
           convex: { text: "Your server functions decide, in code.", url: "https://docs.convex.dev/auth/overview", quote: "any authorization rules you can define in code" }
+          spacetimedb: { text: "The code of a view decides: it knows its caller and can return other rows to each. Rules declared in SQL exist for public tables and apply to subscriptions; they are experimental, and the page advises views instead.", url: "https://spacetimedb.com/docs/tables/access-permissions", quote: "return only the rows that belong to the caller", also: [{ url: "https://spacetimedb.com/docs/how-to/rls", quote: "These access rules are expressed in SQL and evaluated automatically for queries and subscriptions" }, { url: "https://spacetimedb.com/docs/how-to/rls", quote: "Row Level Security is an experimental, unstable feature" }] }
       - label: "Live queries"
         claim: live-results
         aouda: { text: "One table or one maintained result per subscription: no join, group or distinct in the subscription itself.", url: "/guides/browser-tier-read-limits/#subscription-restrictions-live" }
         cells:
           firestore: { text: "Listeners on a document or a query. The Enterprise edition's Pipeline operations can join, but realtime belongs to its Core operations.", url: "https://firebase.google.com/docs/firestore/query-data/listen", quote: "listen to the results of a query", also: [{ url: "https://firebase.google.com/docs/firestore/enterprise/pipelines-overview", quote: "Perform server-side joins across collections and subcollections" }, { url: "https://firebase.google.com/docs/firestore/enterprise/pipelines-overview", quote: "To utilize Realtime and Offline, developers can use the Firestore Core operations" }] }
           convex: { text: "Every query function is live. A join is code inside the function.", url: "https://docs.convex.dev/realtime", quote: "Convex is automatically realtime!" }
+          spacetimedb: { text: "Tables, views, and SQL queries that send one table's rows and may join a second. A view may read several tables. Inserted and deleted rows are both sent.", url: "https://spacetimedb.com/docs/functions/views", quote: "views automatically update when their underlying tables change", also: [{ url: "https://spacetimedb.com/docs/reference/sql", quote: "Subscriptions do not support joins of more than two tables" }, { url: "https://spacetimedb.com/docs/clients/subscriptions/semantics", quote: "an unordered set of inserted and deleted rows" }] }
       - label: "Live totals"
         claim: live-results
         aouda: { text: "Subscribe to a maintained aggregate.", url: "/guides/materialized/" }
         cells:
           firestore: { text: "Count, sum and average exist, but not in a listener.", url: "https://firebase.google.com/docs/firestore/query-data/aggregation-queries", quote: "You can't use aggregation queries with real-time listeners and offline queries" }
           convex: { text: "Written in JavaScript inside the query, within a limit on the documents one function may scan; or kept by their Aggregate component, which every write to the table must update.", url: "https://docs.convex.dev/database/reading-data/", quote: "there is no specific query language for complex logic like a join, an aggregation, or a group by", also: [{ url: "https://docs.convex.dev/production/state/limits", quote: "Documents scanned 32,000" }, { url: "https://docs.convex.dev/recipes/what-to-use-when", quote: "stay correct unless every write to the source table updates it too" }] }
+          spacetimedb: { text: "A view computes them in your code, from rows that it finds through an index, and runs again whole when one of those rows changes. The number of rows in a table is kept for you.", url: "https://spacetimedb.com/docs/functions/views", quote: "SpacetimeDB must re-execute the entire view function", also: [{ url: "https://spacetimedb.com/docs/functions/views", quote: "count() is a constant-time metadata lookup" }] }
       - label: "Transactions"
         aouda: { text: "One table per write.", url: "/guides/bulk-mutations/#7-batch-mutation" }
         cells:
           firestore: { text: "Atomic across documents.", url: "https://firebase.google.com/docs/firestore/manage-data/transactions", quote: "either all of the operations succeed, or none of them are applied" }
           convex: { text: "Serializable, for every mutation.", url: "https://docs.convex.dev/database/advanced/occ", quote: "provides true serializability" }
+          spacetimedb: { text: "Every reducer, the function that writes, is one transaction over any of the database's tables.", url: "https://spacetimedb.com/docs/databases/transactions-atomicity", quote: "either all of its changes succeed and are committed to the database, or all changes are rolled back" }
       - label: "Indexes"
         claim: no-tuning
         aouda: { text: "None to declare. A filter off the key is a scan that skips row groups, and no index can be added to help it.", url: "/guides/query/#how-a-query-runs" }
         cells:
           firestore: { text: "Basic ones are automatic; other queries need theirs created. In the Enterprise edition indexes are optional.", url: "https://firebase.google.com/docs/firestore/query-data/indexing", quote: "The indexes required for the most basic queries are automatically created for you", also: [{ url: "https://firebase.google.com/docs/firestore/enterprise/pipelines-overview", quote: "indexes are optional and are not automatically created for single fields" }] }
           convex: { text: "Declared in the schema.", url: "https://docs.convex.dev/database/reading-data/indexes/", quote: "Indexes are defined as part of your Convex schema" }
+          spacetimedb: { text: "Declared on the table. A view's code can only find rows through one.", url: "https://spacetimedb.com/docs/functions/views", quote: "views can only access table data through indexed lookups" }
+      - label: "When memory is short"
+        claim: memory-control
+        aouda: { text: "The server spills a query or a rebuild to disk, or refuses it with a code, under one ceiling for its process.", url: "/guides/sizing/#query-memory" }
+        cells:
+          firestore: { text: "Google runs the servers. In the Enterprise edition a query has a memory limit of 128 MiB.", url: "https://firebase.google.com/docs/firestore/enterprise/quotas-native-mode", quote: "The memory limit for a query 128 MiB" }
+          convex: { text: "One query or mutation may read 16 MiB and scan 32,000 documents.", url: "https://docs.convex.dev/production/state/limits", quote: "Documents scanned 32,000", also: [{ url: "https://docs.convex.dev/production/state/limits", quote: "Data read 16 MiB" }] }
+          spacetimedb: { text: "On their cloud, a database has a limit for the data it holds in memory. Colder data moves to disk from the tables that you allow it for; by default a table stays in memory whole. If that makes too little room, the operation fails with a named error and the database goes on. We found no such limit for a server that you host.", url: "https://spacetimedb.com/docs/resources/limits", quote: "the operation fails with Database resident memory budget exceeded", also: [{ url: "https://spacetimedb.com/docs/resources/limits", quote: "These limits apply on Maincloud" }, { url: "https://spacetimedb.com/docs/cli-reference/standalone-config", quote: "can be configured in {data-dir}/config.toml" }] }
       - label: "Where it runs"
-        aouda: { text: "On your machine, or embedded in a .NET process.", url: "/getting-started/" }
+        aouda: { text: "On your machine, or embedded in a .NET process. The engine is BSL 1.1 today.", url: "/getting-started/" }
         cells:
           firestore: { text: "In Google's cloud. The local emulators are for development only.", url: "https://firebase.google.com/docs/emulator-suite", quote: "Do not attempt to use these emulators as" }
           convex: { text: "In their cloud, or self-hosted.", url: "https://docs.convex.dev/self-hosting", quote: "you can run the Convex backend on your own servers" }
+          spacetimedb: { text: "On your machine, or in their cloud. BSL 1.1: one instance in production without a commercial licence, and not as a database service.", url: "https://spacetimedb.com/docs/intro/misconceptions", quote: "lets an application use one Spacetime instance in production, as long as you don't offer Spacetime itself as a database service", also: [{ url: "https://spacetimedb.com/docs/intro/faq", quote: "You can run SpacetimeDB on your own infrastructure" }] }
     better:
-      text: "Firestore works offline and has clients for phones. Convex makes any query live, joins in code included, its mutations are serializable transactions, and it has an MCP server. Both are hosted for you."
+      text: "Firestore works offline and has clients for phones. Convex makes any query live, joins in code included, its mutations are serializable transactions, and it has an MCP server. SpacetimeDB runs your server code inside the database, in TypeScript, C#, Rust or C++; one write can change many tables, and a view can read several. It has clients for Unity and Unreal, lets PostgreSQL clients query it, and has an MCP server that it calls unstable. All three have a hosted service."
       sources:
         - { product: firestore, text: "offline data", url: "https://firebase.google.com/docs/firestore/manage-data/enable-offline", quote: "supports offline data persistence" }
         - { product: firestore, text: "client libraries", url: "https://firebase.google.com/docs/firestore/client/libraries", quote: "Firebase supports SDKs for Android, iOS, and web" }
         - { product: convex, text: "joins in code", url: "https://docs.convex.dev/database/reading-data/", quote: "Instead, you can write the complex logic in JavaScript!" }
         - { product: convex, text: "MCP server", url: "https://docs.convex.dev/ai/convex-mcp-server", quote: "Convex MCP Server" }
-    choose_them: "you build for phones that go offline (Firestore), or you want the backend written as TypeScript functions with nothing to host (Convex)."
-    choose_aouda: "you must host the data yourself, the backend is .NET, or the live screens are totals over many rows."
+        - { product: spacetimedb, text: "server code in the database", url: "https://spacetimedb.com/docs/intro/faq", quote: "your business logic runs inside it as ordinary TypeScript, Rust, C#, or C++ code" }
+        - { product: spacetimedb, text: "client SDKs", url: "https://spacetimedb.com/docs/intro/language-support", quote: "Unreal Engine - C++ and Blueprint support" }
+        - { product: spacetimedb, text: "MCP server", url: "https://spacetimedb.com/docs/resources/mcp", quote: "MCP support is currently unstable" }
+        - { product: spacetimedb, text: "PostgreSQL protocol", url: "https://spacetimedb.com/docs/how-to/pg-wire", quote: "SpacetimeDB supports the PostgreSQL wire protocol" }
+    choose_them: "you build for phones that go offline (Firestore), you want the backend written as TypeScript functions with nothing to host (Convex), or you want the whole backend, its rules included, as code inside the database, with transactions over many tables (SpacetimeDB)."
+    choose_aouda: "you host the data yourself, want the totals and the rules declared in files and kept by the engine instead of written as server code, and want a memory ceiling on that server."
 
   - id: materialize-and-risingwave
     title: "Materialize and RisingWave"

@@ -1,7 +1,7 @@
 ---
 title: "Compare"
 nav_order: 0.5
-description: "How Aouda differs from PostgreSQL with Redis, Supabase, Firebase, Convex, Materialize, RisingWave, ClickHouse, QuestDB, DuckDB and Valkey, and when to choose one of them"
+description: "How Aouda differs from PostgreSQL with Redis, Supabase, Neon Realtime, Zero, Firebase, Convex, SpacetimeDB, Materialize, RisingWave, ClickHouse, QuestDB, DuckDB and Valkey, and when to choose one of them"
 ---
 {% assign c = site.data.compare %}{% assign story = site.data.positioning %}
 # Compare Aouda with the alternatives
