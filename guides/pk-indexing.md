@@ -246,8 +246,9 @@ narrows its inputs before scanning:
   (**Freeze-1, next train**) This holds for every read through the query spec (`POST /query`, the
   embedded API, a named query, a subscription's snapshot, a join side whose table the join names
   once). From 0.19.0 to 0.20.1 such a read narrowed the segments only, and a read of one key walked
-  every buffered row: 12 ms with 100,000 rows in the buffer, 62 ms with 1,000,000 (BL-2218). A join
-  that names one table twice reads the whole buffer, since its two sides share one view.
+  every buffered row, so its cost grew with the buffer (BL-2218). A join that names one table twice
+  reads the whole buffer, since its two sides share one view. A row in a hot segment is still found
+  by reading that segment whole; a row in a cold segment is located by the key map.
 - Every segment proven to hold none of the keys is skipped. The proof uses L2 hot partitions, zone
   maps on each key column, page blooms and L3. Only a `Strict` table writes the leading-key page
   bloom (**ColumnarRead, 0.3.0**: now also for a segment of fewer than 13 rows).
@@ -263,9 +264,14 @@ Writes (**Freeze-1, next train**). An update of a row still in the buffer, and a
 the other copies of the old rows' keys in the hot segments, so that none stays live beside the new
 row or after the delete. That search now passes over every hot segment proven to hold none of the
 keys: its L2 partition is complete and holds none of them, or its key zone maps exclude them all
-(the first proof for up to 1,024 keys). Until then it read every row of every hot segment: 176 ms an
-update with 1,000,000 rows in memory, 621 ms with 4,000,000 (BL-2215). A segment that may hold a key
-is still read whole.
+(the first proof for up to 1,024 keys). Until then it read every row of every hot segment, so its
+cost grew with the rows in memory (BL-2215). A segment that may hold a key is still read whole.
+
+⚠️ **Fixed (**Freeze-1, next train**): a key read during a key-index rebuild could come back empty.**
+The proof asked whether a hot segment's L2 partition was complete only after it had looked the keys
+up. A rebuild (after a key or membership change) fills the partitions of segments a read can already
+see, and a partition filled between the two questions looked complete without the entry the lookup
+had missed: the segment that held the key was skipped. The proof now asks for completeness first.
 
 ⚠️ **Fixed (**ColumnarRead S17, 0.3.0**): a keyed read could come back empty for a key updated
 while it ran.** The proof treated a key whose row in a segment had been deleted *after* the read fixed

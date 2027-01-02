@@ -228,7 +228,7 @@ From ADR intent and follow-up planning, not shipped as end-to-end behavior:
 | `memory` durability level enforcement (writes nothing) | Yes | No | No | P30 S2, `DefaultPageStoreRouter.cs`, storage tests | Fully enforced end-to-end — no `.hot`, `.col`, `.hra`, or WAL written. `MemoryOnly` before **Lead S26, 0.6.0** |
 | `strict` / `os` / `unlogged` durability enforcement | Yes | No | No | P30 S2, `DefaultPageStoreRouter.cs`, Lead S26 | Persists per representation; old bypass removed. `unlogged` writes no WAL (**Lead S26, 0.6.0**; `DiskBacked` before) |
 | Hot-first flush invariant | Yes | No | No | P30 S1, `HraCompactor.cs`, flush tests | Flush produces only immutable hot segment; cold segments come from demotion only |
-| Mutable keyed tier (`MutableKeyedStore`) | Yes | No | No | P30 S3, `MutableKeyedStore.cs` | In-place upsert by PK; O(1) point lookup; dead-row reclamation |
+| Mutable keyed tier (`MutableKeyedStore`) | Yes | No | No | P30 S3, `MutableKeyedStore.cs` | In-place upsert by PK; a point lookup by the whole key reads the row the key index names, not the whole tier (**Freeze-1, next train**; from 0.19.0 to 0.20.1 a lookup through the query spec walked the tier); dead-row reclamation |
 | Representation selector | Yes | No | No | P30 S4, `RepresentationSelector.cs` | Routes by intent → mutation rate → size |
 | Hot segment merge worker | Yes | No | No | P30 S5, `HotSegmentMergeWorker.cs` | Coalesces small hot segments; compacts tombstones |
 | Segment temperature persistence (`Hot`/`Cold`) | Yes | No | No | P3 Task reports, `Policies.cs`, `HotColdMetadataTests` | Preserved through restart semantics |
